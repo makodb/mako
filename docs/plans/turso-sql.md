@@ -224,11 +224,27 @@ run remains failed, with 33 of 35 checks passing per engine and two peer failure
 After the retry fix, all 184 logical models pass. A subsequent Sync bound on
 the borrowed parser callback restores Parser's Send/Sync properties and fixes an
 async-consumer build regression. The new thread test, parser/PG checks and both
-native production builds pass. The checkpoint source passes all 24,208 frontend
-SQL cases with 873 skips. Core Clippy retains its unchanged diagnostic baseline.
-Nine cold peer schema-load differences remain. Row-value lists now account for SQLite's internal VALUES
-query and fixed row-wrapper height. All 816 cached-view cases pass; the broader
-row-value set retains 210 differences among 4,284 observations.
+native production builds pass. Nine cold peer schema-load differences remain.
+Row-value lists now account for SQLite's internal VALUES
+query and fixed row-wrapper height. All 816 cached-view cases pass. Parser-time
+row-width validation and rejection of view parameters reduce the broader set
+to 90 differences among 4,284 observations. The remaining differences involve
+explicit multi-row VALUES and enclosing queries over stored views.
+
+Parameter numbers and counts now use the connection limit during parsing,
+including discarded expressions and unused CTEs. CREATE VIEW rejects parameters
+before name checks, including IF NOT EXISTS. All 550 new observations covering
+variables, views and error ordering match SQLite. A separate row-arity probe
+matches 800 of 810 observations; ten scalar-subquery diagnostic differences
+remain. A parser allocation regression fails before the fix and passes afterward. The
+updated frontend passes all 46 parser tests, five view-parameter SQL tests,
+PostgreSQL compilation and strict AST/parser/C-binding Clippy. Both native
+backends pass all 10 focused checks and 2,006 observations, with production and
+fixture builds and strict owned SQL/C API Clippy passing. The same source passes
+1,884 core tests, all 17 stack-depth regressions, 184 logical-storage tests and
+all 24,215 frontend SQL cases with 873 existing skips. Core Clippy retains
+its unchanged diagnostic baseline. These results qualify this parser checkpoint;
+the full Mako corpus and remaining compatibility gates are still open.
 
 The next expression work covers enclosing queries over views, cold schema
 loading, explicit multi-row VALUES, invalid-row/schema diagnostics and window

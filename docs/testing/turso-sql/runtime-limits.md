@@ -118,10 +118,48 @@ The other broad cases were not repeated after this narrow retry change.
 Row-value IN lists now include the depth of SQLite's internal VALUES query.
 SQLite gives the row wrapper a fixed height and checks its fields as the parser
 constructs them. All 816 cached-view observations pass. The wider row-value
-suite matches 4,074 of 4,284 observations. The 210 remaining differences involve
-invalid row lengths, the explicit multi-row VALUES optimization, enclosing
-queries over stored views, and parameters in CREATE VIEW. These cases remain
-registered for further work.
+suite initially matched 4,074 of 4,284 observations. Parser-time row-width
+validation removes 90 differences. Rejecting parameters in CREATE VIEW removes
+another 30. It now matches 4,194 of 4,284 observations. The remaining 90 comprise
+14 explicit multi-row VALUES cases and 76 enclosing queries over stored views.
+
+SQLite validates IN row widths while reducing the expression. Moving that check
+into the parser fixes the error, consumed-input position and rejection of
+malformed view definitions. Two new SQL tests fail against the archived frontend
+and pass with the change. All 29 tests in the row-value error file pass. A wider
+810-observation probe matches 800; ten scalar-subquery LHS diagnostics remain.
+
+Variable-number and count limits now apply while parsing. This catches parameters
+in unused CTEs and expressions that simplify away, such as ? IN (). CREATE VIEW
+rejects parameters before checking names or IF NOT EXISTS. At the final token,
+SQLite can replace a reduction error with the view-parameter error, or with
+incomplete input if parentheses remain open at EOF. The new differential cases
+cover that ordering, comments, quoted parentheses and invalid numeric markers.
+All 550 new observations match. Five new view SQL tests, all 46 parser tests,
+PostgreSQL compilation and strict AST/parser/C-binding Clippy pass. A separate
+regression demonstrates that an unlimited parser setting could overflow the
+parameter index; clamping to the parser's existing allocation bound fixes it.
+
+A broader parser Clippy invocation also found an unfulfilled
+`clippy::large_stack_frames` expectation in an existing test. It fails with the
+pre-change parser too.
+The strict library invocation passes; the all-target failure remains recorded.
+
+Both native backends pass all 10 focused checks and 2,006 C observations. The
+inventory contains 231 fixture modes and the manifest check. This run covers the
+four new modes, existing variable limits, expression-depth/schema boundaries and
+cached row-value views. Production and fixture builds and strict owned SQL/C API
+Clippy pass for both engines. No native failures occurred in this run.
+
+The earlier implemented runtime, SQL-length and reprepare cases also pass against
+the current standalone library, together with all 1,620 function observations,
+198 flag-change observations and 396 primed peer observations. The nine groups
+with known remaining failures retain their recorded differences. The same source
+passes 1,884 core tests with nine existing ignores, all 17 stack-depth regressions,
+184 logical-storage tests and all 24,215 frontend SQL cases with 873 existing
+skips. Core Clippy retains 104 errors and one warning, with no new or removed
+diagnostics. This is not a strict core lint pass or a full Mako corpus pass.
+Checkpoint 07 archives the complete draft and provider files.
 
 The new function consumers exposed missing public context/value typedefs,
 SQLITE_DETERMINISTIC, and the correct create_function_v2 callback declarations.
@@ -333,3 +371,27 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-parser-send-fix-01.json` | Sync callback bounds; thread test, parser, PG and strict AST/parser/C-binding checks pass |
 | `sql-parser-send-native-build-result-01.json` | Both current native libraries build and strict owned SQL/C API Clippy passes |
 | `sql-limits-mainline-07.json` | Latest fetch still finds ad12db5 already included; no merge needed |
+| `sql-expression-row-arity-before-01.json` | 810 observations expose parser-time row-width rejection and error-tail differences |
+| `sql-expression-row-arity-edit-01.json` | Row-width parser fix, two SQL regressions and source hashes |
+| `sql-expression-row-arity-after-01.json` | 800 of 810 observations match; old row-value differences fall from 210 to 120; all-target lint fails |
+| `sql-expression-row-arity-clippy-01.json` | All-target lint failure reproduced before the row fix; current strict library checks pass |
+| `sql-view-parameters-before-01.json` | 165 differences across 180 view-parameter observations |
+| `sql-parser-variables-before-01.json` | Variable-number checks fail before the parser change, including discarded expressions |
+| `sql-view-parameters-edit-01.json` | Source20 snapshot, connection limit forwarding and view-parameter rejection |
+| `sql-view-parameters-after-01.json` | First parameter fix passes direct variable tests; final-token error-priority differences remain |
+| `sql-view-parameter-priority-before-01.json` | Expanded error-priority probe includes incomplete input, comments and quoted parentheses |
+| `sql-parser-variable-capacity-before-01.json` | Source21 snapshot; new parser allocation test reproduces integer overflow |
+| `sql-view-parameter-priority-edit-01.json` | Parser allocation bound and final-token parameter error priority |
+| `sql-view-parameters-after-02.json` | Primary 400 observations pass; 16 incomplete-input differences remain |
+| `sql-view-parameter-eof-edit-01.json` | New SQL regression fails before EOF fix; four fixture modes registered for native tests |
+| `sql-view-parameters-after-03.json` | All 550 new observations, 46 parser tests, five view SQL tests, PG and strict owned frontend lint pass |
+| `sql-runtime-limits-draft-result-16.json` | Earlier implemented runtime/function cases pass on current source; nine pending groups remain |
+| `sql-limits-parser-native-result-01.json` | Both engines pass 10 focused checks and 2,006 observations, builds and strict owned SQL/C API lint |
+| `sql-limits-frontend-result-05.json` | Current core, stack and logical-storage suites pass |
+| `sql-limits-corpus-result-06.json` | Current frontend corpus passes 24,215 cases with 873 existing skips |
+| `sql-limits-core-clippy-audit-06.json` | Current source retains its unchanged core diagnostic baseline |
+| `sql-runtime-limits-cache-cleanup-09.json` | Six obsolete compiler-cache files removed after native qualification; executable artifacts and histories retained |
+| `sql-runtime-limits-checkpoint-07.json` | Complete current draft and provider files; final qualification uses the same source |
+| `sql-limits-mainline-08.json` | Clean checkpoint fetch finds ad12db5 already included; no merge needed |
+| `sql-limits-mainline-09.json` | Latest fetch again finds ad12db5 already included; no merge needed |
+| `sql-expression-values-before-01.json` | Expanded VALUES probe retains 70 differences among 1,417 observations, including CAST/COLLATE contexts |
