@@ -72,8 +72,8 @@ PostgreSQL overrides this SQLite policy. Unused CTEs retain parse-time checks
 without incurring resolution checks.
 
 All 630 expression, query and basic-schema observations in the first boundary
-set match SQLite. The extended set matches 1,169 of 1,170 observations; the
-remaining difference involves a deterministic function in a singleton IN list.
+set match SQLite. The extended set now matches all 1,170 observations,
+including the deterministic-function singleton IN case.
 
 Stored-view expansion now preserves SQLite's distinction between reduced
 expression leaves and their parents. SQLite clears a token-only leaf's height
@@ -89,13 +89,71 @@ schema failures are fixed. The broader DDL suite matches 504 of 528
 observations. The remaining differences are error-tail positions: 22 for
 creating an already existing table and two for WITHOUT ROWID at limit zero.
 
-Function probes retain 94 differences across 1,620 observations, including
-application functions, builtin overrides, parameters, row-value IN and schema
-expressions. A separate 198-observation probe shows that a stored view retains
-its creation-time depth after an application changes a function's flags. The
-next fix must preserve that parsed shape; looking up the current function flags
-while planning a cached view would give the wrong answer. SQLite accepts both
-deterministic and statement-stable scalar functions for this rewrite.
+The standalone frontend matches all 1,620 function observations. Singleton IN
+expressions retain the parser's unary-plus choice in AST metadata. Parsing consults the
+connection's function registrations, including builtin overrides, deterministic
+functions and statement-stable SQLite functions. Stored views retain that choice
+when function flags later change. The separate flag-change suite passes all
+198 observations, and the primed two-connection suite passes all 396.
+The first native application schema load now uses its connection's context.
+The cold peer suite still has nine differences in 396 observations. They involve
+schema-load error codes and diagnostics under expression limits zero through
+four. Passing the primed cases does not qualify cold schema loading.
+
+Native Mako testing exposed a separate schema-refresh failure. After a peer
+changed an unrelated table, a low expression limit caused Mako to retry schema
+lookup and reparse cached views with new function flags. Both engines retained
+three prepare differences in each peer mode. The logical retry path treated all
+planning errors as reasons to refresh. It now returns the expression-limit
+error without reloading the schema.
+
+Before that fix, both engines passed 33 of 35 selected checks and 4,017 complete
+C observations. The two peer modes failed on each engine. After the fix, both
+engines pass all 12 focused checks and 470 observations, covering those peer
+modes, failed-schema retries and savepoints. Production/fixture builds and strict
+owned SQL/C API Clippy pass for both engines. The broad failed run remains
+recorded as failed; its four histories and comparison logs are retained.
+The other broad cases were not repeated after this narrow retry change.
+
+Row-value IN lists now include the depth of SQLite's internal VALUES query.
+SQLite gives the row wrapper a fixed height and checks its fields as the parser
+constructs them. All 816 cached-view observations pass. The wider row-value
+suite matches 4,074 of 4,284 observations. The 210 remaining differences involve
+invalid row lengths, the explicit multi-row VALUES optimization, enclosing
+queries over stored views, and parameters in CREATE VIEW. These cases remain
+registered for further work.
+
+The new function consumers exposed missing public context/value typedefs,
+SQLITE_DETERMINISTIC, and the correct create_function_v2 callback declarations.
+The header now provides them. The original C consumer compiles and runs with
+the corrected header. Its first isolated run failed because the fixture's
+relative testing directory was missing; the corrected layout passes without
+changing the consumer or library.
+
+The function/row-value source passes 1,884 core tests, all 17 stack-depth
+regressions, 184 logical-storage tests, 45 parser tests, the PostgreSQL frontend
+check and strict C binding Clippy. Core retains nine ignored tests. Strict
+AST/parser Clippy first rejected the callback field's type complexity; a private
+alias for the identical borrowed callback type fixes that lint. Native fixture
+compilation also required explicit returns in three C tests whose main function
+the runner renames. Both failures and their exact source changes are retained.
+
+After the logical retry fix, all 184 logical-storage tests and strict AST/parser
+Clippy pass again. The corpus build then exposed a Rust API regression: the new
+borrowed callback made Parser lose Send, breaking an async consumer. Requiring
+Sync on that callback preserves Parser's Send/Sync properties. A new scoped
+thread test fails before the fix and passes afterward. All 45 parser tests, the
+PostgreSQL check and strict AST/parser/C-binding Clippy pass with the new bound.
+Both native production libraries also build, and strict owned SQL/C API Clippy
+passes for both engines.
+
+The checkpoint source passes all 24,208 frontend SQL cases with 873 existing
+skips. Core Clippy retains its baseline of 104 errors and one warning; it is not
+a strict pass. Core and stack results precede the retry fix. The native runtime
+and logical-model checks precede the later Sync-only declaration changes. The
+full corpus, thread test, native builds and diagnostic audit use the checkpoint
+source. Every source transition is recorded. The full Mako corpus remains a
+separate open gate.
 
 The broader window probe retains 97 differences across 832 observations. It
 covers direct queries, FROM subqueries, views and enclosing expressions.
@@ -109,7 +167,8 @@ Depths 100, 999 and 1,000 still hit Turso's earlier stack guard, which changes
 the diagnostic and consumed-input position. The default-limit probe therefore
 does not pass as a whole.
 
-RocksDB passes all 27 selected native checks and 1,383 C observations.
+The previous native checkpoint passes all 27 selected RocksDB checks and
+1,383 C observations.
 Masstree passes 25 checks and 1,365 observations, but the column-limit case
 fails before any SQL observations. Catalog initialization saves Commit and then
 times out completing participant 1. The failed native run and all 52 history
@@ -122,9 +181,10 @@ caches, the unchanged fresh case passes all five observations. Resolution on
 the copied failed history returns UnknownCommit because transaction registration
 is unavailable. The original transaction outcome remains unresolved.
 
-Production and fixture builds and strict owned SQL/C-API Clippy pass for both
-engines. The frontend corpus passes all 24,208 cases with 873 existing skips. The same frozen source passes 1,884 core tests, all 17 stack-depth
-regressions, 184 logical-storage models, 45 parser tests, the PostgreSQL check,
+That previous checkpoint passes production and fixture builds and strict owned
+SQL/C-API Clippy for both engines. Its frontend corpus passes all 24,208 cases
+with 873 existing skips. The same frozen source passes 1,884 core tests, all 17
+stack-depth regressions, 184 logical-storage models, 45 parser tests, the PostgreSQL check,
 and strict AST/parser and C binding Clippy. Core retains nine existing ignored
 tests and its unchanged Clippy baseline of 104 errors and one warning.
 
@@ -231,8 +291,8 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-frontend-result-03.json` | Core, all 17 stack tests, logical models and strict AST/parser Clippy pass |
 | `sql-limits-corpus-result-03.json` | Full frontend corpus passes 24,208 cases with 873 existing skips |
 | `sql-limits-core-clippy-audit-04.json` | Core diagnostic baseline unchanged; no new or removed diagnostics |
-| `sql-runtime-limits-checkpoint-05.json` | Complete current patch and provider files; all qualification uses identical frontend source |
-| `sql-limits-mainline-05.json` | Latest fetch still finds ad12db5ee already included |
+| `sql-runtime-limits-checkpoint-05.json` | Complete previous patch and provider files; all qualification uses identical frontend source |
+| `sql-limits-mainline-05.json` | Earlier fetch finds ad12db5ee already included |
 | `sql-limits-masstree-setup-failure-02.json` | Second saved-Commit initialization timeout, with 52 history files and fixture outputs retained |
 | `sql-limits-masstree-setup-recovery-03.json` | New failed history resolves Commit twice on a copy; original unchanged |
 | `sql-limits-masstree-columns-recheck-01.json` | Unchanged column-limit case passes 13 observations on a fresh cluster; original run remains failed |
@@ -240,3 +300,36 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-masstree-setup-recovery-04.json` | ENOSPC transaction remains UnknownCommit on a copy because registration is unavailable |
 | `sql-limits-masstree-spaces-recheck-01.json` | Unchanged reprepare case passes five observations after cache cleanup |
 | `sql-runtime-limits-cache-cleanup-07.json` | Obsolete Turso compiler-cache removal; source, executables, shared libraries, native archives and evidence retained |
+| `sql-expression-functions-checkpoint-01.json` | Function-aware source12 and corrected C header; peer-cache failures retained |
+| `sql-expression-functions-checkpoint-02.json` | Source13 first-schema context fix; all primed peer observations pass |
+| `sql-runtime-limits-draft-result-11.json` | Public function-consumer header compilation failure retained |
+| `sql-runtime-limits-draft-result-12.json` | Corrected public header compiles; function and flag observations |
+| `sql-runtime-limits-draft-result-13.json` | Primed peer suite passes; row-value differences remain |
+| `sql-runtime-limits-draft-result-14.json` | Initial row-value edit fails to compile at boxed-expression iterator coercions |
+| `sql-runtime-limits-draft-result-15.json` | All function/flag/primed-peer observations and cached row-value views pass |
+| `sql-expression-row-values-before-01.json` | Broader row-value fail-before evidence across 4,284 observations |
+| `sql-expression-limits-draft-04.json` | All 1,170 extended observations match |
+| `sql-expression-function-peers-cold-03.json` | Nine remaining cold-schema differences among 396 observations |
+| `sql-limits-legacy-header-01.json` | Legacy consumer compiles; missing fixture directory causes run failure |
+| `sql-limits-legacy-header-02.json` | Same consumer/header/library compile and run with required directory layout |
+| `sql-limits-frontend-result-04.json` | Core, stack and logical tests pass; parser type-complexity lint fails |
+| `sql-expression-functions-checkpoint-03.json` | Source15 snapshot, full patch and provider files before the type-alias fix |
+| `sql-limits-function-type-01.json` | Exact type-only delta and passing strict AST/parser Clippy recheck |
+| `sql-limits-mainline-06.json` | Mainline fetched; ad12db5 already an ancestor |
+| `sql-limits-native-capi-result-05.json` | Production build passes; renamed C fixture entry point exposes missing explicit returns |
+| `sql-limits-fixture-return-01.json` | Three test-only explicit returns; production source unchanged |
+| `sql-limits-native-capi-result-06.json` | Each engine passes 33 of 35 checks; both peer modes fail after foreign DDL |
+| `sql-limits-peer-prepare-failures-01.json` | Four native failures with exact differences, retained logs and history hashes |
+| `sql-limits-schema-retry-edit-01.json` | Narrow guard preventing schema refresh after an expression-limit error |
+| `sql-limits-schema-retry-native-result-01.json` | Both engines pass 12 focused checks and 470 observations after the guard |
+| `sql-limits-schema-retry-models-result-01.json` | Retry-guard source passes 184 logical models and strict AST/parser Clippy |
+| `sql-limits-corpus-result-05.json` | Checkpoint frontend source passes all 24,208 SQL cases with 873 skips |
+| `sql-limits-core-clippy-audit-05.json` | Final source retains 104 errors and one warning; no new or removed diagnostics |
+| `sql-runtime-limits-cache-cleanup-08.json` | Four obsolete core compiler-cache files removed; executable artifacts and histories retained |
+| `sql-runtime-limits-checkpoint-06.json` | Complete final draft patch, provider files, qualification records and explicit source deltas |
+| `sql-expression-functions-checkpoint-04.json` | Exact retry-guard source snapshot before the Parser Send/Sync fix |
+| `sql-limits-corpus-result-04.json` | Corpus build fails because Parser loses Send; no SQL corpus cases executed |
+| `sql-parser-send-before-01.json` | New parser trait/thread regression fails to compile before the bound fix |
+| `sql-parser-send-fix-01.json` | Sync callback bounds; thread test, parser, PG and strict AST/parser/C-binding checks pass |
+| `sql-parser-send-native-build-result-01.json` | Both current native libraries build and strict owned SQL/C API Clippy passes |
+| `sql-limits-mainline-07.json` | Latest fetch still finds ad12db5 already included; no merge needed |

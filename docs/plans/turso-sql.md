@@ -209,20 +209,35 @@ expression/query/schema set. It keeps SQLite's semantic height separate from
 Turso's stack guard, preserves construction error tails, and checks used CTEs
 and cached views during planning. Stored-view expansion preserves reduced-leaf
 heights; internal schema depth checks apply only when emitting an actual catalog
-change. The expanded expression set matches 1,169 of 1,170 observations. View
+change. The expanded expression set now matches all 1,170 observations. View
 creation passes all 484 observations; cold/primed window queries retain eight
 differences. Broader DDL tests retain 24 error-tail differences.
 
-The next expression work covers function-aware singleton IN and window query
-compilation. New function probes establish that stored views retain the depth
-calculated with their creation-time function flags. Recalculating that depth
-from the current function registry would be incorrect. Broader window cases
-show that a constant view-depth adjustment is insufficient. The default scalar
-boundary matches the tested levels through 99; deeper input still reaches
-Turso's earlier stack guard.
+Function-aware singleton IN now retains the parser's choice in the AST, using
+connection-specific registrations. Stored views preserve that choice across
+function flag changes. The standalone frontend passes all 1,620 function
+observations, 198 flag-change observations and 396 primed peer observations. Native testing exposed an
+unwanted schema reload after an expression-limit error. The logical retry path
+now returns that error without replacing cached views. Both engines pass the
+12 focused peer/schema/savepoint checks after the fix. The earlier broad native
+run remains failed, with 33 of 35 checks passing per engine and two peer failures.
+After the retry fix, all 184 logical models pass. A subsequent Sync bound on
+the borrowed parser callback restores Parser's Send/Sync properties and fixes an
+async-consumer build regression. The new thread test, parser/PG checks and both
+native production builds pass. The checkpoint source passes all 24,208 frontend
+SQL cases with 873 skips. Core Clippy retains its unchanged diagnostic baseline.
+Nine cold peer schema-load differences remain. Row-value lists now account for SQLite's internal VALUES
+query and fixed row-wrapper height. All 816 cached-view cases pass; the broader
+row-value set retains 210 differences among 4,284 observations.
 
-RocksDB passes all 27 selected native checks and 1,383 C observations. Masstree
-passes 25 checks and 1,365 observations, but catalog initialization fails before
+The next expression work covers enclosing queries over views, cold schema
+loading, explicit multi-row VALUES, invalid-row/schema diagnostics and window
+compilation. Broader window cases show that a constant view-depth adjustment is
+insufficient. The default scalar boundary matches the tested levels through
+99; deeper input still reaches Turso's earlier stack guard.
+
+The previous native checkpoint passes all 27 selected RocksDB checks and
+1,383 C observations. Masstree passes 25 checks and 1,365 observations, but catalog initialization fails before
 the column-limit case can run. Participant 1 times out after a saved Commit.
 The failed history is retained; a copy resolves Commit twice, and an unchanged
 fresh column case passes all 13 observations. The original native run remains
