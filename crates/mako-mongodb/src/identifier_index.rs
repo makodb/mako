@@ -645,6 +645,28 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(found)
     }
 
+    /// A dataSize executor requests record identities, not decoded BSON keys.
+    /// Estimates can avoid record fetches; exact sizes use the stored BSON bytes.
+    pub fn visit_record_sizes(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        fetch: bool,
+        mut visitor: impl FnMut(Option<usize>) -> Result<bool>,
+    ) -> Result<bool> {
+        if !self.root()?.is_some_and(|root| root.ready) {
+            return Err(invalid());
+        }
+        self.visit_entries(bounds, None, false, false, |tree, _, entry, _| {
+            let size = if fetch {
+                let key = tree.record(entry)?;
+                Some(tree.get(&key)?.ok_or_else(invalid)?.len())
+            } else {
+                None
+            };
+            visitor(size)
+        })
+    }
+
     /// COUNT_SCAN compares encoded endpoints without reconstructing BSON keys.
     /// Readiness remains mandatory even though decode-depth checks are skipped.
     pub fn count_bounds(

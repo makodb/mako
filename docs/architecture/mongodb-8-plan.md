@@ -4290,3 +4290,65 @@ Remaining collection-statistics work includes authorization, sessions,
 distributed state, specialized/server-owned collections, raw namespace and
 remaining option/order coverage, and the full concurrency/interruption/resource
 audit. The original complete-compatibility goal is unchanged.
+
+
+## Increment: exact and estimated dataSize ranges
+
+`dataSize` and `datasize` now report stored BSON byte and object counts for a full
+namespace, including cross-database command routing. Whole-collection scans and
+inclusive-minimum/exclusive-maximum ranges support stopping after `maxSize` or
+`maxObjects` is exceeded. The crossing record is included and `maxReached` is
+present only when a limit caused the stop. Bounded estimates multiply the
+collection's integer average size by matching entries; unbounded estimates
+return the full byte total and ignore stopping limits. Missing/empty collections
+omit the `estimate` field and bypass execution-time range-index checks.
+
+Range selection requires a ready, visible, nonsparse index with a matching
+ordered key prefix and no historical multikey paths. Primary and ordinary
+ascending/descending compound secondary indexes are supported. Omitted key
+patterns are inferred from the minimum's field names; missing bound components
+receive the index direction's minimum value. Mismatched field names and overly
+long bounds reproduce the observed errors. Strict IDL types, numeric/boolean
+conversions, optional nulls, help, namespace checks, local read options,
+deadlines, aliases and API-strict rejection follow the captured validation
+phases. Specialized index families and distributed shard-key rules remain open.
+
+The executor streams raw BSON and uses read-only index/record accesses under
+the local store gate, without retaining a per-document read set or advancing
+the log. A new index visitor returns raw record lengths or counts without
+reconstructing BSON result keys; long-key comparisons still regenerate keys
+when the existing tree representation requires it. Estimates avoid record
+fetches during range counting. No persistent format or native/unsafe boundary
+changed. Limited unbounded scans follow each engine's physical natural order;
+that order is not required to match across implementations.
+
+An independent MongoDB 8.0.38 probe captured 498 initial replies. A fresh
+reference run reproduced those replies and added 226 phase/namespace cases and
+1,023 index-eligibility/range cases. The old executable differed on all 1,747
+command cases; three unchanged-catalog checks already passed. The final V1
+executable passed all 1,750 baseline checks plus 168 lifecycle checks and 46
+record-boundary checks. The latter include 30 exact comparisons for large
+identifiers, long secondary keys, deeply nested keys and mixed scalar types,
+and 16 checks against independently fetched raw natural-order sequences on
+each engine. Only elapsed milliseconds are normalized in exact reply checks;
+all logical sizes/counts, BSON types, optional fields and errors remain exact.
+Raw replies, stored-row hashes and natural-order expectations are retained.
+
+The frozen V1 executable SHA-256 is
+`c088376eb9d9dd1fba707d6ae34652b6391b9ce4fdbfaf4b80daeb1f5564ef89`.
+Container validation passed 3,667 Python checks (1,964 new plus 1,703 metadata
+regressions), 212 adapter Rust tests and 60 Node scenarios across 57 driver
+files. Formatting, Clippy and the executable build passed. Native checks cover
+raw sizes, descending ranges, strict limit crossing, estimated totals, rollback,
+restart, database epochs, unchanged applied positions and lock deadlines. See
+`tests/mongodb/data_size_observations_provenance.json` and the external
+`data-size-verified-evidence-v1.json` receipt.
+
+Registered expectations are 1,191,199 Python checks including 24 safety checks,
+696 Rust tests/doctests and 60 Node scenarios. These are not a new full-suite
+pass. The older frozen full run at `492390926815d4fced9ef959ebbc0ea2cce9e7eb`
+is still active. The inventory has 26 partial and 134 pending commands, with
+completion/audit flags false. Authorization, sessions, replication/sharding,
+specialized collections/indexes, nonbinary collation, remaining raw names and
+options/error-context validation, and the full concurrency/resource audit remain
+required under the unchanged complete-compatibility goal.

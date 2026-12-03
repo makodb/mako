@@ -440,8 +440,28 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/currentop/"
     },
     "dataSize": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/datasize/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/datasize/",
+      "gaps": [
+        "authorization, sessions, replication/sharding and distributed range statistics",
+        "views, clustered/time-series/capped and other specialized collections and index families, nonbinary collation",
+        "remaining generic/internal options, raw BSON namespaces and complete validation-order/error-context audit",
+        "full concurrent index-build/drop, interruption, legacy-catalog, large-data and resource audit",
+        "limited unbounded scans use the native physical record order, which need not agree between storage engines; each result must match its own natural scan"
+      ],
+      "evidence": [
+        "crates/mako-mongodb/src/data_size.rs",
+        "crates/mako-mongodb/src/storage/data_size.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "tests/mongodb/data_size_cases.py",
+        "tests/mongodb/data_size_phase_cases.py",
+        "tests/mongodb/data_size_range_cases.py",
+        "tests/mongodb/data_size_lifecycle_cases.py",
+        "tests/mongodb/data_size_record_cases.py",
+        "tests/mongodb/data_size_driver.mjs",
+        "tests/mongodb/data_size_observations_provenance.json"
+      ]
     },
     "dbHash": {
       "status": "pending",

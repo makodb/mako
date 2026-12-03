@@ -438,6 +438,14 @@ impl Context {
                         .collection_stats(&mut self.worker, &request)
                 }
             }
+            "dataSize" | "datasize" => {
+                let request = crate::data_size::Request::parse(command)?;
+                if request.help {
+                    Ok(crate::data_size::help())
+                } else {
+                    self.engine.store.data_size(&mut self.worker, &request)
+                }
+            }
             "listIndexes" => self.list_indexes(command),
             "createIndexes" => {
                 let request = crate::index_command::Create::parse(command)?;

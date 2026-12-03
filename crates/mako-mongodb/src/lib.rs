@@ -15,6 +15,7 @@ pub mod command;
 mod compare;
 mod count;
 mod cursor_batch;
+mod data_size;
 mod database_listing;
 mod database_stats;
 mod ddl_request;

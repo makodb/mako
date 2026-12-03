@@ -24,6 +24,7 @@ use sto_rocksdb::{
 
 mod cleanup;
 mod collection_stats;
+mod data_size;
 mod database_list;
 mod database_stats;
 mod deletion;

@@ -681,6 +681,24 @@ follow the same SST accounting as `dbStats`; `indexDetails` is empty and there
 is no WiredTiger diagnostic output. Specialized collections and the full
 concurrency/operational audit remain pending.
 
+`dataSize` and `datasize` accept a full target namespace, independently of the
+command database. They report stored BSON byte counts and object counts over
+whole collections or inclusive-minimum/exclusive-maximum index ranges. Ordinary
+ascending/descending compound indexes can supply a matching prefix; hidden,
+sparse, unfinished and historically multikey indexes are excluded. Bounds extend
+to the chosen index with direction-aware extrema. Estimates use the collection's
+integer average size for bounded ranges; whole-collection estimates return the
+full logical byte size and ignore stopping limits. Exact scans and bounded
+estimates stop after exceeding `maxSize` or `maxObjects`, retaining the crossing
+record and setting `maxReached`. Missing and empty collections omit `estimate`.
+
+The read-only executor measures raw record bytes and retains no per-document
+read set. Indexed measurements fetch raw records only when needed; estimates
+count matching entries. Unbounded limits follow Mako's physical natural order.
+The command supports local read options, help, aliases and deadlines; it is
+outside Stable API version 1. Authorization, distributed state, specialized
+collections/indexes and the full operational/resource audit remain pending.
+
 Numeric equality keys preserve integer precision and normalize signed zero,
 infinities, NaN, and equivalent decimal representations. They retain the original
 Int64 key format for exactly representable integers. Other numbers use an exact
