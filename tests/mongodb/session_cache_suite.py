@@ -11,18 +11,23 @@ from session_kill_cases import session_kill_commands, session_kill_cursors, sess
 from session_interrupt_cases import session_interrupt_operations, session_interrupt_cursors
 from session_refresh_concurrency_cases import session_refresh_concurrency
 from session_write_concurrency_cases import session_write_concurrency
+from session_negotiation_cases import session_startup, session_driver
+from functools import partial
 
 
 def session_cache_suite(binary, mongod, results, client, process, wait_ready):
     cases = [
+        ('startup', [], [session_startup]),
+        ('timeout2', ['localLogicalSessionTimeoutMinutes=2'], [partial(session_startup, timeout=2)]),
+        ('timeout0', ['localLogicalSessionTimeoutMinutes=0'], [partial(session_startup, timeout=0)]),
         ('manual', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true'],
-         [session_lifecycle_commands, session_cache_lifecycle, session_activity,
+         [partial(session_startup, disabled=True), session_lifecycle_commands, session_cache_lifecycle, session_activity,
           session_kill_commands, session_kill_cursors, session_kill_persistence,
           session_interrupt_operations, session_interrupt_cursors, session_refresh_concurrency,
-          session_write_concurrency]),
-        ('background', ['logicalSessionRefreshMillis=200'], [session_background]),
+          session_write_concurrency, session_driver]),
+        ('background', ['logicalSessionRefreshMillis=200'], [session_startup, session_background]),
         ('capacity', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true', 'maxSessions=2'],
-         [session_capacity]),
+         [partial(session_startup, disabled=True), session_capacity]),
     ]
     count = 0
     for name, settings, checks in cases:

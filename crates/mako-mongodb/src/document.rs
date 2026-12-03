@@ -441,17 +441,21 @@ impl Engine {
             return Ok(());
         }
         let mut worker = self.store.attach_worker()?;
-        let mut next = Instant::now() + self.session_options.refresh_interval;
+        let mut next = Instant::now();
         while !shutdown.load(Ordering::Acquire) {
-            if Instant::now() >= next {
+            let started = Instant::now();
+            if started >= next {
+                next = started + self.session_options.refresh_interval;
                 if let Err(error) = self.refresh_sessions(&mut worker, None, Some(shutdown)) {
                     if !shutdown.load(Ordering::Acquire) {
                         eprintln!("MongoDB session refresh: {error}");
                     }
                 }
-                next = Instant::now() + self.session_options.refresh_interval;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(
+                next.saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(50)),
+            );
         }
         Ok(())
     }
@@ -526,7 +530,14 @@ impl Context {
                 .unwrap_or_else(|error| error.response());
         }
         if matches!(name, "hello" | "isMaster" | "ismaster" | "ping") {
-            return command::execute(command, connection_id);
+            let mut response = command::execute(command, connection_id);
+            if name != "ping" && response.get_f64("ok") == Ok(1.0) {
+                response.insert(
+                    "logicalSessionTimeoutMinutes",
+                    self.engine.session_options.timeout_minutes,
+                );
+            }
+            return response;
         }
         if !matches!(
             name,
@@ -2086,3 +2097,7 @@ fn cursor_response(
     cursor.insert(batch_field, batch);
     doc! { "ok": 1.0, "cursor": cursor }
 }
+
+#[cfg(test)]
+#[path = "session_maintenance_tests.rs"]
+mod session_maintenance_tests;

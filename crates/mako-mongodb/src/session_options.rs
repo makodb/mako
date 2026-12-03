@@ -1,5 +1,4 @@
-//! Startup options for the logical session cache. Handshake negotiation is
-//! enabled separately once the remaining lifecycle contracts are implemented.
+//! Startup options for the logical session cache and its advertised timeout.
 use std::time::Duration;
 
 #[derive(Clone)]

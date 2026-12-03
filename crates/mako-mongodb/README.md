@@ -66,7 +66,9 @@ cargo run --manifest-path crates/Cargo.toml -p mako-mongodb -- \
 Use `mongodb://127.0.0.1:27017/?directConnection=true&retryWrites=false`.
 The server requires an explicit data directory and defaults to a loopback
 listener. It advertises MongoDB 8.0 wire version 25, standalone topology, and
-no logical session timeout. This negotiation does not claim full API support.
+the configured logical session timeout, which defaults to 30 minutes. PyMongo
+and Node drivers can use implicit and explicit sessions. This negotiation does
+not claim full API support.
 
 ## Implemented subset
 
@@ -1040,10 +1042,13 @@ flush removes its persisted record and interrupts an executing cursor with
 interrupts its current operations with `Interrupted` and closes its cursors.
 Both commands permit later reuse of the session ID.
 
-`logicalSessionTimeoutMinutes` remains absent from the handshake. Long query and
-update-expression evaluation now permits concurrent cache refresh and unrelated
-writes. The initial background refresh still waits for its interval; MongoDB
-starts it immediately. Authenticated identity binding, retryable writes,
+The storage-backed handshake advertises `logicalSessionTimeoutMinutes`, including
+when periodic refresh is disabled. Background refresh starts immediately and
+measures its interval from the start of each run. A delayed run does not add a
+full interval after completion. Long query and update-expression evaluation
+permits concurrent cache refresh and unrelated writes. The storage-free protocol
+endpoint has no session cache and omits the timeout. Authenticated identity
+binding, retryable writes,
 causal consistency, transactions, distributed execution and complete validation,
 cancellation, failure and concurrency audits remain required. See
 `session_*_cases.py` and the latest plan checkpoint.

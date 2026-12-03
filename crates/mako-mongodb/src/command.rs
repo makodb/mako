@@ -146,8 +146,8 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             if name != "hello" {
                 response.insert("ismaster", true);
             }
-            // No sessions, compression, authentication mechanisms or replica-set
-            // membership are advertised before their implementations exist.
+            // The storage-backed context adds its session timeout. This
+            // protocol-only endpoint has no session cache or persistence.
             if command.contains_key("compression") {
                 response.insert("compression", Vec::<Bson>::new());
             }

@@ -4828,3 +4828,81 @@ disk ran low. Their original paths remain symlinks, and the container wrapper
 mounts the archive read-only. Hashes were verified before copying, after copying
 and after replacement. Current test binaries and captures were not moved. The
 relocation manifest and script are retained with the checkpoint evidence.
+
+### Checkpoint: session scheduling and driver negotiation
+
+The storage-backed endpoint now advertises `logicalSessionTimeoutMinutes` in
+successful hello, isMaster and ismaster replies. It uses the configured timeout,
+including zero and nondefault values, and advertises it when periodic refresh is
+disabled. The storage-free protocol endpoint still omits the field because it
+has no session cache. Failed handshakes and ping replies do not acquire session
+capability fields. The server remains a standalone and does not advertise
+replica-set or transactional deployment capabilities.
+
+Session refresh now starts immediately. Each next deadline is based on the start
+of the preceding run, matching the pinned MongoDB periodic runner. An overlong
+run can start its successor immediately; waiting remains bounded so shutdown is
+observed. Three new native tests cover initial persistence before the five-minute
+default interval, a refresh held past its interval while inspecting cursors, and
+configured handshake values with refresh disabled and session capacity zero.
+The delayed-cycle test persists a second session within half a second after
+releasing a run held for more than its one-second interval. It would fail if the
+worker added another full interval after completion.
+
+Six isolated startup profiles exercise default settings, two- and zero-minute
+timeouts, disabled refresh, a 200 ms interval and a small session cache. Their
+42 comparisons check the three handshake aliases, error/ping behavior, initial
+collection presence and the exact TTL-index BSON. Startup tests use bounded
+polling rather than assuming initialization finishes before the listener becomes
+ready. The reference thread signals that it has started before running its job.
+
+Nine real PyMongo scenarios verify implicit cursor sessions, explicit catalog,
+write and aggregate requests, interleaved session-bound cursors, persisted driver
+identities, standalone transaction rejection before mutation, local rejection of
+ended sessions and endSessions cleanup when the client closes. Retryable writes
+are enabled in the client options; ordinary writes correctly omit transaction
+numbers on the standalone. A new Node driver scenario exercises the corresponding
+implicit/explicit cursor, catalog, write, transaction-rejection and pool-cleanup
+behavior. Existing Node scenarios now also run with implicit sessions negotiated.
+
+The first Node run failed a new test assertion that expected code 20 directly on
+the thrown error. With retryable writes enabled, Node wraps this error and retains
+the server response on originalError. The unchanged original test also failed on
+MongoDB alone with that same wrapper. The corrected test asserts the exact wrapper
+message and original error code, name and message, then compares both engines.
+No production change or relaxed server-error expectation was needed. The failed
+run, frozen original test, reference-only reproduction and corrected run are
+preserved.
+
+Validation passed on the frozen `mako-mongodb-session-negotiation-v1` executable,
+SHA-256 `dd6c57fd8d6069e63fa9c155e7da04499f0304674e6ac1e868382ca8c906efb7`.
+Passed 4,954 Python checks: 1,401 registered session cases plus 3,553 protocol,
+session metadata/phase/cursor/option and raw BSON identifier regressions. Passed
+240 adapter Rust tests and 25 native-engine tests, all 61 Node scenarios across
+58 driver files, formatting and Clippy. Build archives contain 421 inputs; all
+compiled sources and fixtures are unchanged after the build. Only README text
+was revised afterward. Python helper code used by the session runner is unchanged;
+the integration launcher gained the new hello assertion, Node registration and
+report field after that run began. Its old input is bound to the parent commit,
+and the later regression run records the final launcher. The frozen Node test
+copy retains the original failed assertion separately from its correction.
+
+A follow-up probe captured 128 differences for direct commitTransaction and
+abortTransaction requests. MongoDB recognizes these commands on a standalone,
+returns typed parsing and help responses, enforces the admin database, and gives
+transaction-state or deployment errors. Mako currently returns CommandNotFound
+before those checks. For example, a bare admin commit returns CommandFailed 125
+on the reference; a valid session and transaction number returns IllegalOperation
+20. The probe includes two databases, session/transaction metadata, strict API,
+unknown fields and help. Its successful exit records the mismatch, not passing
+conformance. Implement these command contracts next, retaining the broader
+replicated transaction work as incomplete.
+
+Evidence is indexed in
+`tests/mongodb/session_negotiation_observations_provenance.json`. Registered
+expectations are 1,196,339 Python checks including 24 safety checks and 61 Node
+scenarios. These are coverage expectations, not a full-suite pass. Command
+inventory remains 30 partial and 130 pending; completion and inventory-audit
+flags remain false. Authentication, causal consistency, retryable writes,
+replicated transactions, distributed execution and full validation, parameter,
+cancellation, storage-failure and concurrency/resource audits remain open.

@@ -15,7 +15,14 @@
     },
     "abortTransaction": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aborttransaction/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aborttransaction/",
+      "gaps": [
+        "standalone command recognition, typed parsing, help, admin-only checks and session/transaction validation currently return CommandNotFound; captured 128 reference differences in the session negotiation checkpoint",
+        "replicated transaction commit/abort, recovery and distributed semantics"
+      ],
+      "evidence": [
+        "tests/mongodb/session_negotiation_observations_provenance.json"
+      ]
     },
     "abortUnshardCollection": {
       "status": "pending",
@@ -313,7 +320,14 @@
     },
     "commitTransaction": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/committransaction/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/committransaction/",
+      "gaps": [
+        "standalone command recognition, typed parsing, help, admin-only checks and session/transaction validation currently return CommandNotFound; captured 128 reference differences in the session negotiation checkpoint",
+        "replicated transaction commit/abort, recovery and distributed semantics"
+      ],
+      "evidence": [
+        "tests/mongodb/session_negotiation_observations_provenance.json"
+      ]
     },
     "compact": {
       "status": "pending",
@@ -753,13 +767,17 @@
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/session_maintenance_tests.rs",
+        "tests/mongodb/session_negotiation_cases.py",
+        "tests/mongodb/session_driver.mjs",
+        "tests/mongodb/session_negotiation_observations_provenance.json"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "read snapshots and prepared write selection permit concurrent cache refresh; initial background refresh still waits for its interval, and complete yield/DDL/failure concurrency auditing remains open"
+        "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
       ]
     },
     "explain": {
@@ -1008,8 +1026,7 @@
       "gaps": [
         "awaitable hello",
         "authentication negotiation",
-        "replica topology",
-        "session negotiation"
+        "replica topology"
       ],
       "evidence": [
         "crates/mako-mongodb/tests/server.rs",
@@ -1020,7 +1037,11 @@
         "tests/mongodb/session_phase_cases.py",
         "tests/mongodb/session_cursor_cases.py",
         "tests/mongodb/session_option_cases.py",
-        "tests/mongodb/session_metadata_observations_provenance.json"
+        "tests/mongodb/session_metadata_observations_provenance.json",
+        "crates/mako-mongodb/src/session_maintenance_tests.rs",
+        "tests/mongodb/session_negotiation_cases.py",
+        "tests/mongodb/session_driver.mjs",
+        "tests/mongodb/session_negotiation_observations_provenance.json"
       ]
     },
     "hostInfo": {
@@ -1130,12 +1151,15 @@
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/session_maintenance_tests.rs",
+        "tests/mongodb/session_negotiation_cases.py",
+        "tests/mongodb/session_driver.mjs",
+        "tests/mongodb/session_negotiation_observations_provenance.json"
       ],
       "gaps": [
         "authenticated identity binding, distributed kills and complete validation audit",
-        "complete cancellation coverage, blocking I/O and resource/concurrency audit",
-        "session negotiation and concurrent cache refresh during long storage reads remain incomplete"
+        "complete cancellation coverage, blocking I/O and resource/concurrency audit"
       ]
     },
     "listCollections": {
@@ -1348,13 +1372,17 @@
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/session_maintenance_tests.rs",
+        "tests/mongodb/session_negotiation_cases.py",
+        "tests/mongodb/session_driver.mjs",
+        "tests/mongodb/session_negotiation_observations_provenance.json"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "read snapshots and prepared write selection permit concurrent cache refresh; initial background refresh still waits for its interval, and complete yield/DDL/failure concurrency auditing remains open"
+        "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
       ]
     },
     "reIndex": {
@@ -1541,13 +1569,17 @@
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
         "tests/mongodb/session_write_concurrency_cases.py",
-        "tests/mongodb/write_concurrency_observations_provenance.json"
+        "tests/mongodb/write_concurrency_observations_provenance.json",
+        "crates/mako-mongodb/src/session_maintenance_tests.rs",
+        "tests/mongodb/session_negotiation_cases.py",
+        "tests/mongodb/session_driver.mjs",
+        "tests/mongodb/session_negotiation_observations_provenance.json"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
-        "complete cancellation coverage, session negotiation, retryable writes, causal consistency and transactions",
+        "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
-        "read snapshots and prepared write selection permit concurrent cache refresh; initial background refresh still waits for its interval, and complete yield/DDL/failure concurrency auditing remains open"
+        "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
       ]
     },
     "top": {

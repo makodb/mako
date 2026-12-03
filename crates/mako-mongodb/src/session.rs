@@ -1,5 +1,4 @@
-//! Client session metadata and cursor ownership. Session negotiation remains
-//! disabled until cache lifetime and lifecycle commands are implemented.
+//! Client session metadata and cursor ownership for the local standalone.
 use crate::{
     ddl_request::{missing, wrong_type},
     error::{Error, Result},
