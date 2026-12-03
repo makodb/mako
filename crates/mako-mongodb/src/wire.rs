@@ -33,6 +33,7 @@ pub struct Request {
     pub command_error: Option<Error>,
     /// Original fields for commands whose typed parsers preserve duplicates.
     pub(crate) ordered_command: Option<Vec<u8>>,
+    pub(crate) has_document_sequences: bool,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -140,12 +141,12 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 }
             }
             let mut command = body.ok_or_else(|| invalid("missing OP_MSG body"))?;
+            let has_document_sequences = !sequences.is_empty();
             for (name, documents) in sequences {
                 if command.contains_key(&name) {
                     return Err(invalid("sequence conflicts with body field"));
                 }
-                // Transaction-ending commands parse the body, without an IDL
-                // document-sequence field. The reference ignores these sections.
+                // These commands parse the body without document-sequence fields.
                 if ordered_command.is_some() {
                     continue;
                 }
@@ -159,6 +160,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 checksum: flags & 1 != 0,
                 command_error,
                 ordered_command,
+                has_document_sequences,
             })
         }
         OP_QUERY => {
@@ -201,6 +203,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 checksum: false,
                 command_error,
                 ordered_command: None,
+                has_document_sequences: false,
             })
         }
         _ => Err(invalid(format!("unsupported opcode {opcode}"))),
@@ -309,7 +312,13 @@ impl<'a> Input<'a> {
                     .transpose()
                     .map_err(|error| invalid(error.to_string()))?
                     .map(|field| field.key()),
-                Some("commitTransaction" | "abortTransaction")
+                Some(
+                    "commitTransaction"
+                        | "abortTransaction"
+                        | "buildInfo"
+                        | "buildinfo"
+                        | "connectionStatus"
+                )
             );
         if !validate_document(raw, 0, preserve_duplicates)? {
             *command_error = Some(Error::new(

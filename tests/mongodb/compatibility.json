@@ -223,8 +223,24 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstop/"
     },
     "buildInfo": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/buildinfo/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/buildinfo/",
+      "evidence": [
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/build.rs",
+        "crates/mako-mongodb/src/request_metadata.rs",
+        "crates/mako-mongodb/tests/fixtures/connection_diagnostics.tsv",
+        "tests/mongodb/connection_diagnostic_cases.py",
+        "tests/mongodb/connection_diagnostic_wire_cases.py",
+        "tests/mongodb/connection_diagnostic_session_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/connection_diagnostic_observations_provenance.json"
+      ],
+      "gaps": [
+        "authentication and authorization policy",
+        "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
+        "TLS, compression, replicated/distributed deployment and associated build or connection capabilities"
+      ]
     },
     "bulkWrite": {
       "status": "partial",
@@ -380,8 +396,24 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurequeryanalyzer/"
     },
     "connectionStatus": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connectionstatus/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connectionstatus/",
+      "evidence": [
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/build.rs",
+        "crates/mako-mongodb/src/request_metadata.rs",
+        "crates/mako-mongodb/tests/fixtures/connection_diagnostics.tsv",
+        "tests/mongodb/connection_diagnostic_cases.py",
+        "tests/mongodb/connection_diagnostic_wire_cases.py",
+        "tests/mongodb/connection_diagnostic_session_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/connection_diagnostic_observations_provenance.json"
+      ],
+      "gaps": [
+        "authentication, authorization and role-aware replies",
+        "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
+        "TLS, compression, replicated/distributed deployment and associated build or connection capabilities"
+      ]
     },
     "connPoolStats": {
       "status": "pending",
@@ -841,7 +873,8 @@
         "remaining diagnostic payload and phase audit beyond tested scans, explicit index plans, cold/cached trials and cursor continuations",
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
-        "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open"
+        "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
+        "maxTimeMS read deadlines"
       ],
       "evidence": [
         "tests/mongodb/integration.py",

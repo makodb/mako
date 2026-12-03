@@ -337,7 +337,13 @@ impl Metadata {
     pub fn validate(&self, name: &str) -> Result<()> {
         if matches!(
             name,
-            "hello" | "isMaster" | "ismaster" | "ping" | "refreshLogicalSessionCacheNow"
+            "hello"
+                | "isMaster"
+                | "ismaster"
+                | "ping"
+                | "refreshLogicalSessionCacheNow"
+                | "buildInfo"
+                | "connectionStatus"
         ) {
             if self.autocommit.is_some() {
                 return Err(Error::new(

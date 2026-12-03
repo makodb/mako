@@ -82,6 +82,20 @@ impl std::fmt::Display for ApiParameters {
 }
 
 pub fn execute(command: &Document, connection_id: i64) -> Document {
+    execute_with_raw(command, None, false, connection_id)
+}
+
+pub(crate) fn execute_with_raw(
+    command: &Document,
+    raw: Option<&[u8]>,
+    has_document_sequences: bool,
+    connection_id: i64,
+) -> Document {
+    let name = command.keys().next().map(String::as_str).unwrap_or("");
+    if crate::connection_diagnostic::handles(name) {
+        return crate::connection_diagnostic::execute(command, raw, has_document_sequences, name)
+            .unwrap_or_else(|error| error.response());
+    }
     dispatch(command, connection_id).unwrap_or_else(|error| error.response())
 }
 

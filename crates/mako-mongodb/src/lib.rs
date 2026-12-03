@@ -13,6 +13,7 @@ mod collation;
 mod collection_stats;
 pub mod command;
 mod compare;
+mod connection_diagnostic;
 mod count;
 mod cursor_batch;
 mod data_size;

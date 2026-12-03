@@ -142,6 +142,21 @@ not claim full API support.
   a command error without closing the connection, including legacy handshakes.
   Storage applies its separate 180-level limit to nonempty objects and arrays.
 - `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
+- `buildInfo` and its `buildinfo` alias report this adapter's build, compiler,
+  architecture and STO/RocksDB engine. `version` is `8.0.0-mako-<adapter version>`;
+  `versionArray` denotes the MongoDB compatibility target. The native adapter
+  version is also in `buildEnvironment.makoVersion`. Git revisions include a
+  dirty marker for uncommitted builds, or `unknown` for source exports without
+  Git metadata. Release packagers can supply `MAKO_MONGODB_SOURCE_REVISION`.
+  The response reports no JavaScript engine or TLS support. It does not claim
+  that Mako was built from MongoDB's sources or uses WiredTiger.
+- `connectionStatus` reports empty authenticated-user and role arrays on this
+  unauthenticated endpoint, adding the privilege array when requested. Both
+  diagnostic commands support help, generic/session validation and tested error
+  ordering. They reject strict Stable API 1 and transaction metadata. Build-info
+  requests reject document sequences; connection-status requests ignore them.
+  Authentication, privilege population and complete metadata/resource audits
+  remain unfinished.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use
   exact numeric equality while the stored document retains its original BSON

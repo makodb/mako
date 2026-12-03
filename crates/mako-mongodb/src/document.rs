@@ -517,17 +517,27 @@ impl Context {
     }
 
     pub fn execute(&mut self, command: &Document, connection_id: i64) -> Document {
-        self.execute_with_raw(command, None, connection_id)
+        self.execute_with_raw(command, None, false, connection_id)
     }
 
     pub(crate) fn execute_with_raw(
         &mut self,
         command: &Document,
         raw: Option<&[u8]>,
+        has_document_sequences: bool,
         connection_id: i64,
     ) -> Document {
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let name = command.keys().next().map(String::as_str).unwrap_or("");
+        if crate::connection_diagnostic::handles(name) {
+            return crate::connection_diagnostic::execute(
+                command,
+                raw,
+                has_document_sequences,
+                name,
+            )
+            .unwrap_or_else(|error| error.response());
+        }
         if matches!(name, "commitTransaction" | "abortTransaction") {
             return match raw {
                 Some(raw) => crate::transaction_command::execute_raw(raw, name),

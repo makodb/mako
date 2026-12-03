@@ -49,10 +49,10 @@ or advertised wire version does not establish complete compatibility.
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
-| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local ordinary write-concern parsing and acknowledgments implemented; sessions, retryable writes, transactions and replicated concerns pending |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial build/connection diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -5043,3 +5043,60 @@ and 62 Node scenarios. They are not a full-suite pass. Internal generic argument
 authentication, causal consistency, retryable writes, replicated transactions,
 distributed execution and complete validation, cancellation, storage-failure and
 resource/concurrency audits remain open.
+
+
+### Checkpoint: build and connection diagnostics
+
+Added `buildInfo`, its `buildinfo` alias, and `connectionStatus`. The build reply
+reports Mako's compiler, target, source revision and storage engine. Its version
+is `8.0.0-mako-0.1.0`, with the MongoDB compatibility target separately labeled
+in `buildEnvironment`; it does not copy MongoDB's source hash, JavaScript engine,
+TLS library or allocator. Source exports can set `MAKO_MONGODB_SOURCE_REVISION`.
+The current unauthenticated endpoint reports empty authenticated-user and role
+arrays, plus an empty privilege array when requested. Authentication and role
+management remain pending.
+
+These commands preserve raw field order, duplicate fields and database string
+bytes through validation. They share the transaction parser's generic metadata,
+API, session and database checks. Reference comparisons cover command parameters,
+`showPrivileges` conversion, help, concerns, deadlines, session effects and error
+precedence. Build commands reject document sequences; connection-status commands
+ignore them as the reference does. Persistent-socket checks exercise checksums,
+reply suppression and connection reuse after errors.
+
+The 1,611 raw-command comparisons validate build reply shape and implementation
+values explicitly before normalizing build-specific fields. Other replies retain
+full byte comparisons, including invalid UTF-8 error text. Added 288 wire cases,
+42 session-activity cases, 20 PyMongo checks, one Node scenario and native fixtures.
+The first native run exposed 17 help-text mismatches, which were corrected. The
+first Python run exposed an overly strict UTF-8 decode in its reply normalizer;
+the corrected reader leaves error replies untouched. All failed inputs and
+observations remain preserved.
+
+The first registered session run failed on the reference: its anonymous 30-row
+scan completed naturally before the control commands could interrupt it. An
+unchanged isolated reproduction passed. The test now uses 3,000 rows, preserving
+all overlap and interruption assertions and the harness socket timeout. An
+intermediate attempt also added `maxTimeMS`; a captured Mako reply rejected that
+unsupported ordinary-read option. That attempt is preserved, and read deadlines
+remain an explicit gap. The final concurrency test adds no command option.
+
+Validation passed on `mako-mongodb-connection-diagnostics-v1`, SHA-256
+`8eca2d8cf8d9b4c97d951a67374704d1c699811d5957f0268bfb69b7f7d31770`:
+9,094 registered session checks and 5,309 protocol/session/concern regressions,
+244 adapter Rust tests, and 63 Node scenarios across 60 driver files. Formatting,
+Clippy and the build passed. The separate 1,961-check diagnostic run passed and
+is included in the registered count, not added twice. All 430 native build inputs
+are archived; only README documentation changed afterward. Test manifests retain
+the failed versions as well as the final executed sources.
+
+Evidence is indexed in
+`tests/mongodb/connection_diagnostic_observations_provenance.json`. Inventory is
+34 partial commands and 126 pending, with completion and audit flags false.
+Registered expectations are 1,204,032 Python checks including 24 safety checks
+and 63 Node scenarios. These expectations are not a full-suite pass. The separate
+full run remains active against frozen commit `a2cca1e28`, its prior executable
+and 1,745 immutable inputs; this diagnostic implementation is outside that run.
+Ordinary-read deadlines, authentication, retryable writes, replicated transactions,
+distributed execution and the remaining command/operator and operational audits
+are still open.

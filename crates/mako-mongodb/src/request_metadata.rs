@@ -232,3 +232,41 @@ pub(crate) fn optional_field<'a, 'b>(fields: &'a Fields<'b>, name: &str) -> Opti
         .iter()
         .find(|field| field.name == name && !field.is_null())
 }
+
+pub(crate) fn api(command: &Document) -> Result<()> {
+    let version = command.get("apiVersion").and_then(Bson::as_string_bytes);
+    if version.is_none()
+        && ["apiStrict", "apiDeprecationErrors"]
+            .iter()
+            .any(|key| command.get_bool(key).is_ok())
+    {
+        return Err(Error::new(
+            4886600,
+            "Location4886600",
+            "Provided apiStrict and/or apiDeprecationErrors without passing apiVersion",
+        ));
+    }
+    match version {
+        None | Some(b"1") => Ok(()),
+        Some(b"2") => Err(Error::new(
+            322,
+            "APIVersionError",
+            "Cannot accept API version 2",
+        )),
+        Some(_) => Err(Error::new(
+            322,
+            "APIVersionError",
+            "API version must be \"1\"",
+        )),
+    }
+}
+
+pub(crate) fn validate_database(database: &[u8]) -> Result<()> {
+    if database.is_empty() || database.iter().any(|byte| b" /\\\"".contains(byte)) {
+        let mut message = b"Invalid database name: '".to_vec();
+        message.extend_from_slice(database);
+        message.push(b'\'');
+        return Err(Error::from_bytes(73, "InvalidNamespace", message));
+    }
+    Ok(())
+}

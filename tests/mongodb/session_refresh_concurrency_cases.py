@@ -24,7 +24,10 @@ def session_refresh_concurrency(addresses, client):
         reference = expected is None
         database = 'session_refresh_concurrent'
         try:
-            seed = [{'_id': n, 'value': n, 'work': 1_000_000} for n in range(30)]
+            # A 30-row scan can finish naturally while a control command is
+            # delayed. Keep enough work to observe overlap. The raw-command
+            # socket bounds failed runs; success still requires interruption.
+            seed = [{'_id': n, 'value': n, 'work': 1_000_000} for n in range(3000)]
             assert raw_command(address, database, {'insert': 'rows', 'documents': seed})['ok']
             assert raw_command(address, database, {'createIndexes': 'rows', 'indexes': [{'key': {'value': 1}, 'name': 'value_1'}]})['ok']
             assert raw_command(address, 'admin', {'refreshLogicalSessionCacheNow': 1})['ok']
@@ -38,6 +41,7 @@ def session_refresh_concurrency(addresses, client):
                     if kind == 'aggregate':
                         command = {'aggregate': 'rows', 'pipeline': [{'$match': query}], 'cursor': {'batchSize': 0}, **metadata}
                     opened = raw_command(address, database, command)
+                    assert opened['ok'], (kind, dict(opened))
                     cid = opened['cursor']['id']; assert cid
                     more = {'getMore': cid, 'collection': 'rows', **metadata}
                     pending = executor.submit(raw_command, address, database, more)

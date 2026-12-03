@@ -21,7 +21,7 @@ pub(crate) fn execute_raw(bytes: &[u8], name: &str) -> Result<Document> {
 
 fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
     let request = crate::request_metadata::parse(fields)?;
-    api(&request.command)?;
+    crate::request_metadata::api(&request.command)?;
     if let Some(field) = fields
         .0
         .iter()
@@ -88,12 +88,7 @@ fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
     }
     request.session.validate(name)?;
     let database = &request.database;
-    if database.is_empty() || database.iter().any(|byte| b" /\\\"".contains(byte)) {
-        let mut message = b"Invalid database name: '".to_vec();
-        message.extend_from_slice(database);
-        message.push(b'\'');
-        return Err(Error::from_bytes(73, "InvalidNamespace", message));
-    }
+    crate::request_metadata::validate_database(database)?;
     if crate::distinct::help_requested(&request.command)? {
         let verb = if name == "commitTransaction" {
             "Commits"
@@ -122,34 +117,6 @@ fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
         "CommandFailed",
         format!("{name} must be run within a transaction"),
     ))
-}
-
-fn api(command: &Document) -> Result<()> {
-    let version = command.get("apiVersion").and_then(Bson::as_string_bytes);
-    if version.is_none()
-        && ["apiStrict", "apiDeprecationErrors"]
-            .iter()
-            .any(|key| command.get_bool(key).is_ok())
-    {
-        return Err(Error::new(
-            4886600,
-            "Location4886600",
-            "Provided apiStrict and/or apiDeprecationErrors without passing apiVersion",
-        ));
-    }
-    match version {
-        None | Some(b"1") => Ok(()),
-        Some(b"2") => Err(Error::new(
-            322,
-            "APIVersionError",
-            "Cannot accept API version 2",
-        )),
-        Some(_) => Err(Error::new(
-            322,
-            "APIVersionError",
-            "API version must be \"1\"",
-        )),
-    }
 }
 
 #[cfg(test)]

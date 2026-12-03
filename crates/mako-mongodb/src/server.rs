@@ -155,9 +155,15 @@ fn connection(
             (None, Some(context)) => context.execute_with_raw(
                 &request.command,
                 request.ordered_command.as_deref(),
+                request.has_document_sequences,
                 connection_id,
             ),
-            (None, None) => command::execute(&request.command, connection_id),
+            (None, None) => command::execute_with_raw(
+                &request.command,
+                request.ordered_command.as_deref(),
+                request.has_document_sequences,
+                connection_id,
+            ),
         };
         wire::write_response(
             &mut stream,
