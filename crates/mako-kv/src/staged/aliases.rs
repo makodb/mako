@@ -145,6 +145,11 @@ impl StagedSession {
         let target = self.alias_target(alias)?;
         self.get_from(target, key)
     }
+    /// Private metadata cannot stand in for the provider's authority check.
+    pub fn validate_catalog_alias(&mut self, alias: &CatalogAlias) -> Result<bool> {
+        self.alias_target(alias)?;
+        self.call(|inner| inner.validate_catalog_alias(alias))
+    }
     pub fn put_alias(&mut self, alias: &CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
         let target = self.alias_target(alias)?;
         self.mutate_target(target, key, Some(value))

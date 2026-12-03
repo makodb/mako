@@ -31,6 +31,14 @@ pub enum CatalogCapture {
 }
 
 impl Transaction<'_, '_> {
+    /// Check every original participant before a client reuses alias data.
+    /// Metadata and record objects may be routed to different owners.
+    pub fn check_catalog_read_authority(&mut self, alias: &CatalogReadView) -> Result<()> {
+        self.attempt(|this| {
+            this.check_catalog_view(alias)?;
+            this.heartbeat()
+        })
+    }
     pub fn check_catalog_read_source(&mut self, alias: &CatalogReadView) -> Result<()> {
         self.attempt(|this| {
             this.check_catalog_view(alias)?;

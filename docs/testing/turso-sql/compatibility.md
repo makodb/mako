@@ -36,6 +36,9 @@ complete reproducer or corpus, outcome and source identity before closure.
 | Recovery and durability | Turso WAL/MVCC controls native storage | Mako-owned durable decisions, failover, migration, crash and cancellation histories |
 
 The complete upstream table inventory is in [compatibility.tsv](compatibility.tsv).
+The separate [C API inventory](c-api-symbols.md) records versioned declarations,
+exports and aborting stubs. It reports static gaps; exported functions still
+require behavioral qualification.
 It records every feature row from the pinned `COMPAT.md`, including entries
 claimed as supported. Mako statuses are `unqualified` where native coverage has
 not started and `partial` where the linked histories cover some behavior. No

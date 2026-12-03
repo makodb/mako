@@ -195,6 +195,13 @@ pub trait Session: Send {
     fn capture_catalog_alias(&mut self, _scope: SqlScope) -> Result<AliasCapture> {
         Err(Error::unsupported("catalog aliases are unsupported"))
     }
+    /// Validate the original participant authorities before reusing data from
+    /// this exact alias. Success must not refresh its snapshot or admit writes.
+    /// Return false when the provider cannot validate cached reads; callers
+    /// must then read through the ordinary data operations instead.
+    fn validate_catalog_alias(&mut self, _alias: &CatalogAlias) -> Result<bool> {
+        Ok(false)
+    }
     /// Retain a completed alias's immutable data under a new alias identity.
     /// Only write admission requires equivalence with the current catalog.
     /// Private committed overlays remain the staging layer's responsibility.

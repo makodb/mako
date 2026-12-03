@@ -21,6 +21,10 @@ use std::sync::{Arc, Mutex};
 use turso_core::storage::logical::{self, Cookie, IOResult, IOResultOr, ReservationMode, Tree};
 use turso_core::{ConnectOpts, LimboError, Result};
 
+#[cfg(all(test, feature = "test-hooks"))]
+#[path = "../tests/support/cursor_cache.rs"]
+pub(crate) mod cursor_tests;
+
 /// Initialization can fail after starting a metadata transaction. Keep its
 /// original outcome identity available even on failure.
 #[derive(Debug)]
@@ -394,6 +398,33 @@ pub(crate) enum View<'a> {
     Active(&'a mut Writer),
     Retained(&'a mut Reader),
 }
+/// A record can be reused only within this exact catalog capture and private
+/// write history. Completion and successor admission also change this stamp.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ReadStamp {
+    alias: mako_kv::CatalogAlias,
+    generation: u64,
+    staged_generation: u64,
+    retained: bool,
+}
+impl ReadStamp {
+    pub fn can_reuse_record(&self) -> bool {
+        // Keep the ordinary read path for private writes and completed views.
+        // Untouched active views still require provider authority validation.
+        !self.retained && self.staged_generation == 0
+    }
+}
+impl View<'_> {
+    pub fn validate_record_cache(&mut self) -> std::result::Result<bool, Failure> {
+        match self {
+            Self::Active(writer) => {
+                let alias = writer.alias().clone();
+                writer.session.validate_catalog_alias(&alias).map_err(Failure::Kv)
+            }
+            Self::Retained(_) => Ok(false),
+        }
+    }
+}
 impl Read for View<'_> {
     type Error = Failure;
     fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Failure> {
@@ -667,14 +698,32 @@ impl Session {
         &self,
         f: impl FnOnce(&mut View<'_>, Catalog) -> mako_sql_storage::Result<T, Failure>,
     ) -> Result<T> {
+        self.read_stamped(|view, catalog, _| f(view, catalog))
+            .map(|(value, _)| value)
+    }
+    pub fn read_stamped<T>(
+        &self,
+        f: impl FnOnce(&mut View<'_>, Catalog, &ReadStamp) -> mako_sql_storage::Result<T, Failure>,
+    ) -> Result<(T, ReadStamp)> {
         let mut state = self.lock_state()?;
         self.capture(&mut state)?;
-        let result = match &mut state.source {
-            Source::Active(s) => f(&mut View::Active(s), self.database.catalog),
-            Source::Retained(s) => f(&mut View::Retained(s), self.database.catalog),
+        let (alias, staged_generation, retained) = match &state.source {
+            Source::Active(s) => (s.alias().clone(), s.session.generation(), false),
+            Source::Retained(s) => (s.alias.clone(), s.session.generation(), true),
             Source::Empty => unreachable!("captured view"),
         };
-        result.map_err(|e| {
+        let stamp = ReadStamp {
+            alias,
+            generation: state.generation,
+            staged_generation,
+            retained,
+        };
+        let result = match &mut state.source {
+            Source::Active(s) => f(&mut View::Active(s), self.database.catalog, &stamp),
+            Source::Retained(s) => f(&mut View::Retained(s), self.database.catalog, &stamp),
+            Source::Empty => unreachable!("captured view"),
+        };
+        result.map(|value| (value, stamp)).map_err(|e| {
             state.storage_error(&e);
             sql_error(e)
         })

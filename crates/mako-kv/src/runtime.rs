@@ -607,6 +607,7 @@ enum Command {
     CaptureReadView(Option<sto_core::protocol::scope_set::ScopeSet>),
     ExtendCatalogs(sto_core::protocol::scope_set::ScopeSet),
     CaptureAlias(sto_core::protocol::write_reservations::Scope),
+    ValidateAlias(client::CatalogReadView),
     AdmitAlias(client::CatalogReadView, WriteMode),
     GetAlias(client::CatalogReadView, Vec<u8>),
     MutateAlias(client::CatalogReadView, w::Mutation, Vec<u8>, Vec<u8>),
@@ -814,6 +815,18 @@ impl Session for NativeSession {
         }
         match self.call(Command::GetAlias(view, key.to_vec()))? {
             Response::Value(value) => Ok(value),
+            _ => unreachable!(),
+        }
+    }
+    fn validate_catalog_alias(&mut self, alias: &crate::CatalogAlias) -> Result<bool> {
+        let view = self.checked_alias(alias)?;
+        // Inherited data has a separate completed-reader authority. Preserve
+        // its ordinary read path until that authority can be validated here.
+        if self.inherited_source(alias).is_some() {
+            return Ok(false);
+        }
+        match self.call(Command::ValidateAlias(view))? {
+            Response::Unit => Ok(true),
             _ => unreachable!(),
         }
     }
@@ -1207,6 +1220,7 @@ fn serve(
             }),
             Command::ExtendCatalogs(scopes) => tx.extend_catalog_scopes(scopes).map(Response::CatalogAdmission),
             Command::CaptureAlias(scope) => tx.capture_catalog_view(scope).map(Response::AliasCapture),
+            Command::ValidateAlias(view) => tx.check_catalog_read_authority(&view).map(|()| Response::Unit),
             Command::AdmitAlias(view, mode) => tx.admit_catalog_writer(&view, mode).map(Response::Admission),
             Command::GetAlias(view, key) => tx
                 .get_catalog_view_routed(&view, &shared.node.schema, table(view.scope().table()), &key)

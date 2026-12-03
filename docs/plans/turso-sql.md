@@ -54,6 +54,22 @@ generated-default SQL executions across two layouts. They copy zero fixture
 objects after import. The previous runner copied 22,767 objects for every read-only case.
 See the [fixture reuse checkpoint](../testing/turso-sql/readonly-fixture-reuse.md).
 
+The bounded full-Mako run reported 130 passes before a grouped aggregate hit
+its unchanged 90-second deadline. Positioned cursor reads were repeatedly
+seeking the same row. Two native restart regressions exposed authority bypasses
+when validation used private metadata or metadata on a different owner from
+the row. The candidate now asks the shared KV provider to validate every
+original participant before reusing an untouched active record. Other sources
+keep full seeks. Both engines pass the seven direct cursor tests, all 152
+shared KV contracts, strict adapter/KV/runtime Clippy and six unchanged
+aggregate executions. The current source also passes 305 native SQL tests,
+36 differential histories, eight replication and eight distributed histories
+per engine. The C API passes its 63 cases and 4,309 observations on each engine.
+The first Masstree KV attempt had an unexplained participant-completion timeout;
+its saved Commit resolves on a copied history and a full recheck passes, but
+transport liveness remains open. See the
+[cursor work](../testing/turso-sql/cursor-record-reuse.md).
+
 The next checkpoint is the full applicable SQL corpus over actual Mako storage.
 Run all upstream directories and owned SQL regressions on RocksDB with the
 runner's fail-fast option, retain the first failing SQL and its native history,
@@ -63,7 +79,15 @@ selection on both engines before closing corpus coverage. Existing frontend
 corpus results and selected Mako slices remain separate evidence.
 
 Application API work continues after that discovery. A small `sqlite3_sleep`
-ABI and implementation fix is prepared in an isolated draft but is unbuilt.
+ABI and implementation fix passes standalone qualification in an isolated
+draft. Both old native Mako libraries abort in the new sleep reproducer;
+native integration of the fix is pending. A separate reallocation draft
+passes 13 binding tests, three provider tests, strict Clippy and nine C
+scenarios compared with SQLite. Its native Mako integration is also pending.
+The new
+[C API symbol inventory](../testing/turso-sql/c-api-symbols.md) records 155
+missing reference functions, three missing public globals, ten aborting stubs
+and 47 declaration differences requiring review.
 Independent overlapping writers still return BUSY. Some out-of-order cleanup
 scenarios also hit assertions in pinned SQLite; their release and debug results
 are retained for contract review. The recursive registration destructor-count

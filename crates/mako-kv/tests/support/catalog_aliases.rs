@@ -11,6 +11,8 @@ mod retained;
 mod connections;
 #[path = "catalog_alias_successors.rs"]
 mod successors;
+#[path = "catalog_alias_validation.rs"]
+mod validation;
 
 fn main() -> SqlScope {
     SqlScope::new(1, b"a/".to_vec()).unwrap()

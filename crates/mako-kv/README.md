@@ -147,3 +147,15 @@ reader/writer collections, retained leases, prepare records, recovery and live
 authorization extension are qualified. SQLite's per-database/per-alias snapshot
 timing and SQL catalog routing still require implementation. An extension does
 not refresh the captured base and does not imply that SQL ATTACH is complete.
+
+`Session::validate_catalog_alias` checks authority before a caller reuses data
+from an exact alias. The native provider verifies the handle and heartbeats
+every original participant, preserving the captured snapshot and write modes.
+This reaches owners that a metadata point read would miss. `StagedSession`
+forwards validation through its private overlay and retains any failure under
+the original transaction identity, so later private reads cannot hide it.
+
+The method returns `false` when cached reads cannot be validated. Callers then
+use ordinary data operations. This is the default for other providers and the
+native behavior for inherited aliases, whose data has a separate completed
+reader authority. A `true` result never recaptures a newer snapshot.

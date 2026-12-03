@@ -1,6 +1,6 @@
 use crate::kv::sql_error;
 use crate::record;
-use crate::session::Session;
+use crate::session::{ReadStamp, Session};
 use mako_sql_storage::{decode_rowid, rowid_key, Record, Seek};
 use std::sync::Arc;
 use turso_core::storage::logical::{
@@ -15,6 +15,7 @@ pub(crate) struct Cursor {
     info: Option<Arc<IndexInfo>>,
     anchor: Option<Vec<u8>>,
     record: Option<ImmutableRecord>,
+    stamp: Option<ReadStamp>,
     valid: bool,
     null: bool,
 }
@@ -30,11 +31,13 @@ impl Cursor {
             info,
             anchor: None,
             record: None,
+            stamp: None,
             valid: false,
             null: false,
         }
     }
     fn position(&mut self, row: Option<Record>) {
+        self.stamp = None;
         self.valid = row.is_some();
         match row {
             Some(row) => {
@@ -64,7 +67,7 @@ impl Cursor {
             SeekOp::GE { eq_only: true } | SeekOp::LE { eq_only: true }
         );
         let info = self.info.as_deref();
-        let row = self.session.read(|s, db| {
+        let (row, stamp) = self.session.read_stamped(|s, db, _| {
             let row = db
                 .tree(self.tree)
                 .seek(s, key, direction, |a, b| record::compare(a, b, info))?;
@@ -76,22 +79,44 @@ impl Cursor {
             Ok(None)
         })?;
         self.position(row);
+        self.stamp = Some(stamp);
         Ok(if self.valid {
             SeekResult::Found
         } else {
             SeekResult::NotFound
         })
     }
-    /// Fetch through the current retained authority, including when a cached
-    /// record came from this connection's earlier committed writes. Peer writes
-    /// and rollback can change a row without moving this cursor's logical key.
+    /// Reuse a positioned record in the same untouched active catalog only
+    /// after the provider validates its original participant authorities.
+    /// Metadata alone is insufficient when row objects live on another owner.
     fn refresh(&mut self) -> Result<()> {
         if self.valid {
             if let Some(key) = self.anchor.clone() {
-                self.find(&key, SeekOp::GE { eq_only: true })?;
-                if !self.valid {
-                    self.anchor = Some(key);
+                let info = self.info.as_deref();
+                let (changed, stamp) = self.session.read_stamped(|s, db, stamp| {
+                    let tree = db.tree(self.tree);
+                    if self.record.is_some()
+                        && self.stamp.as_ref() == Some(stamp)
+                        && stamp.can_reuse_record()
+                        && s.validate_record_cache()
+                            .map_err(mako_sql_storage::Error::Backend)?
+                    {
+                        return Ok(None);
+                    }
+                    let row = tree.seek(s, &key, Seek::Ge, |a, b| record::compare(a, b, info))?;
+                    let row = match row {
+                        Some(row) if record::compare(&row.key, &key, info)?.is_eq() => Some(row),
+                        _ => None,
+                    };
+                    Ok(Some(row))
+                })?;
+                if let Some(row) = changed {
+                    self.position(row);
+                    if !self.valid {
+                        self.anchor = Some(key);
+                    }
                 }
+                self.stamp = Some(stamp);
             }
         }
         Ok(())
@@ -106,14 +131,20 @@ impl Cursor {
 impl CursorTrait for Cursor {
     fn last(&mut self) -> IOResultOr<()> {
         self.null = false;
-        let row = self.session.read(|s, db| db.tree(self.tree).last(s))?;
+        let (row, stamp) = self
+            .session
+            .read_stamped(|s, db, _| db.tree(self.tree).last(s))?;
         self.position(row);
+        self.stamp = Some(stamp);
         Ok(IOResult::Done(()))
     }
     fn rewind(&mut self) -> IOResultOr<()> {
         self.null = false;
-        let row = self.session.read(|s, db| db.tree(self.tree).first(s))?;
+        let (row, stamp) = self
+            .session
+            .read_stamped(|s, db, _| db.tree(self.tree).first(s))?;
         self.position(row);
+        self.stamp = Some(stamp);
         Ok(IOResult::Done(()))
     }
     fn next(&mut self) -> IOResultOr<()> {
@@ -272,6 +303,7 @@ impl CursorTrait for Cursor {
     }
     fn invalidate_record(&mut self) {
         self.record = None;
+        self.stamp = None;
     }
     fn has_rowid(&self) -> bool {
         self.info.as_ref().is_none_or(|info| info.has_rowid)
