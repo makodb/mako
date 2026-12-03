@@ -225,7 +225,10 @@ impl Function {
                     let evaluated = evaluated.unwrap_or_else(Value::null);
                     bytes = bytes.saturating_add(evaluated.expression_memory(true));
                     if bytes > MEMORY_LIMIT {
-                        return Err(error(146, "$map exceeds its memory limit"));
+                        return Err(error(
+                            146,
+                            "$map would use too much memory and cannot spill",
+                        ));
                     }
                     output.push(evaluated);
                 }

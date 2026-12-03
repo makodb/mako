@@ -90,11 +90,8 @@ impl Function {
                 return Ok(Value::null());
             };
             let scalar = value.scalar().ok_or_else(|| {
-                crate::error::Error::new(
-                    14,
-                    "TypeMismatch",
-                    "arithmetic expression requires numeric operands",
-                )
+                self.operation
+                    .expression_type_error(super::inspection::type_name(Some(&value)))
             })?;
             total.add(scalar)?;
         }

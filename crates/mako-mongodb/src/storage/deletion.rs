@@ -21,6 +21,7 @@ pub(crate) struct DeleteCursor {
     one: bool,
     yield_period: Option<Duration>,
     batch_period: Option<Duration>,
+    planned: Option<crate::write_scan::Cursor>,
 }
 
 pub(crate) struct DeleteProgress {
@@ -48,7 +49,14 @@ impl DeleteCursor {
             one,
             yield_period: Some(Duration::from_millis(10)),
             batch_period: Some(Duration::from_millis(5)),
+            planned: None,
         })
+    }
+
+    pub fn with_plan(query: Query, plan: crate::write_scan::Cursor) -> Result<Self> {
+        let mut cursor = Self::new(query, plan.generation(), false)?;
+        cursor.planned = Some(plan);
+        Ok(cursor)
     }
 
     /// Each call must run in a fresh store transaction. Returning without a
@@ -64,6 +72,9 @@ impl DeleteCursor {
     ) -> Result<DeleteProgress> {
         let started = Instant::now();
         self.snapshot = self.snapshot.wrapping_add(1);
+        if let Some(plan) = &self.planned {
+            plan.validate(tx, database, collection)?;
+        }
         let metadata = tx.metadata(database, collection, false)?;
         if metadata.as_ref().map(|value| value.generation) != self.generation {
             return Err(Error::new(
@@ -80,7 +91,22 @@ impl DeleteCursor {
         };
         loop {
             if !self.draining && !self.exhausted {
-                self.stage(tx, &metadata)?;
+                if let Some(plan) = &mut self.planned {
+                    match plan.work(tx, database, collection)? {
+                        crate::index_scan::Step::Advanced((record, document)) => {
+                            self.staged_bytes += crate::codec::encode(&document)?.len() + 144;
+                            self.staged.push(Staged {
+                                record,
+                                document,
+                                snapshot: self.snapshot,
+                            });
+                        }
+                        crate::index_scan::Step::NeedTime => (),
+                        crate::index_scan::Step::Eof => self.exhausted = true,
+                    }
+                } else {
+                    self.stage(tx, &metadata)?;
+                }
                 self.draining = self.exhausted
                     || self.staged.len() >= if self.one { 1 } else { 10 }
                     || self.staged_bytes >= 2 * 1024 * 1024;

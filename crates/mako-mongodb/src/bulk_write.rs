@@ -274,15 +274,12 @@ impl Context {
                 inserted: applied.inserted,
             });
         }
-        // Multi-write index traversal must preserve continuation across writes.
-        // Until that executor is available, do not silently discard its options.
-        if document.contains_key("sort") || document.contains_key("hint") {
-            return Err(Error::unsupported(
-                "bulkWrite multi-operation hint and sort are not implemented",
-            ));
-        }
+        let mut cursor = self
+            .engine
+            .store
+            .transaction(&mut self.worker, |tx| prepared.write_cursor(tx))
+            .map_err(|error| error.with_executor_context(executor))?;
         if operation.kind == "update" {
-            let mut continuation = None;
             let mut outcome = Outcome {
                 count: 0,
                 modified: 0,
@@ -293,9 +290,9 @@ impl Context {
                     .engine
                     .store
                     .transaction(&mut self.worker, |tx| {
-                        prepared.update_next(
+                        prepared.update_multi(
                             tx,
-                            continuation.as_ref(),
+                            &mut cursor,
                             operation.upsert && outcome.count == 0,
                         )
                     })
@@ -309,14 +306,10 @@ impl Context {
                     outcome.inserted = Some(id);
                     break;
                 }
-                continuation = step.continuation;
             }
             Ok(outcome)
         } else {
-            let generation = self.engine.store.transaction(&mut self.worker, |tx| {
-                tx.collection_generation(database, collection)
-            })?;
-            let mut cursor = prepared.delete_cursor(generation)?;
+            let mut cursor = prepared.delete_cursor(cursor)?;
             let mut deleted = 0;
             loop {
                 let progress = self

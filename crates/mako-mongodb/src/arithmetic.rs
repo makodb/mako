@@ -60,6 +60,14 @@ pub(crate) fn validate(value: &Bson) -> Result<()> {
 }
 
 impl Arithmetic {
+    pub fn expression_type_error(self, kind: &str) -> Error {
+        let requirement = match self {
+            Self::Add => "$add only supports numeric or date types",
+            Self::Multiply => "$multiply only supports numeric types",
+        };
+        Error::new(14, "TypeMismatch", format!("{requirement}, not {kind}"))
+    }
+
     /// The flag records a semantic change even when the resulting bytes are
     /// identical, as happens with NaN. Ordinary no-ops keep the original bytes.
     pub fn apply(self, operand: &Bson, previous: Option<&Bson>) -> Result<(Bson, bool)> {

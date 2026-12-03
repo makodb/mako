@@ -33,34 +33,80 @@ impl Prepared<'_> {
         .map_err(|error| error.with_executor_context(context))
     }
 
-    pub fn update_next(
-        &mut self,
+    pub fn write_cursor(
+        &self,
         tx: &mut DocumentTransaction<'_>,
-        continuation: Option<&([u8; 12], Vec<u8>)>,
-        upsert: bool,
-    ) -> Result<Option<crate::storage::UpdateStep>> {
+    ) -> Result<crate::write_scan::Cursor> {
         self.check_deadline()?;
-        if self.query.uses_expression() {
-            self.query
-                .prepare_expression_constants(self.query.identifier_bounds()?.is_some());
-        }
-        tx.update_next(
+        crate::write_scan::Cursor::new(
+            tx,
             self.request.database,
             self.request.collection,
-            continuation,
-            &self.query,
-            self.update.as_ref().expect("update operation"),
-            upsert,
+            self.query.clone(),
+            &self.request.hint,
+            self.request.strict,
         )
+        .map_err(|error| self.plan_error(error))
+    }
+
+    pub fn update_multi(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        cursor: &mut crate::write_scan::Cursor,
+        upsert: bool,
+    ) -> Result<Option<Applied>> {
+        cursor.validate(tx, self.request.database, self.request.collection)?;
+        loop {
+            self.check_deadline()?;
+            match cursor.work(tx, self.request.database, self.request.collection)? {
+                Step::Advanced((record, document)) => {
+                    // FETCH and its predicate run before the update-stage
+                    // duplicate check, including when an earlier key moved.
+                    if cursor.already_updated(&record)? {
+                        continue;
+                    }
+                    let (applied, indexes_affected) = tx.update_scanned(
+                        self.request.database,
+                        self.request.collection,
+                        &record,
+                        document,
+                        &self.query,
+                        self.update.as_ref().expect("update"),
+                        self.request.upsert,
+                    )?;
+                    if indexes_affected {
+                        cursor.remember_update(&record)?;
+                    }
+                    return Ok(Some(applied));
+                }
+                Step::NeedTime => (),
+                Step::Eof => {
+                    if !upsert {
+                        return Ok(None);
+                    }
+                    return tx
+                        .find_modify_selected(
+                            self.request.database,
+                            self.request.collection,
+                            None,
+                            &self.query,
+                            self.update.as_ref(),
+                            true,
+                            false,
+                        )
+                        .map(Some);
+                }
+            }
+        }
     }
 
     pub fn delete_cursor(
         &self,
-        generation: Option<[u8; 12]>,
+        plan: crate::write_scan::Cursor,
     ) -> Result<crate::storage::DeleteCursor> {
         let mut query = self.query.clone();
         query.optimize()?;
-        crate::storage::DeleteCursor::new(query, generation, false)
+        crate::storage::DeleteCursor::with_plan(query, plan)
     }
 
     fn select(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {

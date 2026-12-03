@@ -62,6 +62,7 @@ mod update_pipeline;
 mod update_value;
 mod value_view;
 pub mod wire;
+mod write_scan;
 
 pub const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MESSAGE_BYTES: usize = 48_000_000;

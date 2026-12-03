@@ -34,13 +34,8 @@ impl RecordSet {
                 "record identity exceeds spill format",
             ));
         }
-        if self.memory.contains(key.as_slice()) {
+        if self.contains(&key)? {
             return Ok(false);
-        }
-        for run in self.levels.iter_mut().flatten() {
-            if run.contains(&key)? {
-                return Ok(false);
-            }
         }
         self.bytes = self.bytes.saturating_add(key.len() + ENTRY_OVERHEAD);
         self.memory.insert(key.into_boxed_slice());
@@ -48,6 +43,18 @@ impl RecordSet {
             self.spill()?;
         }
         Ok(true)
+    }
+
+    pub fn contains(&mut self, key: &[u8]) -> Result<bool> {
+        if self.memory.contains(key) {
+            return Ok(true);
+        }
+        for run in self.levels.iter_mut().flatten() {
+            if run.contains(key)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn spill(&mut self) -> Result<()> {
@@ -243,6 +250,7 @@ mod tests {
             let number = (state >> 32) % 1000;
             let mut key = vec![0; number as usize % 39];
             key.extend(number.to_be_bytes());
+            assert_eq!(actual.contains(&key).unwrap(), expected.contains(&key));
             assert_eq!(actual.insert(key.clone()).unwrap(), expected.insert(key));
             assert!(actual.bytes < actual.limit);
             assert!(actual.levels.len() <= 10);

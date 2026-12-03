@@ -48,6 +48,11 @@ impl Scan {
         Self::new(self.plan.clone(), self.reverse, self.seen.is_some(), 0)
     }
 
+    pub fn set_dedup_before_start(&mut self, dedup: bool) {
+        assert!(!self.started);
+        self.seen = dedup.then(RecordSet::new);
+    }
+
     pub fn exhausted(&self) -> bool {
         self.exhausted
     }

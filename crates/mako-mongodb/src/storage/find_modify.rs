@@ -3,6 +3,52 @@ use crate::find_modify::Applied;
 
 impl DocumentTransaction<'_> {
     #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_scanned(
+        &mut self,
+        database: &str,
+        collection: &str,
+        record: &RecordRef,
+        old: Document,
+        query: &Query,
+        update: &Update,
+        upsert: bool,
+    ) -> Result<(Applied, bool)> {
+        let metadata = self
+            .metadata(database, collection, false)?
+            .expect("selected collection");
+        let new = update.apply(&old, query, false, upsert, &self.clock)?;
+        let mut indexes_affected = false;
+        if new.modified {
+            for index in &metadata.indexes {
+                let pattern = crate::index_key::Pattern::new(&index.spec)?;
+                if pattern.keys(&old)? != pattern.keys(&new.document)? {
+                    indexes_affected = true;
+                    break;
+                }
+            }
+            let encoded = crate::codec::encode(&new.document)?;
+            self.remove_secondary_indexes(&metadata, &old, &record.key)?;
+            self.inner.put(self.table, &record.key, &encoded)?;
+            self.insert_secondary_indexes(
+                database,
+                collection,
+                &metadata,
+                &new.document,
+                &record.key,
+            )?;
+        }
+        Ok((
+            Applied {
+                image: None,
+                matched: true,
+                inserted: None,
+                modified: new.modified,
+            },
+            indexes_affected,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn find_modify_selected(
         &mut self,
         database: &str,

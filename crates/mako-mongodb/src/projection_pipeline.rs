@@ -280,6 +280,18 @@ impl Node {
         memo: &mut Memo,
     ) -> Result<Value> {
         let fields = input.and_then(Value::fields).unwrap_or(&[]);
+        // Expressions execute in specification order, even when their output
+        // fields already occur in a different order in the input document.
+        // Reuse the memoized values below to preserve output field positions.
+        for (name, node) in &self.children {
+            if node.has_computed() {
+                let original = fields
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value);
+                node.shared_value(original, root, include, memo)?;
+            }
+        }
         let reserved = if include && input.is_some() {
             self.children
                 .iter()

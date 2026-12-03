@@ -52,11 +52,9 @@ impl Total {
                 return Ok(());
             }
             _ => {
-                return Err(Error::new(
-                    14,
-                    "TypeMismatch",
-                    "arithmetic expression requires numeric operands",
-                ))
+                return Err(self
+                    .operation
+                    .expression_type_error(crate::command::bson_type_name(value)))
             }
         };
         if self.date {

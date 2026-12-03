@@ -1015,7 +1015,7 @@ impl DocumentTransaction<'_> {
         Ok(true)
     }
 
-    fn record_reference(&mut self, key: Vec<u8>) -> Result<RecordRef> {
+    pub(crate) fn record_reference(&mut self, key: Vec<u8>) -> Result<RecordRef> {
         let generation = self
             .inner
             .get_read_only(self.table, &record_generation_key(&key)?)?
@@ -1036,6 +1036,22 @@ impl DocumentTransaction<'_> {
             .get_read_only(self.table, &reference.key)?
             .map(decode_document)
             .transpose()
+    }
+
+    pub(crate) fn document_reference(
+        &mut self,
+        database: &str,
+        collection: &str,
+        document: &Document,
+    ) -> Result<RecordRef> {
+        let namespace = self
+            .collection(database, collection, false)?
+            .expect("selected collection");
+        let (key, _) = self.locate(
+            &namespace,
+            &encode_id(document.get("_id").expect("stored identifier"))?,
+        )?;
+        self.record_reference(key)
     }
 
     pub(crate) fn first_identifier_reference(

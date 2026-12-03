@@ -3880,3 +3880,61 @@ remaining namespace/command options, full error/resource audits, other operators
 and collations, validation, sessions, retryable writes, transactions, security
 and distributed deployments remain open. `bulkWrite` stays partial; complete
 and inventory-audited status remain false.
+
+## Indexed multi-writes and write-stage revalidation
+
+`bulkWrite` multi-updates and multi-deletes now accept natural, identifier and
+supported ordinary secondary hints. Eligible automatic index plans and cold
+trials share the existing read planner. Cursors retain scan positions across
+commits. Scalar index scans evaluate their fetch predicate before the update
+stage checks its history of records whose indexed keys changed; multikey scans
+also retain their scan-level deduplication. This prevents a moving index key
+from updating a document twice. Trial results keep bounded, spillable record
+identities. Later transactions refetch those incarnations and recheck the full
+predicate, skipping deleted or recreated records. Collection and selected-index
+replacement invalidate the cursor.
+
+Updates commit one selected document at a time. Deletes retain the existing
+batch, byte, yield and drain behavior, including predicate rechecks and earlier
+commits after a later failure. Arithmetic errors now identify the operation,
+field, identifier and BSON type. Pipeline computed fields evaluate in
+specification order while preserving their output positions in the document.
+
+The increment adds 1,412 Python checks: 432 hint/partial-failure cases, 672
+indexed-scan cases, 204 arithmetic/error-order cases and 104 delete resource
+cases. The scan matrix covers ascending and descending, compound, multikey and
+sparse indexes, competing plans, key movement, no-ops and partial errors.
+Natural order is engine-specific under the
+[MongoDB contract](https://www.mongodb.com/docs/v8.0/reference/method/cursor.sort/#return-in-natural-order).
+For all 168 explicitly natural cases per engine, the test reads that engine's
+pre-write order and replays it on MongoDB, checking the entire operation reply
+and stored BSON against that replay. The original test's 55 differences remain
+recorded: 19 from assuming equal physical order and 36 genuine diagnostic or
+expression-order differences. No cases were removed. The original reference
+captures, failed comparisons and corrected oracle captures are retained.
+The first evidence verifier also caught 53 memory-error message differences
+that the initial delete resource tests, inherited from code/count assertions,
+did not check. Candidate V4 corrects the `$map` message, and those tests now
+compare complete operation replies. The failed verifier and V3 wire captures
+remain retained; the full increment validation was rerun on V4.
+
+Final candidate V4 passes all 1,412 new checks, 636 existing bulk-write checks,
+6,157 find-and-modify/binding checks, 28,598 shared regressions and 15,696 numeric
+and delete regressions: 52,499 passing Python executions, including overlapping
+parent/child selections. Formatting, Clippy, 207 Rust tests (182 library and 25
+integration), and all 52 Node scenarios pass. Three new native tests interleave
+writes with cursor transactions and verify live-row refetch, incarnation checks,
+indexed-key deduplication and collection/index replacement. The Node bulk-write
+scenario now exercises hinted updates/deletes and unordered hint failures.
+Candidate SHA-256:
+`1153a31fa4f9cd389b7c8083974369cd2213ef9cbd6162d73de0ee6df0260fa9`.
+Evidence and comparison rules are recorded in
+`tests/mongodb/multi_write_observations_provenance.json`.
+
+The registered suite now expects 1,182,592 Python checks including 24 safety
+checks, 691 Rust tests/doctests and 52 Node scenarios. This is not a full-suite
+pass. The older full run remains frozen at
+`5b83b9a1a007bc1343c0adb6f67a67aadbe25c98`. Standalone update/delete hints,
+remaining planner alternatives, interruption/cache/explain behavior, complete
+option/error/resource audits and the deployment gaps remain open. `bulkWrite`
+stays partial; complete support and inventory-audited status remain false.

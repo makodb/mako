@@ -1,0 +1,282 @@
+//! Write cursors retain index positions and record incarnations across commits.
+//! Planning is read-only; each update and each staged delete batch commits in
+//! its own store transaction. Discard a cursor after any transaction failure.
+use crate::{
+    error::{Error, Result},
+    hint::{Hint, ScanOrder},
+    index_bounds::Bounds,
+    index_scan::Step,
+    merge_slots::Slots,
+    query::Query,
+    record_set::RecordSet,
+    secondary_scan::Index,
+    storage::{DocumentTransaction, RecordRef, Scan},
+};
+use bson::Document;
+
+#[cfg(test)]
+#[path = "write_scan_tests.rs"]
+mod tests;
+
+pub(crate) struct Cursor {
+    generation: Option<[u8; 12]>,
+    query: Query,
+    plan: Plan,
+    updated: RecordSet,
+}
+
+enum Plan {
+    Empty,
+    Natural {
+        reverse: bool,
+        after: Option<Vec<u8>>,
+    },
+    Identifier(crate::index_scan::Scan),
+    Branches(Box<crate::index_branches::Cursor>),
+    Secondary(Box<Secondary>),
+}
+
+pub(crate) struct Secondary {
+    pub index: Index,
+    pub scan: crate::secondary_step::Scan,
+    pub filter: Query,
+    pub slots: Slots,
+    pub buffered: Slots,
+    pub remaining: std::ops::Range<usize>,
+}
+
+pub(crate) fn multikey(index: &Index) -> bool {
+    index
+        .paths
+        .as_ref()
+        .is_none_or(|paths| paths.iter().any(|field| !field.is_empty()))
+}
+
+impl Cursor {
+    pub fn new(
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        mut query: Query,
+        hint: &Hint,
+        strict: bool,
+    ) -> Result<Self> {
+        let generation = tx.collection_generation(database, collection)?;
+        let mut plan = Plan::Empty;
+        if generation.is_some() {
+            query.optimize().map_err(Error::before_execution)?;
+            let natural = hint.natural_direction()?;
+            let mut indexes = Vec::new();
+            if let Hint::Index(value) = hint {
+                if hint.secondary() {
+                    if let Some(index) =
+                        tx.resolve_secondary_hint(database, collection, value, strict)?
+                    {
+                        indexes.push(index);
+                    }
+                }
+            } else if !hint.explicit() && query.identifier_bounds()?.is_none() {
+                for index in tx.ordered_read_indexes(database, collection)? {
+                    if !(strict && index.spec.get_bool("sparse").unwrap_or(false))
+                        && query.secondary_index_bounds(&index, 0)?.bounds.is_some()
+                    {
+                        indexes.push(index);
+                    }
+                }
+            }
+            plan = if indexes.is_empty() {
+                hint.validate_collection(true)?;
+                let bounds = if natural.is_none() {
+                    query.identifier_bounds()?
+                } else {
+                    None
+                };
+                let branches = if natural.is_none() {
+                    query.identifier_branches()?
+                } else {
+                    None
+                };
+                if query.uses_expression() {
+                    query.prepare_expression_constants(bounds.is_some());
+                }
+                if let Some(branches) = branches {
+                    Plan::Branches(Box::new(crate::index_branches::Cursor::new(
+                        branches,
+                        crate::index_branches::Order::Sequential,
+                    )))
+                } else if natural.is_none() && (hint.index() || bounds.is_some()) {
+                    Plan::Identifier(crate::index_scan::Scan::new(
+                        bounds.unwrap_or_else(Bounds::all),
+                    ))
+                } else {
+                    Plan::Natural {
+                        reverse: natural.unwrap_or(false),
+                        after: None,
+                    }
+                }
+            } else {
+                let mut plans = Vec::new();
+                let mut positions = Vec::new();
+                for (position, index) in indexes.iter().enumerate() {
+                    let mut filter = query.clone();
+                    filter.prepare_secondary_expression_constants(index)?;
+                    for (plan, prefix, filter) in filter.secondary_fetch_plans(index)? {
+                        plans.push((plan, prefix, false, filter));
+                        positions.push(position);
+                    }
+                }
+                let secondary = if plans.len() == 1 {
+                    let (plan, _, _, filter) = plans.pop().unwrap();
+                    let index = indexes.swap_remove(positions[0]);
+                    Secondary {
+                        scan: crate::secondary_step::Scan::new(plan, false, multikey(&index), 0),
+                        index,
+                        filter,
+                        slots: Slots::new(1),
+                        buffered: Slots::new(0),
+                        remaining: 0..0,
+                    }
+                } else {
+                    let output = crate::plan_trial::Output::Pipeline {
+                        transform: None,
+                        projection: None,
+                        empty: false,
+                        materialized: false,
+                    };
+                    crate::secondary_trial::Executor::with_output(plans, false, output, Vec::new())
+                        .with_index_positions(&positions)
+                        .prepare_write(tx, indexes, database, collection)?
+                };
+                Plan::Secondary(Box::new(secondary))
+            };
+        }
+        Ok(Self {
+            generation,
+            query,
+            plan,
+            updated: RecordSet::new(),
+        })
+    }
+
+    pub fn generation(&self) -> Option<[u8; 12]> {
+        self.generation
+    }
+
+    pub fn validate(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
+        if tx.collection_generation(database, collection)? != self.generation {
+            return Err(Error::new(
+                175,
+                "QueryPlanKilled",
+                "collection was dropped or renamed",
+            ));
+        }
+        if let Plan::Secondary(plan) = &self.plan {
+            tx.validate_secondary_cursor(database, collection, &plan.index.id)?;
+        }
+        Ok(())
+    }
+
+    pub fn already_updated(&mut self, record: &RecordRef) -> Result<bool> {
+        self.updated.contains(&record.dedup_key())
+    }
+
+    pub fn remember_update(&mut self, record: &RecordRef) -> Result<()> {
+        self.updated.insert(record.dedup_key()).map(|_| ())
+    }
+
+    pub fn work(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Step<(RecordRef, Document)>> {
+        let candidate = match &mut self.plan {
+            Plan::Empty => return Ok(Step::Eof),
+            Plan::Natural { reverse, after } => {
+                let mut selected = None;
+                tx.visit_documents_after(
+                    database,
+                    collection,
+                    after.as_deref(),
+                    Scan {
+                        order: ScanOrder::Natural(*reverse),
+                        bounds: None,
+                        branches: None,
+                    },
+                    |key, document| {
+                        selected = Some((key.to_vec(), document));
+                        Ok(false)
+                    },
+                )?;
+                let Some((key, document)) = selected else {
+                    return Ok(Step::Eof);
+                };
+                *after = Some(key.clone());
+                (tx.record_reference(key)?, document)
+            }
+            Plan::Identifier(scan) => {
+                let record = match scan.work(tx, database, collection, false)? {
+                    Step::Advanced((_, record)) => record,
+                    Step::NeedTime => return Ok(Step::NeedTime),
+                    Step::Eof => return Ok(Step::Eof),
+                };
+                let Some(document) = tx.fetch_reference(&record)? else {
+                    return Ok(Step::NeedTime);
+                };
+                (record, document)
+            }
+            Plan::Branches(branches) => match branches.work(tx, database, collection)? {
+                Step::Advanced((key, document)) => (tx.record_reference(key)?, document),
+                Step::NeedTime => return Ok(Step::NeedTime),
+                Step::Eof => return Ok(Step::Eof),
+            },
+            Plan::Secondary(plan) => {
+                if let Some(slot) = plan.remaining.next() {
+                    let bytes = plan.buffered.get(slot)?.expect("buffered trial identity");
+                    plan.buffered.remove(slot);
+                    let (generation, start) = if bytes[0] == 1 {
+                        (
+                            Some(bytes[1..13].try_into().expect("record incarnation")),
+                            13,
+                        )
+                    } else {
+                        (None, 1)
+                    };
+                    let record = RecordRef::from_parts(bytes[start..].to_vec(), generation);
+                    let Some(document) = tx.fetch_reference(&record)? else {
+                        return Ok(Step::NeedTime);
+                    };
+                    // Trials ran in an earlier transaction; the index key may
+                    // have moved. Recheck the full query against the live row.
+                    (record, document)
+                } else {
+                    let (key, record) = match plan.scan.work(tx, &plan.index, &mut plan.slots)? {
+                        Step::Advanced(value) => value,
+                        Step::NeedTime => return Ok(Step::NeedTime),
+                        Step::Eof => return Ok(Step::Eof),
+                    };
+                    let Some(document) =
+                        tx.fetch_secondary_reference(&plan.index, &key, &record)?
+                    else {
+                        return Ok(Step::NeedTime);
+                    };
+                    return Ok(if plan.filter.matches(&document)? {
+                        Step::Advanced((record, document))
+                    } else {
+                        Step::NeedTime
+                    });
+                }
+            }
+        };
+        Ok(if self.query.matches(&candidate.1)? {
+            Step::Advanced(candidate)
+        } else {
+            Step::NeedTime
+        })
+    }
+}

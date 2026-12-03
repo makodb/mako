@@ -41,6 +41,11 @@ from find_modify_diagnostic_cases import find_modify_diagnostics, find_modify_fi
 from update_let_cases import update_command_let, binding_error_contexts
 from bulk_write_cases import bulk_write_commands
 from bulk_write_phase_cases import bulk_write_phases
+from bulk_multi_hint_cases import bulk_multi_hints
+from bulk_multi_scan_cases import bulk_multi_scans
+from bulk_multi_arithmetic_cases import bulk_multi_arithmetic
+from bulk_multi_delete_cases import (bulk_multi_delete_memory, bulk_multi_delete_byte_cap,
+    bulk_multi_delete_prior_commits, bulk_multi_delete_timed_drains)
 from bulk_write_edge_cases import bulk_write_edges
 from bulk_write_constant_cases import bulk_write_constant_queries
 from bulk_write_cursor_cases import (bulk_write_cursor_boundaries, bulk_write_result_limits,
@@ -747,7 +752,14 @@ def main():
                                         + bulk_write_cursor_boundaries(addresses, client)
                                         + bulk_write_result_limits(addresses, client)
                                         + bulk_write_reply_sizes(addresses, client)
-                                        + bulk_write_oversized_results(addresses, client))
+                                        + bulk_write_oversized_results(addresses, client)
+                                        + bulk_multi_hints(addresses, client)
+                                        + bulk_multi_scans(addresses, client)
+                                        + bulk_multi_arithmetic(addresses, client)
+                                        + bulk_multi_delete_memory(addresses, client)
+                                        + bulk_multi_delete_byte_cap(addresses, client)
+                                        + bulk_multi_delete_prior_commits(addresses, client)
+                                        + bulk_multi_delete_timed_drains(addresses, client))
                     constant_false = (query_constant_false_diagnostics(addresses, client)
                                       + query_constant_false_evaluation(addresses, client))
                     arithmetic = arithmetic_cases(addresses, client)

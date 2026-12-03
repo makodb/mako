@@ -45,9 +45,27 @@ for (const address of JSON.parse(process.argv[2])) {
         ]);
         assert.equal(summary.modifiedCount,2);assert.equal(summary.deletedCount,1);
         results.push(summary,await a.collection('rows').find().sort({_id:1}).toArray());
-        assert.equal(commands.filter(name=>name==='bulkWrite').length,4);
+        await a.collection('rows').createIndex({n:1},{name:'n_idx'});
+        const hinted=await client.bulkWrite([
+            {namespace:'bulk_driver_a.rows',name:'updateMany',filter:{n:{$gte:0}},update:{$inc:{n:1}},hint:'n_idx'},
+            {namespace:'bulk_driver_a.rows',name:'deleteMany',filter:{n:{$gt:10}},hint:{n:1}},
+        ],{verboseResults:true});
+        assert.equal(hinted.modifiedCount,2);assert.equal(hinted.deletedCount,1);
+        results.push(hinted);
+        let hintFailure;
+        try {
+            await client.bulkWrite([
+                {namespace:'bulk_driver_a.rows',name:'updateMany',filter:{},update:{$inc:{n:1}},hint:'absent'},
+                {namespace:'bulk_driver_a.rows',name:'updateMany',filter:{},update:{$set:{visited:true}},hint:{$natural:-1}},
+            ],{ordered:false,verboseResults:true});
+        } catch(error) {hintFailure=error;}
+        assert.ok(hintFailure instanceof MongoClientBulkWriteError);
+        assert.equal(hintFailure.writeErrors.get(0).code,2);
+        assert.equal(hintFailure.partialResult.modifiedCount,1);
+        results.push([...hintFailure.writeErrors],hintFailure.partialResult,await a.collection('rows').find().toArray());
+        assert.equal(commands.filter(name=>name==='bulkWrite').length,6);
         observed.push(results);
     } finally {await a.dropDatabase();await b.dropDatabase();await client.close();}
 }
 assert.deepEqual(observed[0],observed[1]);
-console.log('Node client bulkWrite sequences, mixed namespaces, detailed results and partial failures passed');
+console.log('Node client bulkWrite sequences, mixed namespaces, index hints, detailed results and partial failures passed');

@@ -203,6 +203,47 @@ impl Executor {
         self.next(tx, &indexes[self.candidates[0].index_position])
     }
 
+    pub fn prepare_write(
+        mut self,
+        tx: &mut DocumentTransaction<'_>,
+        mut indexes: Vec<Index>,
+        database: &str,
+        collection: &str,
+    ) -> Result<crate::write_scan::Secondary> {
+        for candidate in &mut self.candidates {
+            candidate
+                .scan
+                .set_dedup_before_start(crate::write_scan::multikey(
+                    &indexes[candidate.index_position],
+                ));
+        }
+        self.prepare_across(tx, &indexes, database, collection)?;
+        let candidate = self.candidates.pop().expect("winning write plan");
+        let mut buffered = Slots::new(candidate.results.len());
+        let count = candidate.results.len();
+        // Resolve identities while still holding the trial's store transaction.
+        // Later writes refetch these incarnations and recheck the full predicate.
+        for (slot, row) in candidate.results.into_iter().enumerate() {
+            let Bson::Document(document) = self
+                .rows
+                .take(row)?
+                .materialize(crate::insert::MAX_STORED_BYTES)?
+            else {
+                unreachable!("write trial returns complete documents")
+            };
+            let record = tx.document_reference(database, collection, &document)?;
+            buffered.set(slot, record.dedup_key())?;
+        }
+        Ok(crate::write_scan::Secondary {
+            index: indexes.swap_remove(candidate.index_position),
+            scan: candidate.scan,
+            filter: candidate.filter,
+            slots: self.slots,
+            buffered,
+            remaining: 0..count,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,

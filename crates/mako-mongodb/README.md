@@ -78,8 +78,12 @@ no logical session timeout. This negotiation does not claim full API support.
   details, summaries and an immutable cursor that survives collection removal.
   Tests cover both document sequences, strict API, `errorsOnly`, unacknowledged
   replies, exact batch boundaries, the 30 MiB result cap and oversized error
-  serialization after insert groups. Multi-write hints, namespace metadata
-  options, general planning, full validation/error/resource audits, other
+  serialization after insert groups. Multi-writes accept natural, identifier
+  and supported ordinary secondary hints, with eligible automatic index plans.
+  Scan positions survive commits; indexed-key changes prevent repeated updates,
+  and buffered trial records are refetched before use. Delete batches preserve
+  prior commits and recheck rows after yielding. Namespace metadata options,
+  general planning, full validation/error/resource audits, other
   collations, sessions, retryable writes, transactions, security and distributed
   execution remain unfinished.
 

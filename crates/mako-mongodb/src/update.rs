@@ -482,7 +482,7 @@ impl Execution<'_> {
             )?;
             Effects::forced(true)
         } else {
-            mutate(&mut self.output, path, action)?
+            mutate_at(&mut self.output, path, action, self.old.get("_id"))?
         };
         if self.in_place {
             let after = encoded_at(&self.output, path)?;
@@ -639,13 +639,43 @@ fn path_order(left: &[String], right: &[String]) -> Ordering {
     left.len().cmp(&right.len())
 }
 
-fn leaf(previous: Option<&Bson>, action: &Action) -> Result<(Option<Bson>, Effects)> {
+fn leaf(
+    previous: Option<&Bson>,
+    action: &Action,
+    field: &str,
+    id: Option<&Bson>,
+) -> Result<(Option<Bson>, Effects)> {
     Ok(match action {
         Action::Set(value) | Action::SetOnInsert(value) => {
             (Some(value.clone()), Effects::default())
         }
         Action::Unset => (None, Effects::default()),
         Action::Arithmetic(operation, operand) => {
+            if let Some(value) = previous.filter(|value| arithmetic::validate(value).is_err()) {
+                let operator = if *operation == Arithmetic::Add {
+                    "$inc"
+                } else {
+                    "$mul"
+                };
+                let mut message =
+                    format!("Cannot apply {operator} to a value of non-numeric type. ")
+                        .into_bytes();
+                if let Some(id) = id {
+                    message.extend_from_slice(b"{_id: ");
+                    crate::bson_diagnostic::value(&mut message, id)?;
+                    message.push(b'}');
+                } else {
+                    message.extend_from_slice(b"{no id}");
+                }
+                message.extend_from_slice(
+                    format!(
+                        " has the field '{field}' of non-numeric type {}",
+                        crate::command::bson_type_name(value)
+                    )
+                    .as_bytes(),
+                );
+                return Err(Error::from_bytes(14, "TypeMismatch", message));
+            }
             let (value, forced) = operation.apply(operand, previous)?;
             (Some(value), Effects::forced(forced))
         }
@@ -663,13 +693,22 @@ fn leaf(previous: Option<&Bson>, action: &Action) -> Result<(Option<Bson>, Effec
 }
 
 fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<Effects> {
+    mutate_at(value, path, action, None)
+}
+
+fn mutate_at(
+    value: &mut Bson,
+    path: &[String],
+    action: &Action,
+    id: Option<&Bson>,
+) -> Result<Effects> {
     let unset = matches!(action, Action::Unset);
     let creates = !unset && !matches!(action, Action::Array(array) if array.removes());
     let last = path.len() == 1;
     match value {
         Bson::Document(document) => {
             if last {
-                let (replacement, forced) = leaf(document.get(&path[0]), action)?;
+                let (replacement, forced) = leaf(document.get(&path[0]), action, &path[0], id)?;
                 if let Some(value) = replacement {
                     document.insert(&path[0], value);
                 } else {
@@ -683,7 +722,7 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<Effects>
                     }
                     document.insert(&path[0], Document::new());
                 }
-                return mutate(document.get_mut(&path[0]).unwrap(), &path[1..], action);
+                return mutate_at(document.get_mut(&path[0]).unwrap(), &path[1..], action, id);
             }
         }
         Bson::Array(values) => {
@@ -717,11 +756,12 @@ fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<Effects>
                 }
             }
             if last {
-                let (replacement, forced) = leaf(existed.then(|| &values[index]), action)?;
+                let (replacement, forced) =
+                    leaf(existed.then(|| &values[index]), action, &path[0], id)?;
                 values[index] = replacement.unwrap_or(Bson::Null);
                 return Ok(forced);
             } else {
-                return mutate(&mut values[index], &path[1..], action);
+                return mutate_at(&mut values[index], &path[1..], action, id);
             }
         }
         _ if unset => (),
