@@ -147,6 +147,41 @@ pub unsafe extern "C" fn mako_sql_catalog_register(
         Err(failure) => unsafe { ffi::report(failure, error) },
     }
 }
+/// Configure an exact attachment name for future opens of a registration.
+/// This changes configuration only; it does not initialize or attach a catalog.
+/// # Safety
+/// Both catalogs and `name` must be live. `catalog` must be exclusively borrowed
+/// during the call. `target` may equal `catalog`. Existing SQL connections may
+/// execute concurrently. `error` must be null or writable pointer storage.
+#[no_mangle]
+pub unsafe extern "C" fn mako_sql_catalog_configure_attachment(
+    catalog: *mut Registration,
+    name: *const c_char,
+    target: *const Registration,
+    error: *mut *mut SqlError,
+) -> i32 {
+    unsafe { ffi::clear(error) };
+    let result = (|| {
+        let name = unsafe { ffi::string(name)? };
+        let name = name
+            .to_str()
+            .map_err(|_| SqlError::new(sqlite::SQLITE_MISUSE, "attachment name is not UTF-8"))?;
+        // Copy before borrowing the destination mutably. A catalog may name
+        // itself as an attachment without creating overlapping Rust borrows.
+        let target = unsafe { target.as_ref() }
+            .ok_or_else(|| SqlError::new(sqlite::SQLITE_MISUSE, "null target catalog"))?
+            .database();
+        let catalog = unsafe { catalog.as_mut() }
+            .ok_or_else(|| SqlError::new(sqlite::SQLITE_MISUSE, "null catalog"))?;
+        catalog
+            .configure_attachment(name, &target)
+            .map_err(|e| SqlError::new(sqlite::SQLITE_ERROR, e.to_string()))
+    })();
+    match result {
+        Ok(()) => sqlite::SQLITE_OK,
+        Err(failure) => unsafe { ffi::report(failure, error) },
+    }
+}
 /// Initialize catalog metadata through an ordinary Mako transaction. If an
 /// outcome is unknown, resolve the returned error before attempting other work.
 /// # Safety

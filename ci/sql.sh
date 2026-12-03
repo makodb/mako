@@ -86,7 +86,18 @@ case "${1:-core}" in
         cp "$CARGO_TARGET_DIR/debug/libmako_sql_capi.so" "$run_dir/capi-library/"
         run capi-library-identity sha256sum "$run_dir/capi-library/libmako_sql_capi.so"
         run capi-oracle python3 scripts/sql/build_sqlite_oracle.py \
-            --output "$sql_build_dir/sqlite-oracle"
+            --output "$sql_build_dir/sqlite-oracle" --build-shared
+        run capi-utilities python3 scripts/sql/check_capi_utilities.py \
+            --sqlite-directory "$sql_build_dir/sqlite-oracle" \
+            --frontend "$source_dir" \
+            --library "$run_dir/capi-library/libmako_sql_capi.so" \
+            --output "$run_dir/capi-utilities"
+        run capi-fixtures python3 scripts/sql/build_capi_fixtures.py \
+            --sqlite-directory "$sql_build_dir/sqlite-oracle" \
+            --frontend "$source_dir" \
+            --library "$run_dir/capi-library/libmako_sql_capi.so" \
+            --output "$run_dir/capi-fixtures"
+        export MAKO_SQL_CAPI_FIXTURES="$run_dir/capi-fixtures/manifest.json"
         export MAKO_SQL_CAPI_C_DRIVER="$run_dir/capi-c-consumer"
         export MAKO_SQL_CAPI_C_OUTPUT="$run_dir/capi-c-consumer-output.log"
         run capi-c-consumer-build cc -std=c11 -Wall -Wextra -Werror \

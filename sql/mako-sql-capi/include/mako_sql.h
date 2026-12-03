@@ -49,6 +49,17 @@ int mako_sql_catalog_register(const mako_sql_runtime *, const char *name,
 int mako_sql_catalog_initialize(const mako_sql_catalog *, mako_sql_error **error);
 void mako_sql_catalog_unregister(mako_sql_catalog *);
 
+/* Configure a UTF-8 SQL ATTACH name for future opens of catalog. Initialize the
+ * target before use. Both catalogs must share one runtime; target may equal
+ * catalog. Existing connections keep their original configuration. Repeating a
+ * name for the same target succeeds; rebinding it to another target fails.
+ * Call with exclusive access to catalog. Existing SQL handles may run concurrently.
+ * This does no storage I/O and does not execute SQL ATTACH. */
+int mako_sql_catalog_configure_attachment(mako_sql_catalog *catalog, const char *name,
+                                          const mako_sql_catalog *target,
+                                          mako_sql_error **error);
+
+
 /* These functions return independently owned diagnostics. NOTFOUND means there
  * is no diagnostic. last_open_error transfers and clears the calling thread's
  * slot; retrieve it before that thread's next sqlite3_open call. storage_error

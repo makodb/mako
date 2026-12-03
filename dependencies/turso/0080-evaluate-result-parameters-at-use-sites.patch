@@ -1,0 +1,415 @@
+diff --git a/bindings/c/README.md b/bindings/c/README.md
+index e852f4ce1047ffd20ea8a2ced6e30d9b58c8ba00..6e0be0e808a3720c94fb62ad0c1f29e4bac54352 100644
+--- a/bindings/c/README.md
++++ b/bindings/c/README.md
+@@ -120,12 +120,12 @@ of that counter. Schema recompilation refreshes metadata and result caches.
+
+ `sqlite3_active_inspection_tests.c` compares callback metadata and busy state.
+ `sqlite3_callback_view_tests.c` covers schema changes, nested trigger counters,
+-and cleanup callbacks. Its `clear-query` mode and the broader
+-`sqlite3_binding_projection_tests.c` currently expose an unresolved compiler
+-issue: some projected parameters retain values loaded before a callback clears
+-the bindings. Keep those SQLite comparisons as failing discovery cases until
+-parameter evaluation placement is fixed. Do not treat the other passing modes
+-as full callback compatibility or a completed memory-safety audit.
++and cleanup callbacks. Its `clear-query` mode and
++`sqlite3_binding_projection_tests.c` compare clearing bindings during callbacks
++and between rows, including arithmetic, casts, CASE, sorting, compound SELECT
++and RETURNING. Result values and cached operands follow separate evaluation
++paths. These comparisons do not establish full callback compatibility or a
++completed memory-safety audit.
+
+ ## Contributing
+
+diff --git a/bindings/c/tests/sqlite3_binding_projection_tests.c b/bindings/c/tests/sqlite3_binding_projection_tests.c
+index 2743ebcabb197c2dada37221ae7518bcf85a1481..f699a6ef9b06e366a8002dd502686e050d211de5 100644
+--- a/bindings/c/tests/sqlite3_binding_projection_tests.c
++++ b/bindings/c/tests/sqlite3_binding_projection_tests.c
+@@ -21,6 +21,10 @@ int main(int argc,char **argv) {
+     if (!strcmp(argv[1],"union")) sql="SELECT inspect(:p),:p UNION ALL SELECT 7,:p";
+     if (!strcmp(argv[1],"sorted")) sql="SELECT inspect(:p),:p FROM t ORDER BY x DESC";
+     if (!strcmp(argv[1],"between-rows")) sql="SELECT x,:p FROM t";
++    if (!strcmp(argv[1],"case")) sql="SELECT inspect(:p),CASE WHEN :p THEN :p ELSE 7 END,CASE :p WHEN 42 THEN :p ELSE 7 END,CASE WHEN x=1 THEN :p+1 ELSE :p+2 END FROM t";
++    if (!strcmp(argv[1],"coalesce")) sql="SELECT inspect(:p),coalesce(:p,8),ifnull(:p,9),iif(:p,:p,10) FROM t";
++    if (!strcmp(argv[1],"union-expressions")) sql="SELECT inspect(:p),:p+1,CAST(:p AS INTEGER),CASE WHEN 1 THEN :p END UNION ALL SELECT 7,:p+1,CAST(:p AS INTEGER),CASE WHEN 1 THEN :p END";
++    if (!strcmp(argv[1],"returning")) sql="INSERT INTO t VALUES(3),(4) RETURNING inspect(:p),:p,:p+1,CAST(:p AS INTEGER),CASE WHEN 1 THEN :p END";
+     assert(sql);assert(sqlite3_prepare_v2(db,sql,-1,&state.stmt,NULL)==SQLITE_OK);assert(sqlite3_bind_int(state.stmt,1,42)==SQLITE_OK);
+     int rc,rows=0;
+     while ((rc=sqlite3_step(state.stmt))==SQLITE_ROW) {
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 9247c749687cbb870f9d241e4b6486d2ba62b437..ff8459755705416b707bd784c52780201ba59db4 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -349,6 +349,13 @@ pub trait Dialect: Send + Sync + 'static {
+         false
+     }
+
++    /// Whether a result expression itself can be moved to initialization.
++    /// SQLite evaluates result values at their use site; operands can still
++    /// use separate registers filled before execution.
++    fn factors_result_expressions(&self) -> bool {
++        false
++    }
++
+     /// Whether constant function expressions wait until their first use.
+     /// Skipped branches and empty inputs must not evaluate these functions.
+     fn evaluates_constant_functions_on_demand(&self) -> bool {
+diff --git a/core/translate/expr/custom_types.rs b/core/translate/expr/custom_types.rs
+index 2267d80d74db4e760aa2acdec602bbf611cc0d8b..003f1324bfb4d0189ce7f4e6c1b9dbc625da6d0f 100644
+--- a/core/translate/expr/custom_types.rs
++++ b/core/translate/expr/custom_types.rs
+@@ -349,14 +349,18 @@ pub(crate) fn translate_returned_value(
+     )? {
+         return Ok(reg);
+     }
+-    translate_expr_no_constant_opt(
+-        program,
+-        referenced_tables,
+-        value,
+-        reg,
+-        resolver,
+-        NoConstantOptReason::RegisterReuse,
+-    )
++    if resolver.catalog.dialect.factors_result_expressions() {
++        translate_expr_no_constant_opt(
++            program,
++            referenced_tables,
++            value,
++            reg,
++            resolver,
++            NoConstantOptReason::RegisterReuse,
++        )
++    } else {
++        translate_expr_value(program, referenced_tables, value, reg, resolver)
++    }
+ }
+
+ /// Translates `value` into `reg` if it is a string literal or parameter read
+diff --git a/core/translate/expr/emission.rs b/core/translate/expr/emission.rs
+index 9f3d1f75edd77b2030a762600dd2eff0de103155..69187994bc64165d59ea7cb35c64bb032adc8498 100644
+--- a/core/translate/expr/emission.rs
++++ b/core/translate/expr/emission.rs
+@@ -333,14 +333,27 @@ pub(crate) fn emit_returning_results<'a>(
+
+         for (i, result_column) in result_columns.iter().enumerate() {
+             let reg = result_start_reg + i;
+-            translate_expr_no_constant_opt(
+-                program,
+-                Some(table_references),
+-                &result_column.expr,
+-                reg,
+-                resolver,
+-                NoConstantOptReason::RegisterReuse,
+-            )?;
++            if resolver.catalog.dialect.factors_result_expressions() {
++                translate_expr_no_constant_opt(
++                    program,
++                    Some(table_references),
++                    &result_column.expr,
++                    reg,
++                    resolver,
++                    NoConstantOptReason::RegisterReuse,
++                )?;
++            } else {
++                // RETURNING allows constant values and function arguments to
++                // be read before its row loop. Its output registers are private
++                // to this RETURNING program, unlike compound SELECT outputs.
++                translate_expr(
++                    program,
++                    Some(table_references),
++                    &result_column.expr,
++                    reg,
++                    resolver,
++                )?;
++            }
+         }
+
+         // Decode array columns in RETURNING results (record blob -> JSON text).
+diff --git a/core/translate/expr/mod.rs b/core/translate/expr/mod.rs
+index 233aac592d5cf1b396ef0e2c9c0a5a4dcb020726..588df81658107d405e8245178e076db138d95479 100644
+--- a/core/translate/expr/mod.rs
++++ b/core/translate/expr/mod.rs
+@@ -124,7 +124,8 @@ pub(crate) use emission::{
+ pub use metadata::ConditionMetadata;
+ pub(crate) use translator::is_sqlite_cast_to;
+ pub use translator::{
+-    resolve_expr, translate_expr, translate_expr_no_constant_opt, NoConstantOptReason,
++    resolve_expr, translate_expr, translate_expr_no_constant_opt, translate_expr_value,
++    NoConstantOptReason,
+ };
+ pub use utils::{
+     as_binary_components, maybe_apply_affinity, sanitize_string, truth_test_rhs, unwrap_parens,
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 2d6b7a81ef9896c99e564b102466eb815554fef7..8b3df208d4fe503c11aa67e9407ce927cd377058 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -112,8 +112,7 @@ pub fn resolve_expr(
+     Ok(dest_reg)
+ }
+
+-/// Translate an expression into bytecode.
+-#[turso_macros::trace_stack]
++/// Translate an expression whose caller permits constant initialization.
+ pub fn translate_expr(
+     program: &mut ProgramBuilder,
+     referenced_tables: Option<&TableReferences>,
+@@ -121,17 +120,63 @@ pub fn translate_expr(
+     target_register: usize,
+     resolver: &Resolver,
+ ) -> Result<usize> {
+-    if resolver.catalog.dialect.evaluates_constant_functions_on_demand()
++    translate_expr_inner(
++        program,
++        referenced_tables,
++        expr,
++        target_register,
++        resolver,
++        true,
++    )
++}
++
++/// Write a result value at its use site. Operand translation still chooses
++/// private constant registers, so clearing bindings does not retroactively
++/// change values already read for arithmetic or function arguments.
++pub fn translate_expr_value(
++    program: &mut ProgramBuilder,
++    referenced_tables: Option<&TableReferences>,
++    expr: &ast::Expr,
++    target_register: usize,
++    resolver: &Resolver,
++) -> Result<usize> {
++    translate_expr_inner(
++        program,
++        referenced_tables,
++        expr,
++        target_register,
++        resolver,
++        resolver.catalog.dialect.factors_result_expressions(),
++    )
++}
++
++#[turso_macros::trace_stack]
++fn translate_expr_inner(
++    program: &mut ProgramBuilder,
++    referenced_tables: Option<&TableReferences>,
++    expr: &ast::Expr,
++    target_register: usize,
++    resolver: &Resolver,
++    factor_constant: bool,
++) -> Result<usize> {
++    if resolver
++        .catalog
++        .dialect
++        .evaluates_constant_functions_on_demand()
+         && !program.constant_expression_caching_is_disabled()
+         && expr.is_constant(resolver)
+         && walk::expr_contains_function(expr, resolver, |_| true)?
+     {
+         return translate_lazy_constant_function(
+-            program, referenced_tables, expr, target_register, resolver,
++            program,
++            referenced_tables,
++            expr,
++            target_register,
++            resolver,
+         );
+     }
+     let constant_span = if expr.is_constant(resolver) {
+-        if !program.constant_span_is_open() {
++        if factor_constant && !program.constant_span_is_open() {
+             Some(program.constant_span_start())
+         } else {
+             None
+@@ -181,7 +226,9 @@ fn translate_lazy_constant_function(
+     let span = program.constants_in_place_start();
+     let cached = program.alloc_register();
+     let ready = program.allocate_label();
+-    program.emit_insn(Insn::Once { target_pc_when_reentered: ready });
++    program.emit_insn(Insn::Once {
++        target_pc_when_reentered: ready,
++    });
+     translate_expr_by_kind(program, referenced_tables, expr, cached, resolver)?;
+     program.preassign_label_to_next_insn(ready);
+     program.constant_spans_invalidate_after(span);
+@@ -805,14 +852,17 @@ fn translate_case_expr(
+                     resolver,
+                 )?
+             }
+-            None => translate_expr_no_constant_opt(
+-                program,
+-                referenced_tables,
+-                when_expr,
+-                expr_reg,
+-                resolver,
+-                NoConstantOptReason::RegisterReuse,
+-            )?,
++            None if resolver.catalog.dialect.factors_result_expressions() => {
++                translate_expr_no_constant_opt(
++                    program,
++                    referenced_tables,
++                    when_expr,
++                    expr_reg,
++                    resolver,
++                    NoConstantOptReason::RegisterReuse,
++                )?
++            }
++            None => resolve_expr(program, referenced_tables, when_expr, resolver)?,
+         };
+         match base_reg {
+             // CASE 1 WHEN 0 THEN 0 ELSE 1 becomes 1==0, Ne branch to next clause
+@@ -910,7 +960,7 @@ fn translate_cast_expr(
+     // ENCODE and then DECODE, so that operators, functions and comparisons see
+     // both alike: `CAST(42 AS cents)` is 42, and `-CAST(1.5 AS numeric(10,2))`
+     // runs numeric's `-` on 1.50.
+-    translate_expr(
++    translate_expr_value(
+         program,
+         referenced_tables,
+         operand,
+@@ -1136,7 +1186,7 @@ fn translate_collate_expr(
+     // COLLATE does not change the value. Comparisons read the collation from
+     // the expression tree; resolving it here only rejects unknown names and
+     // types that take no collation, such as `d COLLATE nocase` for a date d.
+-    translate_expr(program, referenced_tables, expr, target_register, resolver)?;
++    translate_expr_value(program, referenced_tables, expr, target_register, resolver)?;
+     resolver.resolve_collation(collation.as_str())?;
+     // Binding checks this too, but an upsert's DO UPDATE binds its expressions
+     // with its own code, so they are checked here.
+@@ -3344,7 +3394,7 @@ fn translate_parenthesized_expr(
+         }
+         crate::bail_parse_error!("row value misused");
+     };
+-    translate_expr(program, referenced_tables, expr, target_register, resolver)
++    translate_expr_value(program, referenced_tables, expr, target_register, resolver)
+ }
+
+ #[inline(never)]
+@@ -3476,7 +3526,7 @@ fn translate_unary_expr(
+     };
+     match (op, expr.as_ref()) {
+         (UnaryOperator::Positive, expr) => {
+-            translate_expr(program, referenced_tables, expr, target_register, resolver)
++            translate_expr_value(program, referenced_tables, expr, target_register, resolver)
+         }
+         (UnaryOperator::Negative, ast::Expr::Literal(ast::Literal::Numeric(numeric_value))) => {
+             let numeric_value = "-".to_owned() + numeric_value;
+diff --git a/core/translate/order_by.rs b/core/translate/order_by.rs
+index 70af580e433f88374ea4ee63fd1e29b17c7fb763..153fd281d502d79ccbf2d0585b2165b31ce3080f 100644
+--- a/core/translate/order_by.rs
++++ b/core/translate/order_by.rs
+@@ -19,7 +19,7 @@ use crate::{
+
+ use super::{
+     emitter::{Resolver, TranslateCtx},
+-    expr::translate_expr,
++    expr::{translate_expr, translate_expr_value},
+     plan::{DistinctOnRegisters, Distinctness, ResultSetColumn, SelectPlan, TableReferences},
+     result_row::{emit_offset, emit_result_row_and_limit},
+ };
+@@ -558,7 +558,7 @@ impl EmitOrderBy {
+             {
+                 continue;
+             }
+-            translate_expr(
++            translate_expr_value(
+                 program,
+                 Some(&plan.table_references),
+                 &rc.expr,
+diff --git a/core/translate/result_row.rs b/core/translate/result_row.rs
+index 4a7961079f0854abb88a271d3dcbef1fb757e6eb..45137b8271c773b5cc49ee87a1f1b6bf72c39dea 100644
+--- a/core/translate/result_row.rs
++++ b/core/translate/result_row.rs
+@@ -14,7 +14,7 @@ use super::{
+     emitter::{LimitCtx, Resolver},
+     expr::{
+         expr_type::{type_of, TypeEnv},
+-        translate_expr, translate_expr_no_constant_opt, NoConstantOptReason,
++        translate_expr, translate_expr_no_constant_opt, translate_expr_value, NoConstantOptReason,
+     },
+     expr_context::ExprContext,
+     plan::{
+@@ -80,17 +80,11 @@ pub fn emit_select_result(
+         QueryDestination::ExistsSubqueryResult { .. }
+     ) && !matches!(plan.distinctness, Distinctness::Distinct { .. });
+
+-    // For compound selects (UNION, UNION ALL, etc.), multiple subselects may share the same
+-    // result column registers. If constants are moved to the init section, they can be
+-    // overwritten by subsequent subselects before being used.
+-    //
+-    // We conservatively disable constant optimization for EphemeralIndex, CoroutineYield,
+-    // and EphemeralTable destinations because these are used in compound select contexts
+-    // and CTE materialization. This is slightly over-broad (e.g., simple INSERT INTO ...
+-    // SELECT with no UNION doesn't need this), but we lack context here to distinguish
+-    // compound vs non-compound cases.
+-    // Keep result expressions in the row body when WHERE is constant false.
+-    // The no-rows jump must skip expressions that produce no result row.
++    // SQLite writes result registers at their use site. This also prevents
++    // compound arms and coroutines from overwriting shared output registers
++    // during initialization, while operands keep their own constant registers.
++    // Keep the other dialect's existing compound-expression behavior and the
++    // filtered-row guard that prevents evaluation of a row that cannot exist.
+     let disable_constant_opt = plan.contains_constant_false_condition
+         || matches!(
+             plan.query_destination,
+@@ -112,7 +106,10 @@ pub fn emit_select_result(
+                 || reg_nonagg_emit_once_flag.is_none()
+         }) {
+             let reg = start_reg + i;
+-            if disable_constant_opt {
++            if disable_constant_opt
++                && (plan.contains_constant_false_condition
++                    || resolver.catalog.dialect.factors_result_expressions())
++            {
+                 let reason = if plan.contains_constant_false_condition {
+                     NoConstantOptReason::FilteredResultRow
+                 } else {
+@@ -127,7 +124,7 @@ pub fn emit_select_result(
+                     reason,
+                 )?;
+             } else {
+-                translate_expr(
++                translate_expr_value(
+                     program,
+                     Some(&plan.table_references),
+                     &rc.expr,
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index 02180021b40b15416a057cd71df826044eda5307..ab9eac810ed19baab65f88ed9b3b769c9e2be54c 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -8,6 +8,20 @@ sidebarTitle: Expressions
+
+ Expressions are combinations of values, operators, and functions that Turso evaluates to produce a result. Expressions appear in many SQL clauses including SELECT columns, WHERE conditions, ORDER BY, GROUP BY, HAVING, CHECK constraints, and DEFAULT values.
+
++## Bound parameters
++
++A prepared statement can read values supplied through numbered or named
++parameters. Bind values before stepping the statement. Resetting a statement
++keeps its bindings; clearing bindings replaces them with NULL.
++
++SQLite can read a parameter before or during row evaluation. For example,
++suppose `inspect(:p)` clears its own statement's bindings and `:p` was bound to
++42. In `SELECT inspect(:p), :p`, the second result is NULL. In
++`SELECT inspect(:p), :p + 1`, the arithmetic operand can already hold 42, so the
++second result is 43. Turso preserves this distinction between a result value and
++an operand that was read earlier. Clearing bindings between rows also affects
++subsequent direct parameter results.
++
+ ## Literals
+
+ ### Numeric Literals
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index e766ee025a1208a69e64e45128426d50cdfa9d27..1a4a667f356a719a68646e7c3a6b391dce03fd30 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -62,6 +62,11 @@ const CONSTRAINT_OID_START: i64 = 1 << 30;
+ pub struct PostgresDialect;
+
+ impl Dialect for PostgresDialect {
++    fn factors_result_expressions(&self) -> bool {
++        // Preserve this frontend's existing result and branch placement.
++        true
++    }
++
+     fn evaluates_constant_functions_on_demand(&self) -> bool {
+         // Preserve this frontend's existing constant placement.
+         false

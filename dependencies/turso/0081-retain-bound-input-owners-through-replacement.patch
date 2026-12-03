@@ -1,0 +1,550 @@
+diff --git a/bindings/c/README.md b/bindings/c/README.md
+index 6e0be0e808a3720c94fb62ad0c1f29e4bac54352..a27429b455fdb9270bd76084f0088354aad06b4e 100644
+--- a/bindings/c/README.md
++++ b/bindings/c/README.md
+@@ -127,6 +127,18 @@ and RETURNING. Result values and cached operands follow separate evaluation
+ paths. These comparisons do not establish full callback compatibility or a
+ completed memory-safety audit.
+
++## Bound input ownership
++
++The C API retains each owned text or blob input until that parameter is rebound,
++its bindings are cleared, or its statement is finalized. Reset keeps bindings
++and their owners. Invalid parameter indexes report SQLITE_RANGE and release
++owned inputs. STATIC and TRANSIENT sentinel callbacks are never invoked.
++
++Binding destructors run without a VM borrow, owner-vector borrow or database
++mutex. They can inspect statement metadata and run sibling SQL. Clearing
++bindings releases parameters in index order, including from an active SQL
++callback. `sqlite3_binding_owners_tests.c` compares these transitions with SQLite.
++
+ ## Contributing
+
+ When adding new features or fixing bugs:
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 1b7268b1c4a68f3ea34da9989f219491e7af3501..7891bb77cbf708d92fe05c98261e26cffd94935f 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -363,15 +363,37 @@ pub struct sqlite3_stmt {
+     access: Arc<turso_core::StatementAccess>,
+     /// Parameter name pointers remain valid until finalize, including reentry.
+     param_name_cache: UnsafeCell<Vec<(ffi::c_int, CString)>>,
++    // Separate from the executing VM so clear_bindings can run in a callback.
++    binding_owners: UnsafeCell<Vec<Option<BindingOwner>>>,
++}
++
++struct BindingOwner {
++    destroy: unsafe extern "C" fn(*mut ffi::c_void),
++    value: *mut ffi::c_void,
++}
++
++impl BindingOwner {
++    fn new(
++        value: *const ffi::c_void,
++        destroy: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++    ) -> Option<Self> {
++        let destroy = destroy?;
++        if value.is_null() || destroy as usize == usize::MAX {
++            return None;
++        }
++        Some(Self {
++            destroy,
++            value: value.cast_mut(),
++        })
++    }
++
++    unsafe fn release(self) {
++        (self.destroy)(self.value);
++    }
+ }
+
+ struct StatementState {
+     stmt: turso_core::Statement,
+-    pub(crate) destructors: Vec<(
+-        usize,
+-        Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+-        *mut ffi::c_void,
+-    )>,
+     pub(crate) text_cache: Vec<Vec<u8>>,
+     /// Cached values for sqlite3_column_value().
+     /// Populated lazily per column; cleared on each step/reset.
+@@ -399,10 +421,12 @@ impl sqlite3_stmt {
+         let n_cols = stmt.num_columns();
+         let sql = CString::new(stmt.get_sql()).unwrap_or_default();
+         let access = stmt.access();
++        let binding_owners = (0..access.metadata().parameters.count())
++            .map(|_| None)
++            .collect();
+         Self {
+             state: UnsafeCell::new(StatementState {
+                 stmt,
+-                destructors: Vec::new(),
+                 text_cache: vec![vec![]; n_cols],
+                 value_cache: (0..n_cols).map(|_| None).collect(),
+                 prev_search_count: 0,
+@@ -416,6 +440,7 @@ impl sqlite3_stmt {
+             running: Cell::new(false),
+             access,
+             param_name_cache: UnsafeCell::new(Vec::new()),
++            binding_owners: UnsafeCell::new(binding_owners),
+         }
+     }
+ }
+@@ -1330,11 +1355,9 @@ pub unsafe extern "C" fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> ffi::c_int
+     }
+     let state = (*stmt).state.get();
+     // A destructor can re-enter on a sibling; release the vector borrow first.
+-    let destructors = std::mem::take(&mut (*state).destructors);
+-    for (_idx, destructor, ptr) in destructors {
+-        if let Some(destructor) = destructor {
+-            destructor(ptr);
+-        }
++    let owners = std::mem::take(&mut *(*stmt).binding_owners.get());
++    for owner in owners.into_iter().flatten() {
++        owner.release();
+     }
+     (*state).clear_text_cache();
+     drop(Box::from_raw(stmt));
+@@ -2078,26 +2101,52 @@ pub unsafe extern "C" fn sqlite3_bind_parameter_count(stmt: *mut sqlite3_stmt) -
+     access.metadata().parameters.count() as ffi::c_int
+ }
+
+-#[inline]
+-fn sqlite3_bind_index_in_range(stmt: &StatementState, idx: ffi::c_int) -> Option<NonZeroUsize> {
+-    let idx = NonZeroUsize::new(idx as usize)?;
+-    let max = stmt.stmt.parameters_count();
+-    if idx.get() > max {
+-        None
+-    } else {
+-        Some(idx)
++/// Check the binding lifecycle before touching the VM. Releasing an old
++/// input can call application code, which may inspect this statement or run
++/// sibling SQL. No state, owner-vector or database mutex borrow spans it.
++unsafe fn prepare_binding(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++) -> Result<NonZeroUsize, ffi::c_int> {
++    let owner = &(*stmt).db;
++    if !(*stmt).can_bind.get() {
++        set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_MISUSE);
++        return Err(SQLITE_MISUSE);
++    }
++    let max = (*stmt).access.metadata().parameters.count();
++    let index = usize::try_from(idx).ok().and_then(NonZeroUsize::new);
++    let Some(index) = index.filter(|index| index.get() <= max) else {
++        set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_RANGE);
++        return Err(SQLITE_RANGE);
++    };
++    release_binding(stmt, index);
++    set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_OK);
++    Ok(index)
++}
++
++unsafe fn release_binding(stmt: *mut sqlite3_stmt, index: NonZeroUsize) {
++    let owner = (&mut *(*stmt).binding_owners.get())[index.get() - 1].take();
++    if let Some(owner) = owner {
++        owner.release();
+     }
++    // The callback sees the old value, just as sqlite3VdbeMemRelease does.
++    (*stmt).access.clear_binding(index);
+ }
+
+-/// Must run before borrowing the VM, because a function callback may try to
+-/// bind its own currently executing statement. Admission permits that reentry.
+-unsafe fn bind_is_misuse(stmt: *mut sqlite3_stmt) -> bool {
+-    if (*stmt).can_bind.get() {
+-        return false;
++unsafe fn bind_value(
++    stmt: *mut sqlite3_stmt,
++    index: NonZeroUsize,
++    value: Value,
++    owner: Option<BindingOwner>,
++) -> ffi::c_int {
++    let result = (*(*stmt).state.get()).stmt.bind_at(index, value);
++    let rc = sqlite3_bind_result(&(*stmt).db, result);
++    if rc == SQLITE_OK {
++        (&mut *(*stmt).binding_owners.get())[index.get() - 1] = owner;
++    } else if let Some(owner) = owner {
++        owner.release();
+     }
+-    let owner = &(*stmt).db;
+-    set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_MISUSE);
+-    true
++    rc
+ }
+
+ /// Failed text/blob binds still release caller-owned inputs. SQLite excludes
+@@ -2188,18 +2237,11 @@ pub unsafe extern "C" fn sqlite3_bind_null(stmt: *mut sqlite3_stmt, idx: ffi::c_
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-
+-    if bind_is_misuse(stmt) {
+-        return SQLITE_MISUSE;
+-    }
+-    let db = &(*stmt).db;
+-    let stmt = &mut *(*stmt).state.get();
+-    let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
+-        return SQLITE_RANGE;
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => return rc,
+     };
+-
+-    let result = stmt.stmt.bind_at(index, Value::Null);
+-    sqlite3_bind_result(db, result)
++    bind_value(stmt, index, Value::Null, None)
+ }
+
+ #[no_mangle]
+@@ -2222,17 +2264,11 @@ pub unsafe extern "C" fn sqlite3_bind_int64(
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    if bind_is_misuse(stmt) {
+-        return SQLITE_MISUSE;
+-    }
+-    let db = &(*stmt).db;
+-    let stmt = &mut *(*stmt).state.get();
+-    let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
+-        return SQLITE_RANGE;
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => return rc,
+     };
+-
+-    let result = stmt.stmt.bind_at(index, Value::from_i64(val));
+-    sqlite3_bind_result(db, result)
++    bind_value(stmt, index, Value::from_i64(val), None)
+ }
+
+ #[no_mangle]
+@@ -2245,17 +2281,11 @@ pub unsafe extern "C" fn sqlite3_bind_double(
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    if bind_is_misuse(stmt) {
+-        return SQLITE_MISUSE;
+-    }
+-    let db = &(*stmt).db;
+-    let stmt = &mut *(*stmt).state.get();
+-    let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
+-        return SQLITE_RANGE;
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => return rc,
+     };
+-
+-    let result = stmt.stmt.bind_at(index, Value::from_f64(val));
+-    sqlite3_bind_result(db, result)
++    bind_value(stmt, index, Value::from_f64(val), None)
+ }
+
+ #[no_mangle]
+@@ -2270,69 +2300,36 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    if bind_is_misuse(stmt) {
+-        release_failed_binding(text.cast(), len, destructor);
+-        return SQLITE_MISUSE;
+-    }
+-    let db = &(*stmt).db;
+-    let stmt_ref = &mut *(*stmt).state.get();
+-    let Some(index) = sqlite3_bind_index_in_range(stmt_ref, idx) else {
+-        return SQLITE_RANGE;
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => {
++            release_failed_binding(text.cast(), len, destructor);
++            return rc;
++        }
+     };
+     if text.is_null() {
+-        let result = stmt_ref.stmt.bind_at(index, Value::Null);
+-        return sqlite3_bind_result(db, result);
++        return bind_value(stmt, index, Value::Null, None);
+     }
+-
+-    let static_ptr = std::ptr::null();
+-    let transient_ptr = -1isize as usize as *const ffi::c_void;
+-    let ptr_val = destructor
+-        .map(|f| f as *const ffi::c_void)
+-        .unwrap_or(static_ptr);
+-
+-    let str_value = if len < 0 {
+-        match CStr::from_ptr(text).to_str() {
+-            Ok(s) => s.to_owned(),
+-            Err(_) => return SQLITE_ERROR,
+-        }
++    let bytes = if len < 0 {
++        CStr::from_ptr(text).to_bytes()
+     } else {
+-        let slice = std::slice::from_raw_parts(text.cast::<u8>(), len as usize);
+-        match std::str::from_utf8(slice) {
+-            Ok(s) => s.to_owned(),
+-            Err(_) => return SQLITE_ERROR,
+-        }
++        std::slice::from_raw_parts(text.cast::<u8>(), len as usize)
+     };
+-
+-    if ptr_val == transient_ptr {
+-        let val = Value::from_text(str_value);
+-        let result = stmt_ref.stmt.bind_at(index, val);
+-        let rc = sqlite3_bind_result(db, result);
+-        if rc != SQLITE_OK {
+-            return rc;
+-        }
+-    } else if ptr_val == static_ptr {
+-        let slice = std::slice::from_raw_parts(text.cast::<u8>(), str_value.len());
+-        let val = Value::from_text(std::str::from_utf8(slice).unwrap());
+-        let result = stmt_ref.stmt.bind_at(index, val);
+-        let rc = sqlite3_bind_result(db, result);
+-        if rc != SQLITE_OK {
+-            return rc;
+-        }
+-    } else {
+-        let slice = std::slice::from_raw_parts(text.cast::<u8>(), str_value.len());
+-        let val = Value::from_text(std::str::from_utf8(slice).unwrap());
+-        let result = stmt_ref.stmt.bind_at(index, val);
+-        let rc = sqlite3_bind_result(db, result);
+-        if rc != SQLITE_OK {
+-            return rc;
++    let value = match std::str::from_utf8(bytes) {
++        Ok(text) => Value::from_text(text),
++        Err(_) => {
++            let database = &(*stmt).db;
++            set_db_err_code(&mut database.inner.lock().unwrap(), SQLITE_ERROR);
++            release_failed_binding(text.cast(), len, destructor);
++            return SQLITE_ERROR;
+         }
+-
+-        stmt_ref
+-            .destructors
+-            .push((idx as usize, destructor, text as *mut ffi::c_void));
+-    }
+-
+-    SQLITE_OK
++    };
++    bind_value(
++        stmt,
++        index,
++        value,
++        BindingOwner::new(text.cast(), destructor),
++    )
+ }
+
+ #[no_mangle]
+@@ -2347,46 +2344,23 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    if bind_is_misuse(stmt) {
+-        release_failed_binding(blob.cast(), len, destructor);
+-        return SQLITE_MISUSE;
+-    }
+-    let db = &(*stmt).db;
+-    let stmt_ref = &mut *(*stmt).state.get();
+-    let Some(index) = sqlite3_bind_index_in_range(stmt_ref, idx) else {
+-        return SQLITE_RANGE;
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => {
++            release_failed_binding(blob, len, destructor);
++            return rc;
++        }
+     };
+     if blob.is_null() {
+-        let result = stmt_ref.stmt.bind_at(index, Value::Null);
+-        return sqlite3_bind_result(db, result);
++        return bind_value(stmt, index, Value::Null, None);
+     }
+-    // Negative n is undefined. SQLITE_ENABLE_API_ARMOR returns SQLITE_MISUSE.
+-    // Casting the signed length to usize builds a huge slice.
++    // A negative blob length is undefined in SQLite. Do not build a huge slice.
+     if len < 0 {
+         return SQLITE_MISUSE;
+     }
+-
+-    let slice_blob = std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec();
+-
+-    let val_blob = Value::from_blob(slice_blob);
+-
+-    let result = stmt_ref.stmt.bind_at(index, val_blob);
+-    let rc = sqlite3_bind_result(db, result);
+-    if rc != SQLITE_OK {
+-        return rc;
+-    }
+-
+-    if let Some(destructor_fn) = destructor {
+-        let ptr_val = destructor_fn as *const ffi::c_void;
+-        let static_ptr = std::ptr::null();
+-        let transient_ptr = usize::MAX as *const ffi::c_void;
+-
+-        if ptr_val != static_ptr && ptr_val != transient_ptr {
+-            destructor_fn(blob as *mut _);
+-        }
+-    }
+-
+-    SQLITE_OK
++    let value =
++        Value::from_blob(std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec());
++    bind_value(stmt, index, value, BindingOwner::new(blob, destructor))
+ }
+
+ #[no_mangle]
+@@ -2395,8 +2369,10 @@ pub unsafe extern "C" fn sqlite3_clear_bindings(stmt: *mut sqlite3_stmt) -> ffi:
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let access = &(*stmt).access;
+-    access.clear_bindings();
++    let count = (*stmt).access.metadata().parameters.count();
++    for index in 1..=count {
++        release_binding(stmt, NonZeroUsize::new(index).unwrap());
++    }
+     SQLITE_OK
+ }
+
+diff --git a/bindings/c/tests/sqlite3_binding_owners_tests.c b/bindings/c/tests/sqlite3_binding_owners_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5847fb453ae5c57899a187d878e0497dec58eaf
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_binding_owners_tests.c
+@@ -0,0 +1,89 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++struct Input { int id; char bytes[16]; };
++static sqlite3 *db;
++static sqlite3_stmt *stmt;
++static struct Input *inputs[8];
++static int counts[8], phase, reentry, null_calls;
++static int active;
++static void destroy(void *ptr) {
++    if (!ptr) { null_calls++; return; }
++    struct Input *input=(struct Input *)((char *)ptr - offsetof(struct Input,bytes));
++    int id=input->id;counts[id]++;
++    int params=-1,busy=-1,nested=-1,old=-1,empty=-1,second=-1,third=-1;
++    if (reentry && (phase==2 || phase==4)) {
++        params=sqlite3_bind_parameter_count(stmt);busy=sqlite3_stmt_busy(stmt);
++        char *expanded=sqlite3_expanded_sql(stmt);
++        old=expanded && strstr(expanded,"first")!=NULL;
++        empty=expanded && strstr(expanded,"NULL")!=NULL;
++        second=expanded && strstr(expanded,"second")!=NULL;
++        third=expanded && strstr(expanded,"third")!=NULL;
++        sqlite3_free(expanded);
++        nested=sqlite3_exec(db,"SELECT 11",NULL,NULL,NULL);
++    }
++    printf("{\"event\":\"destroy\",\"phase\":%d,\"id\":%d,\"params\":%d,\"busy\":%d,\"nested\":%d,\"old\":%d,\"empty\":%d,\"second\":%d,\"third\":%d}\n",phase,id,params,busy,nested,old,empty,second,third);
++    inputs[id]=NULL;free(input);
++}
++static char *input(int id,const char *text) {
++    struct Input *p=malloc(sizeof(*p));assert(p);p->id=id;strcpy(p->bytes,text);inputs[id]=p;return p->bytes;
++}
++static void observe(int rc) {
++    printf("{\"event\":\"after\",\"phase\":%d,\"rc\":%d,\"error\":%d,\"first\":%d,\"second\":%d,\"null\":%d}\n",phase,rc,sqlite3_errcode(db),counts[1],counts[2],null_calls);
++}
++static void clear_inputs(sqlite3_context *ctx,int argc,sqlite3_value **argv) {
++    (void)argc;(void)argv;
++    assert(active);
++    phase=4;observe(sqlite3_clear_bindings(stmt));
++    sqlite3_result_int(ctx,19);
++}
++static void several(const char *mode) {
++    active=!strcmp(mode,"active-clear");reentry=1;
++    assert(sqlite3_create_function_v2(db,"clear_inputs",0,SQLITE_UTF8,NULL,clear_inputs,NULL,NULL,NULL)==SQLITE_OK);
++    assert(sqlite3_prepare_v2(db,active?"SELECT clear_inputs(), ?1, ?2, ?3":"SELECT ?1, ?2, ?3",-1,&stmt,NULL)==SQLITE_OK);
++    phase=1;
++    assert(sqlite3_bind_text(stmt,1,input(1,"first"),5,destroy)==SQLITE_OK);
++    assert(sqlite3_bind_text(stmt,2,input(2,"second"),-1,destroy)==SQLITE_OK);
++    assert(sqlite3_bind_text(stmt,3,input(3,"third"),5,destroy)==SQLITE_OK);
++    if (active) {
++        assert(sqlite3_step(stmt)==SQLITE_ROW);
++        assert(sqlite3_column_int(stmt,0)==19);
++        for (int i=1;i<=3;i++) assert(sqlite3_column_type(stmt,i)==SQLITE_NULL);
++    } else if (!strcmp(mode,"multi-clear")) {
++        phase=4;observe(sqlite3_clear_bindings(stmt));
++    }
++    phase=5;int rc=sqlite3_finalize(stmt);stmt=NULL;observe(rc);
++    for (int i=1;i<=3;i++) assert(counts[i]==1);
++}
++int main(int argc,char **argv) {
++    assert(argc==2);const char *mode=argv[1];int blob=strstr(mode,"blob")!=NULL;reentry=!strncmp(mode,"reentry",7);
++    assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++    if (!strcmp(mode,"multi-clear") || !strcmp(mode,"active-clear") || !strcmp(mode,"multi-finalize")) {
++        several(mode);assert(sqlite3_close(db)==SQLITE_OK);return 0;
++    }
++    assert(sqlite3_prepare_v2(db,"SELECT ?1",-1,&stmt,NULL)==SQLITE_OK);
++    int range=!strncmp(mode,"range",5),null_input=!strncmp(mode,"null",4),negative=!strcmp(mode,"negative-text");
++    char *first=null_input?NULL:input(1,"first");phase=1;
++    int rc=blob?sqlite3_bind_blob(stmt,range?2:1,first,5,destroy):sqlite3_bind_text(stmt,range?2:1,first,negative?-1:5,destroy);observe(rc);
++    if (!range && !null_input) {
++        phase=2;
++        if (!strcmp(mode,"replace-int")) rc=sqlite3_bind_int(stmt,1,7);
++        else if (!strcmp(mode,"replace-null")) rc=sqlite3_bind_null(stmt,1);
++        else if (!strcmp(mode,"replace-double")) rc=sqlite3_bind_double(stmt,1,3.5);
++        else if (!strcmp(mode,"replace-static")) rc=sqlite3_bind_text(stmt,1,"static",6,SQLITE_STATIC);
++        else if (!strcmp(mode,"replace-transient")) rc=sqlite3_bind_blob(stmt,1,"copy",4,SQLITE_TRANSIENT);
++        else {
++            char *second=input(2,"second");
++            rc=blob?sqlite3_bind_blob(stmt,1,second,6,destroy):sqlite3_bind_text(stmt,1,second,6,destroy);
++        }
++        observe(rc);
++        phase=3;observe(sqlite3_reset(stmt));
++        phase=4;observe(sqlite3_clear_bindings(stmt));
++    }
++    phase=5;rc=sqlite3_finalize(stmt);stmt=NULL;observe(rc);assert(sqlite3_close(db)==SQLITE_OK);
++    for (int i=0;i<8;i++) free(inputs[i]);
++    return 0;
++}
+diff --git a/core/statement/access.rs b/core/statement/access.rs
+index 9d61412776f97a2ec21200b703c08a5a7ea8113c..031b71abc39e17b09cd5798c77ec6bef1f8abbc1 100644
+--- a/core/statement/access.rs
++++ b/core/statement/access.rs
+@@ -136,6 +136,14 @@ impl StatementAccess {
+         self.bindings.lock().unwrap().clear();
+     }
+
++    /// Clear one slot after its embedding-owned destructor has returned. The
++    /// C API releases slots in parameter order, including during VM callbacks.
++    pub fn clear_binding(&self, index: NonZeroUsize) {
++        if let Some(value) = self.bindings.lock().unwrap().get_mut(index.get() - 1) {
++            *value = Value::Null;
++        }
++    }
++
+     pub fn expanded_sql(&self) -> String {
+         let metadata = self.metadata();
+         let sql = &metadata.sql;
+@@ -221,6 +229,27 @@ mod tests {
+         assert_eq!(bindings.get(index), Value::Null);
+     }
+
++    #[test]
++    fn clearing_one_binding_preserves_later_slots_and_prior_reads() {
++        let mut bindings = Bindings::default();
++        let first = NonZeroUsize::new(1).unwrap();
++        let second = NonZeroUsize::new(2).unwrap();
++        bindings.bind(first, Value::from_text("first")).unwrap();
++        bindings.bind(second, Value::from_text("second")).unwrap();
++        let view = StatementAccess::new(
++            metadata("original"),
++            bindings.share(),
++            LiveMetrics::default().share(),
++        );
++        let already_read = bindings.get(first);
++        view.clear_binding(first);
++        assert_eq!(already_read, Value::from_text("first"));
++        assert_eq!(bindings.get(first), Value::Null);
++        assert_eq!(bindings.get(second), Value::from_text("second"));
++        view.clear_binding(second);
++        assert_eq!(bindings.get(second), Value::Null);
++    }
++
+     #[test]
+     fn refreshed_metadata_replaces_the_view_without_borrowing_old_readers() {
+         let view = StatementAccess::new(

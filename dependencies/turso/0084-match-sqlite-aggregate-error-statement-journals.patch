@@ -1,0 +1,176 @@
+diff --git a/bindings/c/tests/sqlite3_aggregate_abort_tests.c b/bindings/c/tests/sqlite3_aggregate_abort_tests.c
+new file mode 100644
+index 000000000..8043f73ce
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_aggregate_abort_tests.c
+@@ -0,0 +1,86 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++typedef struct { sqlite3_int64 sum; } State;
++static void scalar(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    sqlite3_int64 v = sqlite3_value_int64(argv[0]);
++    if (v == 1) sqlite3_result_error(ctx, "injected scalar error", -1);
++    else sqlite3_result_int64(ctx, v + 10);
++}
++static void step(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    State *s = sqlite3_aggregate_context(ctx, sizeof *s);
++    assert(s);
++    sqlite3_int64 v = sqlite3_value_int64(argv[0]);
++    s->sum += v;
++    if ((intptr_t)sqlite3_user_data(ctx) == 1 && v == 1)
++        sqlite3_result_error(ctx, "injected aggregate step error", -1);
++}
++static void inverse(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    State *s = sqlite3_aggregate_context(ctx, sizeof *s);
++    assert(s);
++    s->sum -= sqlite3_value_int64(argv[0]);
++}
++static void value(sqlite3_context *ctx) {
++    State *s = sqlite3_aggregate_context(ctx, 0);
++    if ((intptr_t)sqlite3_user_data(ctx) == 2 && s && s->sum == 1)
++        sqlite3_result_error(ctx, "injected aggregate result error", -1);
++    else sqlite3_result_int64(ctx, (s ? s->sum : 0) + 10);
++}
++static void execute(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++static void rows(sqlite3 *db, const char *label) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT x FROM t ORDER BY rowid", -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 first = sqlite3_column_int64(s, 0);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 second = sqlite3_column_int64(s, 0);
++    assert(sqlite3_step(s) == SQLITE_DONE);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    printf("{\"case\":\"%s\",\"first\":%lld,\"second\":%lld,\"autocommit\":%d}\n", label, (long long)first, (long long)second, sqlite3_get_autocommit(db));
++}
++#ifdef AGGREGATE_ABORT_STANDALONE
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    const char *mode = argv[1];
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    const char *sql;
++    if (!strcmp(mode, "builtin")) {
++        sql = "UPDATE t SET x=(SELECT sum(v) FROM (SELECT 9223372036854775807 v UNION ALL SELECT t.x))";
++    } else if (!strcmp(mode, "scalar")) {
++        assert(sqlite3_create_function_v2(db, "app_f", 1, SQLITE_UTF8, NULL, scalar, NULL, NULL, NULL) == SQLITE_OK);
++        sql = "UPDATE t SET x=app_f(x)";
++    } else {
++        intptr_t fault = strstr(mode, "step") ? 1 : 2;
++        if (!strncmp(mode, "aggregate", 9)) {
++            assert(sqlite3_create_function_v2(db, "app_f", 1, SQLITE_UTF8, (void *)fault, NULL, step, value, NULL) == SQLITE_OK);
++            sql = "UPDATE t SET x=(SELECT app_f(v) FROM (SELECT t.x v))";
++        } else {
++            assert(sqlite3_create_window_function(db, "app_f", 1, SQLITE_UTF8, (void *)fault, step, value, value, inverse, NULL) == SQLITE_OK);
++            sql = !strncmp(mode, "bounded", 7)
++                ? "UPDATE t SET x=(SELECT app_f(v) OVER (ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM (SELECT t.x v))"
++                : "UPDATE t SET x=(SELECT app_f(v) OVER () FROM (SELECT t.x v))";
++        }
++    }
++    execute(db, "CREATE TABLE t(x); INSERT INTO t VALUES(-1),(1); BEGIN");
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    printf("{\"case\":\"error\",\"rc\":%d,\"extended\":%d,\"autocommit\":%d}\n", rc, sqlite3_extended_errcode(db), sqlite3_get_autocommit(db));
++    rows(db, "after-error");
++    execute(db, "COMMIT");
++    rows(db, "committed");
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
++
++#endif
+diff --git a/core/translate/window.rs b/core/translate/window.rs
+index b368e6079..31adb80ef 100644
+--- a/core/translate/window.rs
++++ b/core/translate/window.rs
+@@ -1107,6 +1107,7 @@ fn emit_window_check_offset(
+     integer_only: bool,
+     pos: FrameBoundPosition,
+ ) {
++    program.mark_statement_may_abort();
+     let label_halt = program.allocate_label();
+     let label_ok = program.allocate_label();
+     let reg_zero = program.alloc_register();
+@@ -3861,6 +3862,7 @@ fn emit_first_value_nth_value_lookup(
+             // Validate N: must be a positive integer. Matches SQLite's
+             // `windowCheckValue(eCond=2)` at `window.c:1490-1506` — the
+             // error message is the verbatim SQLite string.
++            program.mark_statement_may_abort();
+             let lbl_n_ok = program.allocate_label();
+             let lbl_n_err = program.allocate_label();
+             program.emit_insn(Insn::MustBeInt {
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 1d88f9d23..ca0c20400 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -367,9 +367,9 @@ pub struct ProgramBuilder {
+     /// The mode in which the query is being executed.
+     mode: BuilderQueryMode,
+     pub flags: ProgramBuilderFlags,
+-    /// True once any `Insn::Function` or `Insn::TypeConversion` has been
+-    /// emitted. See [`Self::may_abort`].
+-    emitted_function_call: bool,
++    /// True once a scalar call, type conversion or window-bound check
++    /// requires a statement journal. See [`Self::may_abort`].
++    emitted_may_abort: bool,
+     next_free_register: usize,
+     free_register_ranges: Vec<Range<usize>>,
+     next_free_cursor_id: usize,
+@@ -962,7 +962,7 @@ impl ProgramBuilder {
+             mode: BuilderQueryMode::new(query_mode),
+             reg_result_cols_start: None,
+             flags: ProgramBuilderFlags::new(is_subprogram),
+-            emitted_function_call: false,
++            emitted_may_abort: false,
+             trigger,
+             resolve_type: ResolveType::Abort,
+             trigger_conflict_override: None,
+@@ -1190,12 +1190,17 @@ impl ProgramBuilder {
+
+     /// True if this statement may throw an ABORT exception. Combines the
+     /// translate paths' constraint analysis with emission taint: any emitted
+-    /// function call can raise at runtime, like SQLite's
+-    /// sqlite3VdbeAddFunctionCall() → sqlite3MayAbort(). The taint is a
++    /// scalar function call or window-bound check requires statement rollback,
++    /// like SQLite's sqlite3VdbeAddFunctionCall() and windowCheckValue(). The taint is a
+     /// separate monotonic bit (not folded into the flag) because the analysis
+     /// assigns the flag mid-translation and would clobber it.
+     pub const fn may_abort(&self) -> bool {
+-        self.flags.may_abort() || self.emitted_function_call
++        self.flags.may_abort() || self.emitted_may_abort
++    }
++
++    /// Preserve runtime checks even if later constraint analysis rewrites its flag.
++    pub const fn mark_statement_may_abort(&mut self) {
++        self.emitted_may_abort = true;
+     }
+
+     pub const fn capture_data_changes_info(&self) -> &Option<CaptureDataChangesInfo> {
+@@ -1600,12 +1605,10 @@ impl ProgramBuilder {
+             .set_readonly(self.flags.readonly() & insn.is_readonly());
+         self.flags
+             .set_reads_database_file(self.flags.reads_database_file() | insn.reads_database_file());
+-        // Any function can raise at runtime, and so can the conversion of a
+-        // type; see Self::may_abort.
+-        if matches!(insn, Insn::Function { .. } | Insn::TypeConversion { .. }
+-            | Insn::AggStep { .. } | Insn::AggInverse { .. }
+-            | Insn::AggValue { .. } | Insn::AggFinal { .. }) {
+-            self.emitted_function_call = true;
++        // SQLite marks scalar calls, but not aggregate opcodes, as may-abort.
++        // Window frame validation marks its own runtime error checks.
++        if matches!(insn, Insn::Function { .. } | Insn::TypeConversion { .. }) {
++            self.mark_statement_may_abort();
+         }
+         if let Insn::Column {
+             cursor_id,

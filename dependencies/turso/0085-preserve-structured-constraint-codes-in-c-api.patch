@@ -1,0 +1,73 @@
+diff --git a/bindings/c/README.md b/bindings/c/README.md
+index be219dd1e..7f2146cb6 100644
+--- a/bindings/c/README.md
++++ b/bindings/c/README.md
+@@ -11,6 +11,15 @@ This implementation provides SQLite3 API compatibility for Turso, allowing exist
+ 3. Maps SQLite operations to equivalent Turso operations
+ 4. Maintains API compatibility with SQLite
+
++## Constraint error codes
++
++When a storage provider returns a structured constraint error, the C binding
++preserves its subtype in `sqlite3_extended_errcode`. Calls return the primary
++code unless `sqlite3_extended_result_codes` enables extended return values.
++For example, a deferred foreign-key failure has primary code 19 and extended
++code 787. A refused COMMIT or outer SAVEPOINT release leaves the transaction
++open so the application can repair or roll back its changes.
++
+ ## Testing Strategy
+
+ We employ a dual-testing approach to ensure complete compatibility with SQLite:
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 0e05f6c2f..6d44498c2 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -4138,7 +4138,10 @@ fn limbo_err_code(err: &LimboError) -> i32 {
+ unsafe fn set_db_err(db: &mut sqlite3Inner, err: LimboError) -> i32 {
+     let code = if matches!(
+         err,
+-        LimboError::AbortRollback | LimboError::BusySnapshot | LimboError::ForeignKeyConstraint(_)
++        LimboError::AbortRollback
++            | LimboError::BusySnapshot
++            | LimboError::ForeignKeyConstraint(_)
++            | LimboError::ConstraintViolation(_)
+     ) {
+         err.sqlite_extended_result_code()
+     } else {
+diff --git a/bindings/c/tests/sqlite3_constraint_codes_tests.c b/bindings/c/tests/sqlite3_constraint_codes_tests.c
+new file mode 100644
+index 000000000..1e2bf6672
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_constraint_codes_tests.c
+@@ -0,0 +1,31 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++static void execute(sqlite3 *db,const char *sql) {
++ int rc=sqlite3_exec(db,sql,NULL,NULL,NULL);
++ if(rc)fprintf(stderr,"%s: %d %s\n",sql,rc,sqlite3_errmsg(db));
++ assert(rc==SQLITE_OK);
++}
++static void observe(sqlite3 *db,const char *stage,int rc) {
++ printf("{\"stage\":\"%s\",\"rc\":%d,\"extended\":%d,\"autocommit\":%d}\n",stage,rc,sqlite3_extended_errcode(db),sqlite3_get_autocommit(db));
++ fprintf(stderr,"%s: %s\n",stage,sqlite3_errmsg(db));
++}
++#ifdef CONSTRAINT_CODES_STANDALONE
++int main(int argc,char **argv) {
++ assert(argc==3);setvbuf(stdout,NULL,_IONBF,0);
++ int release=!strncmp(argv[1],"release",7);
++ sqlite3 *db=NULL;assert(sqlite3_open(argv[2],&db)==SQLITE_OK);
++ if(strstr(argv[1],"extended"))assert(sqlite3_extended_result_codes(db,1)==SQLITE_OK);
++ execute(db,"PRAGMA foreign_keys=ON;CREATE TABLE p(x PRIMARY KEY);CREATE TABLE c(x REFERENCES p DEFERRABLE INITIALLY DEFERRED)");
++ execute(db,release?"SAVEPOINT outer":"BEGIN");execute(db,"INSERT INTO c VALUES(9)");
++ sqlite3_stmt *stmt=NULL;
++ int rc=sqlite3_prepare_v2(db,release?"RELEASE outer":"COMMIT",-1,&stmt,NULL);observe(db,"prepare",rc);
++ rc=sqlite3_step(stmt);observe(db,"step",rc);
++ rc=sqlite3_reset(stmt);observe(db,"reset",rc);
++ rc=sqlite3_finalize(stmt);observe(db,"finalize",rc);
++ execute(db,release?"ROLLBACK TO outer;RELEASE outer":"ROLLBACK");
++ observe(db,"cleanup",0);assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
++
++#endif

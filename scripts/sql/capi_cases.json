@@ -1,0 +1,271 @@
+[
+  {
+    "name": "callbacks",
+    "file": "sqlite3_serialization_tests.c",
+    "modes": {
+      "default": 1,
+      "full": 1,
+      "nested": 1,
+      "separate": 1
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "calls",
+    "file": "sqlite3_serialized_calls_tests.c",
+    "modes": {
+      "step": 1,
+      "reset": 1,
+      "column": 1,
+      "bind": 1,
+      "close_v2": 1,
+      "changes": 1,
+      "prepare": 1,
+      "interrupt": 1,
+      "blob_read": 1,
+      "blob_write": 1,
+      "blob_close": 1
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "bindings",
+    "file": "sqlite3_bind_lifecycle_tests.c",
+    "modes": {
+      "all": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "owners",
+    "file": "sqlite3_binding_owners_tests.c",
+    "modes": {
+      "text": 7,
+      "blob": 7,
+      "range-text": 3,
+      "range-blob": 3,
+      "null-text": 2,
+      "null-blob": 2,
+      "negative-text": 7,
+      "replace-int": 6,
+      "replace-null": 6,
+      "replace-double": 6,
+      "replace-static": 6,
+      "replace-transient": 6,
+      "reentry-text": 7,
+      "reentry-blob": 7,
+      "multi-clear": 5,
+      "active-clear": 5,
+      "multi-finalize": 4
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "projection",
+    "file": "sqlite3_binding_projection_tests.c",
+    "modes": {
+      "direct": 3,
+      "expressions": 3,
+      "filter": 3,
+      "union": 3,
+      "sorted": 3,
+      "between-rows": 3,
+      "case": 3,
+      "coalesce": 3,
+      "union-expressions": 3,
+      "returning": 3
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "view",
+    "file": "sqlite3_callback_view_tests.c",
+    "modes": {
+      "clear-query": 4,
+      "reprepare": 3,
+      "trigger-count": 3,
+      "trigger-reset": 3,
+      "cleanup": 2
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "inspection",
+    "file": "sqlite3_active_inspection_tests.c",
+    "modes": {
+      "inspect": 2,
+      "reset-status": 2,
+      "clear-bindings": 2
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "metadata",
+    "file": "sqlite3_metadata_lifetime_tests.c",
+    "modes": {
+      "ordinary": 10,
+      "empty-alias": 7,
+      "empty-table": 4,
+      "reprepare": 16,
+      "reuse": 11
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "table-metadata",
+    "file": "sqlite3_table_metadata_tests.c",
+    "modes": {
+      "all": 31
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "metadata-histories",
+    "file": "sqlite3_table_metadata_histories_tests.c",
+    "modes": {
+      "foreign": 7,
+      "transaction": 8,
+      "savepoint": 8,
+      "reader": 8,
+      "read-callback": 9,
+      "write-callback": 9,
+      "returning-callback": 9,
+      "rename-reopen": 7,
+      "quoted-inputs": 7,
+      "uninitialized": 4,
+      "constant-first": 5,
+      "begin-first": 5,
+      "savepoint-first": 5,
+      "pragma-first": 5,
+      "prepare-first": 5,
+      "failed-prepare": 5,
+      "begin-cached": 5,
+      "constant-cached": 5,
+      "pragma-cached": 5,
+      "rollback-cache": 5,
+      "rollback-data-cache": 5,
+      "savepoint-cache": 5
+    },
+    "guard": "METADATA_HISTORY_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "attached-metadata",
+    "file": "sqlite3_attached_metadata_tests.c",
+    "modes": {
+      "foreign": 9,
+      "aux-rollback": 9,
+      "main-rollback": 9,
+      "temp-rollback": 9,
+      "aux-savepoint": 9,
+      "aux-data-rollback": 9,
+      "aux-data-savepoint": 9,
+      "temp-shadow": 11,
+      "transaction": 11,
+      "main-reader": 11,
+      "aux-reader": 11,
+      "reader": 11,
+      "read-only-commit": 9
+    },
+    "guard": "METADATA_HISTORY_STANDALONE",
+    "paths": 2,
+    "void": false
+  },
+  {
+    "name": "lazy-savepoint",
+    "file": "sqlite3_lazy_savepoint_tests.c",
+    "modes": {
+      "deferred": 5,
+      "explicit": 5,
+      "nested": 5,
+      "rolled": 5,
+      "cached": 5,
+      "held": 5,
+      "released": 5,
+      "duplicate": 5,
+      "empty": 9,
+      "temp-only": 9,
+      "attached-only": 9,
+      "deferred-fk": 6
+    },
+    "guard": "LAZY_SAVEPOINT_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "savepoint-schema",
+    "file": "sqlite3_savepoint_schema_tests.c",
+    "modes": {
+      "fresh": 9,
+      "cached": 9,
+      "prepared": 10,
+      "nested": 10,
+      "busy-first": 8
+    },
+    "guard": "SAVEPOINT_SCHEMA_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "failed-schema-retry",
+    "file": "sqlite3_failed_schema_retry_tests.c",
+    "modes": {
+      "main-query": 6,
+      "main-metadata": 8,
+      "aux-query": 6,
+      "aux-metadata": 8
+    },
+    "guard": "FAILED_SCHEMA_RETRY_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "aggregate-abort",
+    "file": "sqlite3_aggregate_abort_tests.c",
+    "modes": {
+      "builtin": 3,
+      "scalar": 3,
+      "aggregate-step": 3,
+      "aggregate-final": 3,
+      "window-step": 3,
+      "window-value": 3,
+      "bounded-step": 3,
+      "bounded-value": 3
+    },
+    "guard": "AGGREGATE_ABORT_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "constraint-codes",
+    "file": "sqlite3_constraint_codes_tests.c",
+    "modes": {
+      "release": 5,
+      "release-extended": 5,
+      "commit": 5,
+      "commit-extended": 5
+    },
+    "guard": "CONSTRAINT_CODES_STANDALONE",
+    "paths": 1,
+    "void": false
+  }
+]

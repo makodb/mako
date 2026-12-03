@@ -19,6 +19,7 @@ def main():
         raise SystemExit("Build the SQLite oracle inside the Mako build container")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build_sql/sqlite-oracle")
+    parser.add_argument("--build-shared", action="store_true")
     parser.add_argument("--check-lifecycle", action="store_true")
     parser.add_argument("--check-read-view", action="store_true")
     parser.add_argument("--check-transaction-state", action="store_true")
@@ -80,6 +81,11 @@ def main():
         raise SystemExit(f"Unexpected SQLite oracle identity: {identity}")
     print(identity)
     print(f"SQLite oracle: {binary}")
+    if args.build_shared:
+        subprocess.run([
+            "cc", "-O2", "-fPIC", "-shared", *features, "sqlite3.c", "-lm",
+            "-ldl", "-lpthread", "-o", str(output / "libsqlite3.so"),
+        ], cwd=output, check=True)
     if args.check_attachment_histories:
         oracle = output / "attachment-histories"
         subprocess.run([

@@ -1,0 +1,3588 @@
+diff --git a/bindings/c/README.md b/bindings/c/README.md
+index ec72143c6c08e71ada4d4f06e47a87a2f4e63fd2..e852f4ce1047ffd20ea8a2ced6e30d9b58c8ba00 100644
+--- a/bindings/c/README.md
++++ b/bindings/c/README.md
+@@ -106,6 +106,27 @@ jemalloc's static TLS, load jemalloc at process startup with `LD_PRELOAD`.
+ - Implements error handling similar to SQLite
+ - Maintains thread safety guarantees of SQLite
+
++## Callback inspection and serialization
++
++Implemented database and statement operations share a connection admission lock.
++Another thread waits while an operation is active. A callback on the same thread
++can run SQL on a sibling statement. Interrupt remains available from another
++thread while a statement is running.
++
++Statement metadata, bindings, and counters have separately owned callback views.
++A callback can inspect its originating statement without borrowing the executing
++VM. Active trigger counters contribute to the parent counter, including a reset
++of that counter. Schema recompilation refreshes metadata and result caches.
++
++`sqlite3_active_inspection_tests.c` compares callback metadata and busy state.
++`sqlite3_callback_view_tests.c` covers schema changes, nested trigger counters,
++and cleanup callbacks. Its `clear-query` mode and the broader
++`sqlite3_binding_projection_tests.c` currently expose an unresolved compiler
++issue: some projected parameters retain values loaded before a callback clears
++the bindings. Keep those SQLite comparisons as failing discovery cases until
++parameter evaluation placement is fixed. Do not treat the other passing modes
++as full callback compatibility or a completed memory-safety audit.
++
+ ## Contributing
+
+ When adding new features or fixing bugs:
+diff --git a/bindings/c/src/api_lock.rs b/bindings/c/src/api_lock.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..48e34359c8b45983f23d9d40844e6595631459ed
+--- /dev/null
++++ b/bindings/c/src/api_lock.rs
+@@ -0,0 +1,113 @@
++//! Serialize calls on one C connection while allowing callbacks to re-enter.
++use std::{
++    marker::PhantomData,
++    rc::Rc,
++    sync::{Arc, Condvar, Mutex},
++    thread::{self, ThreadId},
++};
++
++#[derive(Default)]
++pub(super) struct ApiLock {
++    state: Mutex<State>,
++    changed: Condvar,
++}
++
++#[derive(Default)]
++struct State {
++    owner: Option<ThreadId>,
++    depth: usize,
++}
++
++/// Own the lock independently of a handle that close or finalize may release.
++/// A guard must leave on its entering thread, including through callbacks.
++pub(super) struct ApiGuard {
++    lock: Arc<ApiLock>,
++    _same_thread: PhantomData<Rc<()>>,
++}
++
++impl ApiLock {
++    pub(super) fn enter(self: &Arc<Self>) -> ApiGuard {
++        let lock = self.clone();
++        let caller = thread::current().id();
++        let mut state = lock.state.lock().unwrap();
++        while state.owner.is_some_and(|owner| owner != caller) {
++            state = lock.changed.wait(state).unwrap();
++        }
++        state.owner = Some(caller);
++        state.depth = state
++            .depth
++            .checked_add(1)
++            .expect("C API lock depth overflow");
++        drop(state);
++        ApiGuard {
++            lock,
++            _same_thread: PhantomData,
++        }
++    }
++}
++
++impl Drop for ApiGuard {
++    fn drop(&mut self) {
++        let mut state = self.lock.state.lock().unwrap();
++        assert_eq!(state.owner, Some(thread::current().id()));
++        assert!(state.depth > 0);
++        state.depth -= 1;
++        if state.depth == 0 {
++            state.owner = None;
++            self.lock.changed.notify_one();
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::{sync::mpsc, time::Duration};
++
++    #[test]
++    fn nested_calls_exclude_another_thread_until_every_guard_leaves() {
++        let lock = Arc::new(ApiLock::default());
++        let outer = lock.enter();
++        let inner = lock.enter();
++        let (started, start) = mpsc::channel();
++        let (entered, entry) = mpsc::channel();
++        let peer = lock.clone();
++        let worker = thread::spawn(move || {
++            started.send(()).unwrap();
++            let _guard = peer.enter();
++            entered.send(()).unwrap();
++        });
++        start.recv_timeout(Duration::from_secs(2)).unwrap();
++        assert!(entry.recv_timeout(Duration::from_millis(30)).is_err());
++        drop(outer);
++        assert!(entry.recv_timeout(Duration::from_millis(30)).is_err());
++        drop(inner);
++        entry.recv_timeout(Duration::from_secs(2)).unwrap();
++        worker.join().unwrap();
++    }
++
++    #[test]
++    fn another_connection_can_execute_while_a_callback_is_held() {
++        let first = Arc::new(ApiLock::default());
++        let _held = first.enter();
++        let second = Arc::new(ApiLock::default());
++        let (entered, entry) = mpsc::channel();
++        let worker = thread::spawn(move || {
++            let _guard = second.enter();
++            entered.send(()).unwrap();
++        });
++        entry.recv_timeout(Duration::from_secs(2)).unwrap();
++        worker.join().unwrap();
++    }
++
++    #[test]
++    fn guard_survives_releasing_the_connection_reference() {
++        let lock = Arc::new(ApiLock::default());
++        let weak = Arc::downgrade(&lock);
++        let guard = lock.enter();
++        drop(lock);
++        assert!(weak.upgrade().is_some());
++        drop(guard);
++        assert!(weak.upgrade().is_none());
++    }
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 0f5ef6017e762a0d00c25eb78baab42540dee845..1b7268b1c4a68f3ea34da9989f219491e7af3501 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1,9 +1,10 @@
+ #![allow(clippy::missing_safety_doc)]
+ #![allow(non_camel_case_types)]
+
++use std::cell::{Cell, UnsafeCell};
+ use std::ffi::{self, CStr, CString};
+ use std::num::NonZeroUsize;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use tracing::trace;
+ use turso_core::{CheckpointMode, LimboError, Value};
+@@ -12,6 +13,8 @@ use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+ use turso_ext::Value as ExtValue;
+
+ mod aggregate;
++mod api_lock;
++use api_lock::{ApiGuard, ApiLock};
+ #[cfg(any(not(feature = "external-storage"), test))]
+ use turso_sqlite::SqliteDialect;
+ use turso_sqlite::{SQLITE_VERSION, SQLITE_VERSION_NUMBER};
+@@ -29,7 +32,9 @@ static SQLITE_VERSION_C_STRING: OnceLock<CString> = OnceLock::new();
+ /// `sqlite_search_count`.
+ #[no_mangle]
+ #[allow(non_upper_case_globals)]
+-pub static mut sqlite3_search_count: ffi::c_int = 0;
++// The TCL harness accesses this test-only symbol sequentially as a C int.
++// Rust writers on independent connections must not race with one another.
++pub static sqlite3_search_count: AtomicI32 = AtomicI32::new(0);
+
+ /// Test-only export of core's SQLite varint encoder for the TCL harness's
+ /// btree_varint_test command (upstream test3.c). `buf` must have room for
+@@ -212,6 +217,8 @@ pub const SQLITE_DBCONFIG_TRUSTED_SCHEMA: ffi::c_int = 1017;
+
+ pub struct sqlite3 {
+     pub(crate) inner: Mutex<sqlite3Inner>,
++    // Declared after inner so callback destruction retains the admission lock.
++    api_lock: Arc<ApiLock>,
+ }
+
+ struct LiveConnection {
+@@ -296,6 +303,7 @@ impl sqlite3 {
+         };
+         Self {
+             inner: Mutex::new(inner),
++            api_lock: Arc::new(ApiLock::default()),
+         }
+     }
+
+@@ -322,6 +330,7 @@ impl sqlite3 {
+                 #[cfg(feature = "external-storage")]
+                 external_context: None,
+             }),
++            api_lock: Arc::new(ApiLock::default()),
+         }
+     }
+
+@@ -337,21 +346,32 @@ impl sqlite3 {
+     }
+ }
+
++// Only immutable ownership is read before admission. Mutable statement data
++// is behind UnsafeCell; entry points acquire db.api_lock before borrowing it.
+ pub struct sqlite3_stmt {
++    state: UnsafeCell<StatementState>,
+     pub(crate) db: Arc<sqlite3>,
+-    pub(crate) stmt: turso_core::Statement,
+-    /// NUL-terminated copy of the statement's SQL, backing sqlite3_sql():
+-    /// the returned pointer must stay valid until finalize.
+-    pub(crate) sql: CString,
+-    /// Parameter names handed out by sqlite3_bind_parameter_name, which
+-    /// must stay valid until finalize.
+-    pub(crate) param_name_cache: Vec<(ffi::c_int, CString)>,
++    /// NUL-terminated SQL, valid until finalize, including during callbacks.
++    sql: CString,
++    // List traversal during a sibling's callback must not borrow its VM state.
++    next: Cell<*mut sqlite3_stmt>,
++    // Read without borrowing the VM, including from its own SQL callbacks.
++    // SQLite requires reset before rebinding after any execution result.
++    can_bind: Cell<bool>,
++    busy: Cell<bool>,
++    running: Cell<bool>,
++    access: Arc<turso_core::StatementAccess>,
++    /// Parameter name pointers remain valid until finalize, including reentry.
++    param_name_cache: UnsafeCell<Vec<(ffi::c_int, CString)>>,
++}
++
++struct StatementState {
++    stmt: turso_core::Statement,
+     pub(crate) destructors: Vec<(
+         usize,
+         Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+         *mut ffi::c_void,
+     )>,
+-    pub(crate) next: *mut sqlite3_stmt,
+     pub(crate) text_cache: Vec<Vec<u8>>,
+     /// Cached values for sqlite3_column_value().
+     /// Populated lazily per column; cleared on each step/reset.
+@@ -375,24 +395,48 @@ fn register_csv_module(conn: &Arc<turso_core::Connection>) {
+ }
+
+ impl sqlite3_stmt {
+-    pub fn new(db: Arc<sqlite3>, stmt: turso_core::Statement) -> Self {
++    pub fn new(db: Arc<sqlite3>, mut stmt: turso_core::Statement) -> Self {
+         let n_cols = stmt.num_columns();
+         let sql = CString::new(stmt.get_sql()).unwrap_or_default();
++        let access = stmt.access();
+         Self {
++            state: UnsafeCell::new(StatementState {
++                stmt,
++                destructors: Vec::new(),
++                text_cache: vec![vec![]; n_cols],
++                value_cache: (0..n_cols).map(|_| None).collect(),
++                prev_search_count: 0,
++                last_result: None,
++            }),
+             db,
+-            stmt,
+             sql,
+-            param_name_cache: Vec::new(),
+-            destructors: Vec::new(),
+-            next: std::ptr::null_mut(),
+-            text_cache: vec![vec![]; n_cols],
+-            value_cache: (0..n_cols).map(|_| None).collect(),
+-            prev_search_count: 0,
+-            last_result: None,
++            next: Cell::new(std::ptr::null_mut()),
++            can_bind: Cell::new(true),
++            busy: Cell::new(false),
++            running: Cell::new(false),
++            access,
++            param_name_cache: UnsafeCell::new(Vec::new()),
+         }
+     }
++}
++
++/// Caller keeps the handle alive through admission, as required by the C API.
++/// The returned guard owns the lock even when close/finalize frees the handle.
++unsafe fn enter_db(db: *mut sqlite3) -> Option<ApiGuard> {
++    db.as_ref().map(|db| db.api_lock.enter())
++}
++
++unsafe fn enter_stmt(stmt: *mut sqlite3_stmt) -> Option<ApiGuard> {
++    stmt.as_ref().map(|stmt| stmt.db.api_lock.enter())
++}
++
++impl StatementState {
+     #[inline]
+     fn clear_text_cache(&mut self) {
++        // Recompiling SELECT * can change the result shape during step.
++        let columns = self.stmt.num_columns();
++        self.text_cache.resize_with(columns, Vec::new);
++        self.value_cache.resize_with(columns, || None);
+         // Drop per-column buffers for the previous row
+         for r in &mut self.text_cache {
+             r.clear();
+@@ -839,6 +883,7 @@ fn temp_database_path() -> std::path::PathBuf {
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_close(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     trace!("sqlite3_close");
+     if db.is_null() {
+         return SQLITE_OK;
+@@ -863,6 +908,7 @@ pub unsafe extern "C" fn sqlite3_close(db: *mut sqlite3) -> ffi::c_int {
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_close_v2(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     trace!("sqlite3_close_v2");
+     if db.is_null() {
+         return SQLITE_OK;
+@@ -885,6 +931,7 @@ pub unsafe extern "C" fn sqlite3_db_filename(
+     db: *mut sqlite3,
+     db_name: *const ffi::c_char,
+ ) -> *const ffi::c_char {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return std::ptr::null();
+     }
+@@ -918,6 +965,7 @@ pub unsafe extern "C" fn sqlite3_progress_handler(
+     callback: Option<unsafe extern "C" fn(*mut ffi::c_void) -> ffi::c_int>,
+     context: *mut ffi::c_void,
+ ) {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return;
+     }
+@@ -973,6 +1021,7 @@ pub unsafe extern "C" fn sqlite3_busy_handler(
+     callback: Option<BusyHandlerFn>,
+     context: *mut ffi::c_void,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1024,6 +1073,7 @@ pub unsafe extern "C" fn sqlite3_db_readonly(
+     db: *mut sqlite3,
+     db_name: *const ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return -1;
+     }
+@@ -1056,6 +1106,7 @@ fn database_readonly(conn: &turso_core::Connection, name: &str) -> ffi::c_int {
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_busy_timeout(db: *mut sqlite3, ms: ffi::c_int) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1102,6 +1153,7 @@ pub unsafe extern "C" fn sqlite3_set_authorizer(
+     _callback: Option<sqlite3_authorizer_callback>,
+     _context: *mut ffi::c_void,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1125,6 +1177,7 @@ pub unsafe extern "C" fn sqlite3_prepare_v2(
+     out_stmt: *mut *mut sqlite3_stmt,
+     tail: *mut *const ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(raw_db) };
+     if !out_stmt.is_null() {
+         *out_stmt = std::ptr::null_mut();
+     }
+@@ -1198,7 +1251,7 @@ pub unsafe extern "C" fn sqlite3_prepare_v2(
+     }
+     let new_stmt = Box::leak(Box::new(sqlite3_stmt::new(db_handle.clone(), stmt)));
+
+-    new_stmt.next = db.stmt_list;
++    new_stmt.next.set(db.stmt_list);
+     db.stmt_list = new_stmt;
+
+     *out_stmt = new_stmt;
+@@ -1218,19 +1271,26 @@ pub unsafe extern "C" fn sqlite3_prepare_v3(
+     out_stmt: *mut *mut sqlite3_stmt,
+     tail: *mut *const ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     sqlite3_prepare_v2(db, sql, n_byte, out_stmt, tail)
+ }
+
+-unsafe fn reset_statement(stmt: &mut sqlite3_stmt) -> ffi::c_int {
+-    let previous = stmt.last_result.take();
+-    // Core reset halts buffered RETURNING and releases active readers/writers.
+-    // Stepping to completion would evaluate unread rows or retry a busy write.
+-    let cleanup = stmt.stmt.reset();
+-    stmt.prev_search_count = 0;
+-    stmt.clear_text_cache();
+-    let mut db = stmt.db.inner.lock().unwrap();
++// Caller holds the connection admission guard. Each state borrow ends before
++// a cleanup callback can re-enter and inspect the statement list or run SQL.
++unsafe fn reset_statement(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let state = (*stmt).state.get();
++    let previous = (*state).last_result.take();
++    (*stmt).running.set(true);
++    let cleanup = (*state).stmt.reset();
++    (*state).stmt.synchronize_access();
++    (*stmt).running.set(false);
++    (*stmt).busy.set(false);
++    (*stmt).can_bind.set(true);
++    (*state).prev_search_count = 0;
++    (*state).clear_text_cache();
++    let owner = &(*stmt).db;
++    let mut db = owner.inner.lock().unwrap();
+     if let Err(error) = cleanup {
+-        // A failed commit/cleanup is observable even after a successful row.
+         return set_db_err(&mut db, error);
+     }
+     match previous {
+@@ -1240,91 +1300,94 @@ unsafe fn reset_statement(stmt: &mut sqlite3_stmt) -> ffi::c_int {
+             db.p_err = message;
+             code & db.err_mask
+         }
+-        // An unexecuted statement must not overwrite another statement's error.
+         None => SQLITE_OK,
+     }
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_OK;
+     }
+-    let stmt_ref = &mut *stmt;
+-    let result = reset_statement(stmt_ref);
+-
++    let result = reset_statement(stmt);
+     {
+-        let mut db_inner = stmt_ref.db.inner.lock().unwrap();
+-
+-        if db_inner.stmt_list == stmt {
+-            db_inner.stmt_list = stmt_ref.next;
++        let owner = &(*stmt).db;
++        let mut db = owner.inner.lock().unwrap();
++        let next = (*stmt).next.get();
++        if db.stmt_list == stmt {
++            db.stmt_list = next;
+         } else {
+-            let mut current = db_inner.stmt_list;
++            let mut current = db.stmt_list;
+             while !current.is_null() {
+-                let current_ref = &mut *current;
+-                if current_ref.next == stmt {
+-                    current_ref.next = stmt_ref.next;
++                if (*current).next.get() == stmt {
++                    (*current).next.set(next);
+                     break;
+                 }
+-                current = current_ref.next;
++                current = (*current).next.get();
+             }
+         }
+     }
+-
+-    for (_idx, destructor_opt, ptr) in stmt_ref.destructors.drain(..) {
+-        if let Some(destructor_fn) = destructor_opt {
+-            destructor_fn(ptr);
++    let state = (*stmt).state.get();
++    // A destructor can re-enter on a sibling; release the vector borrow first.
++    let destructors = std::mem::take(&mut (*state).destructors);
++    for (_idx, destructor, ptr) in destructors {
++        if let Some(destructor) = destructor {
++            destructor(ptr);
+         }
+     }
+-    stmt_ref.clear_text_cache();
+-    let _ = Box::from_raw(stmt);
++    (*state).clear_text_cache();
++    drop(Box::from_raw(stmt));
+     result
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let stmt = &mut *stmt;
+-    if stmt.stmt.execution_state().is_terminal() {
+-        // An explicit step after a terminal result starts a new execution.
+-        // A running BUSY statement keeps its position. Discard the preceding
+-        // result here, but still return any new failure from reset itself.
+-        stmt.last_result = None;
++    let state = (*stmt).state.get();
++    if (*state).stmt.execution_state().is_terminal() {
++        (*state).last_result = None;
+         let rc = reset_statement(stmt);
+         if rc != SQLITE_OK {
+-            let db = stmt.db.inner.lock().unwrap();
+-            stmt.last_result = Some((db.err_code, db.p_err.clone()));
++            let owner = &(*stmt).db;
++            let db = owner.inner.lock().unwrap();
++            (*state).last_result = Some((db.err_code, db.p_err.clone()));
+             return rc;
+         }
+     }
+-    // Do not hold the handle lock across the step. A user-defined function
+-    // invoked mid-step may re-enter the C API on the same handle (SQLite
+-    // allows e.g. a nested prepare/step from inside a scalar callback), and
+-    // re-locking the non-reentrant mutex on the same thread deadlocks.
+-    // Nothing here needs the lock while stepping: core's Connection is
+-    // internally synchronized, and the statement itself was never protected
+-    // by the handle lock to begin with.
+-    let res = stmt
++    (*stmt).can_bind.set(false);
++    (*stmt).busy.set(true);
++    (*stmt).running.set(true);
++    // Admission remains held across callbacks, but the diagnostic mutex does
++    // not. The same thread can prepare/step/finalize a sibling statement.
++    let res = (*state)
+         .stmt
+         .run_one_step_blocking(|| Ok(()), || Ok(()))
+         .map(|row| row.is_some());
+-    stmt.clear_text_cache();
+-    let mut db_inner = stmt.db.inner.lock().unwrap();
++    (*state).stmt.synchronize_access();
++    (*stmt).running.set(false);
++    (*stmt).busy.set((*state).stmt.is_busy());
++    (*state).clear_text_cache();
++    let owner = &(*stmt).db;
++    let mut db = owner.inner.lock().unwrap();
+     let rc = match res {
+-        Ok(true) => set_db_err_code(&mut db_inner, SQLITE_ROW),
+-        Ok(false) => set_db_err_code(&mut db_inner, SQLITE_DONE),
+-        Err(LimboError::Busy) => set_db_err_code(&mut db_inner, SQLITE_BUSY),
+-        Err(LimboError::Interrupt) => set_db_err_code(&mut db_inner, SQLITE_INTERRUPT),
+-        Err(err) => set_db_err(&mut db_inner, err),
++        Ok(true) => set_db_err_code(&mut db, SQLITE_ROW),
++        Ok(false) => set_db_err_code(&mut db, SQLITE_DONE),
++        Err(LimboError::Busy) => set_db_err_code(&mut db, SQLITE_BUSY),
++        Err(LimboError::Interrupt) => set_db_err_code(&mut db, SQLITE_INTERRUPT),
++        Err(err) => set_db_err(&mut db, err),
+     };
+-    stmt.last_result = Some((db_inner.err_code, db_inner.p_err.clone()));
+-    drop(db_inner);
+-    let current = stmt.stmt.metrics().search_count;
+-    let delta = current - stmt.prev_search_count;
+-    stmt.prev_search_count = current;
+-    sqlite3_search_count = sqlite3_search_count.saturating_add(delta as ffi::c_int);
++    (*state).last_result = Some((db.err_code, db.p_err.clone()));
++    drop(db);
++    let current = (*state).stmt.metrics().search_count;
++    let delta = current - (*state).prev_search_count;
++    (*state).prev_search_count = current;
++    let _ = sqlite3_search_count.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
++        Some(count.saturating_add(delta as ffi::c_int))
++    });
+     rc
+ }
+
+@@ -1349,6 +1412,7 @@ pub unsafe extern "C" fn sqlite3_exec(
+     context: *mut ffi::c_void,
+     err: *mut *mut ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() || sql.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1390,7 +1454,10 @@ pub unsafe extern "C" fn sqlite3_exec(
+             let n_cols = sqlite3_column_count(stmt);
+             if column_names.is_empty() {
+                 column_names = (0..n_cols as usize)
+-                    .map(|i| CString::new((*stmt).stmt.get_column_name(i).as_bytes()).unwrap())
++                    .map(|i| {
++                        CString::new((*(*stmt).state.get()).stmt.get_column_name(i).as_bytes())
++                            .unwrap()
++                    })
+                     .collect();
+             }
+             let mut col_ptrs: Vec<*mut ffi::c_char> = column_names
+@@ -1429,15 +1496,17 @@ pub unsafe extern "C" fn sqlite3_exec(
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_reset(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         // sqlite3 returns SQLITE_OK if( pStmt==0 ){
+         return SQLITE_OK;
+     }
+-    reset_statement(&mut *stmt)
++    reset_statement(stmt)
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_changes64(db: *mut sqlite3) -> i64 {
++    let _api = unsafe { enter_db(db) };
+     let db: &sqlite3 = &*db;
+     let inner = db.inner.lock().unwrap();
+     inner.connection().map_or(0, |conn| conn.changes())
+@@ -1445,29 +1514,29 @@ pub unsafe extern "C" fn sqlite3_changes64(db: *mut sqlite3) -> i64 {
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_changes(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     sqlite3_changes64(db) as ffi::c_int
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_stmt_readonly(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return 1;
+     }
+-    if (*stmt).stmt.get_program().is_readonly() {
+-        1
+-    } else {
+-        0
+-    }
++    let access = &(*stmt).access;
++    access.metadata().readonly as ffi::c_int
+ }
+
+ /// True if the statement has been stepped but has neither returned
+ /// SQLITE_DONE nor been reset.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_stmt_busy(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return 0;
+     }
+-    (*stmt).stmt.is_busy() as ffi::c_int
++    (*stmt).busy.get() as ffi::c_int
+ }
+
+ #[no_mangle]
+@@ -1476,11 +1545,12 @@ pub unsafe extern "C" fn sqlite3_stmt_status(
+     op: ffi::c_int,
+     reset_flg: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return 0;
+     }
+
+-    let stmt = &mut *stmt;
++    let access = &(*stmt).access;
+     let counter = match op {
+         SQLITE_STMTSTATUS_FULLSCAN_STEP => turso_core::StatementStatusCounter::FullscanStep,
+         SQLITE_STMTSTATUS_SORT => turso_core::StatementStatusCounter::Sort,
+@@ -1496,10 +1566,7 @@ pub unsafe extern "C" fn sqlite3_stmt_status(
+         _ => return 0,
+     };
+
+-    let value = stmt.stmt.stmt_status(counter);
+-    if reset_flg != 0 {
+-        stmt.stmt.reset_stmt_status(counter);
+-    }
++    let value = access.stmt_status(counter, reset_flg != 0);
+
+     value.min(ffi::c_int::MAX as u64) as ffi::c_int
+ }
+@@ -1510,6 +1577,7 @@ pub unsafe extern "C" fn sqlite3_next_stmt(
+     db: *mut sqlite3,
+     stmt: *mut sqlite3_stmt,
+ ) -> *mut sqlite3_stmt {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return std::ptr::null_mut();
+     }
+@@ -1518,8 +1586,7 @@ pub unsafe extern "C" fn sqlite3_next_stmt(
+         let db = db.inner.lock().unwrap();
+         db.stmt_list
+     } else {
+-        let stmt = &mut *stmt;
+-        stmt.next
++        (*stmt).next.get()
+     }
+ }
+
+@@ -1547,6 +1614,7 @@ pub unsafe extern "C" fn sqlite3_deserialize(
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_get_autocommit(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return 1;
+     }
+@@ -1561,6 +1629,7 @@ pub unsafe extern "C" fn sqlite3_get_autocommit(db: *mut sqlite3) -> ffi::c_int
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_total_changes64(db: *mut sqlite3) -> i64 {
++    let _api = unsafe { enter_db(db) };
+     let db: &sqlite3 = &*db;
+     let inner = db.inner.lock().unwrap();
+     inner.connection().map_or(0, |conn| conn.total_changes())
+@@ -1568,11 +1637,13 @@ pub unsafe extern "C" fn sqlite3_total_changes64(db: *mut sqlite3) -> i64 {
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_total_changes(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     sqlite3_total_changes64(db) as ffi::c_int
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_last_insert_rowid(db: *mut sqlite3) -> i64 {
++    let _api = unsafe { enter_db(db) };
+     let db: &sqlite3 = &*db;
+     let inner = db.inner.lock().unwrap();
+     inner
+@@ -1752,6 +1823,7 @@ pub unsafe extern "C" fn turso_db_config_int(
+     value: ffi::c_int,
+     p_out: *mut ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1779,6 +1851,7 @@ pub unsafe extern "C" fn turso_db_config_int(
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_db_handle(stmt: *mut sqlite3_stmt) -> *mut sqlite3 {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return std::ptr::null_mut();
+     }
+@@ -1851,6 +1924,7 @@ pub unsafe extern "C" fn sqlite3_free(ptr: *mut ffi::c_void) {
+ /// Returns the error code for the most recent failed API call to connection.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_errcode(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1875,6 +1949,7 @@ pub unsafe extern "C" fn sqlite3_extended_result_codes(
+     db: *mut sqlite3,
+     onoff: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -1940,6 +2015,7 @@ pub unsafe extern "C" fn sqlite3_backup_finish(_backup: *mut ffi::c_void) -> ffi
+ /// statement and stays valid until sqlite3_finalize.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_sql(stmt: *mut sqlite3_stmt) -> *const ffi::c_char {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return std::ptr::null();
+     }
+@@ -1953,13 +2029,14 @@ pub unsafe extern "C" fn sqlite3_sql(stmt: *mut sqlite3_stmt) -> *const ffi::c_c
+ #[no_mangle]
+ #[deny(unsafe_op_in_unsafe_fn)]
+ pub unsafe extern "C" fn sqlite3_expanded_sql(stmt: *mut sqlite3_stmt) -> *mut ffi::c_char {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return std::ptr::null_mut();
+     }
+     // SAFETY: stmt checked non-null just above; caller guarantees it points
+     // to a live sqlite3_stmt for the duration of the call.
+-    let stmt: &sqlite3_stmt = unsafe { &*stmt };
+-    let expanded = stmt.stmt.expanded_sql();
++    let access = unsafe { &(*stmt).access };
++    let expanded = access.expanded_sql();
+     let n = expanded.len();
+     let buf = unsafe { libc::malloc(n + 1) } as *mut ffi::c_char;
+     if buf.is_null() {
+@@ -1977,10 +2054,14 @@ pub unsafe extern "C" fn sqlite3_expanded_sql(stmt: *mut sqlite3_stmt) -> *mut f
+ /// (before the first step, after SQLITE_DONE, or after a reset).
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_data_count(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return 0;
+     }
+-    let stmt = &*stmt;
++    if stmt.is_null() || (*stmt).running.get() {
++        return 0;
++    }
++    let stmt = &*(*stmt).state.get();
+     match stmt.stmt.row() {
+         Some(row) => row.len() as ffi::c_int,
+         None => 0,
+@@ -1989,12 +2070,16 @@ pub unsafe extern "C" fn sqlite3_data_count(stmt: *mut sqlite3_stmt) -> ffi::c_i
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_bind_parameter_count(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+-    let stmt = &*stmt;
+-    stmt.stmt.parameters_count() as ffi::c_int
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() {
++        return 0;
++    }
++    let access = &(*stmt).access;
++    access.metadata().parameters.count() as ffi::c_int
+ }
+
+ #[inline]
+-fn sqlite3_bind_index_in_range(stmt: &sqlite3_stmt, idx: ffi::c_int) -> Option<NonZeroUsize> {
++fn sqlite3_bind_index_in_range(stmt: &StatementState, idx: ffi::c_int) -> Option<NonZeroUsize> {
+     let idx = NonZeroUsize::new(idx as usize)?;
+     let max = stmt.stmt.parameters_count();
+     if idx.get() > max {
+@@ -2004,14 +2089,38 @@ fn sqlite3_bind_index_in_range(stmt: &sqlite3_stmt, idx: ffi::c_int) -> Option<N
+     }
+ }
+
+-unsafe fn sqlite3_bind_result(
+-    stmt: &mut sqlite3_stmt,
+-    result: Result<(), LimboError>,
+-) -> ffi::c_int {
++/// Must run before borrowing the VM, because a function callback may try to
++/// bind its own currently executing statement. Admission permits that reentry.
++unsafe fn bind_is_misuse(stmt: *mut sqlite3_stmt) -> bool {
++    if (*stmt).can_bind.get() {
++        return false;
++    }
++    let owner = &(*stmt).db;
++    set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_MISUSE);
++    true
++}
++
++/// Failed text/blob binds still release caller-owned inputs. SQLite excludes
++/// NULL inputs, negative lengths and the STATIC/TRANSIENT sentinel callbacks.
++unsafe fn release_failed_binding(
++    value: *const ffi::c_void,
++    len: ffi::c_int,
++    destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++) {
++    if value.is_null() || len < 0 {
++        return;
++    }
++    if let Some(destroy) = destructor {
++        if destroy as usize != usize::MAX {
++            destroy(value.cast_mut());
++        }
++    }
++}
++
++unsafe fn sqlite3_bind_result(db: &sqlite3, result: Result<(), LimboError>) -> ffi::c_int {
+     match result {
+         Ok(()) => SQLITE_OK,
+         Err(err) => {
+-            let db = &stmt.db;
+             let mut inner = db.inner.lock().unwrap();
+             set_db_err(&mut inner, err)
+         }
+@@ -2026,26 +2135,31 @@ pub unsafe extern "C" fn sqlite3_bind_parameter_name(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *const ffi::c_char {
+-    let stmt = &mut *stmt;
+-    let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() || idx <= 0 {
++        return std::ptr::null();
++    }
++    let access = &(*stmt).access;
++    let metadata = access.metadata();
++    let Some(index) = NonZeroUsize::new(idx as usize) else {
+         return std::ptr::null();
+     };
+-
+-    if let Some(cached) = stmt.param_name_cache.iter().find(|(i, _)| *i == idx) {
+-        return cached.1.as_ptr();
++    if !metadata.parameters.has_slot(index) {
++        return std::ptr::null();
+     }
+-    match stmt
+-        .stmt
+-        .parameters()
+-        .name(index)
+-        .and_then(|n| CString::new(n).ok())
+-    {
+-        Some(c_string) => {
+-            stmt.param_name_cache.push((idx, c_string));
+-            stmt.param_name_cache.last().unwrap().1.as_ptr()
+-        }
+-        None => std::ptr::null(),
++    let cache = &mut *(*stmt).param_name_cache.get();
++    if let Some((_, name)) = cache.iter().find(|(i, _)| *i == idx) {
++        return name.as_ptr();
+     }
++    let Some(name) = metadata
++        .parameters
++        .name(index)
++        .and_then(|name| CString::new(name).ok())
++    else {
++        return std::ptr::null();
++    };
++    cache.push((idx, name));
++    cache.last().unwrap().1.as_ptr()
+ }
+
+ #[no_mangle]
+@@ -2053,36 +2167,39 @@ pub unsafe extern "C" fn sqlite3_bind_parameter_index(
+     stmt: *mut sqlite3_stmt,
+     name: *const ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() || name.is_null() {
+         return 0;
+     }
+-
+-    let stmt = &*stmt;
+-    let name_str = match CStr::from_ptr(name).to_str() {
+-        Ok(s) => s,
+-        Err(_) => return 0,
++    let Ok(name) = CStr::from_ptr(name).to_str() else {
++        return 0;
+     };
+-
+-    if let Some(index) = stmt.stmt.parameter_index(name_str) {
+-        index.get() as ffi::c_int
+-    } else {
+-        0
+-    }
++    let access = &(*stmt).access;
++    access
++        .metadata()
++        .parameters
++        .index(name)
++        .map_or(0, |index| index.get() as ffi::c_int)
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_bind_null(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+
+-    let stmt = &mut *stmt;
++    if bind_is_misuse(stmt) {
++        return SQLITE_MISUSE;
++    }
++    let db = &(*stmt).db;
++    let stmt = &mut *(*stmt).state.get();
+     let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
+         return SQLITE_RANGE;
+     };
+
+     let result = stmt.stmt.bind_at(index, Value::Null);
+-    sqlite3_bind_result(stmt, result)
++    sqlite3_bind_result(db, result)
+ }
+
+ #[no_mangle]
+@@ -2091,6 +2208,7 @@ pub unsafe extern "C" fn sqlite3_bind_int(
+     idx: ffi::c_int,
+     val: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     sqlite3_bind_int64(stmt, idx, i64::from(val))
+ }
+
+@@ -2100,16 +2218,21 @@ pub unsafe extern "C" fn sqlite3_bind_int64(
+     idx: ffi::c_int,
+     val: i64,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let stmt = &mut *stmt;
++    if bind_is_misuse(stmt) {
++        return SQLITE_MISUSE;
++    }
++    let db = &(*stmt).db;
++    let stmt = &mut *(*stmt).state.get();
+     let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
+         return SQLITE_RANGE;
+     };
+
+     let result = stmt.stmt.bind_at(index, Value::from_i64(val));
+-    sqlite3_bind_result(stmt, result)
++    sqlite3_bind_result(db, result)
+ }
+
+ #[no_mangle]
+@@ -2118,16 +2241,21 @@ pub unsafe extern "C" fn sqlite3_bind_double(
+     idx: ffi::c_int,
+     val: f64,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let stmt = &mut *stmt;
++    if bind_is_misuse(stmt) {
++        return SQLITE_MISUSE;
++    }
++    let db = &(*stmt).db;
++    let stmt = &mut *(*stmt).state.get();
+     let Some(index) = sqlite3_bind_index_in_range(stmt, idx) else {
+         return SQLITE_RANGE;
+     };
+
+     let result = stmt.stmt.bind_at(index, Value::from_f64(val));
+-    sqlite3_bind_result(stmt, result)
++    sqlite3_bind_result(db, result)
+ }
+
+ #[no_mangle]
+@@ -2138,16 +2266,22 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+     len: ffi::c_int,
+     destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let stmt_ref = &mut *stmt;
++    if bind_is_misuse(stmt) {
++        release_failed_binding(text.cast(), len, destructor);
++        return SQLITE_MISUSE;
++    }
++    let db = &(*stmt).db;
++    let stmt_ref = &mut *(*stmt).state.get();
+     let Some(index) = sqlite3_bind_index_in_range(stmt_ref, idx) else {
+         return SQLITE_RANGE;
+     };
+     if text.is_null() {
+         let result = stmt_ref.stmt.bind_at(index, Value::Null);
+-        return sqlite3_bind_result(stmt_ref, result);
++        return sqlite3_bind_result(db, result);
+     }
+
+     let static_ptr = std::ptr::null();
+@@ -2172,7 +2306,7 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+     if ptr_val == transient_ptr {
+         let val = Value::from_text(str_value);
+         let result = stmt_ref.stmt.bind_at(index, val);
+-        let rc = sqlite3_bind_result(stmt_ref, result);
++        let rc = sqlite3_bind_result(db, result);
+         if rc != SQLITE_OK {
+             return rc;
+         }
+@@ -2180,7 +2314,7 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+         let slice = std::slice::from_raw_parts(text.cast::<u8>(), str_value.len());
+         let val = Value::from_text(std::str::from_utf8(slice).unwrap());
+         let result = stmt_ref.stmt.bind_at(index, val);
+-        let rc = sqlite3_bind_result(stmt_ref, result);
++        let rc = sqlite3_bind_result(db, result);
+         if rc != SQLITE_OK {
+             return rc;
+         }
+@@ -2188,7 +2322,7 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+         let slice = std::slice::from_raw_parts(text.cast::<u8>(), str_value.len());
+         let val = Value::from_text(std::str::from_utf8(slice).unwrap());
+         let result = stmt_ref.stmt.bind_at(index, val);
+-        let rc = sqlite3_bind_result(stmt_ref, result);
++        let rc = sqlite3_bind_result(db, result);
+         if rc != SQLITE_OK {
+             return rc;
+         }
+@@ -2209,16 +2343,22 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+     len: ffi::c_int,
+     destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let stmt_ref = &mut *stmt;
++    if bind_is_misuse(stmt) {
++        release_failed_binding(blob.cast(), len, destructor);
++        return SQLITE_MISUSE;
++    }
++    let db = &(*stmt).db;
++    let stmt_ref = &mut *(*stmt).state.get();
+     let Some(index) = sqlite3_bind_index_in_range(stmt_ref, idx) else {
+         return SQLITE_RANGE;
+     };
+     if blob.is_null() {
+         let result = stmt_ref.stmt.bind_at(index, Value::Null);
+-        return sqlite3_bind_result(stmt_ref, result);
++        return sqlite3_bind_result(db, result);
+     }
+     // Negative n is undefined. SQLITE_ENABLE_API_ARMOR returns SQLITE_MISUSE.
+     // Casting the signed length to usize builds a huge slice.
+@@ -2231,7 +2371,7 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+     let val_blob = Value::from_blob(slice_blob);
+
+     let result = stmt_ref.stmt.bind_at(index, val_blob);
+-    let rc = sqlite3_bind_result(stmt_ref, result);
++    let rc = sqlite3_bind_result(db, result);
+     if rc != SQLITE_OK {
+         return rc;
+     }
+@@ -2251,13 +2391,12 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_clear_bindings(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
+         return SQLITE_MISUSE;
+     }
+-
+-    let stmt_ref = &mut *stmt;
+-    stmt_ref.stmt.clear_bindings();
+-
++    let access = &(*stmt).access;
++    access.clear_bindings();
+     SQLITE_OK
+ }
+
+@@ -2266,7 +2405,11 @@ pub unsafe extern "C" fn sqlite3_column_type(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> ffi::c_int {
+-    let stmt = &mut *stmt;
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() || (*stmt).running.get() {
++        return SQLITE_NULL;
++    }
++    let stmt = &mut *(*stmt).state.get();
+     let row = stmt
+         .stmt
+         .row()
+@@ -2283,8 +2426,12 @@ pub unsafe extern "C" fn sqlite3_column_type(
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_column_count(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+-    let stmt = &mut *stmt;
+-    stmt.stmt.num_columns() as ffi::c_int
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() {
++        return 0;
++    }
++    let access = &(*stmt).access;
++    access.metadata().columns.len() as ffi::c_int
+ }
+
+ #[no_mangle]
+@@ -2292,17 +2439,24 @@ pub unsafe extern "C" fn sqlite3_column_decltype(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *const ffi::c_char {
+-    let stmt = &mut *stmt;
+-    let Some(idx) = result_column_index(stmt, idx) else {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() {
+         return std::ptr::null();
+-    };
+-
+-    if let Some(val) = stmt.stmt.get_column_decltype(idx) {
+-        let c_string = CString::new(val).expect("CString::new failed");
+-        c_string.into_raw()
+-    } else {
+-        std::ptr::null()
+     }
++    let Ok(index) = usize::try_from(idx) else {
++        return std::ptr::null();
++    };
++    let access = &(*stmt).access;
++    let metadata = access.metadata();
++    let Some(column) = metadata.columns.get(index) else {
++        return std::ptr::null();
++    };
++    let Some(value) = &column.declared_type else {
++        return std::ptr::null();
++    };
++    CString::new(value.as_str())
++        .expect("CString::new failed")
++        .into_raw()
+ }
+
+ #[no_mangle]
+@@ -2310,20 +2464,25 @@ pub unsafe extern "C" fn sqlite3_column_name(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *const ffi::c_char {
+-    let stmt = &mut *stmt;
+-    let Some(idx) = result_column_index(stmt, idx) else {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() {
++        return std::ptr::null();
++    }
++    let Ok(index) = usize::try_from(idx) else {
+         return std::ptr::null();
+     };
+-
+-    let binding = stmt.stmt.get_column_name(idx).into_owned();
+-    let val = binding.as_str();
+-
+-    if val.is_empty() {
++    let access = &(*stmt).access;
++    let metadata = access.metadata();
++    let Some(column) = metadata.columns.get(index) else {
++        return std::ptr::null();
++    };
++    let value = &column.name;
++    if value.is_empty() {
+         return std::ptr::null();
+     }
+-
+-    let c_string = CString::new(val).expect("CString::new failed");
+-    c_string.into_raw()
++    CString::new(value.as_str())
++        .expect("CString::new failed")
++        .into_raw()
+ }
+
+ #[no_mangle]
+@@ -2331,41 +2490,36 @@ pub unsafe extern "C" fn sqlite3_column_table_name(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *const ffi::c_char {
+-    let stmt = &mut *stmt;
+-    let Some(idx) = result_column_index(stmt, idx) else {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() {
++        return std::ptr::null();
++    }
++    let Ok(index) = usize::try_from(idx) else {
+         return std::ptr::null();
+     };
+-
+-    let binding = stmt
+-        .stmt
+-        .get_column_table_name(idx)
+-        .map(|cow| cow.into_owned())
+-        .unwrap_or_default();
+-    let val = binding.as_str();
+-
+-    if val.is_empty() {
++    let access = &(*stmt).access;
++    let metadata = access.metadata();
++    let Some(column) = metadata.columns.get(index) else {
++        return std::ptr::null();
++    };
++    let Some(value) = &column.table_name else {
++        return std::ptr::null();
++    };
++    if value.is_empty() {
+         return std::ptr::null();
+     }
+-
+-    let c_string = CString::new(val).expect("CString::new failed");
+-    c_string.into_raw()
+-}
+-
+-/// Converts a C column index to `usize`, or returns None when it is outside
+-/// the statement's result columns, as SQLite does for an out-of-range index.
+-fn result_column_index(stmt: &sqlite3_stmt, idx: ffi::c_int) -> Option<usize> {
+-    usize::try_from(idx)
+-        .ok()
+-        .filter(|&idx| idx < stmt.stmt.num_columns())
++    CString::new(value.as_str())
++        .expect("CString::new failed")
++        .into_raw()
+ }
+
+ /// Returns the value at column `idx` of the current row, or None when there
+ /// is no current row or the index is out of range.
+ unsafe fn column_value(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'static Value> {
+-    if stmt.is_null() || idx < 0 {
++    if stmt.is_null() || idx < 0 || (*stmt).running.get() {
+         return None;
+     }
+-    let stmt = &mut *stmt;
++    let stmt = &mut *(*stmt).state.get();
+     let row = stmt.stmt.row()?;
+     row.get::<&Value>(idx as usize).ok()
+ }
+@@ -2377,6 +2531,7 @@ unsafe fn column_value(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'sta
+ /// fail on a legal call.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_column_int64(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> i64 {
++    let _api = unsafe { enter_stmt(stmt) };
+     column_value(stmt, idx).map_or(0, value_to_int64)
+ }
+
+@@ -2385,11 +2540,13 @@ pub unsafe extern "C" fn sqlite3_column_int(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     sqlite3_column_int64(stmt, idx) as ffi::c_int
+ }
+
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_column_double(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> f64 {
++    let _api = unsafe { enter_stmt(stmt) };
+     column_value(stmt, idx).map_or(0.0, value_to_double)
+ }
+
+@@ -2422,15 +2579,15 @@ fn value_to_double(value: &Value) -> f64 {
+ /// holding the column's text conversion. None for NULL.
+ unsafe fn column_text_cache(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'static Vec<u8>> {
+     let value = column_value(stmt, idx)?;
+-    let stmt = &mut *stmt;
++    let cache = &mut (*(*stmt).state.get()).text_cache;
+     let i = idx as usize;
+-    if i >= stmt.text_cache.len() {
++    if i >= cache.len() {
+         return None;
+     }
+-    if stmt.text_cache[i].is_empty() {
+-        stmt.text_cache[i] = text_with_nul(value)?;
++    if cache[i].is_empty() {
++        cache[i] = text_with_nul(value)?;
+     }
+-    Some(&stmt.text_cache[i])
++    Some(&cache[i])
+ }
+
+ /// The value as NUL-terminated text: text bytes as-is, raw blob bytes, or
+@@ -2451,6 +2608,7 @@ pub unsafe extern "C" fn sqlite3_column_blob(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *const ffi::c_void {
++    let _api = unsafe { enter_stmt(stmt) };
+     if matches!(column_value(stmt, idx), Some(Value::Null) | None) {
+         return std::ptr::null();
+     }
+@@ -2467,6 +2625,7 @@ pub unsafe extern "C" fn sqlite3_column_bytes(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
+     match column_text_cache(stmt, idx) {
+         Some(cache) => (cache.len() - 1) as ffi::c_int,
+         None => 0,
+@@ -2606,6 +2765,7 @@ pub unsafe extern "C" fn sqlite3_column_text(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *const ffi::c_uchar {
++    let _api = unsafe { enter_stmt(stmt) };
+     match column_text_cache(stmt, idx) {
+         Some(cache) => cache.as_ptr() as *const ffi::c_uchar,
+         None => std::ptr::null(),
+@@ -2621,10 +2781,11 @@ pub unsafe extern "C" fn sqlite3_column_value(
+     stmt: *mut sqlite3_stmt,
+     idx: ffi::c_int,
+ ) -> *mut ffi::c_void {
+-    if stmt.is_null() || idx < 0 {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() || idx < 0 || (*stmt).running.get() {
+         return std::ptr::null_mut();
+     }
+-    let stmt = &mut *stmt;
++    let stmt = &mut *(*stmt).state.get();
+     let i = idx as usize;
+     if i >= stmt.value_cache.len() {
+         return std::ptr::null_mut();
+@@ -2730,6 +2891,7 @@ pub unsafe extern "C" fn sqlite3_get_table(
+     pn_column: *mut ffi::c_int,
+     pz_err_msg: *mut *mut ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() || sql.is_null() || paz_result.is_null() {
+         return SQLITE_ERROR;
+     }
+@@ -2957,9 +3119,13 @@ pub unsafe extern "C" fn sqlite3_aggregate_context(
+     context: *mut ffi::c_void,
+     n: ffi::c_int,
+ ) -> *mut ffi::c_void {
+-    if context.is_null() { return std::ptr::null_mut(); }
++    if context.is_null() {
++        return std::ptr::null_mut();
++    }
+     let ctx = &mut *(context as *mut SqliteContext);
+-    let Some(allocation) = ctx.aggregate.as_mut() else { return std::ptr::null_mut(); };
++    let Some(allocation) = ctx.aggregate.as_mut() else {
++        return std::ptr::null_mut();
++    };
+     if !ctx.aggregate_started && n > 0 {
+         ctx.aggregate_started = true;
+         *allocation = sqlite3_malloc(n);
+@@ -2974,6 +3140,17 @@ pub unsafe extern "C" fn sqlite3_aggregate_context(
+     *allocation
+ }
+
++struct SqliteBlob {
++    inner: UnsafeCell<Option<turso_core::Blob>>,
++    api_lock: Arc<ApiLock>,
++}
++
++unsafe fn enter_blob(blob: *mut ffi::c_void) -> Option<ApiGuard> {
++    (blob as *mut SqliteBlob)
++        .as_ref()
++        .map(|blob| blob.api_lock.enter())
++}
++
+ // `unsafe_op_in_unsafe_fn`: opt this FFI entry point out of the legacy rule that an
+ // `unsafe fn` body is one big implicit `unsafe` block. Every raw-pointer operation
+ // must now sit in its own minimal `unsafe {}` with a SAFETY note, and the compiler
+@@ -2990,6 +3167,7 @@ pub unsafe extern "C" fn sqlite3_blob_open(
+     flags: ffi::c_int,
+     blob_out: *mut *mut ffi::c_void,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if blob_out.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3004,6 +3182,7 @@ pub unsafe extern "C" fn sqlite3_blob_open(
+     // SAFETY: db checked non-null just above; caller guarantees it points to a live
+     // sqlite3 for the duration of the call.
+     let db: &sqlite3 = unsafe { &*db };
++    let api_lock = db.api_lock.clone();
+     let mut db = db.inner.lock().unwrap();
+     // SAFETY: db_name checked non-null; caller guarantees a valid NUL-terminated C string.
+     let database = match unsafe { CStr::from_ptr(db_name) }.to_str() {
+@@ -3037,7 +3216,12 @@ pub unsafe extern "C" fn sqlite3_blob_open(
+     match conn.blob_open(table, column, rowid, flags != 0) {
+         Ok(blob) => {
+             // SAFETY: blob_out is non-null (checked); we transfer ownership of the box.
+-            unsafe { *blob_out = Box::into_raw(Box::new(blob)) as *mut ffi::c_void };
++            unsafe {
++                *blob_out = Box::into_raw(Box::new(SqliteBlob {
++                    inner: UnsafeCell::new(Some(blob)),
++                    api_lock,
++                })) as *mut ffi::c_void
++            };
+             SQLITE_OK
+         }
+         // SAFETY: set_db_err only touches the already-valid &mut inner handle.
+@@ -3053,6 +3237,7 @@ pub unsafe extern "C" fn sqlite3_blob_read(
+     n: ffi::c_int,
+     offset: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_blob(blob) };
+     if blob.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3064,7 +3249,11 @@ pub unsafe extern "C" fn sqlite3_blob_read(
+     }
+     // SAFETY: blob checked non-null; caller guarantees it is a live handle from
+     // sqlite3_blob_open that has not been closed.
+-    let blob = unsafe { &mut *(blob as *mut turso_core::Blob) };
++    let blob = unsafe {
++        (&mut *(*(blob as *mut SqliteBlob)).inner.get())
++            .as_mut()
++            .unwrap()
++    };
+     if n == 0 {
+         // A zero-length read still range-checks the offset and still fails on an
+         // expired handle, but must never manufacture a slice from the data pointer:
+@@ -3094,6 +3283,7 @@ pub unsafe extern "C" fn sqlite3_blob_write(
+     n: ffi::c_int,
+     offset: ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_blob(blob) };
+     if blob.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3102,7 +3292,11 @@ pub unsafe extern "C" fn sqlite3_blob_write(
+         return SQLITE_ERROR;
+     }
+     // SAFETY: blob checked non-null; caller guarantees it is a live, open handle.
+-    let blob = unsafe { &mut *(blob as *mut turso_core::Blob) };
++    let blob = unsafe {
++        (&mut *(*(blob as *mut SqliteBlob)).inner.get())
++            .as_mut()
++            .unwrap()
++    };
+     if n == 0 {
+         // See sqlite3_blob_read: keep the range/expiry/read-only checks without
+         // touching the possibly-NULL data pointer.
+@@ -3126,12 +3320,17 @@ pub unsafe extern "C" fn sqlite3_blob_write(
+ #[no_mangle]
+ #[deny(unsafe_op_in_unsafe_fn)]
+ pub unsafe extern "C" fn sqlite3_blob_bytes(blob: *mut ffi::c_void) -> ffi::c_int {
++    let _api = unsafe { enter_blob(blob) };
+     if blob.is_null() {
+         return 0;
+     }
+     // SAFETY: blob checked non-null; caller guarantees a live, open handle. Shared
+     // (&) borrow only.
+-    let blob = unsafe { &*(blob as *const turso_core::Blob) };
++    let blob = unsafe {
++        (&*(*(blob as *mut SqliteBlob)).inner.get())
++            .as_ref()
++            .unwrap()
++    };
+     // A value cannot legitimately exceed SQLite's 2^31-1 length limit; if one
+     // somehow does, abort rather than hand the C caller a truncated length it
+     // would use to size buffers.
+@@ -3143,6 +3342,7 @@ pub unsafe extern "C" fn sqlite3_blob_bytes(blob: *mut ffi::c_void) -> ffi::c_in
+ #[no_mangle]
+ #[deny(unsafe_op_in_unsafe_fn)]
+ pub unsafe extern "C" fn sqlite3_blob_close(blob: *mut ffi::c_void) -> ffi::c_int {
++    let _api = unsafe { enter_blob(blob) };
+     if blob.is_null() {
+         return SQLITE_OK;
+     }
+@@ -3150,7 +3350,8 @@ pub unsafe extern "C" fn sqlite3_blob_close(blob: *mut ffi::c_void) -> ffi::c_in
+     // reports whether the final commit of pending writes succeeded.
+     // SAFETY: blob checked non-null; caller guarantees it came from a single
+     // sqlite3_blob_open and is not double-closed, so reclaiming the box is sound.
+-    let blob = unsafe { Box::from_raw(blob as *mut turso_core::Blob) };
++    let mut handle = unsafe { Box::from_raw(blob as *mut SqliteBlob) };
++    let blob = handle.inner.get_mut().take().unwrap();
+     match blob.close() {
+         Ok(()) => SQLITE_OK,
+         Err(err) => limbo_err_code(&err),
+@@ -3207,6 +3408,7 @@ pub unsafe extern "C" fn sqlite3_create_collation_v2(
+     cmp: Option<unsafe extern "C" fn() -> ffi::c_int>,
+     destroy: Option<unsafe extern "C" fn()>,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() || name.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3288,7 +3490,10 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+     final_: Option<unsafe extern "C" fn()>,
+     destroy: Option<unsafe extern "C" fn()>,
+ ) -> ffi::c_int {
+-    create_function(db, name, n_args, enc, context, func, step, final_, None, None, destroy)
++    let _api = unsafe { enter_db(db) };
++    create_function(
++        db, name, n_args, enc, context, func, step, final_, None, None, destroy,
++    )
+ }
+
+ #[allow(clippy::too_many_arguments)]
+@@ -3355,7 +3560,13 @@ unsafe fn create_function(
+         return set_db_err_code(&mut inner, SQLITE_BUSY);
+     }
+     let key = (func_name.to_ascii_lowercase(), n_args);
+-    let previous = (*db).inner.lock().unwrap().function_callbacks.get(&key).cloned();
++    let previous = (*db)
++        .inner
++        .lock()
++        .unwrap()
++        .function_callbacks
++        .get(&key)
++        .cloned();
+     if let Some(previous) = previous {
+         previous.destroy_before_replacement();
+     }
+@@ -3382,8 +3593,14 @@ unsafe fn create_function(
+             let api = conn._build_turso_ext();
+             let core_context = Arc::into_raw(callback.clone()) as usize;
+             let rc = (api.register_scalar_function)(
+-                api.ctx, name, n_args, enc & SQLITE_DETERMINISTIC != 0,
+-                core_context, dispatch_scalar_callback, Some(destroy_scalar_callback), None,
++                api.ctx,
++                name,
++                n_args,
++                enc & SQLITE_DETERMINISTIC != 0,
++                core_context,
++                dispatch_scalar_callback,
++                Some(destroy_scalar_callback),
++                None,
+             );
+             conn._free_extension_ctx(api);
+             if rc != turso_ext::ResultCode::OK {
+@@ -3393,7 +3610,15 @@ unsafe fn create_function(
+             }
+         }
+         FunctionCallbacks::Aggregate { .. } => {
+-            if conn.register_native_aggregate(func_name, n_args, enc & SQLITE_DETERMINISTIC != 0, aggregate::Factory(callback.clone())).is_err() {
++            if conn
++                .register_native_aggregate(
++                    func_name,
++                    n_args,
++                    enc & SQLITE_DETERMINISTIC != 0,
++                    aggregate::Factory(callback.clone()),
++                )
++                .is_err()
++            {
+                 return SQLITE_ERROR;
+             }
+         }
+@@ -3436,12 +3661,16 @@ pub unsafe extern "C" fn sqlite3_create_window_function(
+     x_inverse: Option<unsafe extern "C" fn()>,
+     destroy: Option<unsafe extern "C" fn()>,
+ ) -> ffi::c_int {
+-    create_function(db, name, n_args, enc, context, None, x_step, x_final, x_value, x_inverse, destroy)
++    let _api = unsafe { enter_db(db) };
++    create_function(
++        db, name, n_args, enc, context, None, x_step, x_final, x_value, x_inverse, destroy,
++    )
+ }
+
+ /// Returns the error message for the most recent failed API call to connection.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_errmsg(db: *mut sqlite3) -> *const ffi::c_char {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return sqlite3_errstr(SQLITE_NOMEM);
+     }
+@@ -3469,6 +3698,7 @@ pub unsafe extern "C" fn sqlite3_errmsg(db: *mut sqlite3) -> *const ffi::c_char
+ /// Returns the extended error code for the most recent failed API call to connection.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_extended_errcode(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3576,6 +3806,7 @@ pub unsafe extern "C" fn sqlite3_wal_checkpoint(
+     db: *mut sqlite3,
+     db_name: *const ffi::c_char,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     sqlite3_wal_checkpoint_v2(
+         db,
+         db_name,
+@@ -3593,6 +3824,7 @@ pub unsafe extern "C" fn sqlite3_wal_checkpoint_v2(
+     log_size: *mut ffi::c_int,
+     checkpoint_count: *mut ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3655,6 +3887,7 @@ pub unsafe extern "C" fn libsql_wal_frame_count(
+     db: *mut sqlite3,
+     p_frame_count: *mut u32,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3697,6 +3930,7 @@ pub unsafe extern "C" fn libsql_wal_get_frame(
+     p_frame: *mut u8,
+     frame_len: u32,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3737,6 +3971,7 @@ pub unsafe extern "C" fn libsql_wal_insert_frame(
+     frame_len: u32,
+     p_conflict: *mut i32,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3766,6 +4001,7 @@ pub unsafe extern "C" fn libsql_wal_insert_frame(
+ /// connection is closed.
+ #[no_mangle]
+ pub unsafe extern "C" fn libsql_wal_disable_checkpoint(db: *mut sqlite3) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+@@ -3798,6 +4034,7 @@ pub unsafe extern "C" fn sqlite3_table_column_metadata(
+     p_primary_key: *mut ffi::c_int,
+     p_autoinc: *mut ffi::c_int,
+ ) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
+     trace!("sqlite3_table_column_metadata");
+
+     let mut rc = SQLITE_OK;
+diff --git a/bindings/c/tests/sqlite3_active_inspection_tests.c b/bindings/c/tests/sqlite3_active_inspection_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c12dae308810d18088e3049bf94fb44354a47b3e
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_active_inspection_tests.c
+@@ -0,0 +1,49 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++struct State { sqlite3 *db; sqlite3_stmt *stmt; const char *mode; int calls, failures; };
++static void inspect(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    struct State *s=sqlite3_user_data(ctx);
++    assert(argc==1); s->calls++;
++    int value=sqlite3_value_int(argv[0]);
++    int busy=sqlite3_stmt_busy(s->stmt);
++    s->failures += busy != 1;
++    int readonly=sqlite3_stmt_readonly(s->stmt);
++    int run=sqlite3_stmt_status(s->stmt,SQLITE_STMTSTATUS_RUN,!strcmp(s->mode,"reset-status"));
++    int steps=sqlite3_stmt_status(s->stmt,SQLITE_STMTSTATUS_VM_STEP,0);
++    int params=sqlite3_bind_parameter_count(s->stmt);
++    const char *name=sqlite3_bind_parameter_name(s->stmt,1);
++    int named=name && !strcmp(name,":p");
++    int index=sqlite3_bind_parameter_index(s->stmt,":p");
++    int columns=sqlite3_column_count(s->stmt);
++    const char *column=sqlite3_column_name(s->stmt,0);
++    int column_named=column && !strcmp(column,"inspect(:p)");
++    char *expanded=sqlite3_expanded_sql(s->stmt);
++    int expanded_value=expanded && strstr(expanded,"42")!=NULL;
++    sqlite3_free(expanded);
++    int clear=-1;
++    if (!strcmp(s->mode,"clear-bindings")) clear=sqlite3_clear_bindings(s->stmt);
++    int next=sqlite3_next_stmt(s->db,NULL)==s->stmt;
++    int owner=sqlite3_db_handle(s->stmt)==s->db;
++    int sql=strcmp(sqlite3_sql(s->stmt),"SELECT inspect(:p)")==0;
++    printf("{\"event\":\"callback\",\"busy\":%d,\"readonly\":%d,\"run\":%d,\"vm_steps\":%d,\"params\":%d,\"named\":%d,\"index\":%d,\"columns\":%d,\"column_named\":%d,\"expanded_value\":%d,\"clear\":%d,\"next\":%d,\"owner\":%d,\"sql\":%d,\"value\":%d}\n",busy,readonly,run,steps,params,named,index,columns,column_named,expanded_value,clear,next,owner,sql,value);
++    sqlite3_result_int(ctx,value);
++}
++int main(int argc,char **argv) {
++    assert(argc==2);struct State s={.mode=argv[1]};
++    assert(sqlite3_open(":memory:",&s.db)==SQLITE_OK);
++    assert(sqlite3_create_function_v2(s.db,"inspect",1,SQLITE_UTF8,&s,inspect,NULL,NULL,NULL)==SQLITE_OK);
++    assert(sqlite3_prepare_v2(s.db,"SELECT inspect(:p)",-1,&s.stmt,NULL)==SQLITE_OK);
++    assert(sqlite3_bind_int(s.stmt,1,42)==SQLITE_OK);
++    int first=sqlite3_step(s.stmt), value=sqlite3_column_int(s.stmt,0);
++    int run=sqlite3_stmt_status(s.stmt,SQLITE_STMTSTATUS_RUN,0);
++    int terminal=sqlite3_step(s.stmt);
++    char *expanded=sqlite3_expanded_sql(s.stmt);
++    int cleared=expanded && strstr(expanded,"NULL")!=NULL;
++    sqlite3_free(expanded);
++    assert(sqlite3_finalize(s.stmt)==SQLITE_OK);
++    assert(sqlite3_close(s.db)==SQLITE_OK);
++    printf("{\"event\":\"after\",\"mode\":\"%s\",\"first\":%d,\"value\":%d,\"run\":%d,\"terminal\":%d,\"cleared\":%d,\"callbacks\":%d}\n",s.mode,first,value,run,terminal,cleared,s.calls);
++    return s.failures ? 1 : 0;
++}
+diff --git a/bindings/c/tests/sqlite3_bind_lifecycle_tests.c b/bindings/c/tests/sqlite3_bind_lifecycle_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2deb0a39970cf82b9ccd089aeb15e8cc811b948
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_bind_lifecycle_tests.c
+@@ -0,0 +1,41 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++static int destroyed;
++static void destroy(void *p) { assert(p); destroyed++; }
++int main(void) {
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    int failures = 0;
++    for (int terminal = 0; terminal < 2; ++terminal) {
++        for (int type = 0; type < 5; ++type) {
++            sqlite3_stmt *stmt = NULL;
++            assert(sqlite3_prepare_v2(db,"SELECT ?1",-1,&stmt,NULL)==SQLITE_OK);
++            assert(sqlite3_bind_int(stmt,1,42)==SQLITE_OK);
++            assert(sqlite3_step(stmt)==SQLITE_ROW);
++            if (terminal) assert(sqlite3_step(stmt)==SQLITE_DONE);
++            destroyed = 0;
++            char input[]="value";
++            int rc = type==0 ? sqlite3_bind_null(stmt,1) :
++                type==1 ? sqlite3_bind_int64(stmt,1,8) :
++                type==2 ? sqlite3_bind_double(stmt,1,3.5) :
++                type==3 ? sqlite3_bind_text(stmt,1,input,5,destroy) :
++                          sqlite3_bind_blob(stmt,1,input,5,destroy);
++            int expected_destroy = type>=3;
++            int before_reset = destroyed;
++            int err = sqlite3_errcode(db);
++            assert(sqlite3_reset(stmt)==SQLITE_OK);
++            int after_reset = sqlite3_bind_int(stmt,1,9);
++            assert(after_reset==SQLITE_OK);
++            assert(sqlite3_step(stmt)==SQLITE_ROW);
++            assert(sqlite3_column_int(stmt,0)==9);
++            assert(sqlite3_finalize(stmt)==SQLITE_OK);
++            printf("{\"terminal\":%d,\"type\":%d,\"bind\":%d,\"errcode\":%d,\"destroyed_before_reset\":%d,\"destroyed_total\":%d,\"bind_after_reset\":%d}\n",
++                terminal,type,rc,err,before_reset,destroyed,after_reset);
++            failures += rc!=SQLITE_MISUSE || before_reset!=expected_destroy || destroyed!=expected_destroy;
++        }
++    }
++    assert(sqlite3_close(db)==SQLITE_OK);
++    return failures ? 1 : 0;
++}
+diff --git a/bindings/c/tests/sqlite3_binding_projection_tests.c b/bindings/c/tests/sqlite3_binding_projection_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2743ebcabb197c2dada37221ae7518bcf85a1481
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_binding_projection_tests.c
+@@ -0,0 +1,36 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++struct State { sqlite3_stmt *stmt; int calls; };
++static void inspect(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    struct State *s=sqlite3_user_data(ctx); assert(argc==1); s->calls++;
++    assert(sqlite3_clear_bindings(s->stmt)==SQLITE_OK);
++    if (sqlite3_value_type(argv[0])==SQLITE_NULL) sqlite3_result_null(ctx);
++    else sqlite3_result_int(ctx,sqlite3_value_int(argv[0]));
++}
++int main(int argc,char **argv) {
++    assert(argc==2);sqlite3 *db=NULL;struct State state={0};
++    assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++    assert(sqlite3_create_function_v2(db,"inspect",1,SQLITE_UTF8,&state,inspect,NULL,NULL,NULL)==SQLITE_OK);
++    assert(sqlite3_exec(db,"CREATE TABLE t(x); INSERT INTO t VALUES(1),(2)",NULL,NULL,NULL)==SQLITE_OK);
++    const char *sql=NULL;
++    if (!strcmp(argv[1],"direct")) sql="SELECT inspect(:p),:p,(:p),+:p FROM t";
++    if (!strcmp(argv[1],"expressions")) sql="SELECT inspect(:p),:p+1,abs(:p),CAST(:p AS INTEGER),:p COLLATE binary,CASE WHEN 1 THEN :p END FROM t";
++    if (!strcmp(argv[1],"filter")) sql="SELECT inspect(:p),:p FROM t WHERE :p>0";
++    if (!strcmp(argv[1],"union")) sql="SELECT inspect(:p),:p UNION ALL SELECT 7,:p";
++    if (!strcmp(argv[1],"sorted")) sql="SELECT inspect(:p),:p FROM t ORDER BY x DESC";
++    if (!strcmp(argv[1],"between-rows")) sql="SELECT x,:p FROM t";
++    assert(sql);assert(sqlite3_prepare_v2(db,sql,-1,&state.stmt,NULL)==SQLITE_OK);assert(sqlite3_bind_int(state.stmt,1,42)==SQLITE_OK);
++    int rc,rows=0;
++    while ((rc=sqlite3_step(state.stmt))==SQLITE_ROW) {
++        rows++;printf("{\"row\":%d,\"values\":[",rows);
++        for(int i=0;i<sqlite3_column_count(state.stmt);i++) {
++            printf("%s{\"type\":%d,\"value\":%d}",i?",":"",sqlite3_column_type(state.stmt,i),sqlite3_column_int(state.stmt,i));
++        }
++        printf("]}\n");
++        if (!strcmp(argv[1],"between-rows")) assert(sqlite3_clear_bindings(state.stmt)==SQLITE_OK);
++    }
++    assert(rc==SQLITE_DONE);printf("{\"rows\":%d,\"calls\":%d}\n",rows,state.calls);
++    assert(sqlite3_finalize(state.stmt)==SQLITE_OK);assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_callback_view_tests.c b/bindings/c/tests/sqlite3_callback_view_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dc3674f711cdb1df3cf4740c8697be9a2c7d000
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_callback_view_tests.c
+@@ -0,0 +1,68 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++struct State { sqlite3 *db; sqlite3_stmt *stmt; const char *mode; int calls, finals; };
++static void inspect(sqlite3_context *ctx,int argc,sqlite3_value **argv) {
++    struct State *s=sqlite3_user_data(ctx);s->calls++;
++    int run=sqlite3_stmt_status(s->stmt,SQLITE_STMTSTATUS_RUN,!strcmp(s->mode,"trigger-reset"));
++    int columns=sqlite3_column_count(s->stmt), busy=sqlite3_stmt_busy(s->stmt);
++    int clear=-1;
++    if (!strcmp(s->mode,"clear-query")) clear=sqlite3_clear_bindings(s->stmt);
++    int names=0,types=0;
++    if (!strcmp(s->mode,"reprepare")) {
++        const char *x=sqlite3_column_name(s->stmt,1), *y=sqlite3_column_name(s->stmt,2);
++        names=x&&y&&!strcmp(x,"x")&&!strcmp(y,"y");
++        const char *xt=sqlite3_column_decltype(s->stmt,1), *yt=sqlite3_column_decltype(s->stmt,2);
++        types=xt&&yt&&!strcmp(xt,"TEXT")&&!strcmp(yt,"TEXT");
++    }
++    printf("{\"event\":\"inspect\",\"call\":%d,\"busy\":%d,\"run\":%d,\"columns\":%d,\"clear\":%d,\"names\":%d,\"types\":%d}\n",s->calls,busy,run,columns,clear,names,types);
++    sqlite3_result_int(ctx,argc ? sqlite3_value_int(argv[0]):0);
++}
++static void step(sqlite3_context *ctx,int argc,sqlite3_value **argv) {
++    assert(argc==1);sqlite3_int64 *sum=sqlite3_aggregate_context(ctx,sizeof(*sum));assert(sum);*sum+=sqlite3_value_int(argv[0]);
++}
++static void inverse(sqlite3_context *ctx,int argc,sqlite3_value **argv) {
++    assert(argc==1);sqlite3_int64 *sum=sqlite3_aggregate_context(ctx,sizeof(*sum));assert(sum);*sum-=sqlite3_value_int(argv[0]);
++}
++static void value(sqlite3_context *ctx) {
++    sqlite3_int64 *sum=sqlite3_aggregate_context(ctx,0);sqlite3_result_int64(ctx,sum?*sum:0);
++}
++static void final(sqlite3_context *ctx) {
++    struct State *s=sqlite3_user_data(ctx);s->finals++;
++    printf("{\"event\":\"final\",\"busy\":%d,\"columns\":%d,\"run\":%d,\"clear\":%d}\n",sqlite3_stmt_busy(s->stmt),sqlite3_column_count(s->stmt),sqlite3_stmt_status(s->stmt,SQLITE_STMTSTATUS_RUN,0),sqlite3_clear_bindings(s->stmt));
++    value(ctx);
++}
++static void exec(sqlite3 *db,const char *sql) { assert(sqlite3_exec(db,sql,NULL,NULL,NULL)==SQLITE_OK); }
++int main(int argc,char **argv) {
++    assert(argc==2);struct State s={.mode=argv[1]};assert(sqlite3_open(":memory:",&s.db)==SQLITE_OK);
++    assert(sqlite3_create_function_v2(s.db,"inspect",-1,SQLITE_UTF8,&s,inspect,NULL,NULL,NULL)==SQLITE_OK);
++    const char *sql;
++    if (!strcmp(s.mode,"reprepare")) {
++        exec(s.db,"CREATE TABLE t(x TEXT); INSERT INTO t VALUES('old')");sql="SELECT inspect(),* FROM t";
++    } else if (!strncmp(s.mode,"trigger",7)) {
++        exec(s.db,"CREATE TABLE a(x); CREATE TABLE b(x); CREATE TRIGGER ta AFTER INSERT ON a BEGIN INSERT INTO b VALUES(new.x); END; CREATE TRIGGER tb AFTER INSERT ON b BEGIN SELECT inspect(new.x); END;");sql="INSERT INTO a VALUES(1),(2)";
++    } else if (!strcmp(s.mode,"cleanup")) {
++        assert(sqlite3_create_window_function(s.db,"observed",1,SQLITE_UTF8,&s,step,final,value,inverse,NULL)==SQLITE_OK);
++        sql="WITH t(x) AS (VALUES(1),(2),(3)) SELECT observed(x) OVER(ORDER BY x ROWS 1 PRECEDING) FROM t";
++    } else { assert(!strcmp(s.mode,"clear-query")); sql="SELECT inspect(:p),:p UNION ALL SELECT 7,:p"; }
++    assert(sqlite3_prepare_v2(s.db,sql,-1,&s.stmt,NULL)==SQLITE_OK);
++    if (!strcmp(s.mode,"reprepare")) exec(s.db,"ALTER TABLE t ADD COLUMN y TEXT DEFAULT 'new'");
++    if (!strcmp(s.mode,"clear-query")) assert(sqlite3_bind_int(s.stmt,1,42)==SQLITE_OK);
++    int rows=0,rc;
++    while ((rc=sqlite3_step(s.stmt))==SQLITE_ROW) {
++        rows++;
++        if (!strcmp(s.mode,"reprepare")) {
++            const unsigned char *text=sqlite3_column_text(s.stmt,2);
++            printf("{\"event\":\"schema-row\",\"columns\":%d,\"new_text\":%d}\n",sqlite3_column_count(s.stmt),text&&!strcmp((const char *)text,"new"));
++        } else if (!strcmp(s.mode,"clear-query")) {
++            printf("{\"event\":\"row\",\"row\":%d,\"a\":%d,\"b\":%d,\"b_type\":%d}\n",rows,sqlite3_column_int(s.stmt,0),sqlite3_column_int(s.stmt,1),sqlite3_column_type(s.stmt,1));
++        }
++        if (!strcmp(s.mode,"cleanup")) break;
++    }
++    int run=sqlite3_stmt_status(s.stmt,SQLITE_STMTSTATUS_RUN,0);
++    int reset=sqlite3_reset(s.stmt),busy=sqlite3_stmt_busy(s.stmt);
++    assert(sqlite3_finalize(s.stmt)==SQLITE_OK);assert(sqlite3_close(s.db)==SQLITE_OK);
++    printf("{\"event\":\"after\",\"mode\":\"%s\",\"rows\":%d,\"terminal\":%d,\"run\":%d,\"reset\":%d,\"busy\":%d,\"calls\":%d,\"finals\":%d}\n",s.mode,rows,rc,run,reset,busy,s.calls,s.finals);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_serialization_tests.c b/bindings/c/tests/sqlite3_serialization_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..73ee71cf89dd8c009b345aa758d88971b3f5a41b
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_serialization_tests.c
+@@ -0,0 +1,144 @@
++#define _POSIX_C_SOURCE 200809L
++#include <sqlite3.h>
++#include <assert.h>
++#include <errno.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++
++struct Gate {
++    pthread_mutex_t mutex;
++    pthread_cond_t changed;
++    int entered[3];
++    int started[3];
++    int finished[3];
++    int release_first;
++    int nested;
++    int nested_ok;
++};
++
++struct Worker {
++    sqlite3_stmt *statement;
++    struct Gate *gate;
++    int token;
++    int result;
++};
++
++static void callback(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    struct Gate *gate = sqlite3_user_data(context);
++    int token = sqlite3_value_int(argv[0]);
++    assert(token == 1 || token == 2);
++    if (token == 1 && gate->nested) {
++        sqlite3_stmt *inner = NULL;
++        sqlite3 *db = sqlite3_context_db_handle(context);
++        assert(sqlite3_prepare_v2(db, "SELECT 42", -1, &inner, NULL) == SQLITE_OK);
++        assert(sqlite3_step(inner) == SQLITE_ROW);
++        assert(sqlite3_column_int(inner, 0) == 42);
++        assert(sqlite3_finalize(inner) == SQLITE_OK);
++        gate->nested_ok = 1;
++    }
++    assert(pthread_mutex_lock(&gate->mutex) == 0);
++    gate->entered[token]++;
++    assert(pthread_cond_broadcast(&gate->changed) == 0);
++    while (token == 1 && !gate->release_first) {
++        assert(pthread_cond_wait(&gate->changed, &gate->mutex) == 0);
++    }
++    assert(pthread_mutex_unlock(&gate->mutex) == 0);
++    sqlite3_result_int(context, token);
++}
++
++static void *step(void *pointer) {
++    struct Worker *worker = pointer;
++    struct Gate *gate = worker->gate;
++    assert(pthread_mutex_lock(&gate->mutex) == 0);
++    gate->started[worker->token] = 1;
++    assert(pthread_cond_broadcast(&gate->changed) == 0);
++    assert(pthread_mutex_unlock(&gate->mutex) == 0);
++    worker->result = sqlite3_step(worker->statement);
++    assert(pthread_mutex_lock(&gate->mutex) == 0);
++    gate->finished[worker->token] = 1;
++    assert(pthread_cond_broadcast(&gate->changed) == 0);
++    assert(pthread_mutex_unlock(&gate->mutex) == 0);
++    return NULL;
++}
++
++static struct timespec deadline(long milliseconds) {
++    struct timespec value;
++    assert(clock_gettime(CLOCK_MONOTONIC, &value) == 0);
++    value.tv_nsec += milliseconds * 1000000;
++    value.tv_sec += value.tv_nsec / 1000000000;
++    value.tv_nsec %= 1000000000;
++    return value;
++}
++
++static int await(struct Gate *gate, int *condition, long milliseconds) {
++    struct timespec until = deadline(milliseconds);
++    while (!*condition) {
++        int status = pthread_cond_timedwait(&gate->changed, &gate->mutex, &until);
++        if (status == ETIMEDOUT) return *condition;
++        assert(status == 0);
++    }
++    return 1;
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int separate = strcmp(argv[1], "separate") == 0;
++    int nested = strcmp(argv[1], "nested") == 0;
++    int full = separate || nested || strcmp(argv[1], "full") == 0;
++    assert(full || strcmp(argv[1], "default") == 0);
++    assert(sqlite3_threadsafe() != 0);
++    sqlite3 *db = NULL;
++    int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
++    if (full) flags |= SQLITE_OPEN_FULLMUTEX;
++    assert(sqlite3_open_v2(":memory:", &db, flags, NULL) == SQLITE_OK);
++    sqlite3 *other = db;
++    if (separate) assert(sqlite3_open_v2(":memory:", &other, flags, NULL) == SQLITE_OK);
++    struct Gate gate = {.nested = nested};
++    assert(pthread_mutex_init(&gate.mutex, NULL) == 0);
++    pthread_condattr_t attributes;
++    assert(pthread_condattr_init(&attributes) == 0);
++    assert(pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC) == 0);
++    assert(pthread_cond_init(&gate.changed, &attributes) == 0);
++    assert(pthread_condattr_destroy(&attributes) == 0);
++    assert(sqlite3_create_function_v2(db, "held_callback", 1, SQLITE_UTF8,
++        &gate, callback, NULL, NULL, NULL) == SQLITE_OK);
++    if (separate) assert(sqlite3_create_function_v2(other, "held_callback", 1,
++        SQLITE_UTF8, &gate, callback, NULL, NULL, NULL) == SQLITE_OK);
++    struct Worker first = {.gate = &gate, .token = 1};
++    struct Worker second = {.gate = &gate, .token = 2};
++    assert(sqlite3_prepare_v2(db, "SELECT held_callback(1)", -1, &first.statement, NULL) == SQLITE_OK);
++    assert(sqlite3_prepare_v2(other, "SELECT held_callback(2)", -1, &second.statement, NULL) == SQLITE_OK);
++    pthread_t one, two;
++    assert(pthread_create(&one, NULL, step, &first) == 0);
++    assert(pthread_mutex_lock(&gate.mutex) == 0);
++    assert(await(&gate, &gate.entered[1], 5000));
++    assert(pthread_mutex_unlock(&gate.mutex) == 0);
++    assert(pthread_create(&two, NULL, step, &second) == 0);
++    assert(pthread_mutex_lock(&gate.mutex) == 0);
++    assert(await(&gate, &gate.started[2], 5000));
++    int overlap = await(&gate, &gate.entered[2], 500);
++    // On a broken implementation, finish the second statement before releasing
++    // the first callback. This isolates the observable lack of serialization
++    // from unrelated simultaneous interpreter or statement-cache mutations.
++    int finished_early = overlap ? await(&gate, &gate.finished[2], 1000) : 0;
++    gate.release_first = 1;
++    assert(pthread_cond_broadcast(&gate.changed) == 0);
++    assert(pthread_mutex_unlock(&gate.mutex) == 0);
++    assert(pthread_join(one, NULL) == 0);
++    assert(pthread_join(two, NULL) == 0);
++    assert(first.result == SQLITE_ROW && second.result == SQLITE_ROW);
++    assert(gate.entered[1] == 1 && gate.entered[2] == 1);
++    assert(sqlite3_finalize(first.statement) == SQLITE_OK);
++    assert(sqlite3_finalize(second.statement) == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    if (separate) assert(sqlite3_close(other) == SQLITE_OK);
++    assert(gate.nested_ok == nested);
++    assert(pthread_cond_destroy(&gate.changed) == 0);
++    assert(pthread_mutex_destroy(&gate.mutex) == 0);
++    printf("{\"mode\":\"%s\",\"overlap\":%d,\"finished_early\":%d,\"callbacks\":2,\"rows\":2,\"nested_ok\":%d}\n",
++        argv[1], overlap, finished_early, gate.nested_ok);
++    return overlap != separate || finished_early != separate ? 1 : 0;
++}
+diff --git a/bindings/c/tests/sqlite3_serialized_calls_tests.c b/bindings/c/tests/sqlite3_serialized_calls_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbdca5c843a491e489205d2697d617b26bf67265
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_serialized_calls_tests.c
+@@ -0,0 +1,137 @@
++#define _POSIX_C_SOURCE 200809L
++#include <sqlite3.h>
++#include <assert.h>
++#include <errno.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++
++struct Test {
++    pthread_mutex_t mutex;
++    pthread_cond_t changed;
++    int entered, release, started, finished;
++    sqlite3 *db;
++    sqlite3_stmt *statement;
++    sqlite3_blob *blob;
++    const char *mode;
++    int step_result, other_result;
++};
++static int is(struct Test *t, const char *mode) { return !strcmp(t->mode, mode); }
++static struct timespec deadline(long ms) {
++    struct timespec ts;
++    assert(!clock_gettime(CLOCK_MONOTONIC, &ts));
++    ts.tv_nsec += ms * 1000000;
++    ts.tv_sec += ts.tv_nsec / 1000000000;
++    ts.tv_nsec %= 1000000000;
++    return ts;
++}
++static int await(struct Test *t, int *flag, long ms) {
++    struct timespec until = deadline(ms);
++    while (!*flag) {
++        int rc = pthread_cond_timedwait(&t->changed, &t->mutex, &until);
++        if (rc == ETIMEDOUT) return *flag;
++        assert(!rc);
++    }
++    return 1;
++}
++static void held(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argv;
++    assert(argc == 0);
++    struct Test *t = sqlite3_user_data(ctx);
++    assert(!pthread_mutex_lock(&t->mutex));
++    t->entered++;
++    assert(!pthread_cond_broadcast(&t->changed));
++    while (!t->release) assert(!pthread_cond_wait(&t->changed, &t->mutex));
++    assert(!pthread_mutex_unlock(&t->mutex));
++    sqlite3_result_int(ctx, 42);
++}
++static void *step(void *ptr) {
++    struct Test *t = ptr;
++    t->step_result = sqlite3_step(t->statement);
++    return NULL;
++}
++static void *other(void *ptr) {
++    struct Test *t = ptr;
++    assert(!pthread_mutex_lock(&t->mutex));
++    t->started = 1;
++    assert(!pthread_cond_broadcast(&t->changed));
++    assert(!pthread_mutex_unlock(&t->mutex));
++    if (is(t, "step")) t->other_result = sqlite3_step(t->statement);
++    else if (is(t, "reset")) t->other_result = sqlite3_reset(t->statement);
++    else if (is(t, "column")) t->other_result = sqlite3_column_int(t->statement, 0);
++    else if (is(t, "bind")) t->other_result = sqlite3_bind_int(t->statement, 1, 8);
++    else if (is(t, "close_v2")) t->other_result = sqlite3_close_v2(t->db);
++    else if (is(t, "changes")) t->other_result = sqlite3_changes(t->db);
++    else if (is(t, "prepare")) {
++        sqlite3_stmt *s = NULL;
++        t->other_result = sqlite3_prepare_v2(t->db, "SELECT 9", -1, &s, NULL);
++        assert(sqlite3_finalize(s) == SQLITE_OK);
++    } else if (is(t, "interrupt")) {
++        sqlite3_interrupt(t->db);
++        t->other_result = SQLITE_OK;
++    } else if (is(t, "blob_read")) {
++        unsigned char byte = 255;
++        t->other_result = sqlite3_blob_read(t->blob, &byte, 1, 0);
++        assert(byte == 0);
++    } else if (is(t, "blob_write")) {
++        unsigned char byte = 7;
++        t->other_result = sqlite3_blob_write(t->blob, &byte, 1, 0);
++    } else if (is(t, "blob_close")) {
++        t->other_result = sqlite3_blob_close(t->blob);
++        t->blob = NULL;
++    } else assert(0);
++    assert(!pthread_mutex_lock(&t->mutex));
++    t->finished = 1;
++    assert(!pthread_cond_broadcast(&t->changed));
++    assert(!pthread_mutex_unlock(&t->mutex));
++    return NULL;
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    struct Test t = {.mode = argv[1]};
++    assert(!pthread_mutex_init(&t.mutex, NULL));
++    pthread_condattr_t attr;
++    assert(!pthread_condattr_init(&attr));
++    assert(!pthread_condattr_setclock(&attr, CLOCK_MONOTONIC));
++    assert(!pthread_cond_init(&t.changed, &attr));
++    assert(!pthread_condattr_destroy(&attr));
++    assert(sqlite3_open_v2(":memory:", &t.db,
++        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK);
++    if (!strncmp(t.mode, "blob_", 5)) {
++        assert(sqlite3_exec(t.db, "CREATE TABLE b(v); INSERT INTO b VALUES(zeroblob(4))", NULL, NULL, NULL) == SQLITE_OK);
++        assert(sqlite3_blob_open(t.db, "main", "b", "v", 1, 1, &t.blob) == SQLITE_OK);
++    }
++    assert(sqlite3_create_function_v2(t.db, "held", 0, SQLITE_UTF8, &t,
++        held, NULL, NULL, NULL) == SQLITE_OK);
++    const char *sql = is(&t, "interrupt")
++        ? "WITH RECURSIVE x(n) AS (SELECT held() UNION ALL SELECT n+1 FROM x WHERE n<100000000) SELECT sum(n) FROM x"
++        : "SELECT held(), ?1";
++    assert(sqlite3_prepare_v2(t.db, sql, -1, &t.statement, NULL) == SQLITE_OK);
++    pthread_t first, second;
++    assert(!pthread_create(&first, NULL, step, &t));
++    assert(!pthread_mutex_lock(&t.mutex));
++    assert(await(&t, &t.entered, 5000));
++    assert(!pthread_mutex_unlock(&t.mutex));
++    assert(!pthread_create(&second, NULL, other, &t));
++    assert(!pthread_mutex_lock(&t.mutex));
++    assert(await(&t, &t.started, 5000));
++    int early = await(&t, &t.finished, 500);
++    t.release = 1;
++    assert(!pthread_cond_broadcast(&t.changed));
++    assert(!pthread_mutex_unlock(&t.mutex));
++    assert(!pthread_join(first, NULL));
++    assert(!pthread_join(second, NULL));
++    int expected_step = is(&t, "interrupt") ? SQLITE_INTERRUPT : SQLITE_ROW;
++    int expected_other = is(&t, "step") ? SQLITE_DONE :
++        is(&t, "bind") ? SQLITE_MISUSE : is(&t, "column") ? 42 : SQLITE_OK;
++    int final_rc = sqlite3_finalize(t.statement);
++    if (t.blob) assert(sqlite3_blob_close(t.blob) == SQLITE_OK);
++    if (!is(&t, "close_v2")) assert(sqlite3_close(t.db) == SQLITE_OK);
++    assert(!pthread_cond_destroy(&t.changed));
++    assert(!pthread_mutex_destroy(&t.mutex));
++    printf("{\"mode\":\"%s\",\"finished_early\":%d,\"step\":%d,\"other\":%d,\"finalize\":%d,\"callbacks\":%d}\n",
++        t.mode, early, t.step_result, t.other_result, final_rc, t.entered);
++    return (!is(&t, "changes") && early != is(&t, "interrupt")) || t.step_result != expected_step ||
++        t.other_result != expected_other || final_rc != (is(&t, "interrupt") ? SQLITE_INTERRUPT : SQLITE_OK) || t.entered != 1;
++}
+diff --git a/core/lib.rs b/core/lib.rs
+index 307bd59d86ab63fea3c7259eeaee7ef944b97a5c..fa0d723173bb750161ef9785a8cbac2d8433a25a 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -192,7 +192,8 @@ pub use numeric::{
+ pub use schema::load::{LoadQuery, LoadStep, QueryFailure, SchemaLoad};
+ pub use security::roles::SessionRole;
+ pub use statement::{
+-    ColumnOrigin, ColumnTypeInfo, ColumnTypeKind, Statement, StatementStatusCounter,
++    ColumnOrigin, ColumnTypeInfo, ColumnTypeKind, Statement, StatementAccess,
++    StatementColumnMetadata, StatementMetadata, StatementStatusCounter,
+ };
+ pub use storage::{
+     buffer_pool::BufferPool,
+diff --git a/core/statement.rs b/core/statement.rs
+index 1b5969a39765ea996cc8b4b1f9a51150c7b40603..e762857d50a1dbb59e8a535d5d69de9f4cb3e9db 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -35,6 +35,9 @@ use crate::{
+     EXPLAIN_COLUMNS, EXPLAIN_QUERY_PLAN_COLUMNS, EXPLAIN_QUERY_PLAN_JSON_COLUMNS,
+ };
+
++pub(crate) mod access;
++pub use access::{StatementAccess, StatementColumnMetadata, StatementMetadata};
++
+ type ProgramExecutionState = vdbe::ProgramExecutionState;
+ type Row = vdbe::Row;
+ type StepResult = vdbe::StepResult;
+@@ -267,6 +270,7 @@ pub struct Statement {
+     /// Boxed because a `Cmd` is about 440 bytes, and most statements have no
+     /// command here: each move of a statement copies all of its bytes.
+     reprepare_cmd: Option<Box<Cmd>>,
++    access: Option<Arc<StatementAccess>>,
+ }
+
+ crate::assert::assert_send_sync!(Statement);
+@@ -357,6 +361,7 @@ impl Statement {
+             nested_guard_active,
+             analyze_refresh: None,
+             reprepare_cmd: None,
++            access: None,
+         })
+     }
+
+@@ -371,6 +376,50 @@ impl Statement {
+         self.is_blob_handle = true;
+     }
+
++    /// Own callback-visible data independently of the VM's exclusive borrow.
++    /// Only embeddings that request this view share binding storage.
++    pub fn access(&mut self) -> Arc<StatementAccess> {
++        if let Some(access) = &self.access {
++            return access.clone();
++        }
++        let metadata = self.access_metadata();
++        let access = Arc::new(StatementAccess::new(
++            metadata,
++            self.state.parameters.share(),
++            self.state.metrics.share(),
++        ));
++        self.access = Some(access.clone());
++        access
++    }
++
++    /// Publish dispatch-loop counts after the embedding's step/reset returns.
++    /// Callback-time reads observe completed batches without borrowing the VM.
++    pub fn synchronize_access(&mut self) {
++        if self.access.is_some() {
++            self.state.sync_step_counts();
++        }
++    }
++
++    fn access_metadata(&self) -> StatementMetadata {
++        StatementMetadata {
++            readonly: self.program.is_readonly(),
++            parameters: self.program.parameters.clone(),
++            columns: (0..self.num_columns())
++                .map(|i| StatementColumnMetadata {
++                    name: self.get_column_name(i).into_owned(),
++                    declared_type: self.get_column_decltype(i),
++                    table_name: self.get_column_table_name(i).map(Cow::into_owned),
++                })
++                .collect(),
++            sql: self.get_sql().to_owned(),
++            markers: self
++                .connection
++                .dialect()
++                .parameter_marker_ranges(self.get_sql())
++                .ok(),
++        }
++    }
++
+     pub fn tail_offset(&self) -> usize {
+         self.tail_offset
+     }
+@@ -585,7 +634,9 @@ impl Statement {
+     /// gated behind cheap flag tests and kept out of line. A row in the middle
+     /// of a scan runs only the interpreter call and the result-row bookkeeping.
+     fn _step(&mut self, waker: Option<&Waker>) -> Result<StepResult> {
+-        let _execution = self.connection.enter_statement_execution(self as *const Self as usize);
++        let _execution = self
++            .connection
++            .enter_statement_execution(self as *const Self as usize);
+         self.connection.check_logical_connection()?;
+         self.stepped = true;
+         // ANALYZE already ran to Done; only its stats refresh is outstanding.
+@@ -1205,7 +1256,10 @@ impl Statement {
+             // Reprepare must not roll back an explicit transaction. SQLite allows
+             // reprepare inside a transaction, and uncommitted writes in temp or
+             // attached databases remain visible after the statement is retried.
+-            if db_id == crate::TEMP_DB_ID || conn.logical_catalog(db_id).is_some() || !conn.get_auto_commit() {
++            if db_id == crate::TEMP_DB_ID
++                || conn.logical_catalog(db_id).is_some()
++                || !conn.get_auto_commit()
++            {
+                 continue;
+             }
+             // Discard any connection-local schema changes for this attached DB
+@@ -1284,8 +1338,14 @@ impl Statement {
+             Some(cursor_count),
+             self.counted_as_active_root,
+         )?;
+-        self.state.metrics.reprepares = self.state.metrics.reprepares.saturating_add(1);
++        {
++            let mut metrics = self.state.metrics.lock();
++            metrics.reprepares = metrics.reprepares.saturating_add(1);
++        }
+         self.program = new_program;
++        if let Some(access) = &self.access {
++            access.refresh(self.access_metadata());
++        }
+         self.state.expired = false;
+         // Load the parameters back into the state
+         self.state.parameters = parameters;
+@@ -1772,7 +1832,9 @@ impl Statement {
+             }
+         }
+
+-        let _execution = self.connection.enter_statement_execution(self as *const Self as usize);
++        let _execution = self
++            .connection
++            .enter_statement_execution(self as *const Self as usize);
+         let mut reset_error: Option<LimboError> = None;
+
+         // Abandon an in-flight post-ANALYZE stats refresh. Its nested statement
+@@ -1930,7 +1992,11 @@ impl Statement {
+         // Reset may finish buffered RETURNING through Halt above. Cleanup
+         // errors still reach the caller after those writes have completed.
+         if let Err(error) = self.state.cleanup_aggregates() {
+-            capture_reset_error(&mut reset_error, error, "Failed to clean up aggregates after reset");
++            capture_reset_error(
++                &mut reset_error,
++                error,
++                "Failed to clean up aggregates after reset",
++            );
+         }
+         // Safety net: if end_statement wasn't reached (e.g. statement dropped
+         // mid-execution), ensure n_active_writes is decremented before reset
+diff --git a/core/statement/access.rs b/core/statement/access.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d61412776f97a2ec21200b703c08a5a7ea8113c
+--- /dev/null
++++ b/core/statement/access.rs
+@@ -0,0 +1,240 @@
++//! Data that an embedding may inspect from a callback while its VM is borrowed.
++//! The handles own their state; none contains a reference into `Statement`.
++use std::{
++    num::NonZeroUsize,
++    ops::Range,
++    sync::{Arc, Mutex, RwLock},
++};
++
++use crate::{parameters::Parameters, types::Extendable, Numeric, Result, Value};
++
++#[derive(Debug, Default)]
++pub(crate) enum Bindings {
++    #[default]
++    Empty,
++    Owned(Vec<Value>),
++    Shared(Arc<Mutex<Vec<Value>>>),
++}
++
++impl Bindings {
++    pub(crate) fn share(&mut self) -> Arc<Mutex<Vec<Value>>> {
++        if let Self::Shared(values) = self {
++            return values.clone();
++        }
++        let values = match std::mem::take(self) {
++            Self::Empty => Vec::new(),
++            Self::Owned(values) => values,
++            Self::Shared(_) => unreachable!(),
++        };
++        let shared = Arc::new(Mutex::new(values));
++        *self = Self::Shared(shared.clone());
++        shared
++    }
++
++    pub(crate) fn bind(&mut self, index: NonZeroUsize, value: Value) -> Result<()> {
++        fn put(values: &mut Vec<Value>, index: usize, value: Value) -> Result<()> {
++            if index >= values.len() {
++                values.resize(index + 1, Value::Null);
++            }
++            match (&mut values[index], value) {
++                (Value::Null, Value::Null) => {}
++                (Value::Numeric(Numeric::Integer(old)), Value::Numeric(Numeric::Integer(new))) => {
++                    *old = new
++                }
++                (Value::Numeric(Numeric::Float(old)), Value::Numeric(Numeric::Float(new))) => {
++                    *old = new
++                }
++                (Value::Text(old), Value::Text(new)) => old.do_extend(&new)?,
++                (Value::Blob(old), Value::Blob(new)) => old.do_extend(&new)?,
++                (slot, value) => *slot = value,
++            }
++            Ok(())
++        }
++        if matches!(self, Self::Empty) {
++            *self = Self::Owned(Vec::new());
++        }
++        match self {
++            Self::Owned(values) => put(values, index.get() - 1, value),
++            Self::Shared(values) => put(&mut values.lock().unwrap(), index.get() - 1, value),
++            Self::Empty => unreachable!(),
++        }
++    }
++
++    pub(crate) fn clear(&mut self) {
++        match self {
++            Self::Empty => {}
++            Self::Owned(values) => values.clear(),
++            Self::Shared(values) => values.lock().unwrap().clear(),
++        }
++    }
++
++    pub(crate) fn get(&self, index: NonZeroUsize) -> Value {
++        let i = index.get() - 1;
++        match self {
++            Self::Empty => Value::Null,
++            Self::Owned(values) => values.get(i).cloned().unwrap_or(Value::Null),
++            Self::Shared(values) => values
++                .lock()
++                .unwrap()
++                .get(i)
++                .cloned()
++                .unwrap_or(Value::Null),
++        }
++    }
++}
++
++#[derive(Debug)]
++pub struct StatementColumnMetadata {
++    pub name: String,
++    pub declared_type: Option<String>,
++    pub table_name: Option<String>,
++}
++
++#[derive(Debug)]
++pub struct StatementMetadata {
++    pub readonly: bool,
++    pub parameters: Parameters,
++    pub columns: Vec<StatementColumnMetadata>,
++    pub(super) sql: String,
++    pub(super) markers: Option<Vec<Range<usize>>>,
++}
++
++/// An owned view for callback-time metadata and binding operations. A refresh
++/// publishes a whole new metadata object after schema recompilation.
++pub struct StatementAccess {
++    metadata: RwLock<Arc<StatementMetadata>>,
++    bindings: Arc<Mutex<Vec<Value>>>,
++    metrics: crate::vdbe::metrics_live::SharedMetrics,
++}
++
++impl StatementAccess {
++    pub(super) fn new(
++        metadata: StatementMetadata,
++        bindings: Arc<Mutex<Vec<Value>>>,
++        metrics: crate::vdbe::metrics_live::SharedMetrics,
++    ) -> Self {
++        Self {
++            metadata: RwLock::new(Arc::new(metadata)),
++            bindings,
++            metrics,
++        }
++    }
++
++    pub fn stmt_status(&self, counter: crate::StatementStatusCounter, reset: bool) -> u64 {
++        self.metrics.status(counter, reset)
++    }
++
++    pub fn metadata(&self) -> Arc<StatementMetadata> {
++        self.metadata.read().unwrap().clone()
++    }
++
++    pub(super) fn refresh(&self, metadata: StatementMetadata) {
++        *self.metadata.write().unwrap() = Arc::new(metadata);
++    }
++
++    pub fn clear_bindings(&self) {
++        self.bindings.lock().unwrap().clear();
++    }
++
++    pub fn expanded_sql(&self) -> String {
++        let metadata = self.metadata();
++        let sql = &metadata.sql;
++        let Some(markers) = &metadata.markers else {
++            return sql.clone();
++        };
++        let values = self.bindings.lock().unwrap();
++        let mut out = String::with_capacity(sql.len());
++        let mut copied = 0;
++        let mut max_index = 0;
++        for marker in markers {
++            out.push_str(&sql[copied..marker.start]);
++            copied = marker.end;
++            let text = &sql[marker.clone()];
++            let index = if let Some(digits) = text.strip_prefix('?') {
++                if digits.is_empty() {
++                    max_index + 1
++                } else {
++                    digits.parse().unwrap_or(0)
++                }
++            } else {
++                metadata
++                    .parameters
++                    .index(text)
++                    .map_or(0, |index| index.get())
++            };
++            max_index = max_index.max(index);
++            let value = index
++                .checked_sub(1)
++                .and_then(|index| values.get(index))
++                .unwrap_or(&Value::Null);
++            super::append_expanded_literal(&mut out, value);
++        }
++        out.push_str(&sql[copied..]);
++        out
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::vdbe::metrics_live::LiveMetrics;
++
++    fn metadata(name: &str) -> StatementMetadata {
++        let mut parameters = Parameters::new();
++        parameters.push_named_at(":p", NonZeroUsize::new(1).unwrap());
++        StatementMetadata {
++            readonly: true,
++            parameters,
++            columns: vec![StatementColumnMetadata {
++                name: name.to_owned(),
++                declared_type: Some("INTEGER".to_owned()),
++                table_name: None,
++            }],
++            sql: "SELECT :p".to_owned(),
++            markers: Some(vec![7..9]),
++        }
++    }
++
++    #[test]
++    fn callback_binding_changes_are_visible_to_the_next_vm_read() {
++        let mut bindings = Bindings::default();
++        let index = NonZeroUsize::new(1).unwrap();
++        bindings.bind(index, Value::from_i64(42)).unwrap();
++        assert!(matches!(bindings, Bindings::Owned(_)));
++        let view = StatementAccess::new(
++            metadata("original"),
++            bindings.share(),
++            LiveMetrics::default().share(),
++        );
++        let already_read = bindings.get(index);
++        assert_eq!(view.expanded_sql(), "SELECT 42");
++        view.clear_bindings();
++        assert_eq!(already_read, Value::from_i64(42));
++        assert_eq!(bindings.get(index), Value::Null);
++        assert_eq!(view.expanded_sql(), "SELECT NULL");
++        bindings.bind(index, Value::from_i64(7)).unwrap();
++        assert_eq!(view.expanded_sql(), "SELECT 7");
++        // Reprepare moves and restores bindings without replacing their owner.
++        let saved = std::mem::take(&mut bindings);
++        bindings = saved;
++        view.clear_bindings();
++        assert_eq!(bindings.get(index), Value::Null);
++    }
++
++    #[test]
++    fn refreshed_metadata_replaces_the_view_without_borrowing_old_readers() {
++        let view = StatementAccess::new(
++            metadata("original"),
++            Bindings::default().share(),
++            LiveMetrics::default().share(),
++        );
++        let old = view.metadata();
++        view.refresh(metadata("new"));
++        let current = view.metadata();
++        assert_eq!(old.columns[0].name, "original");
++        assert_eq!(current.columns[0].name, "new");
++        drop(view);
++        assert_eq!(old.parameters.count(), 1);
++        assert_eq!(current.columns[0].declared_type.as_deref(), Some("INTEGER"));
++    }
++}
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 021df0bbdda1840e46ffbdf5b70b21c5b8d3975d..31a73d74bef63436b3f785f751c95e10e0f6d194 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -140,12 +140,12 @@ impl OpenedBTree {
+
+     fn into_write_cursor(self, connection: &Connection) -> Cursor {
+         match self {
+-            Self::Plain(cursor) => Cursor::new_btree_dyn(
+-                crate::storage::logical::cursor::SchemaGuard::wrap(
++            Self::Plain(cursor) => {
++                Cursor::new_btree_dyn(crate::storage::logical::cursor::SchemaGuard::wrap(
+                     cursor,
+                     &connection.logical_write_epoch,
+-                ),
+-            ),
++                ))
++            }
+             // MVCC rowid allocation needs the concrete MvCursor. Its own
+             // transaction identity already rejects access after rollback.
+             Self::Mvcc(cursor) => Cursor::new_btree_dyn(cursor),
+@@ -320,7 +320,10 @@ pub fn op_init(
+         "Init must be the first instruction of a program",
+         { "pc": state.pc }
+     );
+-    state.metrics.runs = state.metrics.runs.wrapping_add(1);
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.runs = metrics.runs.wrapping_add(1);
++    }
+     state.pc = target_pc.as_offset_int();
+     Ok(InsnFunctionStepResult::Step)
+ }
+@@ -584,17 +587,22 @@ pub fn op_checkpoint(
+     }
+
+     let pager = connection.get_pager_from_database_index(database)?;
+-    let private_attachment = connection.attached_databases.read().index_to_data
+-        .get(database).is_some_and(|entry| entry.private.is_some());
++    let private_attachment = connection
++        .attached_databases
++        .read()
++        .index_to_data
++        .get(database)
++        .is_some_and(|entry| entry.private.is_some());
+     if *database == crate::TEMP_DB_ID || private_attachment {
+         // Check this private B-tree's transaction before reporting no WAL.
+         // Its execution store's private WAL is not a public database file.
+         if pager.holds_read_lock()
+             || pager.holds_write_lock()
+-            || (*database == crate::TEMP_DB_ID && connection
+-                .n_active_temp_read_statements
+-                .load(Ordering::SeqCst)
+-                > 0)
++            || (*database == crate::TEMP_DB_ID
++                && connection
++                    .n_active_temp_read_statements
++                    .load(Ordering::SeqCst)
++                    > 0)
+         {
+             return Err(LimboError::TableLocked.into());
+         }
+@@ -1601,7 +1609,10 @@ pub fn op_vfilter(
+         )
+     };
+     // Increment filter_operations metric for virtual table filter
+-    state.metrics.filter_operations = state.metrics.filter_operations.wrapping_add(1);
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.filter_operations = metrics.filter_operations.wrapping_add(1);
++    }
+     if !has_rows {
+         state.pc = pc_if_empty.as_offset_int();
+     } else {
+@@ -3798,13 +3809,25 @@ pub fn op_next(
+     if !is_empty {
+         // Increment metrics for row read
+         state.record_rows_read(1);
+-        state.metrics.btree_next = state.metrics.btree_next.wrapping_add(1);
+-        state.metrics.search_count = state.metrics.search_count.wrapping_add(1);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.btree_next = metrics.btree_next.wrapping_add(1);
++        }
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.search_count = metrics.search_count.wrapping_add(1);
++        }
+         // Only steps codegen marked as part of a full table scan count as
+         // fullscan steps, matching SQLITE_STMTSTATUS_FULLSCAN_STEP.
+         // Added as 0 or 1 so neither counter costs a branch per row.
+-        state.metrics.fullscan_steps = state.metrics.fullscan_steps.wrapping_add(*fullscan as u64);
+-        state.metrics.index_steps = state.metrics.index_steps.wrapping_add(*is_index as u64);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.fullscan_steps = metrics.fullscan_steps.wrapping_add(*fullscan as u64);
++        }
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.index_steps = metrics.index_steps.wrapping_add(*is_index as u64);
++        }
+         state.pc = pc_if_next.as_offset_int();
+     } else {
+         state.pc += 1;
+@@ -3858,13 +3881,25 @@ pub fn op_prev(
+     if !is_empty {
+         // Increment metrics for row read
+         state.record_rows_read(1);
+-        state.metrics.btree_prev = state.metrics.btree_prev.wrapping_add(1);
+-        state.metrics.search_count = state.metrics.search_count.wrapping_add(1);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.btree_prev = metrics.btree_prev.wrapping_add(1);
++        }
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.search_count = metrics.search_count.wrapping_add(1);
++        }
+         // Only steps codegen marked as part of a full table scan count as
+         // fullscan steps, matching SQLITE_STMTSTATUS_FULLSCAN_STEP.
+         // Added as 0 or 1 so neither counter costs a branch per row.
+-        state.metrics.fullscan_steps = state.metrics.fullscan_steps.wrapping_add(*fullscan as u64);
+-        state.metrics.index_steps = state.metrics.index_steps.wrapping_add(*is_index as u64);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.fullscan_steps = metrics.fullscan_steps.wrapping_add(*fullscan as u64);
++        }
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.index_steps = metrics.index_steps.wrapping_add(*is_index as u64);
++        }
+         state.pc = pc_if_prev.as_offset_int();
+     } else {
+         state.pc += 1;
+@@ -5429,7 +5464,9 @@ pub fn op_transaction_inner(
+                 match res {
+                     Ok(IOResult::Done(header_schema_cookie)) => {
+                         if header_schema_cookie != *schema_cookie {
+-                            if is_logical { connection.logical_schema_reparse.lock().insert(*db); }
++                            if is_logical {
++                                connection.logical_schema_reparse.lock().insert(*db);
++                            }
+                             tracing::debug!(
+                                 "schema changed, force reprepare: {} != {}",
+                                 header_schema_cookie,
+@@ -5437,8 +5474,7 @@ pub fn op_transaction_inner(
+                             );
+                             return Err(LimboError::SchemaUpdated.into());
+                         }
+-                        if is_logical && !connection.is_nested_stmt()
+-                        {
++                        if is_logical && !connection.is_nested_stmt() {
+                             if connection.adopt_logical_schema(*db) {
+                                 if let Some((_, snapshot)) = &mut state.logical_statement {
+                                     snapshot.adopt(connection, *db);
+@@ -5494,10 +5530,10 @@ pub fn op_transaction_inner(
+                             );
+                             pager.open_subjournal()?;
+                             if joins_writer && connection.is_reentrant_statement() {
+-                    pager.join_subjournal();
+-                } else {
+-                    pager.try_use_subjournal()?;
+-                }
++                                pager.join_subjournal();
++                            } else {
++                                pager.try_use_subjournal()?;
++                            }
+                             let result = pager.open_savepoint(db_size);
+                             if result.is_err() {
+                                 pager.stop_use_subjournal();
+@@ -6005,9 +6041,10 @@ pub fn op_savepoint(
+                         main_schema_snapshot,
+                         temp_schema_snapshot,
+                         staged_schema_snapshot,
+-                        logical_schema_snapshot: conn.logical_session.as_ref().map(|_| {
+-                            crate::connection::LogicalSchemaSnapshot::capture(&conn)
+-                        }),
++                        logical_schema_snapshot: conn
++                            .logical_session
++                            .as_ref()
++                            .map(|_| crate::connection::LogicalSchemaSnapshot::capture(&conn)),
+                         hooks_memo: conn.hooks().map(|hooks| hooks.savepoint_created(&conn)),
+                     };
+                     // Mirror onto attached/temp pagers. If any pager fails
+@@ -6353,7 +6390,7 @@ fn finish_subprogram(
+ ) {
+     // Add the subprogram's counters to the parent's now, because the parent
+     // drops its cached subprogram statements when it is reset.
+-    parent_state.metrics.merge(&statement.metrics());
++    parent_state.metrics.finish_child(&statement.metrics());
+     statement.reset_metrics();
+
+     let pending_changes = statement.n_total_change();
+@@ -6499,6 +6536,7 @@ pub fn op_program(
+                     statement.bind_at(param_index, value)?;
+                 }
+
++                state.metrics.attach_child(&mut statement.state.metrics);
+                 *state.active_op_state.program() = OpProgramState::Step {
+                     is_trigger,
+                     statement,
+@@ -6991,8 +7029,14 @@ pub fn op_seek_rowid(
+     };
+     // Increment btree_seeks metric for SeekRowid operation after cursor is dropped
+     if did_seek {
+-        state.metrics.btree_seeks = state.metrics.btree_seeks.wrapping_add(1);
+-        state.metrics.btree_table_seeks = state.metrics.btree_table_seeks.wrapping_add(1);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.btree_seeks = metrics.btree_seeks.wrapping_add(1);
++        }
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.btree_table_seeks = metrics.btree_table_seeks.wrapping_add(1);
++        }
+     }
+     state.pc = pc;
+     Ok(InsnFunctionStepResult::Step)
+@@ -7073,10 +7117,22 @@ fn seek_deferred_row(
+ }
+
+ fn count_deferred_seek(state: &mut ProgramState) {
+-    state.metrics.btree_seeks = state.metrics.btree_seeks.wrapping_add(1);
+-    state.metrics.btree_table_seeks = state.metrics.btree_table_seeks.wrapping_add(1);
+-    state.metrics.btree_deferred_seeks = state.metrics.btree_deferred_seeks.wrapping_add(1);
+-    state.metrics.search_count = state.metrics.search_count.wrapping_add(1);
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.btree_seeks = metrics.btree_seeks.wrapping_add(1);
++    }
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.btree_table_seeks = metrics.btree_table_seeks.wrapping_add(1);
++    }
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.btree_deferred_seeks = metrics.btree_deferred_seeks.wrapping_add(1);
++    }
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.search_count = metrics.search_count.wrapping_add(1);
++    }
+ }
+
+ /// Separate enum for seek key to avoid lifetime issues
+@@ -7204,12 +7260,18 @@ pub fn op_seek(
+         op,
+     ) {
+         Ok(SeekInternalResult::Found) => {
+-            state.metrics.search_count = state.metrics.search_count.wrapping_add(1);
++            {
++                let mut metrics = state.metrics.lock();
++                metrics.search_count = metrics.search_count.wrapping_add(1);
++            }
+             state.pc += 1;
+             Ok(InsnFunctionStepResult::Step)
+         }
+         Ok(SeekInternalResult::NotFound) => {
+-            state.metrics.search_count = state.metrics.search_count.wrapping_add(1);
++            {
++                let mut metrics = state.metrics.lock();
++                metrics.search_count = metrics.search_count.wrapping_add(1);
++            }
+             state.pc = target_pc.as_offset_int();
+             Ok(InsnFunctionStepResult::Step)
+         }
+@@ -7449,13 +7511,20 @@ pub fn seek_internal(
+                         }
+                     };
+                     // Increment btree_seeks metric after seek operation and cursor is dropped
+-                    state.metrics.btree_seeks = state.metrics.btree_seeks.wrapping_add(1);
++                    {
++                        let mut metrics = state.metrics.lock();
++                        metrics.btree_seeks = metrics.btree_seeks.wrapping_add(1);
++                    }
+                     if is_index {
+-                        state.metrics.btree_index_seeks =
+-                            state.metrics.btree_index_seeks.wrapping_add(1);
++                        {
++                            let mut metrics = state.metrics.lock();
++                            metrics.btree_index_seeks = metrics.btree_index_seeks.wrapping_add(1);
++                        }
+                     } else {
+-                        state.metrics.btree_table_seeks =
+-                            state.metrics.btree_table_seeks.wrapping_add(1);
++                        {
++                            let mut metrics = state.metrics.lock();
++                            metrics.btree_table_seeks = metrics.btree_table_seeks.wrapping_add(1);
++                        }
+                     }
+                     let found = match seek_result {
+                         SeekResult::Found => true,
+@@ -10372,9 +10441,15 @@ pub fn op_agg_final(
+
+     if let AggFunc::External(ext_func) = func {
+         let value = if matches!(insn, Insn::AggValue { .. }) {
+-            return_if_io!(state, ext_func.value_aggregate(&mut state.registers[acc_reg]))
++            return_if_io!(
++                state,
++                ext_func.value_aggregate(&mut state.registers[acc_reg])
++            )
+         } else {
+-            return_if_io!(state, ext_func.finalize_aggregate(&mut state.registers[acc_reg]))
++            return_if_io!(
++                state,
++                ext_func.finalize_aggregate(&mut state.registers[acc_reg])
++            )
+         };
+         if matches!(insn, Insn::AggValue { .. }) && connection.is_interrupted() {
+             return Ok(InsnFunctionStepResult::Interrupt);
+@@ -10623,9 +10698,15 @@ pub fn op_sorter_sort(
+     };
+     // Increment metrics for sort operation after cursor is dropped
+     if did_sort {
+-        state.metrics.sort_operations = state.metrics.sort_operations.wrapping_add(1);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.sort_operations = metrics.sort_operations.wrapping_add(1);
++        }
++    }
++    {
++        let mut metrics = state.metrics.lock();
++        metrics.search_count = metrics.search_count.saturating_sub(1);
+     }
+-    state.metrics.search_count = state.metrics.search_count.saturating_sub(1);
+     if is_empty {
+         state.pc = pc_if_empty.as_offset_int();
+     } else {
+@@ -10656,7 +10737,10 @@ pub fn op_sorter_next(
+         cursor.has_more()
+     };
+     if has_more {
+-        state.metrics.search_count = state.metrics.search_count.wrapping_add(1);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.search_count = metrics.search_count.wrapping_add(1);
++        }
+         state.pc = pc_if_next.as_offset_int();
+     } else {
+         state.pc += 1;
+@@ -13684,7 +13768,8 @@ fn new_rowid_inner(
+                         // Keep the downcast check as a safety net against unexpected cursor types.
+                         assert!(
+                             cursor.downcast_ref::<BTreeCursor>().is_some()
+-                                || cursor.downcast_ref::<crate::storage::logical::cursor::SchemaGuard>()
++                                || cursor
++                                    .downcast_ref::<crate::storage::logical::cursor::SchemaGuard>()
+                                     .is_some_and(|guard| !guard.is_mvcc()),
+                             "Expected MVCC or page cursor in op_new_rowid"
+                         );
+@@ -14721,9 +14806,11 @@ fn op_clear_btree_inner(
+             ClearBtreeCount::Nothing => {}
+             ClearBtreeCount::RowsWritten => state.record_rows_written(removed),
+             ClearBtreeCount::ChangesAndRowsWritten => {
+-                state.record_statement_changes(i64::try_from(removed).map_err(|_| {
+-                    LimboError::InternalError("logical row count overflow".into())
+-                })?);
++                state.record_statement_changes(
++                    i64::try_from(removed).map_err(|_| {
++                        LimboError::InternalError("logical row count overflow".into())
++                    })?,
++                );
+                 state.record_rows_written(removed);
+             }
+         }
+@@ -16401,7 +16488,8 @@ pub fn op_read_cookie(
+             // SQLite reads this connection cache without opening a data
+             // transaction. Other header cookies remain transactional.
+             crate::storage::sqlite3_ondisk::PageSize::new(session.page_size(None)?)
+-                .ok_or_else(|| LimboError::Corrupt("invalid logical page-size metadata".into()))?.get() as i64
++                .ok_or_else(|| LimboError::Corrupt("invalid logical page-size metadata".into()))?
++                .get() as i64
+         } else {
+             return_if_io!(state, session.read_cookie(*cookie))
+         };
+@@ -19059,7 +19147,9 @@ pub fn op_hash_build(
+             rowid,
+             payload_values: std::mem::replace(&mut op_state.payload_values, crate::alloc::vec![]),
+         };
+-        match ht.insert_pending(pending, Some(&mut state.metrics.hash_join))? {
++        let hash_progress =
++            ht.insert_pending(pending, Some(&mut state.metrics.lock().hash_join))?;
++        match hash_progress {
+             HashInsertResult::Done => {}
+             HashInsertResult::IO { io, pending } => {
+                 op_state.key_values = pending.key_values;
+@@ -19134,8 +19224,11 @@ pub fn op_hash_distinct(
+
+     let mut key_refs: SmallVec<[ValueRef; 2]> = SmallVec::with_capacity(data.num_keys);
+     key_refs.extend(key_values.iter().map(|v| v.as_ref()));
+-    let inserted =
+-        hash_table.insert_distinct(key_values, &key_refs, Some(&mut state.metrics.hash_join))?;
++    let inserted = hash_table.insert_distinct(
++        key_values,
++        &key_refs,
++        Some(&mut state.metrics.lock().hash_join),
++    )?;
+     drop(key_refs);
+     match inserted {
+         IOResult::Done(inserted) => {
+@@ -19160,7 +19253,8 @@ pub fn op_hash_build_finalize(
+     load_insn!(HashBuildFinalize { hash_table_id }, insn);
+     if let Some(ht) = state.hash_tables.get_mut(hash_table_id) {
+         // Finalize the build phase, may flush remaining partitions to disk if spilled
+-        match ht.finalize_build(Some(&mut state.metrics.hash_join))? {
++        let hash_progress = ht.finalize_build(Some(&mut state.metrics.lock().hash_join))?;
++        match hash_progress {
+             crate::types::IOResult::Done(()) => {}
+             crate::types::IOResult::IO(io) => {
+                 return Ok(state.suspend_on_io(io));
+@@ -19273,11 +19367,12 @@ pub fn op_hash_probe<C, P>(
+                     Value::Numeric(Numeric::Integer(i)) => *i,
+                     _ => 0,
+                 };
+-                match hash_table.buffer_probe_row(
++                let hash_progress = hash_table.buffer_probe_row(
+                     probe_keys,
+                     probe_rowid,
+-                    Some(&mut state.metrics.hash_join),
+-                )? {
++                    Some(&mut state.metrics.lock().hash_join),
++                )?;
++                match hash_progress {
+                     IOResult::Done(()) => {}
+                     IOResult::IO(io) => {
+                         *state.active_op_state.hash_probe() = Some(OpHashProbeState {
+@@ -19294,11 +19389,13 @@ pub fn op_hash_probe<C, P>(
+                 return Ok(InsnFunctionStepResult::Step);
+             }
+             // Partition is in memory: probe immediately (fast path)
+-            state.metrics.hash_join.grace_probe_rows_streamed = state
+-                .metrics
+-                .hash_join
+-                .grace_probe_rows_streamed
+-                .saturating_add(1);
++            {
++                let mut metrics = state.metrics.lock();
++                metrics.hash_join.grace_probe_rows_streamed = metrics
++                    .hash_join
++                    .grace_probe_rows_streamed
++                    .saturating_add(1);
++            }
+         } else if unlikely(!hash_table.is_partition_loaded(partition_idx)) {
+             return Err(LimboError::InternalError(format!(
+                 "HashProbe reached spilled partition {partition_idx} without a preloaded build partition; probe_rowid_reg=None is grace-only"
+@@ -19306,11 +19403,12 @@ pub fn op_hash_probe<C, P>(
+         }
+
+         // Probe the loaded partition
+-        match hash_table.probe_partition(
++        let hash_progress = hash_table.probe_partition(
+             partition_idx,
+             &probe_keys,
+-            Some(&mut state.metrics.hash_join),
+-        )? {
++            Some(&mut state.metrics.lock().hash_join),
++        )?;
++        match hash_progress {
+             Some(entry) => {
+                 state.registers[dest_reg].set_int(entry.rowid);
+                 write_hash_payload_to_registers(
+@@ -19331,7 +19429,9 @@ pub fn op_hash_probe<C, P>(
+         }
+     } else {
+         // Non-spilled hash table, use normal probe
+-        match hash_table.probe(probe_keys, Some(&mut state.metrics.hash_join))? {
++        let hash_progress =
++            hash_table.probe(probe_keys, Some(&mut state.metrics.lock().hash_join))?;
++        match hash_progress {
+             Some(entry) => {
+                 state.registers[dest_reg].set_int(entry.rowid);
+                 write_hash_payload_to_registers(
+@@ -19486,7 +19586,7 @@ pub fn op_hash_scan_unmatched(
+         target_pc.as_offset_int(),
+         *payload_dest_reg,
+         *num_payload,
+-        &mut state.metrics.hash_join,
++        &mut state.metrics.lock().hash_join,
+         &mut state.io_completions,
+     )
+ }
+@@ -19521,7 +19621,7 @@ pub fn op_hash_next_unmatched(
+         target_pc.as_offset_int(),
+         *payload_dest_reg,
+         *num_payload,
+-        &mut state.metrics.hash_join,
++        &mut state.metrics.lock().hash_join,
+         &mut state.io_completions,
+     )
+ }
+@@ -19611,7 +19711,9 @@ pub fn op_hash_grace_init(
+     }
+
+     // Finalize probe spill
+-    match hash_table.finalize_probe_spill(Some(&mut state.metrics.hash_join))? {
++    let hash_progress =
++        hash_table.finalize_probe_spill(Some(&mut state.metrics.lock().hash_join))?;
++    match hash_progress {
+         IOResult::Done(()) => {}
+         IOResult::IO(io) => {
+             return Ok(state.suspend_on_io(io));
+@@ -19648,7 +19750,9 @@ pub fn op_hash_grace_load_partition(
+         LimboError::InternalError(format!("Hash table not found with ID: {hash_table_id}"))
+     })?;
+
+-    match hash_table.grace_load_current_partition(Some(&mut state.metrics.hash_join))? {
++    let hash_progress =
++        hash_table.grace_load_current_partition(Some(&mut state.metrics.lock().hash_join))?;
++    match hash_progress {
+         IOResult::Done(true) => {
+             state.pc += 1;
+             Ok(InsnFunctionStepResult::Step)
+@@ -21040,7 +21144,9 @@ fn get_schema_cookie(
+     db: usize,
+ ) -> IOResultOr<u32> {
+     if let Some(catalog) = connection.logical_catalog(db) {
+-        Ok(IOResult::Done(crate::return_if_io!(catalog.read_cookie(Cookie::SchemaVersion)) as u32))
++        Ok(IOResult::Done(
++            crate::return_if_io!(catalog.read_cookie(Cookie::SchemaVersion)) as u32,
++        ))
+     } else if let Some(mv_store) = mv_store {
+         let tx_id = connection.get_mv_tx_id_for_db(db);
+         mv_store
+diff --git a/core/vdbe/metrics_live.rs b/core/vdbe/metrics_live.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebf4ce3ceba2dd348a7ce749322f13c6b244171c
+--- /dev/null
++++ b/core/vdbe/metrics_live.rs
+@@ -0,0 +1,172 @@
++//! Metrics can be shared with a C statement's callback view without borrowing
++//! its executing VM. Other statements retain inline counters and allocate no
++//! shared node. Counter guards must end before invoking application callbacks.
++use super::metrics::StatementMetrics;
++use crate::StatementStatusCounter;
++use std::{
++    ops::{Deref, DerefMut},
++    sync::{Arc, Mutex, MutexGuard},
++};
++
++pub(crate) enum LiveMetrics {
++    Inline(StatementMetrics),
++    Shared(SharedMetrics),
++}
++
++impl Default for LiveMetrics {
++    fn default() -> Self {
++        Self::Inline(StatementMetrics::new())
++    }
++}
++
++#[derive(Clone)]
++pub(crate) struct SharedMetrics(Arc<Mutex<Node>>);
++pub(crate) struct Node {
++    values: StatementMetrics,
++    child: Option<SharedMetrics>,
++}
++
++pub(crate) enum MetricsGuard<'a> {
++    Inline(&'a mut StatementMetrics),
++    Shared(MutexGuard<'a, Node>),
++}
++impl Deref for MetricsGuard<'_> {
++    type Target = StatementMetrics;
++    fn deref(&self) -> &Self::Target {
++        match self {
++            Self::Inline(values) => values,
++            Self::Shared(node) => &node.values,
++        }
++    }
++}
++impl DerefMut for MetricsGuard<'_> {
++    fn deref_mut(&mut self) -> &mut Self::Target {
++        match self {
++            Self::Inline(values) => values,
++            Self::Shared(node) => &mut node.values,
++        }
++    }
++}
++
++impl LiveMetrics {
++    pub(crate) fn lock(&mut self) -> MetricsGuard<'_> {
++        match self {
++            Self::Inline(values) => MetricsGuard::Inline(values),
++            Self::Shared(node) => MetricsGuard::Shared(node.0.lock().unwrap()),
++        }
++    }
++    pub(crate) fn with_local<R>(&self, f: impl FnOnce(&StatementMetrics) -> R) -> R {
++        match self {
++            Self::Inline(values) => f(values),
++            Self::Shared(node) => f(&node.0.lock().unwrap().values),
++        }
++    }
++    pub(crate) fn local_snapshot(&self) -> StatementMetrics {
++        self.with_local(Clone::clone)
++    }
++    pub(crate) fn vm_steps(&self) -> u64 {
++        self.with_local(|values| values.vm_steps)
++    }
++    pub(crate) fn reset_local(&mut self) {
++        self.lock().reset();
++    }
++    pub(crate) fn share(&mut self) -> SharedMetrics {
++        if let Self::Shared(shared) = self {
++            return shared.clone();
++        }
++        let Self::Inline(values) = std::mem::take(self) else {
++            unreachable!()
++        };
++        let shared = SharedMetrics(Arc::new(Mutex::new(Node {
++            values,
++            child: None,
++        })));
++        *self = Self::Shared(shared.clone());
++        shared
++    }
++    pub(crate) fn attach_child(&mut self, child: &mut Self) {
++        if let Self::Shared(parent) = self {
++            parent.0.lock().unwrap().child = Some(child.share());
++        }
++    }
++    pub(crate) fn finish_child(&mut self, values: &StatementMetrics) {
++        match self {
++            Self::Inline(local) => local.merge(values),
++            Self::Shared(shared) => {
++                let mut node = shared.0.lock().unwrap();
++                node.child = None;
++                node.values.merge(values);
++            }
++        }
++    }
++    pub(crate) fn detach_child(&mut self) {
++        if let Self::Shared(shared) = self {
++            shared.0.lock().unwrap().child = None;
++        }
++    }
++}
++
++fn counter(values: &mut StatementMetrics, which: StatementStatusCounter) -> &mut u64 {
++    match which {
++        StatementStatusCounter::FullscanStep => &mut values.fullscan_steps,
++        StatementStatusCounter::Sort => &mut values.sort_operations,
++        StatementStatusCounter::VmStep => &mut values.insn_executed,
++        StatementStatusCounter::Reprepare => &mut values.reprepares,
++        StatementStatusCounter::Run => &mut values.runs,
++        StatementStatusCounter::RowsRead => &mut values.rows_read,
++        StatementStatusCounter::RowsWritten => &mut values.rows_written,
++    }
++}
++
++impl SharedMetrics {
++    /// Active trigger frames are linked before execution and unlinked when
++    /// merged into the parent. Traverse owned nodes, never VM frame pointers.
++    pub(crate) fn status(&self, which: StatementStatusCounter, reset: bool) -> u64 {
++        let mut next = Some(self.clone());
++        let mut total = 0u64;
++        while let Some(shared) = next {
++            let mut node = shared.0.lock().unwrap();
++            let value = counter(&mut node.values, which);
++            total = total.wrapping_add(*value);
++            if reset {
++                *value = 0;
++            }
++            next = node.child.clone();
++        }
++        total
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn callback_counters_include_children_and_reset_each_owner_once() {
++        let mut root = LiveMetrics::default();
++        root.lock().runs = 1;
++        let view = root.share();
++        let mut child = LiveMetrics::default();
++        child.lock().runs = 2;
++        root.attach_child(&mut child);
++        assert_eq!(view.status(StatementStatusCounter::Run, false), 3);
++        assert_eq!(view.status(StatementStatusCounter::Run, true), 3);
++        child.lock().runs += 1;
++        assert_eq!(view.status(StatementStatusCounter::Run, false), 1);
++        root.finish_child(&child.local_snapshot());
++        child.reset_local();
++        child.lock().runs = 9;
++        assert_eq!(view.status(StatementStatusCounter::Run, false), 1);
++        drop(root);
++        assert_eq!(view.status(StatementStatusCounter::Run, false), 1);
++    }
++    #[test]
++    fn ordinary_metrics_stay_inline_and_a_view_retains_current_values() {
++        let mut metrics = LiveMetrics::default();
++        metrics.lock().rows_read = 7;
++        assert!(matches!(metrics, LiveMetrics::Inline(_)));
++        let view = metrics.share();
++        metrics.lock().rows_read += 3;
++        assert_eq!(view.status(StatementStatusCounter::RowsRead, true), 10);
++        assert_eq!(metrics.local_snapshot().rows_read, 0);
++    }
++}
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index a9cc315e9738d8bf735af4db4826abac483c4d21..a5c1261b689d3046001d4d3cae0aea0334fb3d73 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -34,6 +34,7 @@ pub mod explain;
+ pub mod hash_table;
+ pub mod insn;
+ pub mod metrics;
++pub(crate) mod metrics_live;
+ pub mod rowset;
+ pub mod sorter;
+ pub mod vacuum;
+@@ -1161,7 +1162,7 @@ pub struct ProgramState {
+     pub query_deadline: Option<crate::MonotonicInstant>,
+     /// Excludes new root statements while an explicit checkpoint is suspended.
+     pub(crate) explicit_checkpoint_guard: Option<crate::connection::ExplicitCheckpointGuard>,
+-    pub parameters: Vec<Value>,
++    pub(crate) parameters: crate::statement::access::Bindings,
+     commit_state: CommitState,
+     /// In-flight commit-state-machine for an autonomous sequence
+     /// inner-tx. `Insn::SequenceCommitInnerTx` constructs this on first
+@@ -1202,7 +1203,7 @@ pub struct ProgramState {
+     /// dispatch loop counted after the last `sync_step_counts`. Read them
+     /// with `metrics()` or `with_metrics()`, or call `sync_step_counts`
+     /// first.
+-    pub metrics: StatementMetrics,
++    pub(crate) metrics: metrics_live::LiveMetrics,
+     /// Live work counters of the MVCC cursors that this statement opens. Read them with
+     /// `metrics()`. They are not in `metrics` itself.
+     pub(crate) cursor_work: CursorWorkHandle,
+@@ -1386,7 +1387,7 @@ impl ProgramState {
+             execution_state: ProgramExecutionState::Init,
+             query_deadline: None,
+             explicit_checkpoint_guard: None,
+-            parameters: Vec::new(),
++            parameters: crate::statement::access::Bindings::default(),
+             commit_state: CommitState::Ready,
+             sequence_inner_commit: None,
+             sequence_inner_tx_pending: None,
+@@ -1397,7 +1398,7 @@ impl ProgramState {
+             json_cache: JsonCacheCell::new(),
+             active_op_state: ActiveOpStateSlot::default(),
+             seek_state: OpSeekState::Start,
+-            metrics: StatementMetrics::new(),
++            metrics: metrics_live::LiveMetrics::default(),
+             cursor_work: new_cursor_work_handle(),
+             distinct_key_values: Vec::new(),
+             op_vacuum_state: VacuumOpState::None,
+@@ -1497,24 +1498,7 @@ impl ProgramState {
+     }
+
+     pub fn bind_at(&mut self, index: NonZero<usize>, value: Value) -> Result<()> {
+-        let i = index.get() - 1;
+-        if i >= self.parameters.len() {
+-            self.parameters.resize(i + 1, Value::Null);
+-        }
+-        let slot = &mut self.parameters[i];
+-        match (slot, value) {
+-            (Value::Null, Value::Null) => {}
+-            (Value::Numeric(Numeric::Integer(existing)), Value::Numeric(Numeric::Integer(new))) => {
+-                *existing = new
+-            }
+-            (Value::Numeric(Numeric::Float(existing)), Value::Numeric(Numeric::Float(new))) => {
+-                *existing = new
+-            }
+-            (Value::Text(existing), Value::Text(new)) => existing.do_extend(&new)?,
+-            (Value::Blob(existing), Value::Blob(new)) => existing.do_extend(&new)?,
+-            (slot, value) => *slot = value,
+-        }
+-        Ok(())
++        self.parameters.bind(index, value)
+     }
+
+     pub fn clear_bindings(&mut self) {
+@@ -1522,8 +1506,7 @@ impl ProgramState {
+     }
+
+     pub fn get_parameter(&self, index: NonZero<usize>) -> Value {
+-        let i = index.get() - 1;
+-        self.parameters.get(i).cloned().unwrap_or(Value::Null)
++        self.parameters.get(index)
+     }
+
+     pub(crate) fn cleanup_aggregates(&mut self) -> Result<()> {
+@@ -1550,6 +1533,7 @@ impl ProgramState {
+             !self.is_active_read && !self.is_active_destroy && !self.is_active_logical_journal,
+             "resetting a statement still counted as an active reader"
+         );
++        self.metrics.detach_child();
+         self.io_completions = None;
+         self.extension_state = crate::native_ext::ExtensionState::None;
+         self.pc = 0;
+@@ -1757,8 +1741,10 @@ impl ProgramState {
+             return true;
+         }
+         let active_writers = connection.n_active_writes.load(Ordering::SeqCst);
+-        turso_assert!(active_writers >= i32::from(self.is_active_write),
+-            "active writer state without an active writer count");
++        turso_assert!(
++            active_writers >= i32::from(self.is_active_write),
++            "active writer state without an active writer count"
++        );
+         if active_writers > i32::from(self.is_active_write) {
+             return false;
+         }
+@@ -1877,12 +1863,18 @@ impl ProgramState {
+
+     #[inline]
+     pub fn record_rows_read(&mut self, count: u64) {
+-        self.metrics.rows_read = self.metrics.rows_read.wrapping_add(count);
++        {
++            let mut metrics = self.metrics.lock();
++            metrics.rows_read = metrics.rows_read.wrapping_add(count);
++        }
+     }
+
+     #[inline]
+     pub fn record_rows_written(&mut self, count: u64) {
+-        self.metrics.rows_written = self.metrics.rows_written.wrapping_add(count);
++        {
++            let mut metrics = self.metrics.lock();
++            metrics.rows_written = metrics.rows_written.wrapping_add(count);
++        }
+     }
+
+     /// Parks the completion an instruction waits for and answers the result
+@@ -1945,12 +1937,12 @@ impl ProgramState {
+         {
+             f(&self.metrics())
+         } else {
+-            f(&self.metrics)
++            self.metrics.with_local(f)
+         }
+     }
+
+     pub(crate) fn metrics(&self) -> StatementMetrics {
+-        let mut metrics = self.metrics.clone();
++        let mut metrics = self.metrics.local_snapshot();
+         self.pending_counts().add_to(&mut metrics);
+         metrics
+             .cursor_work
+@@ -1963,7 +1955,7 @@ impl ProgramState {
+
+     pub(crate) fn reset_metrics(&mut self) {
+         self.sync_step_counts();
+-        self.metrics.reset();
++        self.metrics.reset_local();
+         cursor_work(&self.cursor_work).reset();
+         if let Some(OpProgramState::Step { statement, .. }) = self.active_op_state.program_mut() {
+             statement.reset_metrics();
+@@ -1972,16 +1964,19 @@ impl ProgramState {
+
+     pub(crate) fn reset_stmt_status(&mut self, counter: crate::statement::StatementStatusCounter) {
+         self.sync_step_counts();
+-        match counter {
+-            crate::statement::StatementStatusCounter::FullscanStep => {
+-                self.metrics.fullscan_steps = 0
++        {
++            let mut metrics = self.metrics.lock();
++            match counter {
++                crate::statement::StatementStatusCounter::FullscanStep => {
++                    metrics.fullscan_steps = 0
++                }
++                crate::statement::StatementStatusCounter::Sort => metrics.sort_operations = 0,
++                crate::statement::StatementStatusCounter::VmStep => metrics.insn_executed = 0,
++                crate::statement::StatementStatusCounter::Reprepare => metrics.reprepares = 0,
++                crate::statement::StatementStatusCounter::Run => metrics.runs = 0,
++                crate::statement::StatementStatusCounter::RowsRead => metrics.rows_read = 0,
++                crate::statement::StatementStatusCounter::RowsWritten => metrics.rows_written = 0,
+             }
+-            crate::statement::StatementStatusCounter::Sort => self.metrics.sort_operations = 0,
+-            crate::statement::StatementStatusCounter::VmStep => self.metrics.insn_executed = 0,
+-            crate::statement::StatementStatusCounter::Reprepare => self.metrics.reprepares = 0,
+-            crate::statement::StatementStatusCounter::Run => self.metrics.runs = 0,
+-            crate::statement::StatementStatusCounter::RowsRead => self.metrics.rows_read = 0,
+-            crate::statement::StatementStatusCounter::RowsWritten => self.metrics.rows_written = 0,
+         }
+         if let Some(OpProgramState::Step { statement, .. }) = self.active_op_state.program_mut() {
+             statement.reset_stmt_status(counter);
+@@ -1993,9 +1988,9 @@ impl ProgramState {
+     /// `check_countdown` only. The readers of the metrics add these counts
+     /// (see [Self::metrics]), and the code that changes the metrics or the
+     /// countdown moves them first.
+-    fn sync_step_counts(&mut self) {
++    pub(crate) fn sync_step_counts(&mut self) {
+         if self.has_pending_counts() {
+-            self.pending_counts().add_to(&mut self.metrics);
++            self.pending_counts().add_to(&mut self.metrics.lock());
+             self.countdown_synced = self.check_countdown;
+             self.unfinished_dispatches = 0;
+         }
+@@ -2061,14 +2056,17 @@ impl ProgramState {
+         let in_explicit_txn = !connection.auto_commit.load(Ordering::SeqCst);
+         let joined_logical_txn = connection.logical_session.is_some()
+             && connection.n_active_logical_journals.load(Ordering::SeqCst) > 0;
+-        let joins_writer = connection.n_active_writes.load(Ordering::SeqCst)
+-            > i32::from(self.is_active_write);
++        let joins_writer =
++            connection.n_active_writes.load(Ordering::SeqCst) > i32::from(self.is_active_write);
+         if write && (in_explicit_txn || joined_logical_txn || joins_writer) {
+             // A statement mark covers schema and data in the same backend transaction.
+             if connection.logical_session.is_some() {
+                 if self.logical_statement.is_none() {
+                     let mark = connection.begin_logical_statement()?;
+-                    self.logical_statement = Some((mark, crate::connection::LogicalSchemaSnapshot::capture(connection)));
++                    self.logical_statement = Some((
++                        mark,
++                        crate::connection::LogicalSchemaSnapshot::capture(connection),
++                    ));
+                 }
+             } else if let Some(mv_store) = connection.mv_store().as_ref() {
+                 if let Some(tx_id) = connection.get_mv_tx_id() {
+@@ -2637,7 +2635,7 @@ impl Program {
+             .query_deadline
+             .is_some_and(|deadline| io.current_time_monotonic() >= deadline);
+         let progress_interrupt =
+-            connection.should_interrupt_for_progress(prev_steps, state.metrics.vm_steps);
++            connection.should_interrupt_for_progress(prev_steps, state.metrics.vm_steps());
+         if connection_interrupt || hit_query_deadline || progress_interrupt {
+             state.interrupt();
+         }
+@@ -2715,12 +2713,15 @@ impl Program {
+             state,
+             connection,
+             pager.io.as_ref(),
+-            state.metrics.vm_steps.saturating_sub(1),
++            state.metrics.vm_steps().saturating_sub(1),
+         ) {
+             return Ok(StepResult::Interrupt);
+         }
+
+-        state.metrics.vm_steps = state.metrics.vm_steps.wrapping_add(1);
++        {
++            let mut metrics = state.metrics.lock();
++            metrics.vm_steps = metrics.vm_steps.wrapping_add(1);
++        }
+
+         let mut explain_state = state.explain_state.write();
+
+@@ -2816,13 +2817,16 @@ impl Program {
+                 state,
+                 connection,
+                 pager.io.as_ref(),
+-                state.metrics.vm_steps.saturating_sub(1),
++                state.metrics.vm_steps().saturating_sub(1),
+             ) {
+                 return Ok(StepResult::Interrupt);
+             }
+
+             // FIXME: do we need this?
+-            state.metrics.vm_steps = state.metrics.vm_steps.wrapping_add(1);
++            {
++                let mut metrics = state.metrics.lock();
++                metrics.vm_steps = metrics.vm_steps.wrapping_add(1);
++            }
+
+             if state.pc as usize >= self.insns.len() {
+                 return Ok(StepResult::Done);
+@@ -2868,7 +2872,7 @@ impl Program {
+             state,
+             connection,
+             pager.io.as_ref(),
+-            state.metrics.vm_steps.saturating_sub(1),
++            state.metrics.vm_steps().saturating_sub(1),
+         ) {
+             return Ok(StepResult::Interrupt);
+         }
+@@ -3319,7 +3323,10 @@ impl Program {
+         connection: &Arc<Connection>,
+         pager: &Arc<Pager>,
+     ) -> Option<ProgramStep> {
+-        let prev_steps = state.metrics.vm_steps.saturating_sub(state.check_interval);
++        let prev_steps = state
++            .metrics
++            .vm_steps()
++            .saturating_sub(state.check_interval);
+         if self.maybe_request_interrupt(state, connection, pager.io.as_ref(), prev_steps) {
+             return self.interrupted_during_step(state, connection, pager);
+         }
+@@ -4019,12 +4026,14 @@ impl Program {
+                 if !rollback {
+                     #[cfg(any(test, injected_yields))]
+                     if connection.logical_session.is_some() && db_id >= 2 {
+-                        if let Some(error) = crate::mvcc::yield_hooks::maybe_inject_transition_failure(
+-                            connection.failure_injector().as_ref(),
+-                            0,
+-                            db_id as u64,
+-                            LogicalTempYieldPoint::BeforeCompletion,
+-                        ) {
++                        if let Some(error) =
++                            crate::mvcc::yield_hooks::maybe_inject_transition_failure(
++                                connection.failure_injector().as_ref(),
++                                0,
++                                db_id as u64,
++                                LogicalTempYieldPoint::BeforeCompletion,
++                            )
++                        {
+                             return Err(error.into());
+                         }
+                         if let Some(result) = crate::mvcc::yield_hooks::maybe_inject_io_yield(
+@@ -4172,7 +4181,11 @@ impl Program {
+         state.extension_state = crate::native_ext::ExtensionState::None;
+         let aggregate_cleanup_error = state.cleanup_aggregates().err();
+         if let Some(error) = &aggregate_cleanup_error {
+-            capture_abort_error(&mut abort_error, error.clone(), "Failed to clean up aggregates");
++            capture_abort_error(
++                &mut abort_error,
++                error.clone(),
++                "Failed to clean up aggregates",
++            );
+         }
+         // An allocation failure during cleanup has the same rollback rules
+         // as one raised by the statement itself.

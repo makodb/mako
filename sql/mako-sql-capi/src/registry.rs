@@ -24,6 +24,23 @@ impl Registration {
     pub fn database(&self) -> Database {
         (*self.database).clone()
     }
+
+    /// Configure an attachment for future opens of this registration. Existing
+    /// connections retain their original catalog configuration. The target must
+    /// share the backend handle so both catalogs use one transaction owner.
+    pub fn configure_attachment(
+        &mut self,
+        name: impl Into<String>,
+        database: &Database,
+    ) -> mako_kv::Result<()> {
+        let replacement = Arc::new(self.database().with_catalog(name, database)?);
+        let mut catalogs = CATALOGS.lock().expect("SQL catalog registry");
+        let registered = catalogs.get_mut(&self.name).expect("live registration");
+        assert!(registered.ptr_eq(&Arc::downgrade(&self.database)));
+        *registered = Arc::downgrade(&replacement);
+        self.database = replacement;
+        Ok(())
+    }
 }
 
 impl Drop for Registration {

@@ -1,0 +1,213 @@
+diff --git a/bindings/c/README.md b/bindings/c/README.md
+index a98441e62e993eb65a7c917f617cf97dea1c81d7..ec72143c6c08e71ada4d4f06e47a87a2f4e63fd2 100644
+--- a/bindings/c/README.md
++++ b/bindings/c/README.md
+@@ -90,6 +90,17 @@ least the requested nonnegative duration and returns that duration as an `int`.
+ Negative requests return zero without waiting. Operating-system scheduling can
+ make the actual wait longer than the returned value.
+
++`sqlite3_realloc` and `sqlite3_realloc64` resize allocations from the C binding's
++malloc functions. They preserve the existing prefix when growing or shrinking.
++A failed positive request leaves the original allocation usable. Zero sizes
++free the allocation and return NULL; negative signed sizes do the same.
++Requests above 2,147,483,391 bytes return NULL before reaching the allocator.
++
++`tests/sqlite3_memory_tests.c` runs this public contract without opening a
++database. Compile it with a SQLite-compatible header and `-ldl`, then pass the
++SQLite or frontend shared-library path as its argument. When a library requires
++jemalloc's static TLS, load jemalloc at process startup with `LD_PRELOAD`.
++
+ - All public functions are marked with `#[no_mangle]` and follow SQLite's C API naming convention
+ - Uses `unsafe` blocks for C API compatibility
+ - Implements error handling similar to SQLite
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 92252df9a77bea5844344d7b7196b9dfc0118f39..a451e9fdb9220fb886098d9ef62c2806eee06588 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -3,6 +3,8 @@
+
+ #include <stdint.h>
+
++typedef unsigned long long sqlite3_uint64;
++
+ #define SQLITE_OK 0
+
+ #define SQLITE_ERROR 1
+@@ -240,6 +242,10 @@ void *sqlite3_malloc(int _n);
+
+ void *sqlite3_malloc64(uint64_t _n);
+
++void *sqlite3_realloc(void *ptr, int n);
++
++void *sqlite3_realloc64(void *ptr, sqlite3_uint64 n);
++
+ void sqlite3_free(void *_ptr);
+
+ char *sqlite3_mprintf(const char *fmt, ...);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index e28a4f75c68931f24987c2b5c2b524ac17c3c270..0f5ef6017e762a0d00c25eb78baab42540dee845 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1819,6 +1819,27 @@ pub unsafe extern "C" fn sqlite3_malloc64(n: u64) -> *mut ffi::c_void {
+     libc::malloc(n as usize)
+ }
+
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_realloc(ptr: *mut ffi::c_void, n: ffi::c_int) -> *mut ffi::c_void {
++    sqlite3_realloc64(ptr, n.max(0) as u64)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_realloc64(ptr: *mut ffi::c_void, n: u64) -> *mut ffi::c_void {
++    if n == 0 {
++        // The C allocator can return a non-NULL allocation for realloc(p, 0).
++        // SQLite requires this call to free p and return NULL instead.
++        sqlite3_free(ptr);
++        return std::ptr::null_mut();
++    }
++    if n > 0x7fff_feff {
++        // Match sqlite3_malloc64's ceiling, preserving the old allocation when
++        // a positive request fails, including values wider than size_t.
++        return std::ptr::null_mut();
++    }
++    libc::realloc(ptr, n as usize)
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_free(ptr: *mut ffi::c_void) {
+     if ptr.is_null() {
+@@ -3961,6 +3982,31 @@ fn set_db_err_code(db: &mut sqlite3Inner, code: i32) -> i32 {
+
+ #[cfg(test)]
+ mod utility_tests {
++    #[test]
++    fn reallocation_preserves_payload_and_failed_request_ownership() {
++        unsafe {
++            let mut ptr = super::sqlite3_malloc(17).cast::<u8>();
++            assert!(!ptr.is_null());
++            for i in 0..17 {
++                ptr.add(i).write(i as u8 + 1);
++            }
++            ptr = super::sqlite3_realloc64(ptr.cast(), 65).cast();
++            assert!(!ptr.is_null());
++            assert_eq!(
++                std::slice::from_raw_parts(ptr, 17),
++                &(1..=17).collect::<Vec<u8>>()
++            );
++            ptr = super::sqlite3_realloc(ptr.cast(), 8).cast();
++            assert!(!ptr.is_null());
++            assert!(super::sqlite3_realloc64(ptr.cast(), u64::MAX).is_null());
++            assert_eq!(
++                std::slice::from_raw_parts(ptr, 8),
++                &[1, 2, 3, 4, 5, 6, 7, 8]
++            );
++            assert!(super::sqlite3_realloc(ptr.cast(), i32::MIN).is_null());
++        }
++    }
++
+     #[test]
+     fn sleep_waits_without_opening_a_database() {
+         let start = std::time::Instant::now();
+diff --git a/bindings/c/tests/sqlite3_memory_tests.c b/bindings/c/tests/sqlite3_memory_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b4ddda981a1ea0f4d06b2abfabb8eb5c4bec4c33
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_memory_tests.c
+@@ -0,0 +1,97 @@
++/* Public allocation contract, runnable against SQLite or a loaded frontend. */
++#include "sqlite3.h"
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++struct MemoryApi {
++    void *(*sqlite3_malloc)(int);
++    void *(*sqlite3_malloc64)(sqlite3_uint64);
++    void *(*sqlite3_realloc)(void *, int);
++    void *(*sqlite3_realloc64)(void *, sqlite3_uint64);
++    void (*sqlite3_free)(void *);
++};
++
++#define LOAD(name) do { \
++    void *symbol = dlsym(library, #name); \
++    if (!symbol) { fprintf(stderr, "missing API: %s\n", #name); return 2; } \
++    assert(sizeof(api.name) == sizeof(symbol)); \
++    memcpy(&api.name, &symbol, sizeof(symbol)); \
++} while (0)
++
++static unsigned char byte_at(size_t i) { return (unsigned char)(i * 37 + 11); }
++static void fill(unsigned char *p, size_t n) {
++    assert(p && ((uintptr_t)p % 8) == 0);
++    for (size_t i = 0; i < n; ++i) p[i] = byte_at(i);
++}
++static void contents(const unsigned char *p, size_t n) {
++    assert(p && ((uintptr_t)p % 8) == 0);
++    for (size_t i = 0; i < n; ++i) assert(p[i] == byte_at(i));
++}
++static void pass(const char *name) { printf("PASS %s\n", name); }
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
++    if (!library) { fprintf(stderr, "%s\n", dlerror()); return 2; }
++    struct MemoryApi api;
++    memset(&api, 0, sizeof(api));
++    LOAD(sqlite3_malloc);
++    LOAD(sqlite3_malloc64);
++    LOAD(sqlite3_realloc);
++    LOAD(sqlite3_realloc64);
++    LOAD(sqlite3_free);
++    api.sqlite3_free(NULL);
++    assert(!api.sqlite3_realloc(NULL, INT_MIN));
++    assert(!api.sqlite3_realloc(NULL, -1));
++    assert(!api.sqlite3_realloc(NULL, 0));
++    assert(!api.sqlite3_realloc64(NULL, 0));
++    pass("null-zero-and-negative");
++    unsigned char *p = api.sqlite3_realloc(NULL, 17);
++    fill(p, 17);
++    p = api.sqlite3_realloc64(p, 4099);
++    contents(p, 17);
++    fill(p, 4099);
++    pass("grow-across-apis");
++    p = api.sqlite3_realloc(p, 33);
++    contents(p, 33);
++    pass("shrink-across-apis");
++    p = api.sqlite3_realloc64(p, 33);
++    contents(p, 33);
++    pass("same-size");
++    const sqlite3_uint64 huge[] = { 0x7fffff00ULL, 0x80000000ULL, 0x100000000ULL, UINT64_MAX };
++    for (size_t i = 0; i < sizeof(huge) / sizeof(huge[0]); ++i) {
++        assert(!api.sqlite3_realloc64(p, huge[i]));
++        contents(p, 33);
++        assert(!api.sqlite3_realloc64(NULL, huge[i]));
++    }
++    assert(!api.sqlite3_realloc(p, INT_MAX));
++    contents(p, 33);
++    pass("rejected-size-keeps-allocation");
++    assert(!api.sqlite3_realloc64(p, 0));
++    pass("unsigned-zero-frees");
++    const int nonpositive[] = { 0, -1, INT_MIN };
++    for (size_t i = 0; i < sizeof(nonpositive) / sizeof(nonpositive[0]); ++i) {
++        p = api.sqlite3_malloc64(31);
++        fill(p, 31);
++        assert(!api.sqlite3_realloc(p, nonpositive[i]));
++    }
++    pass("signed-nonpositive-frees");
++    p = api.sqlite3_malloc(64);
++    fill(p, 64);
++    p = api.sqlite3_realloc64(p, 257);
++    contents(p, 64);
++    p = api.sqlite3_realloc(p, 8);
++    contents(p, 8);
++    api.sqlite3_free(p);
++    pass("malloc-realloc-free-interoperability");
++    p = api.sqlite3_realloc64(NULL, 1);
++    fill(p, 1);
++    api.sqlite3_free(p);
++    pass("unsigned-null-allocates");
++    assert(dlclose(library) == 0);
++    return 0;
++}

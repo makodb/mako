@@ -75,3 +75,12 @@
 0074-support-sqlite-window-callbacks.patch
 0075-bound-sql-corpus-task-dispatch.patch
 0076-load-analyze-statistics-from-logical-storage.patch
+0077-implement-sqlite-sleep.patch
+0078-implement-sqlite-reallocation.patch
+0079-serialize-sqlite-calls-and-separate-active-statement-access.patch
+0080-evaluate-result-parameters-at-use-sites.patch
+0081-retain-bound-input-owners-through-replacement.patch
+0082-own-statement-column-metadata-strings.patch
+0083-implement-table-metadata-and-schema-cache-recovery.patch
+0084-match-sqlite-aggregate-error-statement-journals.patch
+0085-preserve-structured-constraint-codes-in-c-api.patch

@@ -75,8 +75,15 @@ plan mismatch. Patch 0076 fixes a statistics loader that required Turso's unused
 native pager to be initialized. All 181 logical models pass. Both Mako engines
 pass the two new current/reopened-frontend histories, all seven unchanged stat1
 SQL cases and strict adapter Clippy. See the
-[statistics checkpoint](../testing/turso-sql/analyze-statistics.md). Resume the
-unchanged full corpus from this source; the other cases remain unqualified.
+[statistics checkpoint](../testing/turso-sql/analyze-statistics.md).
+
+The next full-Mako run reached 950 passes and stopped on
+`btree-interior-divider-page-size.sqltest`. Mako's logical allocation units and
+SQLite's physical B-tree page counts differ: the 96-row case uses 49 units
+versus 43 pages. The capacity contracts need further design and qualification.
+Original and unbounded diagnostic runs on both engines are retained in
+`sql-physical-page-counts-result-01.json`; this is not a disk-exhaustion failure.
+The original corpus failure remains open.
 
 The next checkpoint is the full applicable SQL corpus over actual Mako storage.
 Run all upstream directories and owned SQL regressions on RocksDB with the
@@ -86,26 +93,37 @@ and capability skips do not count as passes. Qualify the resulting complete
 selection on both engines before closing corpus coverage. Existing frontend
 corpus results and selected Mako slices remain separate evidence.
 
-Application API work continues after that discovery. A small `sqlite3_sleep`
-ABI and implementation fix passes standalone qualification in an isolated
-draft. Both old native Mako libraries abort in the new sleep reproducer;
-native integration of the fix is pending. A separate reallocation draft
-passes 13 binding tests, three provider tests, strict Clippy and nine C
-scenarios compared with SQLite. Its native Mako integration is also pending.
-The new
-[C API symbol inventory](../testing/turso-sql/c-api-symbols.md) records 155
-missing reference functions, three missing public globals, ten aborting stubs
-and 47 declaration differences requiring review.
-Separate serialization, parameter-evaluation, binding-ownership and column-name
-cache drafts now pass their standalone component and C comparisons. Their
-prepared patch chain still needs native Mako integration. Table-column metadata
-is a separate unqualified draft: one first-savepoint history and four attached
-schema-cache histories still differ from SQLite.
+Application API patches 0077–0085 are now integrated, with frontend tree
+`0c979dc7e84359b42eec4bb0c6c57a5217afa2dc`. They implement sleep, reallocation,
+serialized C calls, binding ownership, result-parameter evaluation, column/table
+metadata, schema-cache rollback and retry, and aggregate-error statement journals.
+The C attachment configuration API captures mappings for future connections and
+keeps existing connections alive after registration handles close.
 
-Independent overlapping writers still return BUSY. Some out-of-order cleanup
-scenarios also hit assertions in pinned SQLite; their release and debug results
-are retained for contract review. The recursive registration destructor-count
-discrepancy and 22 earlier projection callback-count differences remain open.
+The permanent C fixtures contain 125 modes and 698 expected observations.
+RocksDB initially matched 117 of 121 modes; three BLOB opens were unsupported
+and a deferred-FK failure lost its extended code. Masstree also had two grouped
+test timeouts. The extended-code fix now passes on both engines. Splitting the
+fixture modes into separate tests preserves the 180-second deadline and passes
+all 39 affected Masstree metadata/ownership modes. All 53 focused checks and
+strict C API Clippy pass. Failed histories and timeout logs remain retained.
+See the [metadata checkpoint](../testing/turso-sql/c-api-metadata.md).
+
+The combined frontend's full 183-model and older native C API gates remain to
+be run. Logical BLOB support is the next implementation task. An isolated draft
+fixes C handle lifetime and diagnostics; a subsequent core draft handles parked
+writers and row expiry. Rollback, TEMP/attached catalogs and the Mako cursor
+implementation remain open. The production C API gate still fails its three
+BLOB modes, so this checkpoint does not establish full application compatibility.
+The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
+160 missing functions and three missing globals against the current pinned
+reference build, nine aborting stubs, and 46 declaration differences.
+
+Independent overlapping ordinary writers still return BUSY. Some out-of-order
+cleanup scenarios also hit assertions in pinned SQLite; their release and debug
+results remain retained for contract review. The new fixtures check parameter,
+ownership and metadata behavior. Broader recursive-destructor, callback-count
+and cleanup behavior still needs qualification.
 
 The earlier distributed local-participant timeout is still unresolved. The
 new diagnostic runs and current passing recovery suite do not establish its

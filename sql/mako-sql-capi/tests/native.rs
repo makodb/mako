@@ -1,4 +1,8 @@
 //! Each case runs in a fresh process with two real durable Mako participants.
+#[path = "support/attachment_config.rs"]
+mod attachment_config;
+#[path = "support/c_fixtures.rs"]
+mod c_fixtures;
 #[cfg(feature = "test-hooks")]
 use mako_kv::ErrorKind;
 use mako_kv::{Backend, Outcome, TransactionId};
