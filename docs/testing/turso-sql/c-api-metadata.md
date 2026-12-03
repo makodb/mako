@@ -111,6 +111,27 @@ Clippy passes on both engines. A further diagnostic confirms that a fresh BLOB
 handle reads the committed raw bytes before the SQL query rejects them.
 These drafts are not part of the integrated metadata checkpoint.
 
+A subsequent isolated frontend draft changes owned and borrowed TEXT values to
+bytes. Rust string conversions check UTF-8; record copies, built-in comparisons,
+hashes, numeric prefixes and C text input/output preserve the original bytes.
+The original raw TEXT failure now passes on both engines, together with the
+other five BLOB transaction histories. Native test compilation first caught three
+helper conversions that still assumed strings; the corrected helpers use either
+raw bytes or checked strings according to their fixture contract.
+
+Two SQL regressions and all 42 C observations match SQLite. An extended matrix
+passes its index, aggregate and substring/trim/numeric cases, and still fails its
+Unicode and pattern/format/JSON cases. The first C consumer build used Turso's
+header, which lacks the SQLite `sqlite3_blob` typedef. Compiling the same consumer
+against the pinned SQLite header succeeds and all observations match. The header
+failure is retained, and declaration compatibility remains required.
+
+`sql-raw-text-foundation-01.json` identifies the uncommitted frontend patch and
+provider archive for this result. The earlier broad BLOB qualification does not
+qualify this changed text representation. Core and integration tests, the
+PostgreSQL frontend, serialization, callbacks and the full compatibility gates
+remain to be checked before integration.
+
 `sqlite3_blob_reopen` is still missing. Eight reference traces establish its
 transaction and error behavior, including preserving uncommitted writes when
 moving the handle to another row. Replacing it with close followed by open would
@@ -160,7 +181,19 @@ Evidence under `/build/logs`:
 - `sql-blob-checkpoint-01.json`: isolated frontend patch 0087 and provider
   archive. Neither patch 0086 nor 0087 is integrated into this worktree yet.
 - `sql-raw-text-before-02.json`: SQLite preserves raw TEXT through casts, binding,
-  byte access and string operations; the current frontend rejects or replaces it.
+  byte access and string operations; the earlier frontend rejects or replaces it.
+- `sql-raw-text-sql-before-result-01.json`: both new SQL regressions fail before
+  the representation change.
+- `sql-raw-text-after-result-01.json`: passing build and two SQL regressions,
+  followed by the retained C header failure.
+- `sql-raw-text-matrix-before-01.json` and `sql-raw-text-pilot-result-01.json`:
+  five original extended SQL failures, 42 matching C observations and the
+  three-pass/two-failure extended result on the changed source.
+- `sql-raw-text-native-result-01.json`: native fixture compilation failures.
+- `sql-raw-text-native-inputs-02.json` and `sql-raw-text-native-result-02.json`:
+  all six scoped SQL BLOB histories pass on each engine.
+- `sql-raw-text-foundation-01.json`: archived source for those results.
+- `sql-raw-text-mainline-01.json`: another fetch confirms mainline is included.
 - `sql-capi-blob-reopen-before-01.json`: missing API and reference behavior.
 - `sql-blob-mainline-01.json`: mainline fetched and already included.
 

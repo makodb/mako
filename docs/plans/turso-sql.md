@@ -119,13 +119,20 @@ per engine. Two older frontend tests have had their intentional SQLite divergenc
 replaced with the verified SQLite expectations; all 44 BLOB integration cases
 now pass. Strict adapter and C API Clippy also pass on both engines.
 
-A sixth Mako SQL history found a remaining frontend restriction: after writing
-non-UTF-8 bytes into TEXT through a BLOB handle, SQL reads reject the value as
-corrupt. Keep its archived failure until raw TEXT can be represented and used
-safely. Do not remove validation while constructing a Rust string. Incremental
-BLOB reopen is also pending; its eight reference traces require retaining the
-same transaction while moving to another row. These drafts remain separate from
-the integrated metadata source, whose three logical BLOB C modes still fail.
+The next isolated frontend draft stores TEXT as bytes and checks UTF-8 only
+when an API requires a Rust string. It fixes the sixth Mako SQL history: raw TEXT
+written through a BLOB handle can be read after commit by a fresh BLOB handle
+and by SQL. All six scoped BLOB histories pass on each engine. Two SQL regressions
+and 42 C observations also match SQLite; three further SQL cases cover indexes,
+aggregation, substring, trimming and numeric prefixes. Two extended cases still
+fail in Unicode, pattern, formatting and JSON operations. Broad frontend, API,
+PostgreSQL and recovery qualification must be repeated for this changed source.
+The original failures and the passing source snapshot are retained.
+
+Incremental BLOB reopen is also pending; its eight reference traces require
+retaining the same transaction while moving to another row. These drafts remain
+separate from the integrated metadata source, whose three logical BLOB C modes
+still fail.
 The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
 160 missing functions and three missing globals against the current pinned
 reference build, nine aborting stubs, and 46 declaration differences.
