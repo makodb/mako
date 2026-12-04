@@ -517,12 +517,15 @@ impl Lookup {
                 pipeline.page_values(tx, database, &self.collection, generation)?
             };
             for value in batch {
-                bytes = bytes.saturating_add(value.bytes());
-                if bytes > 100 * 1024 * 1024 {
+                // The classic builder checks its previous total only after
+                // pulling another document. EOF permits a final overshoot.
+                let next_bytes = bytes.checked_add(value.cursor_bytes());
+                if bytes > 100 * 1024 * 1024 || next_bytes.is_none() {
                     return Err(Error::new(4568, "Location4568", format!(
                         "Total size of documents in {} matching pipeline's $lookup stage exceeds 104857600 bytes", self.collection
                     )));
                 }
+                bytes = next_bytes.unwrap();
                 if self.cacheable {
                     cache_bytes = cache_bytes.saturating_add(value.cursor_bytes());
                     if cache_bytes > 100 * 1024 * 1024 {

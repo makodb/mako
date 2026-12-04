@@ -215,7 +215,14 @@ impl Function {
             }
         }
         if self.classic && text.len() >= crate::MAX_BSON_BYTES {
-            return Err(error(16493, "string exceeds classic allocation limit"));
+            return Err(error(
+                16493,
+                &format!(
+                    "RCString too large. Requires size={} < limit={}",
+                    text.len(),
+                    crate::MAX_BSON_BYTES,
+                ),
+            ));
         }
         Value::from_bson(Bson::from_string_bytes(text))
     }

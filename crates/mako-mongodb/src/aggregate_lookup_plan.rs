@@ -150,7 +150,9 @@ impl Plan {
                 for row in rows.as_ref().unwrap() {
                     crate::session_cache::check_interrupt()?;
                     if query.matches(row)? {
-                        push(&mut matches, &mut bytes, row.clone(), collection)?;
+                        // Retained-snapshot joins assemble an uncapped array.
+                        // Scan and indexed joins use a separate capped builder.
+                        matches.push(row.clone());
                     }
                 }
             }
@@ -166,12 +168,7 @@ impl Plan {
                     crate::secondary_scan::next_document(&mut scan, &mut positions, tx, index)?
                 {
                     if query.matches(&document)? {
-                        push(
-                            &mut matches,
-                            &mut bytes,
-                            Value::from_document(document)?,
-                            collection,
-                        )?;
+                        push(&mut matches, &mut bytes, Value::from_document(document)?)?;
                     }
                 }
             }
@@ -197,12 +194,7 @@ impl Plan {
                     },
                     |_, document| {
                         if query.matches(&document)? {
-                            push(
-                                &mut matches,
-                                &mut bytes,
-                                Value::from_document(document)?,
-                                collection,
-                            )?;
+                            push(&mut matches, &mut bytes, Value::from_document(document)?)?;
                         }
                         Ok(true)
                     },
@@ -213,13 +205,16 @@ impl Plan {
     }
 }
 
-fn push(matches: &mut Vec<Value>, bytes: &mut usize, value: Value, collection: &str) -> Result<()> {
-    *bytes = bytes.saturating_add(value.bytes());
-    if *bytes > 100 * 1024 * 1024 {
-        return Err(Error::new(4568, "Location4568", format!(
-            "Total size of documents in {collection} matching pipeline's $lookup stage exceeds 104857600 bytes"
+fn push(matches: &mut Vec<Value>, bytes: &mut usize, value: Value) -> Result<()> {
+    // Each raw foreign BSON object includes its native tag and value slot.
+    let size = value.bytes().saturating_add(9);
+    if bytes.saturating_add(size) >= 100 * 1024 * 1024 {
+        return Err(Error::new(146, "ExceededMemoryLimit", format!(
+            "Used too much memory for a single array. Memory limit: 104857600 bytes. The array contains {} elements and is of size {bytes} bytes. The element being added has size {size} bytes.",
+            matches.len(),
         )));
     }
+    *bytes = bytes.saturating_add(size);
     matches.push(value);
     Ok(())
 }

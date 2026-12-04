@@ -42,6 +42,9 @@ from lookup_outer_cases import lookup_outer_changes
 from lookup_foreign_pin_cases import lookup_foreign_pins
 from lookup_foreign_strategy_cases import lookup_foreign_strategies
 from lookup_index_pin_cases import lookup_index_pins
+from lookup_limit_cases import lookup_limits
+from lookup_output_boundary_cases import lookup_output_boundaries
+from lookup_array_limit_cases import lookup_array_limits
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1412,6 +1415,9 @@ def main():
                                     + lookup_foreign_pins(addresses, client)
                                     + lookup_foreign_strategies(addresses, client)
                                     + lookup_index_pins(addresses, client)
+                                    + lookup_limits(addresses, client)
+                                    + lookup_output_boundaries(addresses, client)
+                                    + lookup_array_limits(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
                                     + aggregate_let_pipeline(addresses, client)

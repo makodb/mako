@@ -96,7 +96,11 @@ impl Value {
                     return Err(Error::new(
                         16493,
                         "Location16493",
-                        "string exceeds classic allocation limit",
+                        format!(
+                            "RCString too large. Requires size={} < limit={}",
+                            scalar.as_string_bytes().unwrap().len(),
+                            crate::MAX_BSON_BYTES,
+                        ),
                     ));
                 }
                 Data::Array(values) => pending.extend(values),

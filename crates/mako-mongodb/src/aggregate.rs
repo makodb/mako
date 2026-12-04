@@ -1071,14 +1071,22 @@ impl Pipeline {
                 "aggregate result exceeds the BSON buffer limit",
             ));
         }
-        value.check_size(Some(crate::expression::MAX_RESULT_BYTES))?;
+        // A terminal native prefix writes directly into the wire reply. Its
+        // message-size failure occurs after advancing the retained cursor.
+        // Residual classic stages construct and validate a BSON object first.
+        if !self.native_query {
+            value.validate_planned_document()?;
+        }
         if !batch.budget.accepts(value.bytes()) {
             self.pending = Some(value);
         } else {
             batch.budget.push(value.bytes());
-            let Bson::Document(document) =
-                value.materialize(crate::expression::MAX_RESULT_BYTES)?
-            else {
+            let limit = if self.native_query {
+                usize::MAX
+            } else {
+                crate::expression::MAX_RESULT_BYTES
+            };
+            let Bson::Document(document) = value.materialize(limit)? else {
                 unreachable!("aggregation stages emit documents");
             };
             let Rows::Documents(rows) = &mut batch.rows else {

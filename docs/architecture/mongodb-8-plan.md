@@ -6582,3 +6582,40 @@ The registered full-suite expectation is 1,252,012 Python checks including 24
 safety checks and 69 Node scenarios, not a full-suite pass. Inventory counts
 remain 39 partial and 121 pending commands, 16 partial and 31 pending aggregation
 stages. Completion and inventory audit remain false.
+
+
+## Lookup resource accounting and output limits
+
+Native scan and indexed lookup arrays now account for each foreign BSON object
+and its nine-byte value slot, rejecting an addition at the 100 MiB boundary with
+code 146. Retained snapshots assemble their arrays without that intermediate
+cap. Classic lookup uses document allocation size and checks the previous total
+after pulling the next result, allowing a final overshoot at EOF. Classic string
+allocation errors now include the requested size and limit.
+
+Classic aggregation output validates the BSON object before returning a row.
+Terminal native lookup output reaches the wire message limit after advancing
+the cursor. That late wire error retains the cursor; classic BSON and native
+array errors close it. Exact-size tests cover both opening and continuation
+batches, repeated oversized rows, and the following EOF or missing-cursor reply.
+
+The 152 new comparisons resolve 64 differences retained against f137c8075.
+Validation passes 42,538 targeted Python checks, 326 distinct native tests,
+formatting, strict Clippy/build and 69 Node scenarios. The 1,718 repeated focused
+checks and three repeated native tests are excluded from distinct totals.
+Raw BSON replies, including large successful frames in compressed archives,
+are retained and verified. See `tests/mongodb/lookup_limits_provenance.json`.
+
+Lookup/unwind coalescing remains incomplete. Four earlier large-join differences
+remain open; a separate 128-case streaming probe retains 52 differences against
+this binary, covering foreign error timing and early limits. These failures are
+excluded from passing totals. A further 120-case buffered-cursor probe retains
+21 differences; 432 shape controls pass but are not registered or counted here.
+Hash-table execution, shared local-key traversal,
+spilling, the physical storage threshold, broader multikey/index/deadline audits,
+multiple joins and outer selected-index retention after scan EOF remain open.
+
+The registered full-suite expectation is 1,252,164 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Inventory counts
+remain 39 partial and 121 pending commands, 16 partial and 31 pending aggregation
+stages. Completion and inventory audit remain false.
