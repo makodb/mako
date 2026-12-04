@@ -516,8 +516,10 @@ removes no diagnostics from its 105-message baseline; it is not a strict pass.
 two C fixture entry points. The adapter renames `main`, so C's implicit return
 rule no longer applies. Production Rust is unchanged. Native attempts 01 and
 02 stop at fixture compilation and execute no native comparison cases. Attempt
-03 is running against the corrected fixtures, with 288 registered tests across
-50 suites, including the manifest test.
+03 passes 42 selected checks and 23,990 C observations on each engine, plus
+strict owned SQL/C API Clippy. The catalog has 288 registered tests across
+50 suites, including the manifest test. `sql-window-codegen-prototype-02.json`
+archives the complete patch, provider changes and evidence.
 
 The separate `sql-window-depth-edges-01.json` probe retains 65 differences in
 2,520 observations across 24 queries and five contexts. They include named
@@ -527,6 +529,15 @@ and predicate pushdown. `sql-window-depth-trace-05.json` records the correspondi
 SQLite resolution and generation heights. These remain open work; the passing
 parent matrix does not close the window-depth requirement or runtime API
 integration.
+
+The named-window probe `sql-window-named-depth-01.json` finds 97 differences in
+1,995 depth observations. The callback probe `sql-window-scalar-sharing-04.json`
+finds 15 differences in 19 cases. In two cases, combining windows with scalar
+subqueries in their sort keys changes returned rows. Other cases expose callback
+evaluation order and alias-copy differences. The earlier probe 01 could not link
+against the missing legacy `sqlite3_create_function` export; probes 02 through
+04 use `sqlite3_create_function_v2`. The next fix prioritizes the wrong-result
+cases. Mainline fetch 22 finds `ad12db5ee` already included.
 
 ## Source and records
 

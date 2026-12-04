@@ -353,11 +353,18 @@ library Clippy pass; core's 105 baseline diagnostics are unchanged.
 A further 24-query probe finds 65 differences in 2,520 observations. These cover
 named-window scalar budgets, correlated scalar inputs, subtype argument
 deduplication, joined predicates, implicit scalar LIMIT and compound-query
-limits and predicate pushdown. Native qualification is running on the frozen
-draft after adding explicit return values to two adapted C fixture entry
-points. The two earlier fixture-build failures remain recorded. Runtime API
-integration and full SQLite compatibility remain open. The next pass will
-register the new edge cases and fix them before repeating broader qualification.
+limits and predicate pushdown. Both Mako engines now pass all 42 selected
+native checks and 23,990 C observations each, plus strict owned SQL/C API
+Clippy. The two earlier fixture-build failures remain recorded. Prototype 02
+archives the exact source and qualification.
+
+A separate named-window probe finds 97 depth differences in 1,995 observations.
+A callback probe finds 15 differences in 19 cases, including incorrect rows
+when Turso combines windows whose sort keys contain scalar subqueries. The next
+pass will preserve separate window calls and match callback evaluation order,
+then address the remaining depth cases. Runtime API integration and full SQLite
+compatibility remain open. Mainline fetch 22 confirms `ad12db5ee` is already
+included; no merge is needed.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
