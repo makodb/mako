@@ -526,11 +526,23 @@ allocation. It preserves append order and replaces the old width and precision
 caps with the connection bound. The final formatting draft passes 40 unit tests,
 308 SQL tests and 176 existing C formatting observations. Core lint introduces
 no diagnostics but retains 104 baseline findings; strict C binding lint passes.
-Configurable lookaside, allocator pressure, statement lifecycle and native
-value-limit qualification remain open. A 48-observation reset probe exposes
-11 result differences and ten retained-error-message differences. This is the
-next value-limit work. Runtime integration and the remaining compatibility and
-recovery gates are still open.
+The next draft fixes literal initialization across resets, independent prepared
+statements, trigger subprograms and reprepare. C diagnostics retain SQLite's
+step/reset behavior and clear on successful reprepare before callbacks can
+observe or replace them. Trigger compilation checks source-preserving trace
+labels against SQLite's 70-byte initial buffer. Later label overflow retains an
+earlier SQL diagnostic while changing its result code to SQLITE_TOOBIG.
+
+All 1,134 focused lifecycle and trigger observations now match SQLite. The 225
+value/formatting controls and 128 existing C binding/callback/abort observations
+also match. The basic C assertion program passes. The final source also passes
+289 Rust tests, 1,025 trigger/foreign-key SQL cases, the PostgreSQL frontend
+check and strict C binding lint. Core lint retains 104 existing findings with
+none added. Native qualification first needs smaller fixture modes to stay
+within the test wrapper's catalog limit. Configurable lookaside, allocator
+pressure and remaining ownership/allocation paths also remain open. Runtime integration and the remaining compatibility
+and recovery gates are still open. Mainline fetch 35 confirms `ad12db5ee` is
+already included.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.

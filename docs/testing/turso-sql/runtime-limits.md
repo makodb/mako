@@ -802,17 +802,62 @@ introduces no diagnostics and retains 104 baseline findings; it is not a strict
 pass. Five introduced diagnostics and an extra blank line at EOF were corrected
 before the final qualification.
 
-The next probe changes a prepared statement's length bound between executions.
-The first attempt requests eight bytes, which SQLite clamps to its minimum of
-30; it exposes three retained-message differences. The corrected probe uses
-64-byte literals with bounds of 256 and 32. Its 48 observations expose 11 result
-differences and ten retained-error-message differences. SQLite converts a
-successfully initialized String8 instruction to String, retaining that state
-across resets. The draft still checks each literal on every execution. The
-implementation must distinguish statement reset, reprepare, cached programs
-and trigger subprograms. Binding and callback ownership, metadata, checks before
-column allocation and native qualification also remain open. Mainline fetch 34
-confirms `ad12db5ee` is already included.
+The lifecycle probe changes a prepared statement's length bound between
+executions. Its first attempt requests eight bytes, which SQLite clamps to its
+minimum of 30. The corrected 48-observation probe uses 64-byte literals with
+bounds of 256 and 32 and initially exposes 21 differences. A separate
+34-observation suite checks independent statements, schema and function changes,
+multiple trigger calls, nested triggers and recursive triggers.
+
+The draft now records the first successful literal initialization per statement
+and its subprogram graph. Reset retains that state; reprepare replaces it.
+Shared immutable bytecode does not share this initialization between separately
+prepared statements. Weak program identities prevent address reuse without
+retaining retired programs. C step, automatic reset, explicit reset and binding
+operations now preserve or clear diagnostics at their respective SQLite
+boundaries. All 34 additional diagnostic histories match.
+
+Two remaining retry-message differences exposed a compilation-stage failure.
+SQLite formats trigger trace labels using a 70-byte initial buffer. Larger
+labels check the connection length bound, including their terminating byte.
+The parser now retains command source ranges, including comments and internal
+whitespace. The compiler checks their byte lengths and the unquoted trigger
+name. PostgreSQL overrides this SQLite limit policy. A 550-case boundary suite
+covers spaces, tabs, comments, multibyte text and semicolons inside strings.
+
+Another 440 cases cover quoted trigger names, false WHEN clauses and error
+order. SQLite continues formatting labels after a SQL compilation error. A
+later oversized label changes the result code to SQLITE_TOOBIG while retaining
+the first diagnostic. The draft preserves that distinction and reports command
+rewrite errors in compilation order. Successful reprepare publishes an event
+before execution resumes. C API admission consumes the event before callbacks
+can read or replace connection diagnostics. The event shares no C handle or
+statement-list ownership with the VM. All 28 callback-time diagnostic cases
+match, including errors raised by a callback after successful reprepare.
+
+The final focused comparison matches all 1,134 lifecycle/trigger observations.
+All 225 prior value/formatting observations and 128 existing binding, callback
+and aggregate-abort controls still match. The basic C assertion program also
+passes, with 12 printed success lines. It permits some unsupported registration
+results and does not qualify those APIs. Two control setup failures remain in
+the records: a missing standalone compile flag and a missing test database
+directory. Corrected runs preserve the original fixtures.
+
+Three existing trigger assertions expected an extra space before an INSERT
+column list. The same rename operations against SQLite preserve the original
+spacing, matching the implementation. The expectations now require that
+SQLite text; the first six failing test results remain retained.
+
+The reviewed source tree is `c68779a7af961e5e2ed8f4f8af9e07224b5e2004`.
+It passes 289 Rust tests covering C bindings, triggers, statement reset,
+callbacks, metadata and stack depth, plus 1,025 trigger/foreign-key SQL cases.
+The PostgreSQL frontend check and strict C binding lint pass. Core Clippy has
+no new diagnostics and retains 104 findings, so the strict core command still
+fails. The native fixture wrapper supports 64 catalogs per process; the large
+trigger matrices must be split into modes before Mako qualification.
+Binding/result ownership beyond these histories, metadata allocation, checks
+before column allocation, configurable lookaside and native qualification
+remain open. Mainline fetch 35 confirms `ad12db5ee` is already included.
 
 ## Source and records
 
@@ -1178,3 +1223,15 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-value-limits-review-03.json`, `sql-value-limits-review-04.json` | EOF whitespace failure retained; final source tree and passing diff check |
 | `sql-literal-limit-histories-before-01.json`, `sql-literal-limit-histories-before-02.json` | Minimum-bound control and 48 corrected lifecycle observations; 21 differences remain |
 | `sql-limits-mainline-34.json` | Mainline already included; no merge required |
+| `sql-literal-ownership-before-03.json`, `sql-literal-ownership-before-04.json` | Statement, nested-trigger and recursive-trigger ownership failures before the fix |
+| `sql-step-diagnostics-before-01.json`, `sql-literal-initialization-after-03.json` | Step/reset/binding corrections; two compiler-phase diagnostic differences remain before the next fix |
+| `sql-literal-reprepare-trace-01.json`, `sql-literal-reprepare-trace-02.json` | Instrumented SQLite preserves reference results and identifies trace-label compilation failure |
+| `sql-trigger-trace-bounds-before-01.json`, `sql-reprepare-diagnostics-before-01.json` | 550 compiler-boundary cases and 28 callback-time diagnostic cases fail before the fixes |
+| `sql-trigger-compile-order-before-01.json`, `sql-trigger-compile-order-after-01.json` | 440 name/error-order cases expose 226 initial differences, then 114 after the first compiler change |
+| `sql-trigger-compile-after-01.json` through `sql-trigger-compile-after-03.json` | Initial Rust ownership compile error retained; final 1,134 observations match SQLite |
+| `sql-value-limits-controls-09.json`, `sql-trigger-c-controls-01.json` | Final library retains value/formatter and existing C API controls |
+| `sql-trigger-compile-review-01.json` | Complete reviewed patch and source hashes |
+| `sql-limits-mainline-35.json` | Mainline already included; no merge required |
+| `sql-trigger-compile-qualification-01.json` | Final source passes 289 Rust tests, 1,025 SQL cases, PostgreSQL check and strict C binding lint |
+| `sql-limits-core-clippy-audit-31.json`, `sql-limits-core-clippy-audit-32.json` | No new findings at either checkpoint; strict core lint remains failing with 104 findings |
+| `sql-literal-trigger-source-01.json`, `sql-literal-trigger-docs-01.json` | Committed frontend draft, complete runtime patch and root documentation checkpoint |
