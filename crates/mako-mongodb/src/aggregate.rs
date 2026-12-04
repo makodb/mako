@@ -203,13 +203,6 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
             if index + 1 == stages.len() {
                 break;
             }
-            if matches!((&stages[index], &stages[index + 1]), (Stage::Sort(sort), Stage::Match(_)) if sort.top.is_none())
-            {
-                stages.swap(index, index + 1);
-                correlated.swap(index, index + 1);
-                index = index.saturating_sub(1);
-                continue;
-            }
             if let (Stage::Sort(previous), Stage::Sort(next)) = (&stages[index], &stages[index + 1])
             {
                 if previous.top.is_none() || previous.same_pattern(next) {
@@ -289,6 +282,7 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
             continue;
         }
         if (matches!(&stages[index], Stage::Transform(transform) if transform.permits_match_movement())
+            || matches!(&stages[index], Stage::Sort(sort) if sort.top.is_none())
             || matches!(
                 &stages[index],
                 Stage::Count { .. } | Stage::Unwind(_) | Stage::Lookup(_)
@@ -306,6 +300,7 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                     Stage::Transform(transform) => transform.input_path(path),
                     Stage::Unwind(unwind) => unwind.input_path(path),
                     Stage::Lookup(lookup) => lookup.preserves_path(path).then(|| path.to_vec()),
+                    Stage::Sort(_) => Some(path.to_vec()),
                     // Count replaces every input field; only clauses with no field
                     // dependencies can cross its grouping operation.
                     Stage::Count { .. } => None,
@@ -313,11 +308,20 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                 },
                 renames,
             );
+            let mut absorbed = false;
             if let Some(mut after) = after {
                 let reads_binding = query_correlated
                     && (binding_names.is_empty() || after.references_bound(binding_names));
-                stages.insert(index + 1, Stage::Match(after));
-                correlated.insert(index + 1, reads_binding);
+                absorbed = match &mut stages[index] {
+                    Stage::Lookup(lookup) => lookup.absorb_match(&after),
+                    _ => false,
+                };
+                if absorbed {
+                    correlated[index] |= reads_binding;
+                } else {
+                    stages.insert(index + 1, Stage::Match(after));
+                    correlated.insert(index + 1, reads_binding);
+                }
             }
             if let Some(mut before) = before {
                 let reads_binding = query_correlated
@@ -325,6 +329,9 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                 stages.insert(index, Stage::Match(before));
                 correlated.insert(index, reads_binding);
                 index = index.saturating_sub(1);
+                continue;
+            }
+            if absorbed {
                 continue;
             }
         }
@@ -355,11 +362,11 @@ impl Pipeline {
         allow_disk: bool,
         hint: &Hint,
     ) -> Result<Self> {
-        Self::parse_mode(values, context, allow_disk, hint, true)
+        Self::parse_mode(values, context, allow_disk, hint, true, None)
     }
 
     pub fn parse_external(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
-        Self::parse_mode(values, context, allow_disk, &Hint::None, false)
+        Self::parse_mode(values, context, allow_disk, &Hint::None, false, None)
     }
 
     fn parse_stages(
@@ -511,14 +518,28 @@ impl Pipeline {
         allow_disk: bool,
         hint: &Hint,
         collection_source: bool,
+        filter: Option<Query>,
     ) -> Result<Self> {
         let source_stages = usize::from(!collection_source);
         let stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
-        Self::from_stages(stages, hint, collection_source, source_stages)
+        Self::from_stages_cached(
+            stages,
+            hint,
+            collection_source,
+            source_stages,
+            None,
+            &[],
+            filter,
+        )
     }
 
-    fn parse_documents(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
-        Self::parse_documents_cached(values, context, allow_disk, None, &[])
+    fn parse_documents(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        filter: Option<Query>,
+    ) -> Result<Self> {
+        Self::parse_documents_cached(values, context, allow_disk, None, &[], filter)
     }
 
     fn parse_documents_cached(
@@ -527,6 +548,7 @@ impl Pipeline {
         allow_disk: bool,
         cache: Option<(Vec<bool>, source::LookupInputCache)>,
         binding_names: &[bson::FieldName],
+        filter: Option<Query>,
     ) -> Result<Self> {
         let mut stages = Self::parse_stages(values, context, allow_disk, false)?;
         stages.insert(0, Stage::Transform(Box::new(Transform::DocumentsRoot)));
@@ -536,7 +558,7 @@ impl Pipeline {
         });
         // $documents expands to a source queue, array projection, unwind and
         // root replacement. The first three are supplied by the producer.
-        Self::from_stages_cached(stages, &Hint::None, false, 3, cache, binding_names)
+        Self::from_stages_cached(stages, &Hint::None, false, 3, cache, binding_names, filter)
     }
 
     fn parse_lookup(
@@ -546,6 +568,7 @@ impl Pipeline {
         correlated: Vec<bool>,
         cache: source::LookupInputCache,
         binding_names: &[bson::FieldName],
+        filter: Option<Query>,
     ) -> Result<Self> {
         let stages = Self::parse_stages(values, context, allow_disk, true)?;
         Self::from_stages_cached(
@@ -555,6 +578,7 @@ impl Pipeline {
             0,
             Some((correlated, cache)),
             binding_names,
+            filter,
         )
     }
 
@@ -564,7 +588,15 @@ impl Pipeline {
         collection_source: bool,
         source_stages: usize,
     ) -> Result<Self> {
-        Self::from_stages_cached(stages, hint, collection_source, source_stages, None, &[])
+        Self::from_stages_cached(
+            stages,
+            hint,
+            collection_source,
+            source_stages,
+            None,
+            &[],
+            None,
+        )
     }
 
     fn from_stages_cached(
@@ -572,9 +604,18 @@ impl Pipeline {
         hint: &Hint,
         collection_source: bool,
         source_stages: usize,
-        cache: Option<(Vec<bool>, source::LookupInputCache)>,
+        mut cache: Option<(Vec<bool>, source::LookupInputCache)>,
         binding_names: &[bson::FieldName],
+        filter: Option<Query>,
     ) -> Result<Self> {
+        if let Some(filter) = filter {
+            // Retain matcher nodes through foreign optimization. Planner BSON
+            // serialization can erase field dependencies, as with an empty $in.
+            stages.push(Stage::Match(filter));
+            if let Some((correlated, _)) = &mut cache {
+                correlated.push(false);
+            }
+        }
         validate_expanded_length(&stages, source_stages)?;
         let mut lookup_input_cache = None;
         if let Some((mut correlated, mut cache)) = cache {
@@ -1455,6 +1496,7 @@ mod tests {
             vec![false, false, true, false],
             cache,
             &["x".into()],
+            None,
         )
         .unwrap();
         // The correlated filter folds away, leaving only a count after the

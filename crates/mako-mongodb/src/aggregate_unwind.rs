@@ -130,6 +130,10 @@ impl Unwind {
         self.preserve
     }
 
+    pub fn can_absorb_match(&self) -> bool {
+        !self.preserve && self.index_path.is_none()
+    }
+
     pub fn push_limit(&mut self, count: u64) -> bool {
         if self.preserve && self.smallest_limit.is_none_or(|old| count < old) {
             self.smallest_limit = Some(count);

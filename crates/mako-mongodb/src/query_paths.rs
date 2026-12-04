@@ -1,5 +1,5 @@
 //! Split movable match clauses and rewrite field aliases before evaluation.
-use super::{Expression, Query};
+use super::{Condition, Expression, Query};
 use crate::expression::Dependencies;
 
 impl Query {
@@ -34,6 +34,15 @@ impl Query {
             || matches!(&self.root, Expression::And(children) if children.is_empty())
     }
 
+    pub fn descend_for_lookup(&self, output: &[bson::FieldName]) -> Option<Self> {
+        let mut query = self.clone();
+        if !query.root.descend_for_lookup(output) {
+            return None;
+        }
+        query.literal_id = false;
+        Some(query)
+    }
+
     pub fn split_for_transform(
         self,
         translate: &impl Fn(&[bson::FieldName]) -> Option<Vec<bson::FieldName>>,
@@ -57,6 +66,28 @@ impl Query {
 }
 
 impl Expression {
+    fn descend_for_lookup(&mut self, output: &[bson::FieldName]) -> bool {
+        match self {
+            Self::And(children) | Self::Or(children) | Self::Nor(children) => {
+                !children.is_empty()
+                    && children
+                        .iter_mut()
+                        .all(|child| child.descend_for_lookup(output))
+            }
+            Self::Field(path, condition)
+                if path.len() > output.len()
+                    && path.starts_with(output)
+                    && condition.permits_lookup_descent() =>
+            {
+                // Unlike transform dependencies, descent retains numeric
+                // suffixes: joined.a.0 becomes a.0 in the foreign query.
+                *path = path[output.len()..].to_vec().into();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn dependencies(&mut self, dependencies: &mut Dependencies) {
         match self {
             Self::And(children) | Self::Or(children) | Self::Nor(children) => {
@@ -119,7 +150,7 @@ impl Expression {
             Self::And(children) | Self::Or(children) | Self::Nor(children) => children
                 .iter_mut()
                 .all(|child| child.rewrite_paths(translate, apply)),
-            Self::Always(_) => true,
+            Self::Always(value) => *value,
             Self::Computed(expression) => expression.rewrite_fields(translate, apply),
             Self::Field(path, _) => {
                 // A canonical numeric component can select an array position.
@@ -135,6 +166,19 @@ impl Expression {
                 }
                 true
             }
+        }
+    }
+}
+
+impl Condition {
+    fn permits_lookup_descent(&self) -> bool {
+        match self {
+            Self::And(children) | Self::In(children) => {
+                children.iter().all(Self::permits_lookup_descent)
+            }
+            Self::Not(child) => child.permits_lookup_descent(),
+            Self::ElemObject(_) | Self::ElemValue(_) => false,
+            _ => true,
         }
     }
 }

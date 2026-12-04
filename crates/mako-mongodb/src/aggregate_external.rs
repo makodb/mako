@@ -128,6 +128,7 @@ mod tests {
                     0,
                     Some((correlated.clone(), cache)),
                     &[],
+                    None,
                 )
                 .unwrap();
                 let mut reads = 0;
@@ -193,7 +194,7 @@ mod tests {
             ),
         ] {
             let mut pipeline =
-                Pipeline::parse_documents(&stages, &Context::default(), true).unwrap();
+                Pipeline::parse_documents(&stages, &Context::default(), true, None).unwrap();
             let mut source = values.into_iter();
             let mut consumed = 0;
             let mut rows = Vec::new();

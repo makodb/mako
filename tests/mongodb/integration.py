@@ -50,6 +50,10 @@ from lookup_unwind_shape_cases import lookup_unwind_shapes
 from lookup_unwind_resource_cases import lookup_unwind_resources
 from lookup_unwind_pin_cases import lookup_unwind_pins
 from lookup_unwind_visibility_cases import lookup_unwind_visibility
+from lookup_unwind_match_cases import lookup_unwind_matches
+from lookup_match_guard_cases import lookup_match_guards
+from query_constant_cases import query_constants
+from query_constant_optimizer_cases import query_constant_optimizers
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1404,6 +1408,8 @@ def main():
                                             + expression_quantile_large_arrays(addresses, client)
                                             + expression_quantile_composition(addresses, client)
                                             + expression_quantile_renames(addresses, client))
+                    constant_queries = (query_constants(addresses, client)
+                                        + query_constant_optimizers(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
                                     + lookup_envelopes(addresses, client)
                                     + lookup_equality(addresses, client)
@@ -1428,6 +1434,8 @@ def main():
                                     + lookup_unwind_resources(addresses, client)
                                     + lookup_unwind_pins(addresses, client)
                                     + lookup_unwind_visibility(addresses, client)
+                                    + lookup_unwind_matches(addresses, client)
+                                    + lookup_match_guards(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
                                     + aggregate_let_pipeline(addresses, client)
@@ -1606,6 +1614,7 @@ def main():
                               "python_round_expression_cases": round_expressions,
                               "python_unary_expression_cases": unary_expressions,
                               "python_expression_context_cases": expression_contexts,
+                              "python_constant_query_cases": constant_queries,
                               "python_aggregate_cases": aggregations,
                               "python_aggregate_transform_cases": aggregate_transforms,
                               "python_aggregate_source_cases": aggregate_sources,

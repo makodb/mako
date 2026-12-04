@@ -448,6 +448,44 @@ fn depth_limit(depth: usize) -> Result<()> {
     Ok(())
 }
 
+fn constant_predicate(name: &bson::FieldName, value: &Bson) -> Result<Expression> {
+    let numeric = matches!(
+        value,
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+    );
+    let integer = if numeric {
+        numeric_integer(value)?
+    } else {
+        None
+    };
+    if integer == Some(1) {
+        return Ok(Expression::Always(name == "$alwaysTrue"));
+    }
+    if integer.is_some() {
+        return Err(Error::new(
+            9,
+            "FailedToParse",
+            format!("{name} must be an integer value of 1"),
+        ));
+    }
+    let prefix = if !numeric {
+        "Expected a number in: "
+    } else if matches!(value, Bson::Double(number) if number.is_nan()) {
+        "Expected an integer, but found NaN in: "
+    } else if matches!(value, Bson::Decimal128(_))
+        || matches!(value, Bson::Double(number) if !number.is_finite() || *number < i64::MIN as f64 || *number >= -(i64::MIN as f64))
+    {
+        "Cannot represent as a 64-bit integer: "
+    } else {
+        "Expected an integer: "
+    };
+    let mut message = prefix.as_bytes().to_vec();
+    message.extend_from_slice(name.as_bytes());
+    message.extend_from_slice(b": ");
+    crate::bson_diagnostic::value(&mut message, value)?;
+    Err(Error::from_bytes(9, "FailedToParse", message))
+}
+
 fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Result<Expression> {
     depth_limit(depth)?;
     let mut expressions = Vec::new();
@@ -489,6 +527,9 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     });
                 }
                 Some("$comment") => (),
+                Some("$alwaysFalse") | Some("$alwaysTrue") => {
+                    expressions.push(constant_predicate(name, value)?);
+                }
                 Some("$expr") if matches!(mode, ParseMode::Restricted | ParseMode::Upsert) => {
                     return Err(Error::new(
                         224,

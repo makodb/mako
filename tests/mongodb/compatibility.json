@@ -257,7 +257,12 @@
         "tests/mongodb/lookup_unwind_resource_cases.py",
         "tests/mongodb/lookup_unwind_pin_cases.py",
         "tests/mongodb/lookup_unwind_visibility_cases.py",
-        "tests/mongodb/lookup_unwind_provenance.json"
+        "tests/mongodb/lookup_unwind_provenance.json",
+        "tests/mongodb/lookup_unwind_match_cases.py",
+        "tests/mongodb/lookup_match_guard_cases.py",
+        "tests/mongodb/query_constant_cases.py",
+        "tests/mongodb/query_constant_optimizer_cases.py",
+        "tests/mongodb/lookup_match_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -564,7 +569,9 @@
         "tests/mongodb/read_concern_cursor_cases.py",
         "tests/mongodb/read_concern_driver.mjs",
         "tests/mongodb/read_concern_observations_provenance.json",
-        "tests/mongodb/read_preference_observations_provenance.json"
+        "tests/mongodb/read_preference_observations_provenance.json",
+        "tests/mongodb/query_constant_cases.py",
+        "tests/mongodb/lookup_match_provenance.json"
       ]
     },
     "create": {
@@ -854,7 +861,9 @@
         "tests/mongodb/read_concern_driver.mjs",
         "tests/mongodb/read_concern_observations_provenance.json",
         "tests/mongodb/read_preference_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/query_constant_cases.py",
+        "tests/mongodb/lookup_match_provenance.json"
       ]
     },
     "drop": {
@@ -1216,7 +1225,9 @@
         "tests/mongodb/read_preference_observations_provenance.json",
         "tests/mongodb/wire_bson_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/query_constant_cases.py",
+        "tests/mongodb/lookup_match_provenance.json"
       ]
     },
     "findAndModify": {
@@ -5146,7 +5157,8 @@
     "Lookup resource accounting, classic string diagnostics and output/cursor limits resolve 64 parent-binary differences in 152 new comparisons. Validation passes 42538 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 128-case lookup/unwind probe retains 52 differences. Full expectation 1252164 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_limits_provenance.json.",
     "Streaming lookup/unwind and retained foreign read views resolve 77 parent-binary differences in 688 new comparisons. Validation passes 43226 targeted Python checks, 352 distinct native tests and 69 Node scenarios. A separate 360-case match-absorption probe retains 48 differences. Full expectation 1252852 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_unwind_provenance.json.",
     "Additional current-binary follow-ups remain failing: 1872 filter-guard cases retain 284 differences including 72 unsupported constant-false predicates; 220 TTL definition cases reproduce 108 extra error-context prefixes from the older 6591954 full run, which closed after 684 passing groups. These failed groups are excluded from passing totals.",
-    "TTL command validation now preserves the complete diagnostic without an extra specification prefix, resolving 108 differences in the existing 220 definition cases. Validation passes 2572 targeted Python checks, 352 distinct native tests, and 69 Node scenarios. Full expectation 1252852 is unchanged and is not a full-suite pass. See tests/mongodb/ttl_context_provenance.json."
+    "TTL command validation now preserves the complete diagnostic without an extra specification prefix, resolving 108 differences in the existing 220 definition cases. Validation passes 2572 targeted Python checks, 352 distinct native tests, and 69 Node scenarios. Full expectation 1252852 is unchanged and is not a full-suite pass. See tests/mongodb/ttl_context_provenance.json.",
+    "Lookup filter absorption and constant query predicates pass 2696 new comparisons, resolving 652 retained differences against 8ae0927a9 and 96 against 4f6b1cfe3. Validation passes 45922 targeted Python checks, 352 native tests and 69 Node scenarios. The cursor-envelope comparator correction is independently audited; result BSON ordering and types remain checked. Full expectation 1255548 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_match_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5395,11 +5407,16 @@
         "tests/mongodb/lookup_unwind_resource_cases.py",
         "tests/mongodb/lookup_unwind_pin_cases.py",
         "tests/mongodb/lookup_unwind_visibility_cases.py",
-        "tests/mongodb/lookup_unwind_provenance.json"
+        "tests/mongodb/lookup_unwind_provenance.json",
+        "tests/mongodb/lookup_unwind_match_cases.py",
+        "tests/mongodb/lookup_match_guard_cases.py",
+        "tests/mongodb/query_constant_cases.py",
+        "tests/mongodb/query_constant_optimizer_cases.py",
+        "tests/mongodb/lookup_match_provenance.json"
       ],
       "gaps": [
         "Basic lookup has retained foreign snapshots, selected ordered/identifier scans and ordinary scans with foreign collection/index dependencies. Snapshot matching uses the ordinary matcher; hash-table execution, shared local-key matching, spilling and the physical storage threshold remain incomplete. Broader multikey/index-order/deadline audits, multiple-join extraction and outer selected-index retention after scan EOF remain open.",
-        "Adjacent lookup/unwind streams with one-result lookahead, ordinary source buffering, retained foreign data views and selected-index dependencies. Post-unwind match absorption remains incomplete: a separate 360-case probe retains 48 differences, excluded from passing totals. Broader optimizer, nested source lifetime, resource/cancellation and alternate query-framework audits remain open.",
+        "Supported joined-subfield matches are absorbed after coalesced unwind without empty-result preservation or array-index output. Parsed matcher nodes preserve dependencies and cache placement. Broader optimizer, nested source lifetime, collation, resource/cancellation and alternate query-framework audits remain open.",
         "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
         "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines.",
         "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",
@@ -5423,7 +5440,12 @@
         "tests/mongodb/aggregate_source_cases.py",
         "tests/mongodb/identifier_range_cases.py",
         "tests/mongodb/lookup_cache_dependencies_cases.py",
-        "tests/mongodb/lookup_dependencies_provenance.json"
+        "tests/mongodb/lookup_dependencies_provenance.json",
+        "tests/mongodb/lookup_unwind_match_cases.py",
+        "tests/mongodb/lookup_match_guard_cases.py",
+        "tests/mongodb/query_constant_cases.py",
+        "tests/mongodb/query_constant_optimizer_cases.py",
+        "tests/mongodb/lookup_match_provenance.json"
       ]
     },
     "$merge": {

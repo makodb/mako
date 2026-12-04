@@ -38,6 +38,7 @@ pub(super) struct Lookup {
     foreign_plan: Option<plan::Plan>,
     unwind: Option<Box<super::unwind::Unwind>>,
     pending: Option<stream::Pending>,
+    absorbed_match: Option<crate::query::Query>,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -317,6 +318,7 @@ impl Lookup {
             foreign_plan: None,
             unwind: None,
             pending: None,
+            absorbed_match: None,
         })
     }
 

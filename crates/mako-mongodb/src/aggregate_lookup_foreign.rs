@@ -231,9 +231,15 @@ impl Lookup {
                         self.input_cache.take().unwrap_or_default(),
                     )),
                     &binding_names,
+                    self.absorbed_match.clone(),
                 )?
             } else {
-                Pipeline::parse_documents(&stages, &context, self.allow_disk)?
+                Pipeline::parse_documents(
+                    &stages,
+                    &context,
+                    self.allow_disk,
+                    self.absorbed_match.clone(),
+                )?
             }
         } else if self.prefix_cache {
             Pipeline::parse_lookup(
@@ -243,9 +249,17 @@ impl Lookup {
                 self.correlated.clone(),
                 self.input_cache.take().unwrap_or_default(),
                 &binding_names,
+                self.absorbed_match.clone(),
             )?
         } else {
-            Pipeline::parse(&stages, &context, self.allow_disk, &hint)?
+            Pipeline::parse_mode(
+                &stages,
+                &context,
+                self.allow_disk,
+                &hint,
+                true,
+                self.absorbed_match.clone(),
+            )?
         };
         pipeline.set_api_strict(context.api_strict());
         let generation = if self.documents.is_some() {

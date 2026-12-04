@@ -6689,3 +6689,38 @@ The separate lookup-filter and constant-predicate probes remain failing and
 excluded from passing totals. Inventory counts remain 39 partial and 121 pending
 commands, 16 partial and 31 pending aggregation stages; completion and inventory
 audit remain false.
+
+
+## Lookup filter absorption and constant query predicates
+
+Coalesced lookup/unwind can now absorb supported predicates on joined subfields.
+Nested and numeric path suffixes descend into the foreign matcher. Whole-output
+comparisons, computed expressions and element matches remain downstream, as do
+filters when unwind preserves empty results or writes array indexes. Independent
+outer clauses still move before the join. Absorbed matchers remain parsed through
+foreign pipeline construction and cache placement, retaining field dependencies
+that planner serialization can erase, including empty membership predicates.
+
+The query parser accepts `$alwaysFalse` and `$alwaysTrue` with numeric integral
+value one and preserves operand diagnostics across find, aggregate, count and
+distinct. Constant-false predicates retain their stage position; independent
+clauses can still move. Sort now uses the same matcher splitting rules instead of
+moving an entire following filter ahead of observable sort errors.
+
+The 2,696 new comparisons resolve 652 differences retained against 8ae0927a9 and
+96 against 4f6b1cfe3. Validation passes 45,922 targeted Python checks, 352 native
+tests, formatting, strict Clippy/build and 69 Node scenarios. The 2,710 focused
+checks are repeated in the broader run and excluded from its distinct total.
+The failed first candidate retained 36 behavioral differences and 32 cursor
+envelope-order comparisons. An audited comparator correction permits only
+command/cursor envelope field order while retaining BSON types and result-document
+field order. The second candidate's missing test call-site argument failed to
+compile; its inputs and log are retained. See `tests/mongodb/lookup_match_provenance.json`.
+
+Broader optimizer, nested source lifetime, collation, resource/deadline, alternate
+query-framework and constant-predicate context audits remain open. The registered
+full expectation is 1,255,548 Python checks including 24 safety checks and 69 Node
+scenarios, not a full-suite pass. The full run from 4f6b1cfe3 has separate frozen
+inputs and does not validate these new changes. Inventory remains 39 partial and
+121 pending commands, 16 partial and 31 pending aggregation stages. Completion
+and inventory audit remain false.

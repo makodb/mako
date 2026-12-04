@@ -19,6 +19,24 @@ impl Lookup {
         self.classic_keys = true;
     }
 
+    pub fn absorb_match(&mut self, query: &crate::query::Query) -> bool {
+        if !self
+            .unwind
+            .as_ref()
+            .is_some_and(|unwind| unwind.can_absorb_match())
+        {
+            return false;
+        }
+        let Some(query) = query.descend_for_lookup(&self.output) else {
+            return false;
+        };
+        self.absorbed_match = Some(match self.absorbed_match.take() {
+            Some(previous) => previous.and(query),
+            None => query,
+        });
+        true
+    }
+
     pub(super) fn start_unwind(
         &mut self,
         input: Value,
