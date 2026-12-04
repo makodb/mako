@@ -22,6 +22,14 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The latest runtime-limit draft passes 1,954 focused C observations, 324 selected
+Rust tests and 24,428 frontend SQL tests with 873 existing skips. PostgreSQL
+compilation and strict C binding lint pass. The committed metadata, binding and
+hook corrections are now being qualified together on Mako with 291 selected
+cases per engine. The preceding value/literal/rollback checkpoint passes 284
+checks and 29,148 observations on each engine. These runtime drafts remain
+separate from the integrated 89-patch frontend. Full compatibility is incomplete.
+
 Patch 0074 implements application window callbacks and synchronous SQL writes
 from callbacks. Its frontend tree is
 `8ed1d505880df60aab80229667f3494f227862bc`. Finalizers run before commit.
@@ -569,13 +577,23 @@ and the prior 1,744 controls. Twelve additional destructor-reentry observations
 match. Its broader Rust run passes 322 tests but finds two extra statement-hook
 notifications; the unchanged metadata parent reproduces both failures. A
 correction keeps engine transaction accounting while notifying application
-statement completion only for application roots. Combined qualification is
-pending. A separate result-callback probe retains 30 differences in 78
+statement completion only for application roots. Both hook regressions now
+pass, along with all 324 selected Rust tests and PostgreSQL compilation. A
+C binding borrow-style lint finding is corrected. The final source passes
+strict C binding lint, 1,954 C observations, the existing C controls and the
+24,428-case frontend corpus with 873 skips. Source hashes prove that the last
+C-only edit leaves the reused core and PostgreSQL checks applicable.
+
+The hook commit is `9fb45d0e33f84bb489a71888e0c4d6e323c67ec4`; the binding commit
+is `dde7621fe56cd32a44fd04b499a2b24c7da20213`, with combined frontend tree
+`e49ddc7082faeb818b0eaf94cdf62ba28dfbea36`. The independent provider registers
+70 suites and 414 modes. Combined native qualification selects 291 cases per
+engine and is in progress. A separate result-callback probe retains 30 differences in 78
 observations, including error persistence and result destructor timing.
 Configurable lookaside, allocator pressure and other
 ownership/allocation paths remain open. Runtime integration and the remaining
 compatibility and recovery gates are still open. Mainline fetch 37 confirms
-`ad12db5ee` is already included; fetch 38 reconfirms it.
+`ad12db5ee` is already included; fetch 39 reconfirms it.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.

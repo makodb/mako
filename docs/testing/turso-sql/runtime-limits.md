@@ -973,11 +973,41 @@ to application roots while retaining transaction accounting. Its full combined
 qualification is pending. Core audit 35 introduces no findings before this
 hook correction and still fails strictly with 104 findings.
 
+The corrected hook source passes all 324 selected Rust tests and PostgreSQL
+compilation. Strict C binding lint then rejects the explicit chained borrow in
+the new length helper. A named database reference satisfies both Rust's raw
+pointer rule and Clippy. All 1,954 C observations and existing C controls pass
+on that final library. Qualification 03 reruns the C binding tests and strict
+lint, then passes all 24,428 frontend SQL tests with 873 existing skips. It
+reuses the 306 core tests and PostgreSQL check from qualification 02 after
+proving that only the C binding source changed. Core audit 36 retains 104
+findings with no new findings; the same source proof links it to the final
+C-only correction. No core lint warning is waived.
+
+The hook correction is committed as `9fb45d0e33f84bb489a71888e0c4d6e323c67ec4`.
+The binding commit is `dde7621fe56cd32a44fd04b499a2b24c7da20213`, tree
+`e49ddc7082faeb818b0eaf94cdf62ba28dfbea36`. Full and incremental patches are
+archived. Adding the binding paragraph to frontend documentation after
+qualification leaves all production and fixture bytes unchanged. The new
+provider has 70 suites, 414 modes and 415 registered native fixture tests.
+Its combined metadata/binding run selects 291 checks per engine and is in
+progress. The prepared metadata-only native run is superseded without being
+executed.
+
 A separate 78-observation callback-result probe exposes 30 differences.
 `sqlite3_result_error_toobig` has the wrong code, later result setters discard
 callback errors, oversized error text differs, and accepted custom result
-destructors run early. This probe has no implementation yet. Mainline fetch 38
-confirms the remote mainline is already included.
+destructors run early. The independent result draft now uses a native Rust
+scalar factory and stores callback error status separately from the output
+value. Structured callback errors carry the code and message through core
+without changing the extension ABI. Result setters check sizes before copying.
+This draft is unqualified; its first C build is in progress. It includes the
+binding checkpoint through a preserved stash and conflict-free fast-forward.
+Accepted-result destructor timing is unchanged and remains open. The
+[SQLite result API contract](https://www.sqlite.org/c3ref/result_blob.html)
+ties destructor calls to result lifetime; broader reuse and cleanup evidence is
+needed before changing ownership. Mainline fetch 39 confirms the remote
+mainline is already included.
 
 ## Source and records
 
@@ -1382,3 +1412,11 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-core-clippy-audit-35.json` | No new diagnostics before the hook correction; strict core lint still fails |
 | `sql-result-lengths-before-01.json` | 30 callback-result differences in 78 completed observations |
 | `sql-limits-mainline-38.json` | Mainline already included; no merge required |
+| `sql-hook-notification-edit-01.json`, `sql-binding-length-qualification-02.json` | Hook correction passes 324 Rust tests and PostgreSQL compilation; strict C binding lint finds the chained borrow |
+| `sql-binding-lengths-after-05.json`, `sql-binding-lengths-after-06.json` | All 1,954 C observations match before and after the C-only lint correction |
+| `sql-binding-c-controls-02.json`, `sql-binding-c-controls-03.json` | Existing C controls pass on both corrected libraries |
+| `sql-binding-length-qualification-03.json`, `sql-limits-core-clippy-audit-36.json` | Final C checks and full SQL corpus pass; unchanged core/PG checks are reused with source proof |
+| `sql-binding-length-checkpoint-01.json`, `sql-binding-provider-preparation-01.json` | Two frontend commits, patch archives and combined provider registration |
+| `sql-binding-native-inputs-01.json` | Frozen inputs for the ongoing combined native run; not a passing result |
+| `sql-result-length-edit-01.json`, `sql-result-after-binding-01.json` | Independent unqualified result draft and preserved rebase onto the binding checkpoint |
+| `sql-limits-mainline-39.json` | Mainline already included; no merge required |
