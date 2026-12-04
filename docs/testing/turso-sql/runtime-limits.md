@@ -336,6 +336,46 @@ syntax differences, ten scalar-row-arity diagnostics, cold-schema contexts,
 the stack guard, instruction/value enforcement and the full Mako compatibility
 and recovery gates. This checkpoint does not complete SQLite support.
 
+Checkpoint 11 plans scalar subqueries in window arguments before validating their
+column counts. A shared scalar check distinguishes a multi-column subquery from
+an invalid row expression. Row comparisons retain their width checks. The tests
+cover correlated inputs, first-row and empty-query behavior, FILTER, navigation
+functions, multiple windows, JSON subtypes and scalar-width diagnostics.
+
+The C comparison then exposed a separate result-column bug. A window rewrite
+could replace an expression with an unnamed internal column. An outer `SELECT *`
+or view omitted that result. `ResultSetColumn` now falls back to the original
+expression name. The first fix used aliases and passed the SQL corpus, but a
+C probe caught three regressions with both naming pragmas off. That attempt and
+its failures are retained. The final fallback preserves all result columns and
+all ten checks with `full_column_names` off.
+
+The final production source passes 68 focused SQL tests and all 24,283 frontend
+SQL cases with 873 existing skips. All 89 C observations match SQLite: 62 direct
+queries, 17 stored-view queries and ten naming-option cases. Both native engines
+pass ten selected checks with 6,049 observations each. Production, fixture and
+test builds and strict owned SQL/C API Clippy also pass. The inventory has 256 tests:
+255 modes across 47 suites and one manifest check. No new native failures occur.
+The final source also passes 26 statement-metadata tests, PostgreSQL compilation
+and strict C binding Clippy. Core's 104 errors and one warning are unchanged;
+this is not a strict core lint pass. The argument-planning change passed 1,884
+core and 18 stack tests on the earlier naming prototype. Those records are
+retained separately and are not reported as final-source runs.
+
+Diff checking found one extra trailing newline in a SQL test. After qualification,
+that byte is removed, all 39 cases in the file pass again, and diff checking
+passes. Production sources and the C fixtures remain identical to the qualified
+versions. The archive records both source identities and this test-only delta.
+
+The runtime survey retains the same five failing groups: instruction count (4),
+value length (7), cold and primed window views (4 each), and DDL diagnostics (24).
+The broader window-depth probe now has 66 differences in 832 observations,
+down from 92 before scalar arguments worked. Ten of 810 IN-list arity diagnostics
+still differ. Seven of 20 window-name observations differ with `full_column_names`
+on; all seven were failing cases before this change. The latest mainline fetch
+finds `origin/mako-dev` already included. Checkpoint 11 remains an unfinished draft
+and does not close the full Mako compatibility or recovery gates.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -545,3 +585,25 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-window-arguments-sqltest-before-01.json` | Six external SQL regressions fail before the next window-argument fix |
 | `sql-window-arguments-sqlite-01.json` | SQLite 3.50.4 verifies the expected rows for all six regressions |
 | `sql-runtime-limits-checkpoint-10.json` | Complete draft, provider files, identities and open failures |
+| `sql-window-arguments-edit-03.json` | Scalar-width handling, including IS NULL and boolean tests |
+| `sql-window-result-names-before-01.json` | Four result-column regressions fail; two explicit-name controls pass |
+| `sql-window-name-pragmas-alias-01.json` | Alias prototype regresses three cases with both naming pragmas off |
+| `sql-window-result-names-edit-02.json` | Original-name fallback replaces the alias prototype |
+| `sql-window-arguments-register-03.json` | Permanent direct/view/name-option C modes |
+| `sql-window-arguments-after-05.json` | Final production build, 68 regressions and full SQL corpus |
+| `sql-window-arguments-fixture-after-03.json` | All 89 public C API observations match SQLite |
+| `sql-window-arguments-native-result-02.json` | Both engines pass ten checks and 6,049 observations each |
+| `sql-window-arguments-frontend-result-01.json` | Earlier prototype core/stack, PostgreSQL and C binding checks |
+| `sql-window-arguments-frontend-result-02.json` | Final-source metadata, PostgreSQL and C binding checks |
+| `sql-limits-core-clippy-audit-12.json` | Core diagnostic baseline unchanged |
+| `sql-runtime-limits-draft-result-21.json` | Earlier implemented controls pass; five failing groups remain |
+| `sql-expression-window-depth-after-02.json` | 66 differences in the 832-observation window-depth probe |
+| `sql-window-name-pragmas-after-01.json` | Seven existing full-name cases remain |
+| `sql-window-row-arity-after-01.json` | Ten IN-list arity diagnostics remain |
+| `sql-window-depth-trace-02.json` | SQLite trace explains when generated window queries consume depth |
+| `sql-window-arguments-review-01.json` | Diff check detects one extra test-file newline |
+| `sql-window-arguments-format-01.json` | Single-byte formatting correction; first test command has an incorrect relative path |
+| `sql-window-arguments-format-02.json` | Corrected test invocation passes all 39 cases |
+| `sql-window-arguments-review-02.json` | Final review patch and passing diff check |
+| `sql-limits-mainline-15.json` | Mainline fetch succeeds; no merge needed |
+| `sql-runtime-limits-checkpoint-11.json` | Full draft, provider files, identities and remaining failures |

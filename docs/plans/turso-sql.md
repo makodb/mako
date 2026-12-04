@@ -265,7 +265,7 @@ tests, 17 stack tests, 184 logical-storage tests and all 24,215 SQL cases with
 and the two-line formatting delta between focused and broader qualification.
 The runtime-limit draft remains outside the integrated frontend patch series.
 
-The latest checkpoint preserves the original expression budget while planning
+Checkpoint 10 preserves the original expression budget while planning
 stored views. Name binding, WHERE/HAVING splitting, LIMIT/OFFSET, RETURNING and
 shared GROUP BY subqueries retain that budget; aliases keep their source
 expression's budget. A Rust regression fails before the fix. All 5,330 expanded
@@ -282,10 +282,27 @@ core's existing lint diagnostics are unchanged. The complete draft is retained i
 the integrated series, and the full Mako corpus and compatibility gates remain
 open.
 
-The next work covers window rewrites, cold schema loading, VALUES syntax and
-row/schema diagnostics. Instruction and value limits remain incomplete. The
-independent stack guard still rejects some input that SQLite accepts at its
-default expression-depth limit.
+Checkpoint 11 adds scalar subqueries in window-function arguments, including
+correlated arguments, navigation functions and JSON aggregates. Planning checks
+argument widths after resolving subqueries and preserves SQLite's scalar
+column-count errors. A second fix keeps unnamed internal window columns from
+hiding public result columns in views and derived tables. It retains original
+expression names without overriding column-name pragmas.
+
+The draft passes 68 focused SQL tests, all 24,283 frontend SQL cases with 873
+existing skips, and 89 C API comparisons. Both Mako engines pass ten selected
+native checks with 6,049 observations each. Their builds and strict owned SQL/C
+API Clippy also pass. The final production source passes 26 statement-metadata tests,
+PostgreSQL compilation and strict C binding Clippy. Core lint diagnostics remain
+unchanged. `sql-runtime-limits-checkpoint-11.json` retains the patch, provider
+files, failed intermediate attempts and qualification records. The runtime-limit
+patch remains outside the integrated series.
+
+The next work covers window expression depths, cold schema loading, VALUES
+syntax and row/schema diagnostics. Seven existing `full_column_names` cases also
+remain. Instruction and value limits remain incomplete. The independent stack
+guard still rejects some input that SQLite accepts at its default expression-depth
+limit.
 
 The previous native checkpoint passes all 27 selected RocksDB checks and
 1,383 C observations. Masstree passes 25 checks and 1,365 observations, but catalog initialization fails before
