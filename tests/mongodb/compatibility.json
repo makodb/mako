@@ -71,7 +71,8 @@
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
+        "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -218,7 +219,15 @@
         "tests/mongodb/legacy_bson_observations_provenance.json",
         "tests/mongodb/raw_field_name_observations_provenance.json",
         "tests/mongodb/aggregate_point_cases.py",
-        "tests/mongodb/aggregate_point_observations_provenance.json"
+        "tests/mongodb/aggregate_point_observations_provenance.json",
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "crates/mako-mongodb/tests/fixtures/lookup_envelopes.tsv",
+        "crates/mako-mongodb/tests/fixtures/lookup_local_values.tsv",
+        "tests/mongodb/lookup_cases.py",
+        "tests/mongodb/lookup_envelope_cases.py",
+        "tests/mongodb/lookup_equality_cases.py",
+        "tests/mongodb/lookup_pipeline_cases.py",
+        "tests/mongodb/lookup_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -5093,7 +5102,8 @@
     "The broader identifier_range_cases run failed on one aggregate empty-OR cursor exhaustion difference also reproduced by point checkpoint 620f64707. Main-run passed checks and separate pagination/large-key passes are counted; successful subgroups within the failed group are excluded. Overall runtime validation is not fully green.",
     "Write scans clear expression caches after optimization; delete rechecks also use an uncached original matcher. The 1080 complete write-reply comparisons and all 21 original cases pass, resolving the 300 baseline differences and three older read-preference full-run failures. Validation: 74313 distinct targeted Python checks, 316 Rust tests, 69 Node scenarios. Eleven runner-hook failures were retried on the same binary and passed. Full expectation 1242052 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/write_expression_cache_observations_provenance.json.",
     "Aggregate match recognizes canonical single identifier equality after empty membership pruning for unprojected, unhinted, unsorted plans. The prior extra-getMore failure is resolved; all 15952 identifier-range checks and 4032 new cursor comparisons pass within 31076 targeted Python checks. Native validation passes 317 tests and all 69 Node scenarios. Full expectation 1246084 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/aggregate_point_observations_provenance.json.",
-    "listCommands now exposes 40 canonical implemented handlers, or 41 with test commands enabled, with exact reference descriptors. Validation passes 647 new cases within 3325 distinct targeted Python checks, 318 Rust tests and 69 Node scenarios. The four positive integer deadline cases accept only the verified catalog or exact MaxTimeMSExpired reply after reference timing variation was observed and repeated. Full expectation 1246731 includes 24 safety checks and is not a full-suite pass. The preceding aggregate-point full snapshot is separate evidence. See tests/mongodb/list_commands_observations_provenance.json."
+    "listCommands now exposes 40 canonical implemented handlers, or 41 with test commands enabled, with exact reference descriptors. Validation passes 647 new cases within 3325 distinct targeted Python checks, 318 Rust tests and 69 Node scenarios. The four positive integer deadline cases accept only the verified catalog or exact MaxTimeMSExpired reply after reference timing variation was observed and repeated. Full expectation 1246731 includes 24 safety checks and is not a full-suite pass. The preceding aggregate-point full snapshot is separate evidence. See tests/mongodb/list_commands_observations_provenance.json.",
+    "$lookup equality and foreign pipelines, correlated let and nested joins pass 3537 new comparisons within 40353 targeted Python checks, 321 distinct Rust tests and 69 Node scenarios. Foreign $documents sources are limited to lookup subpipelines. Unsorted equality join arrays alone use complete BSON multiset comparison after observed reference plan-dependent order. Lifetime/cache/resource probes remain reference-only and are not counted as passes. Full expectation 1250268 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5185,8 +5195,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/"
     },
     "$documents": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/documents/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/documents/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "crates/mako-mongodb/tests/fixtures/lookup_envelopes.tsv",
+        "crates/mako-mongodb/tests/fixtures/lookup_local_values.tsv",
+        "tests/mongodb/lookup_cases.py",
+        "tests/mongodb/lookup_envelope_cases.py",
+        "tests/mongodb/lookup_equality_cases.py",
+        "tests/mongodb/lookup_pipeline_cases.py",
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/lookup_observations_provenance.json"
+      ],
+      "gaps": [
+        "Implemented only as the first foreign source in $lookup without from. Outer collectionless aggregation, complete operand/type/error validation and full resource/optimizer/context auditing remain incomplete."
+      ]
     },
     "$facet": {
       "status": "pending",
@@ -5278,8 +5302,25 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsessions/"
     },
     "$lookup": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "crates/mako-mongodb/tests/fixtures/lookup_envelopes.tsv",
+        "crates/mako-mongodb/tests/fixtures/lookup_local_values.tsv",
+        "tests/mongodb/lookup_cases.py",
+        "tests/mongodb/lookup_envelope_cases.py",
+        "tests/mongodb/lookup_equality_cases.py",
+        "tests/mongodb/lookup_pipeline_cases.py",
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/lookup_observations_provenance.json"
+      ],
+      "gaps": [
+        "Foreign-result caches, selected index and collection incarnation dependencies across batches remain incomplete; 108 lifecycle and 32 cache reference probes are retained separately and are not passing candidate coverage.",
+        "Lookup/unwind coalescing, intermediate documents above the BSON output limit, exact memory/output diagnostics and accounting, spills and broader resource/cancellation audits remain incomplete; 36 reference resource probes are not candidate passes.",
+        "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
+        "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines."
+      ]
     },
     "$match": {
       "status": "partial",

@@ -18,6 +18,8 @@ mod diagnostic;
 mod external;
 #[path = "aggregate_group.rs"]
 mod grouping;
+#[path = "aggregate_lookup.rs"]
+mod lookup;
 #[path = "aggregate_plan.rs"]
 mod plan;
 #[path = "aggregate_secondary.rs"]
@@ -70,6 +72,7 @@ enum Stage {
     Unwind(Box<unwind::Unwind>),
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
+    Lookup(Box<lookup::Lookup>),
 }
 
 struct Batch {
@@ -271,13 +274,12 @@ impl Pipeline {
         Self::parse_mode(values, context, allow_disk, &Hint::None, false)
     }
 
-    fn parse_mode(
+    fn parse_stages(
         values: &[Bson],
         context: &Context,
         allow_disk: bool,
-        hint: &Hint,
         collection_source: bool,
-    ) -> Result<Self> {
+    ) -> Result<Vec<Stage>> {
         crate::pipeline_stage::validate_envelope(values)?;
         let source_stages = usize::from(!collection_source);
         if values.len() + source_stages > 1000 {
@@ -297,6 +299,9 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                Some("$lookup") => Stage::Lookup(Box::new(lookup::Lookup::parse(
+                    operand, context, allow_disk,
+                )?)),
                 Some("$group") => {
                     let mut group = grouping::Grouping::parse(operand, context, allow_disk)?;
                     group.require_classic(projection_classic);
@@ -397,6 +402,19 @@ impl Pipeline {
             stages.push(stage);
         }
         validate_expanded_length(&stages, source_stages)?;
+        Ok(stages)
+    }
+
+    fn parse_mode(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        hint: &Hint,
+        collection_source: bool,
+    ) -> Result<Self> {
+        let source_stages = usize::from(!collection_source);
+        let mut stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
+        validate_expanded_length(&stages, source_stages)?;
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
         let mut elided_query_classic = false;
@@ -464,7 +482,7 @@ impl Pipeline {
                     source_restriction = true;
                 }
                 Stage::Skip(_) | Stage::Limit(_) => source_restriction = true,
-                Stage::Unwind(_) | Stage::Count { .. } => classic = true,
+                Stage::Unwind(_) | Stage::Count { .. } | Stage::Lookup(_) => classic = true,
             }
         }
         let mut source_order = hint.order()?;
@@ -655,7 +673,16 @@ impl Pipeline {
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {
-        let output = self.apply_range(value, start, self.stages.len())?;
+        self.apply_with_storage(value, start, None)
+    }
+
+    fn apply_with_storage(
+        &mut self,
+        value: Value,
+        start: usize,
+        storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<Option<Value>> {
+        let output = self.apply_range_with_storage(value, start, self.stages.len(), storage)?;
         if !self.query_plan {
             if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
                 self.source_batch.clear();
@@ -689,12 +716,28 @@ impl Pipeline {
         Ok(None)
     }
 
-    fn apply_range(&mut self, mut value: Value, start: usize, end: usize) -> Result<Option<Value>> {
+    fn apply_range(&mut self, value: Value, start: usize, end: usize) -> Result<Option<Value>> {
+        self.apply_range_with_storage(value, start, end, None)
+    }
+
+    fn apply_range_with_storage(
+        &mut self,
+        mut value: Value,
+        start: usize,
+        end: usize,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             if self.classic_group_input == Some(index) {
                 value.validate_classic_strings()?;
             }
             match stage {
+                Stage::Lookup(lookup) => {
+                    let (tx, database) = storage.as_mut().ok_or_else(|| {
+                        Error::unsupported("$lookup requires an aggregation storage context")
+                    })?;
+                    value = lookup.apply(value, tx, database)?;
+                }
                 Stage::Group(group) => {
                     group.push(value)?;
                     return Ok(None);
@@ -961,14 +1004,23 @@ impl Pipeline {
                 }
             }
         }
-        self.finish_batch(batch, first)
+        self.finish_batch(batch, first, Some((tx, database)))
     }
 
-    fn finish_batch(&mut self, mut batch: Batch, first: bool) -> Result<(Vec<Document>, bool)> {
+    fn finish_batch(
+        &mut self,
+        mut batch: Batch,
+        first: bool,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<(Vec<Document>, bool)> {
         loop {
             crate::session_cache::check_interrupt()?;
             if let Some((start, value)) = self.next_expansion()? {
-                if let Some(value) = self.apply(value, start)? {
+                if let Some(value) = self.apply_with_storage(
+                    value,
+                    start,
+                    storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
+                )? {
                     self.emit(value, &mut batch)?;
                 }
                 if batch.full() || self.pending.is_some() {
@@ -996,7 +1048,11 @@ impl Pipeline {
                         Bson::Double(*count as f64)
                     };
                     let value = Value::object(vec![(field.clone(), Value::from_bson(count)?)]);
-                    if let Some(value) = self.apply(value, index + 1)? {
+                    if let Some(value) = self.apply_with_storage(
+                        value,
+                        index + 1,
+                        storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
+                    )? {
                         self.emit(value, &mut batch)?;
                     }
                     if batch.full() || self.pending.is_some() {

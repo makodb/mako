@@ -22,6 +22,7 @@ pub(crate) struct Context {
     binding: bool,
     query: bool,
     api_strict: bool,
+    database: Option<String>,
 }
 
 impl Default for Context {
@@ -35,17 +36,32 @@ impl Default for Context {
             binding: false,
             query: false,
             api_strict: false,
+            database: None,
         }
     }
 }
 
 impl Context {
+    pub(crate) fn with_database(mut self, database: &str) -> Self {
+        self.database = Some(database.into());
+        self
+    }
+
+    pub(crate) fn database(&self) -> &str {
+        self.database.as_deref().unwrap_or("")
+    }
+
+    pub(crate) fn bind_lookup(&mut self, name: &bson::FieldName, value: Option<Value>) {
+        self.locals.remove(name);
+        self.variables.insert(name.clone(), value);
+    }
+
     pub fn with_api_strict(mut self, strict: bool) -> Self {
         self.api_strict = strict;
         self
     }
 
-    pub(super) fn api_strict(&self) -> bool {
+    pub(crate) fn api_strict(&self) -> bool {
         self.api_strict
     }
 
@@ -152,7 +168,7 @@ impl Context {
         Ok(self)
     }
 
-    pub(super) fn define_local(&mut self, name: impl AsRef<[u8]>) -> Result<usize> {
+    pub(crate) fn define_local(&mut self, name: impl AsRef<[u8]>) -> Result<usize> {
         let name = name.as_ref();
         validate_name(name)?;
         let id = self.next_local.fetch_add(1, Ordering::Relaxed);

@@ -163,6 +163,9 @@ impl Projection {
         if self.root.children.is_empty() {
             return Ok(input.clone());
         }
+        if self.include {
+            self.root.cache_included_fields(input)?;
+        }
         self.root
             .shared_document(Some(input), input, self.include, &mut Memo::new())
     }
@@ -232,7 +235,12 @@ impl Parser {
                             })
                         })
                     {
-                        projection_error!(31325, "unknown projection expression")
+                        let name = value.as_document().unwrap().keys().next().unwrap();
+                        Error::from_bytes(
+                            31325,
+                            "Location31325",
+                            [b"Unknown expression ".as_slice(), name.as_bytes()].concat(),
+                        )
                     } else {
                         error
                     }
@@ -284,6 +292,36 @@ impl Parser {
 }
 
 impl Node {
+    fn cache_included_fields(&self, input: &Value) -> Result<()> {
+        // Inclusion reads precede computed expressions. In particular a ROOT
+        // copy must retain the cache populated by ordinary included fields.
+        let mut pending = vec![(self, input)];
+        let mut visited = HashSet::new();
+        while let Some((node, value)) = pending.pop() {
+            crate::session_cache::check_interrupt()?;
+            if !visited.insert((node as *const Self as usize, value.identity())) {
+                continue;
+            }
+            match value.data() {
+                Data::Object { fields, .. } => {
+                    for (name, field) in fields {
+                        if let Some(child) = node.child(name).filter(|child| {
+                            child.has_ordinary() && !matches!(child.action, Some(Action::Exclude))
+                        }) {
+                            value.cache_field(name);
+                            if child.action.is_none() {
+                                pending.push((child, field));
+                            }
+                        }
+                    }
+                }
+                Data::Array(values) => pending.extend(values.iter().map(|value| (node, value))),
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
     fn shared_document(
         &self,
         input: Option<&Value>,
@@ -318,9 +356,6 @@ impl Node {
         for (name, value) in fields {
             let selected = match self.child(name) {
                 Some(node) if !include || node.has_ordinary() => {
-                    if include && !matches!(node.action, Some(Action::Exclude)) {
-                        input.unwrap().cache_field(name);
-                    }
                     node.shared_value(Some(value), root, include, memo)?
                 }
                 None if !include => Some(value.clone()),
@@ -388,5 +423,36 @@ impl Node {
         };
         memo.insert(key, result.clone());
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::doc;
+
+    #[test]
+    fn source_inclusions_are_cached_before_root_copies() {
+        let limit: usize = 4 * 1024 * 1024;
+        // The reference cursor crosses its source buffer limit at these input
+        // lengths. The existing differential source_memory cases exercise
+        // collection drops and inserts immediately on either side.
+        for (spec, length) in [
+            (doc! {"r":"$$ROOT"}, limit - 516),
+            (doc! {"a":1,"r":"$$ROOT","_id":0}, 1_397_913),
+        ] {
+            let projection = Projection::parse_pipeline(&spec, false, &Context::default()).unwrap();
+            for offset in [-1isize, 0, 1] {
+                let input = Value::from_document(doc! {"_id":0,"a":"x".repeat(length.checked_add_signed(offset).unwrap()),"pad":1}).unwrap();
+                input.enable_cursor_cache();
+                let output = projection.apply_pipeline(&input).unwrap();
+                assert_eq!(
+                    output.cursor_bytes() > limit,
+                    offset == 1,
+                    "{spec:?}, offset {offset}, bytes {}",
+                    output.cursor_bytes()
+                );
+            }
+        }
     }
 }

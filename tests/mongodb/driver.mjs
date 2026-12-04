@@ -310,6 +310,30 @@ for (const address of addresses) {
       await assert.rejects(points.collection('rows').aggregate([
         { $match: { _id: null } }, { $sort: { a: 1, b: 1 } },
       ]).toArray(), error => error.code === 2);
+      const joins = client.db(stable ? 'node_lookup_stable' : 'node_lookup_plain');
+      await joins.dropDatabase();
+      await joins.collection('rows').insertMany([
+        { _id: 1, key: [1, 2] }, { _id: 2 }, { _id: 3, key: 3 },
+      ]);
+      await joins.collection('foreign').insertMany([
+        { _id: 10, key: 1 }, { _id: 11, key: 2 }, { _id: 12 },
+      ]);
+      await joins.collection('foreign').createIndex({ key: 1 });
+      const joined = await joins.collection('rows').aggregate([
+        { $sort: { _id: 1 } },
+        { $lookup: { from: 'foreign', localField: 'key', foreignField: 'key',
+          pipeline: [{ $sort: { _id: 1 } }], as: 'matches' } },
+      ], { batchSize: 1 }).toArray();
+      assert.deepEqual(joined.map(row => row.matches.map(match => match._id)), [[10, 11], [12], []]);
+      const correlated = await joins.collection('rows').aggregate([
+        { $sort: { _id: 1 } },
+        { $lookup: { from: 'foreign', let: { id: '$_id' }, pipeline: [
+          { $match: { $expr: { $eq: ['$key', '$$id'] } } },
+          { $project: { _id: 1, outer: '$$id' } },
+        ], as: 'matches' } },
+      ], { batchSize: 1 }).toArray();
+      assert.deepEqual(correlated.map(row => row.matches), [[{ _id: 10, outer: 1 }], [{ _id: 11, outer: 2 }], []]);
+      await joins.dropDatabase();
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
       assert.deepEqual((await database.listCollections({}, { nameOnly: true }).toArray()).map(row => row.name), ['source']);

@@ -108,8 +108,16 @@ impl Function {
             }
             Self::Size(operand) => {
                 let value = operand.eval(root, None)?;
-                let values = array(value.as_ref())
-                    .ok_or_else(|| Error::new(17124, "Location17124", "$size requires an array"))?;
+                let values = array(value.as_ref()).ok_or_else(|| {
+                    Error::new(
+                        17124,
+                        "Location17124",
+                        format!(
+                            "The argument to $size must be an array, but was of type: {}",
+                            super::inspection::type_name(value.as_ref())
+                        ),
+                    )
+                })?;
                 let size = i32::try_from(values.len())
                     .map(Bson::Int32)
                     .unwrap_or_else(|_| Bson::Int64(values.len() as i64));

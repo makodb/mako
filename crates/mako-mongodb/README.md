@@ -1742,3 +1742,61 @@ must not be attributed to this discovery implementation. Remaining authenticatio
 replication/topology registration and complete wire, cancellation, resource and
 concurrency audits remain open. Inventory status is now 39 partial and 121 pending
 commands, with completion and inventory audit false.
+
+
+## Equality joins and foreign pipelines
+
+`$lookup` now runs equality joins, foreign pipelines, correlated `let` bindings
+and nested joins. Missing local and foreign fields match as null; local arrays,
+numeric path components and regex equality use the ordinary query matcher.
+The `as` path overwrites the destination and replaces nonobject intermediate
+fields with objects. Foreign `$documents` sources work inside `$lookup`.
+Outer collectionless `$documents` aggregation remains unsupported.
+
+Foreign pipelines are parsed when the aggregate command opens. Optimization and
+binding evaluation wait for an outer input document, preserving empty-source
+and zero-batch error timing. Storage reads occur after source visitors release
+their transaction borrow, including joins after blocking and expanding stages.
+Read-only foreign namespace resolution accepts names that collection creation
+rejects. Shared expression errors now include the `$size` operand type and the
+unknown projection operator name.
+
+The broader regression run also reproduced seven existing source-buffering
+differences on the parent commit. Inclusion projections now populate included
+field caches before computed expressions copy `$$ROOT`, restoring the measured
+4 MiB cursor-buffer boundaries. The original 138 source-memory cases and a new
+native boundary test cover the fix. An initial baseline capture failed to encode
+a Decimal128 test label in the later type matrix; a separate corrected capture
+passed those 66 cases on the parent binary. That capture failure was in the
+test runner, and its original failure is retained.
+
+The 3,537 registered comparisons cover 2,412 envelopes, 432 equality matrices
+and 693 foreign-pipeline cases. They retain complete request/reply BSON, outer
+document order, namespaces, cursor liveness and error replies. Only unsorted
+foreign arrays in the equality matrix are compared as complete BSON multisets.
+The reference itself changes those arrays' order in 67 cases across indexes and
+join plans; no foreign documents or duplicates are discarded. Explicit foreign
+sorts retain order. An independent 702-case reference probe validates the local
+value extraction model. Its 156 distinct inputs and 201 validation specifications
+also have native fixtures.
+
+Validation passes 40,353 targeted Python checks, 321 distinct Rust tests,
+formatting, strict Clippy/build and all 69 Node scenarios. The Node driver now
+checks equality and correlated joins with one-document cursor batches under
+ordinary and Stable API clients. The three focused native checks are counted once.
+All initial failed attempts and subsequent passing captures are retained in
+`tests/mongodb/lookup_observations_provenance.json`.
+
+Support remains partial. Separate reference probes cover 108 foreign-lifetime
+cases, 32 correlated/uncorrelated cache cases, 36 resource cases and 163 query-plan cases. These are
+not candidate passes or registered coverage. Foreign-result caching, selected
+index and collection dependencies, lookup/unwind coalescing, large intermediate
+documents, exact memory/output limits and optimizer-specific cursor behavior
+are the next implementation work. Broader validation, namespace, raw BSON,
+collation, views, distributed execution and cancellation audits remain open.
+
+Full-suite expectations are 1,250,268 Python checks including 24 safety checks
+and 69 Node scenarios. This is not a full-suite pass. Older frozen full runs
+remain attributed to their own source commits. Command inventory counts remain
+39 partial and 121 pending; 16 aggregation stages are partial and 31 pending.
+Completion and inventory audit remain false.

@@ -590,7 +590,7 @@ impl Pipeline {
                 };
                 (self.source_end, value)
             };
-            if let Some(output) = self.apply(value, start)? {
+            if let Some(output) = self.apply_with_storage(value, start, Some((tx, database)))? {
                 self.emit(output, batch)?;
             }
             if batch.full() || self.pending.is_some() {

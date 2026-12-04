@@ -1677,6 +1677,7 @@ impl Context {
             .engine
             .store
             .expression_context()
+            .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .bind_let(variables)?;
         if let Some(options) = operation_options {

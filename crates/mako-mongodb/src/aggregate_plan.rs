@@ -111,6 +111,12 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 unwind.dependencies(dependencies);
                 false
             }
+            Stage::Lookup(_) => {
+                // Keep the complete input until join dependency rewriting is
+                // supported, including fields overwritten by the output path.
+                dependencies.whole = true;
+                false
+            }
             Stage::Skip(_) | Stage::Limit(_) => false,
         };
         if exhaustive {

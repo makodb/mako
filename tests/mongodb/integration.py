@@ -30,6 +30,7 @@ from explain_identifier_cases import explain_index_points, explain_identifier_ra
 from expression_set_write_cases import expression_set_write_plans
 from aggregate_point_cases import aggregate_point_rewrites, aggregate_point_values
 from list_commands_cases import list_commands_envelopes, list_commands_wire
+from lookup_cases import lookup_envelopes, lookup_equality, lookup_pipelines
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1385,6 +1386,9 @@ def main():
                                             + expression_quantile_composition(addresses, client)
                                             + expression_quantile_renames(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
+                                    + lookup_envelopes(addresses, client)
+                                    + lookup_equality(addresses, client)
+                                    + lookup_pipelines(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
                                     + aggregate_let_pipeline(addresses, client)

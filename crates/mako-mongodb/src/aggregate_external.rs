@@ -6,7 +6,16 @@ impl Pipeline {
     pub fn page_external(
         &mut self,
         limit: usize,
+        next: impl FnMut() -> Result<Option<Document>>,
+    ) -> Result<(Vec<Document>, bool)> {
+        self.page_external_with_storage(limit, next, None)
+    }
+
+    pub(super) fn page_external_with_storage(
+        &mut self,
+        limit: usize,
         mut next: impl FnMut() -> Result<Option<Document>>,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
     ) -> Result<(Vec<Document>, bool)> {
         let first = std::mem::replace(&mut self.first, false);
         if first {
@@ -42,14 +51,18 @@ impl Pipeline {
                     }
                 },
             };
-            if let Some(value) = self.apply(value, start)? {
+            if let Some(value) = self.apply_with_storage(
+                value,
+                start,
+                storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
+            )? {
                 self.emit(value, &mut batch)?;
             }
             if batch.full() || self.pending.is_some() {
                 return Ok(self.full_batch(batch, first));
             }
         }
-        self.finish_batch(batch, first)
+        self.finish_batch(batch, first, storage)
     }
 }
 

@@ -746,6 +746,16 @@ impl DocumentTransaction<'_> {
             .map(|collection| collection.generation))
     }
 
+    pub(crate) fn collection_read_identity(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<([u8; 12], bson::Uuid)>> {
+        Ok(self
+            .lookup_collection(database, collection)?
+            .map(|collection| (collection.generation, collection.uuid)))
+    }
+
     pub fn drop_collection(&mut self, database: &str, collection: &str) -> Result<bool> {
         Ok(self
             .drop_collection_index_count(database, collection)?
