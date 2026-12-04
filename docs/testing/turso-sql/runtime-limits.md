@@ -1245,6 +1245,32 @@ from the passing top-level fixtures. Native Mako qualification of this
 checkpoint remains pending. Mainline fetch 47 found `ad12db5ee` already
 included, so no merge was required.
 
+The scalar-result checkpoint is `2f1ff3064cd404528f50092a15d519017293dce5`, tree
+`83df8dfbad5d462102b53c404baac48ac846f34c`. SQLite's ordered compound implementation
+moves the selected input into the scalar result register. The previous draft
+copied its value and kept its buffer owner in a later input register. The
+new path transfers ownership for SQLite scalar results and preserves the
+PostgreSQL row-count checking path.
+
+All 288 observed destructor-order differences are fixed. The new 2,592-history
+fixture and all earlier controls match SQLite, totaling 20,188 observations.
+Regression checks pass 421 selected Rust tests and all 24,455 frontend SQL
+tests with 873 existing skips. The parent's 1,881 core unit tests were not
+rerun for this change. All 24 selected PostgreSQL scalar-subquery cases pass
+before and after the change, including the ordered compound with LIMIT 2
+that must raise SQLSTATE 21000. The 70 earlier PostgreSQL expectations also
+pass, including their seven recorded bytea gaps. FTS/PostgreSQL compilation,
+strict C binding lint and the core lint comparison pass; strict core lint
+still reports 104 existing findings. Both 2,592-observation C fixture runs
+pass ASan/UBSan/leak checks, with linked libraries uninstrumented.
+
+The current merge-checkpoint API inventory reports 119 exported functions,
+159 missing reference functions, three missing reference globals, eight
+aborting stubs and 42 declaration differences. The inventory does not prove
+ABI or behavioral compatibility. Native Mako qualification of scalar
+ownership remains pending. Mainline fetch 48 again found `ad12db5ee` already
+included; no merge was required.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1703,3 +1729,12 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-compound-merge-checkpoint-01.json` | Committed frontend, source hashes and patch archives |
 | `sql-compound-scalar-owner-before-01.json`, `sql-compound-scalar-owner-debug-01.json` | 288 remaining scalar-subquery destructor-order differences; reference builds agree |
 | `sql-limits-mainline-47.json` | Mainline already included; no merge required |
+
+| `sql-compound-scalar-edit-01.json`, `sql-compound-scalar-edit-02.json` | Separate draft and scalar ownership transfer |
+| `sql-compound-scalar-c-after-01.json` | All 20,188 selected C observations match SQLite |
+| `sql-compound-scalar-c-sanitizer-01.json` | Both scalar C fixture sanitizer runs pass; linked libraries uninstrumented |
+| `sql-compound-scalar-qualification-01.json`, `sql-limits-core-clippy-audit-45.json` | Regression selection and no new core lint diagnostics |
+| `sql-compound-merge-pg-scalar-01.json` | All 24 PostgreSQL scalar-subquery controls pass on the parent |
+| `sql-compound-scalar-checkpoint-01.json` | Committed scalar source, hashes and patch archives |
+| `sql-compound-merge-capi-inventory-01.json` | Refreshed declarations, dynamic exports and stub inventory |
+| `sql-limits-mainline-48.json` | Mainline already included; no merge required |
