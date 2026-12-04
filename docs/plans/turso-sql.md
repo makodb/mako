@@ -298,10 +298,22 @@ unchanged. `sql-runtime-limits-checkpoint-11.json` retains the patch, provider
 files, failed intermediate attempts and qualification records. The runtime-limit
 patch remains outside the integrated series.
 
-The next work covers window expression depths, cold schema loading, VALUES
-syntax and row/schema diagnostics. Seven existing `full_column_names` cases also
-remain. Instruction and value limits remain incomplete. The independent stack
-guard still rejects some input that SQLite accepts at its default expression-depth
+Checkpoint 12 fixes names returned for window-query columns. Result columns
+keep their table or view names, repeated rowid aliases keep their original
+names, and parenthesized columns honor the naming pragmas. Three new Rust tests
+failed before the fix; all 29 metadata tests now pass. All 157 C comparisons and the full
+24,283-case frontend corpus pass with 873 existing skips. Each Mako engine passes
+ten selected checks and 6,117 observations, plus strict owned SQL/C API Clippy.
+PostgreSQL compilation and C binding Clippy pass; the core lint baseline is
+unchanged. The original 20-case naming probe now has one remaining difference,
+for unnamed derived-table numbering. The expanded metadata probe also retains
+four scalar-subquery declared-type differences. The archived runtime-limit draft
+is still outside the integrated series.
+
+The next work covers scalar-subquery metadata, window expression depths, cold
+schema loading, VALUES syntax and row/schema diagnostics. Unnamed SELECT
+numbering also remains. Instruction and value limits remain incomplete. The
+independent stack guard still rejects some input that SQLite accepts at its default expression-depth
 limit.
 
 The previous native checkpoint passes all 27 selected RocksDB checks and

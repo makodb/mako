@@ -376,6 +376,42 @@ on; all seven were failing cases before this change. The latest mainline fetch
 finds `origin/mako-dev` already included. Checkpoint 11 remains an unfinished draft
 and does not close the full Mako compatibility or recovery gates.
 
+Checkpoint 12 makes internal window sources transparent to result-column name
+lookup. The planner marks its generated FROM sources, and naming follows those
+sources until it reaches an expression or a user-written table, view or derived
+table. It does not infer this from generated-name prefixes. A real table named
+`window_subquery_0` is included in the regression. The same lookup handles rowid
+aliases and parenthesized column references. Row execution and origin metadata
+continue to use their existing paths.
+
+Three new Rust tests fail before the change. They cover 68 name observations
+from SQLite 3.50.4, including both naming flags, aliases, multiple windows,
+views, CTEs, compound queries and derived tables. All 29 metadata tests pass on
+the final production source, as do PostgreSQL compilation and strict C binding
+Clippy. The only subsequent frontend edit extends the permanent C fixture.
+All 157 standalone C observations match SQLite: 62 direct, 17 view and 78 naming
+cases. The full frontend corpus passes 24,283 cases with 873 existing skips.
+Core lint diagnostics remain at the existing 104 errors and one warning. This
+is not a strict core lint pass.
+
+Both native engines pass ten selected checks and 6,117 C observations each,
+production/fixture/test builds and strict owned SQL/C API Clippy. The first
+native attempt built the RocksDB library but stopped during fixture setup:
+the catalog still expected ten naming observations after the fixture grew to
+78. The failed record remains available. Updating that count lets the full
+qualification pass on both engines.
+
+The original naming probe improves from seven differences to one in 20
+observations. The remaining case is unnamed derived-table numbering, which
+requires the SQLite SELECT identity. Turso currently uses a FROM-table index. The expanded
+72-observation probe improves from 29 differences to five: the numbering case
+and four scalar-subquery declared-type cases. A separate probe confirms that
+unnamed SELECT and VALUES naming also needs work outside window queries.
+Other runtime-limit failures retain their checkpoint 11 measurements and are
+not remeasured by this metadata change. Mainline is already included at the
+latest fetch. Checkpoint 12 archives the full draft and provider files; the
+runtime-limit patch and broader compatibility and recovery gates remain open.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -607,3 +643,18 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-window-arguments-review-02.json` | Final review patch and passing diff check |
 | `sql-limits-mainline-15.json` | Mainline fetch succeeds; no merge needed |
 | `sql-runtime-limits-checkpoint-11.json` | Full draft, provider files, identities and remaining failures |
+| `sql-window-metadata-before-03.json` | Three new Rust metadata tests fail; 26 existing tests pass |
+| `sql-window-metadata-after-01.json` | 29 metadata tests, PostgreSQL compilation and C binding Clippy pass |
+| `sql-window-metadata-fixture-before-01.json` | Expanded C fixture reproduces 26 naming mismatches |
+| `sql-window-metadata-qualified-01.json` | Final C build, fixture comparison and full SQL corpus pass |
+| `sql-window-metadata-native-result-01.json` | First native fixture setup catches stale observation count |
+| `sql-window-metadata-provider-registration-01.json` | Catalog count corrected from 10 to 78 |
+| `sql-window-metadata-native-result-02.json` | Both engines pass ten checks and 6,117 observations each |
+| `sql-limits-core-clippy-audit-13.json` | Existing 105 core diagnostics unchanged |
+| `sql-window-metadata-after-02.json` | Five of 72 broader metadata observations remain |
+| `sql-window-name-pragmas-after-02.json` | One of 20 original name observations remains |
+| `sql-unnamed-select-metadata-before-01.json` | Broader SELECT/VALUES naming probe on checkpoint 11 binary |
+| `sql-scalar-origin-metadata-before-01.json` | Next regression: 17 of 24 scalar-origin/type cases differ |
+| `sql-window-metadata-review-01.json` | Review patch and passing diff check |
+| `sql-limits-mainline-16.json` | Mainline fetch succeeds; no merge needed |
+| `sql-runtime-limits-checkpoint-12.json` | Full draft and provider archive with remaining gaps |
