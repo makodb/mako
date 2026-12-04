@@ -602,6 +602,101 @@ native results apply to prototype 02. Mainline fetch 24 again finds `ad12db5ee`
 already included. Runtime API integration and full SQLite compatibility remain
 open.
 
+The fifth prototype binds scalar queries before moving their outer tables,
+then projects only the correlated columns through the generated window inputs.
+It updates nested scopes, preserves local table shadowing and leaves scalar
+queries in the layer that uses their results. All 61 earlier callback cases
+pass after this change. Two new callback cases and nine SQL operand/aggregate
+cases expose separate IN-operand, output-alias and aggregate-ownership failures.
+Their corrected run passes all 63 callback and nine SQL cases. PostgreSQL
+explicitly reports unsupported window-output aggregate relocation through the
+dialect hook; the new test verifies SQLSTATE 0A000.
+
+The broader window suite then finds two regressions in `memory.sqltest`.
+Correlated scalar queries can refer to columns absent from SELECT and ORDER BY.
+Those columns still came from the input coroutine, which could already be in
+the next partition. Row output now saves the generated input columns whenever
+correlated scalar plans need the buffered row. All 2,505 window SQL cases pass.
+The two corresponding C cases fail against the archived pre-fix library and
+pass in the final 74-case fixture. The window SQL reference documents these
+correlations, IN operands and selected output aliases.
+
+Tree `3a255c56a4fb9cbaa38c700b81154bdebbb2aa75` passes 49 depth/stack tests,
+35 metadata tests, all 17,873 existing C comparisons and the full 24,292-case
+frontend SQL corpus with 873 existing skips. The focused Rust and PostgreSQL
+runs precede only the final C-fixture and documentation edits; the qualification
+record verifies those exact differences. Core audit 21 caught a displaced
+`too_many_arguments` attribute; the original helper's lint and stack-tracing
+attributes are restored. Audit 22 has no introduced diagnostics and retains
+104 baseline diagnostics. It is not a strict core Clippy pass.
+
+`sql-window-codegen-prototype-05.json` preserves the final draft, provider
+files and evidence identities. The separate
+`sql-window-codegen-prototype-05-native.json` closes its pending native gate:
+both engines pass 43 checks and 24,064 observations, plus strict owned SQL/C API
+Clippy. The final source and provider hashes match the frozen input records.
+The broader runtime-limit categories remain registered and incomplete.
+
+Named-depth probe 03 retains 30 differences in 1,995 observations, and depth-edge
+probe 03 retains 65 in 2,520. Expanded named-depth probe 04 adds unused-column and
+output-alias cases, finding 138 differences in 2,730 observations on qualified04.
+The unused-window probe retains nine differences in 78 observations. A combined
+21-case SQL regression file passes 15 and fails six on that same archived source.
+It exposes eager binding of unused keys and incorrect error priority when a
+function argument, function name or window reference is invalid.
+
+An isolated PostgreSQL 16.15 oracle confirms that PostgreSQL rejects invalid
+unused window expressions. Its private server is stopped after the checks.
+SQLite accepts those unused expressions, while still validating window chaining.
+The correction must therefore use a dialect policy. PostgreSQL also accepts
+outer aggregates in scalar window outputs, confirming the need for the current
+explicit 0A000 fallback until that execution path is supported.
+Mainline fetch 27 finds `ad12db5ee` already included. Runtime API integration and
+complete compatibility remain open.
+
+The sixth prototype defers named-window expression binding until a function
+uses the definition. A dialect policy retains PostgreSQL's eager binding.
+SQLite parser checks still bound the constructed expressions, while unused
+window definitions no longer consume a name-resolution depth budget. Function
+arguments and names now take precedence over invalid window keys as SQLite does.
+
+ORDER BY aliases retain the original expression heights. The depth calculation
+also retains a selected window call when Turso evaluates its copied alias in a
+different layer. The full corpus exposed two filtered ordered-set aggregate
+regressions; restricting the early unknown-function check to calls with OVER
+restores those aggregates. Tests also exposed an assertion on duplicate generated sort
+keys. Alias-height preservation now applies only to the original query's ORDER
+BY, and three new regressions cover duplicate partition and ordering keys.
+
+Tree `f3a67359eca084d1cc6269e5154a7dd8ad94ffbf` passes all 54 depth/stack tests,
+35 metadata tests, 63 callback tests, two PostgreSQL controls and 2,535 window
+SQL cases. All 20,677 C observations match SQLite, including the 2,730 named-depth
+observations that previously retained 138 differences. The full frontend corpus
+passes 24,322 cases with 873 existing skips. Core audit 24 introduces no
+diagnostics and retains 104 baseline diagnostics; strict core Clippy is open.
+`sql-window-codegen-prototype-06.json` preserves the complete draft and provider
+files. Native qualification passes on both Mako engines. Each engine passes
+48 selected checks and 26,794 observations, plus strict owned SQL/C API Clippy.
+`sql-window-codegen-prototype-06-native.json` ties those results to the archived
+frontend and provider identities. This closes this prototype's selected gate;
+complete SQLite compatibility and the broader runtime limits remain open.
+
+Named-window compatibility is still incomplete. A seven-case CTE/table probe
+passes three SQL tests and fails four. SQLite expands table references in unused
+window subqueries while deferring their column and function binding. The draft
+validates three CTE expression cases too early and misses one direct table lookup.
+An expanded 26-case oracle and SQL probe retains 12 differences covering stars,
+USING joins, indexes, table calls, stored views and CTE validation. SQLite resolves
+stored view expressions while loading their columns. A further 17-case scope
+probe passes seven and fails ten before the next correction. It covers nested
+CTEs, shadowing, recursion and source-error precedence. Unused frame-offset
+subqueries are discarded as nonconstant expressions by SQLite, so expansion
+must preserve that behavior.
+The current frontend window reference needs that distinction when the next fix
+lands. The separate depth-edge probe retains 59 differences in 2,520 observations.
+Runtime API integration and the other compatibility/recovery gates remain open.
+Mainline fetch 30 confirms `ad12db5ee` is already included.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -883,3 +978,46 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-window-local-review-01.json`, `sql-window-local-review-02.json` | Pre-cleanup and final source deltas, including untracked draft files |
 | `sql-limits-mainline-18.json`, `sql-limits-mainline-19.json` | Mainline fetches succeed; already included |
 | `sql-window-codegen-prototype-01.json` | Incomplete prototype archive; seven regressions still fail |
+| `sql-window-scalar-sharing-after-10.json` | Expanded correlation baseline: 51 pass and ten fail |
+| `sql-window-correlations-edit-01.json`, `sql-window-correlations-edit-02.json` | Scope remapping, IN operands, alias cleanup and aggregate ownership changes |
+| `sql-window-scalar-sharing-after-13.json` | All 63 callback, nine SQL and one PostgreSQL cases pass |
+| `sql-window-scalar-sharing-qualified-03.json` | Broad run retains two buffered-row regressions |
+| `sql-window-buffered-correlations-edit-01.json` | Save correlation inputs from the buffered row and restore helper attributes |
+| `sql-window-buffered-correlations-before-01.json` | Both added C cases fail on the archived pre-fix library |
+| `sql-window-scalar-sharing-after-14.json` | All 63 callback, one PostgreSQL and 2,505 window SQL cases pass |
+| `sql-window-scalar-sharing-review-07.json` | Final source tree and passing diff check |
+| `sql-window-scalar-sharing-qualified-04.json` | Final stack, metadata, C build and window SQL qualification |
+| `sql-window-scalar-sharing-comparison-04.json` | All 74 C observations match SQLite |
+| `sql-window-parent-comparison-05.json` | All 17,873 existing C controls match |
+| `sql-window-scalar-full-corpus-04.json` | All 24,292 frontend SQL cases pass; 873 existing skips |
+| `sql-limits-core-clippy-audit-22.json` | No introduced diagnostics; 104 baseline diagnostics remain |
+| `sql-limits-mainline-26.json` | Mainline already included; no merge required |
+| `sql-window-codegen-prototype-05.json` | Complete draft/provider archive; native result recorded separately |
+| `sql-unused-named-windows-01.json`, `sql-unused-named-windows-02.json` | 78 observations; nine unused-window differences remain |
+| `sql-window-correlations-native-result-02.json` | Both engines pass 43 selected checks, 24,064 observations and strict owned SQL/C API Clippy |
+| `sql-window-codegen-prototype-05-native.json` | Final native result tied to the frozen prototype and provider hashes |
+| `sql-window-named-depth-04.json` | Expanded named-window and alias probe: 138 differences in 2,730 observations |
+| `sql-named-window-resolution-sql-before-01.json` | Combined resolution regressions: 15 pass, six fail before the correction |
+| `sql-pg-named-windows-01.json` | PostgreSQL 16.15 named-window and outer-aggregate oracle; private server stopped |
+| `sql-limits-mainline-27.json` | Mainline already included; no merge required |
+| `sql-named-window-registration-01.json` | Five depth tests, 2,730 C observations and the initial SQL resolution cases |
+| `sql-named-window-before-01.json` | Five depth tests fail and six SQL resolution cases fail before the correction |
+| `sql-named-window-binding-edit-01.json` | Deferred SQLite named binding, error precedence and PostgreSQL policy |
+| `sql-named-resolution-regex-check-01.json` | Corrected error regex and six nested-window controls; 27 cases pass after the binding fix |
+| `sql-named-alias-depth-trace-02.json` | SQLite traces for direct, computed, parenthesized and collated output aliases |
+| `sql-window-alias-depth-edit-01.json`, `sql-window-alias-collation-edit-01.json` | Preserve original ORDER BY heights and selected window roots |
+| `sql-window-duplicate-keys-sql-before-01.json` | Three added SQL cases reproduce the generated-key assertion |
+| `sql-named-window-full-corpus-01.json`, `sql-window-unknown-function-guard-edit-01.json` | Two ordered-set regressions fail before narrowing the function check |
+| `sql-generated-window-order-edit-01.json` | Limit alias-root preservation to the original query's ORDER BY |
+| `sql-named-window-review-03.json` | Final source identity and passing diff check |
+| `sql-named-window-after-05.json` | Named depth, callbacks, PostgreSQL, window SQL, stack/depth, metadata and C build pass |
+| `sql-named-window-c-comparison-02.json` | All 20,677 selected C observations match SQLite |
+| `sql-named-window-full-corpus-02.json` | All 24,322 frontend SQL cases pass; 873 existing skips |
+| `sql-limits-core-clippy-audit-24.json` | No introduced diagnostics; 104 baseline diagnostics remain |
+| `sql-unused-named-window-cte-01.json`, `sql-unused-named-window-tables-before-01.json` | Seven table/CTE cases retain four compatibility differences |
+| `sql-unused-named-window-expansion-01.json`, `sql-unused-named-window-expansion-sql-before-01.json` | Expanded oracle and SQL probe: 14 pass, 12 fail before implementation |
+| `sql-window-depth-edges-05.json` | 59 remaining differences in 2,520 depth-edge observations |
+| `sql-window-codegen-prototype-06.json` | Complete scoped draft/provider archive; native result recorded separately |
+| `sql-limits-mainline-29.json` | Mainline already included; no merge required |
+| `sql-window-named-native-result-01.json`, `sql-window-codegen-prototype-06-native.json` | Both engines pass 48 selected checks and 26,794 observations; source identities verified |
+| `sql-unused-named-window-scope-01.json`, `sql-unused-named-window-scope-sql-before-01.json` | Scope, recursion, frame and precedence probes: seven pass, ten fail before the next correction |

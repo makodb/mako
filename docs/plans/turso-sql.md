@@ -411,6 +411,80 @@ layer and moves only the correlated column inputs. Native Mako qualification,
 runtime API integration and full compatibility remain open. Mainline fetch 24
 confirms `ad12db5ee` is already included.
 
+The fifth prototype fixes the correlation cases. Scalar subqueries stay in the
+window layer that consumes them, and only their bound outer columns move through
+the generated inputs. IN left operands and aliases of scalar/window expressions
+retain their selected values. Two existing SQL regressions exposed a further
+buffering error: scalar queries read the next input row instead of the current
+window result. Saving those column values for output fixes both regressions.
+
+The exact source `3a255c56a4fb9cbaa38c700b81154bdebbb2aa75` is preserved in
+`sql-window-codegen-prototype-05.json`. All 63 callback regressions, nine new
+operand/aggregate SQL cases, 74 C comparisons and 2,505 window SQL cases pass.
+The final source also passes 49 depth/stack tests, 35 metadata tests, 17,873
+existing C controls and 24,292 frontend SQL cases with 873 existing skips.
+The explicit PostgreSQL unsupported-error test passes. Core audit 22 introduces
+no diagnostics and retains 104 existing diagnostics; strict core Clippy remains
+open. The displaced helper lint and stack-tracing attributes are restored.
+
+Native qualification of this source passes on both Mako engines. Each engine
+passes 43 selected checks, 24,064 observations and strict owned SQL/C API Clippy.
+The final qualification record verifies the archived frontend, provider and
+native library identities. This gate covers the selected window, depth, scalar
+origin and view-budget cases; the remaining runtime limits are still open.
+
+Expanded named-window probing finds 138 differences in 2,730 observations.
+A separate set of 21 SQL regressions passes 15 and fails six before the next fix.
+The failures include errors in unused definitions and incorrect error priority
+between function arguments and window keys. PostgreSQL 16.15 oracle checks
+confirm that it validates unused definitions, unlike SQLite, so the correction
+must preserve that dialect distinction. The earlier edge probe retains 65
+differences. Runtime API integration and full compatibility remain open.
+Mainline fetch 27 confirms `ad12db5ee` is already included.
+
+The sixth prototype defers named-window expression binding until a function
+uses the definition. A dialect policy retains PostgreSQL's eager binding.
+SQLite parser checks still bound the constructed expressions, while unused
+window definitions no longer consume a name-resolution depth budget. Function
+arguments and names now take precedence over invalid window keys as SQLite does.
+
+ORDER BY aliases retain the original expression heights. The depth calculation
+also retains a selected window call when Turso evaluates its copied alias in a
+different layer. The full corpus exposed two filtered ordered-set aggregate
+regressions; restricting the early unknown-function check to calls with OVER
+restores those aggregates. Tests also exposed an assertion on duplicate generated sort
+keys. Alias-height preservation now applies only to the original query's ORDER
+BY, and three new regressions cover duplicate partition and ordering keys.
+
+Tree `f3a67359eca084d1cc6269e5154a7dd8ad94ffbf` passes all 54 depth/stack tests,
+35 metadata tests, 63 callback tests, two PostgreSQL controls and 2,535 window
+SQL cases. All 20,677 C observations match SQLite, including the 2,730 named-depth
+observations that previously retained 138 differences. The full frontend corpus
+passes 24,322 cases with 873 existing skips. Core audit 24 introduces no
+diagnostics and retains 104 baseline diagnostics; strict core Clippy is open.
+`sql-window-codegen-prototype-06.json` preserves the complete draft and provider
+files. Native qualification passes on both Mako engines. Each engine passes
+48 selected checks and 26,794 observations, plus strict owned SQL/C API Clippy.
+`sql-window-codegen-prototype-06-native.json` ties those results to the archived
+frontend and provider identities. This closes this prototype's selected gate;
+complete SQLite compatibility and the broader runtime limits remain open.
+
+Named-window compatibility is still incomplete. A seven-case CTE/table probe
+passes three SQL tests and fails four. SQLite expands table references in unused
+window subqueries while deferring their column and function binding. The draft
+validates three CTE expression cases too early and misses one direct table lookup.
+An expanded 26-case oracle and SQL probe retains 12 differences covering stars,
+USING joins, indexes, table calls, stored views and CTE validation. SQLite resolves
+stored view expressions while loading their columns. A further 17-case scope
+probe passes seven and fails ten before the next correction. It covers nested
+CTEs, shadowing, recursion and source-error precedence. Unused frame-offset
+subqueries are discarded as nonconstant expressions by SQLite, so expansion
+must preserve that behavior.
+The current frontend window reference needs that distinction when the next fix
+lands. The separate depth-edge probe retains 59 differences in 2,520 observations.
+Runtime API integration and the other compatibility/recovery gates remain open.
+Mainline fetch 30 confirms `ad12db5ee` is already included.
+
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
 Instruction and value limits remain incomplete. The independent stack guard
