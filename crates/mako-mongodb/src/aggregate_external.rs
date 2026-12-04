@@ -8,15 +8,32 @@ impl Pipeline {
         limit: usize,
         next: impl FnMut() -> Result<Option<Document>>,
     ) -> Result<(Vec<Document>, bool)> {
-        self.page_external_with_storage(limit, next, None)
+        let mut next = next;
+        let (rows, more) = self.page_external_mode(
+            limit,
+            || next()?.map(Value::from_document).transpose(),
+            None,
+            false,
+        )?;
+        Ok((rows.documents(), more))
     }
 
-    pub(super) fn page_external_with_storage(
+    pub(super) fn page_external_values(
+        &mut self,
+        next: impl FnMut() -> Result<Option<Value>>,
+        storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<(Vec<Value>, bool)> {
+        let (rows, more) = self.page_external_mode(1, next, storage, true)?;
+        Ok((rows.values(), more))
+    }
+
+    fn page_external_mode(
         &mut self,
         limit: usize,
-        mut next: impl FnMut() -> Result<Option<Document>>,
+        mut next: impl FnMut() -> Result<Option<Value>>,
         mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
-    ) -> Result<(Vec<Document>, bool)> {
+        internal: bool,
+    ) -> Result<(Rows, bool)> {
         let first = std::mem::replace(&mut self.first, false);
         if first {
             for stage in &self.stages {
@@ -26,10 +43,10 @@ impl Pipeline {
             }
         }
         if limit == 0 {
-            return Ok((Vec::new(), !self.done));
+            return Ok((Rows::new(internal), !self.done));
         }
         let mut batch = Batch {
-            rows: Vec::new(),
+            rows: Rows::new(internal),
             budget: crate::cursor_batch::Budget::aggregate(first),
             limit,
         };
@@ -43,13 +60,19 @@ impl Pipeline {
             crate::session_cache::check_interrupt()?;
             let (start, value) = match self.next_expansion()? {
                 Some(expansion) => expansion,
-                None => match next()? {
-                    Some(document) => (0, Value::from_document(document)?),
-                    None => {
-                        self.close_source(0);
+                None => {
+                    if let Some(cutoff) = self.cutoff {
+                        self.close_source(cutoff + 1);
                         break;
                     }
-                },
+                    match next()? {
+                        Some(value) => (0, value),
+                        None => {
+                            self.close_source(0);
+                            break;
+                        }
+                    }
+                }
             };
             if let Some(value) = self.apply_with_storage(
                 value,
@@ -71,6 +94,76 @@ mod tests {
     use super::*;
     use bson::doc;
     use std::collections::VecDeque;
+
+    #[test]
+    fn foreign_output_keeps_large_shared_values_until_client_serialization() {
+        let payload = Value::from_bson(Bson::String("x".repeat(1024 * 1024))).unwrap();
+        let value = Value::object(
+            (0..32)
+                .map(|i| (format!("p{i}").into(), payload.clone()))
+                .collect(),
+        );
+        assert!(value.bytes() > crate::expression::MAX_RESULT_BYTES);
+        let mut pipeline = Pipeline::parse_external(&[], &Context::default(), true).unwrap();
+        let (rows, more) = pipeline
+            .page_external_values(|| Ok(Some(value.clone())), None)
+            .unwrap();
+        assert!(more);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].identity(), value.identity());
+        let mut pipeline = Pipeline::parse_external(&[], &Context::default(), true).unwrap();
+        assert!(pipeline
+            .page_external_mode(1, || Ok(Some(value.clone())), None, false)
+            .is_err());
+    }
+
+    #[test]
+    fn documents_limits_and_skips_precede_root_validation() {
+        for (stages, values, reads) in [
+            (
+                vec![doc! {"$limit":1}.into()],
+                vec![doc! {"x":1}.into(), Bson::Int32(7)],
+                1,
+            ),
+            (
+                vec![doc! {"$skip":1}.into()],
+                vec![Bson::Int32(7), doc! {"x":1}.into()],
+                2,
+            ),
+        ] {
+            let mut pipeline =
+                Pipeline::parse_documents(&stages, &Context::default(), true).unwrap();
+            let mut source = values.into_iter();
+            let mut consumed = 0;
+            let mut rows = Vec::new();
+            loop {
+                let (batch, more) = pipeline
+                    .page_external_values(
+                        || {
+                            source
+                                .next()
+                                .map(|value| {
+                                    consumed += 1;
+                                    Ok(Value::object(vec![(
+                                        "_tempDocumentsField".into(),
+                                        Value::from_bson(value)?,
+                                    )]))
+                                })
+                                .transpose()
+                        },
+                        None,
+                    )
+                    .unwrap();
+                rows.extend(batch);
+                if !more {
+                    break;
+                }
+            }
+            assert_eq!(consumed, reads);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].materialize(1024).unwrap(), doc! {"x":1}.into());
+        }
+    }
 
     #[test]
     fn external_source_defers_reads_and_retains_expansion_between_batches() {

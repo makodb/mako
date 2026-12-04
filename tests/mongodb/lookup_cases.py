@@ -77,3 +77,8 @@ def lookup_equality(addresses, client):
 def lookup_pipelines(addresses, client):
     from lookup_pipeline_cases import requests, setup
     return check(addresses, client, requests, setup, 'lookup_pipelines', 1, lambda case: [])
+
+
+def lookup_intermediates(addresses, client):
+    from lookup_intermediate_cases import requests, setup
+    return check(addresses, client, requests, setup, 'lookup_intermediates', 1, lambda case: [])

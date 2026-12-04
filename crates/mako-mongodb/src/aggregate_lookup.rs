@@ -316,35 +316,25 @@ impl Lookup {
             };
             stages.insert(0, Bson::Document(doc! {"$match":query}));
         }
-        let mut documents = if let Some(source) = &self.documents {
+        let documents = if let Some(source) = &self.documents {
             let value =
                 Expression::parse(source, &context)?.evaluate(&Value::object(Vec::new()), None)?;
             match value.as_ref().map(Value::data) {
-                Some(Data::Array(values)) => values
-                    .iter()
-                    .map(|value| match value.materialize(usize::MAX)? {
-                        Bson::Document(document) => Ok(document),
-                        _ => Err(Error::new(
-                            40228,
-                            "Location40228",
-                            "replacement root must evaluate to an object",
-                        )),
-                    })
-                    .collect::<Result<Vec<_>>>()?
-                    .into_iter(),
+                Some(Data::Array(_)) => value,
                 _ => {
                     return Err(Error::new(
-                        40228,
-                        "Location40228",
-                        "$documents must evaluate to an array of objects",
+                        5858203,
+                        "Location5858203",
+                        "an array is expected",
                     ))
                 }
             }
         } else {
-            Vec::new().into_iter()
+            None
         };
+        let mut document_index = 0;
         let mut pipeline = if self.documents.is_some() {
-            Pipeline::parse_external(&stages, &context, self.allow_disk)?
+            Pipeline::parse_documents(&stages, &context, self.allow_disk)?
         } else {
             Pipeline::parse(&stages, &context, self.allow_disk, &Hint::None)?
         };
@@ -369,20 +359,27 @@ impl Lookup {
         loop {
             crate::session_cache::check_interrupt()?;
             let (batch, more) = if self.documents.is_some() {
-                pipeline.page_external_with_storage(
-                    101,
-                    || Ok(documents.next()),
+                pipeline.page_external_values(
+                    || {
+                        let Data::Array(values) = documents.as_ref().unwrap().data() else {
+                            unreachable!()
+                        };
+                        let value = values.get(document_index).map(|value| {
+                            Value::object(vec![("_tempDocumentsField".into(), value.clone())])
+                        });
+                        document_index += usize::from(value.is_some());
+                        Ok(value)
+                    },
                     Some((tx, database)),
                 )?
             } else {
-                pipeline.page(tx, database, &self.collection, generation, 101)?
+                pipeline.page_values(tx, database, &self.collection, generation)?
             };
-            for document in batch {
-                let value = Value::from_document(document)?;
+            for value in batch {
                 bytes = bytes.saturating_add(value.bytes());
                 if bytes > 100 * 1024 * 1024 {
                     return Err(Error::new(4568, "Location4568", format!(
-                        "Total size of documents in {database}.{} matching pipeline's $lookup stage exceeds 104857600 bytes", self.collection
+                        "Total size of documents in {} matching pipeline's $lookup stage exceeds 104857600 bytes", self.collection
                     )));
                 }
                 matches.push(value);

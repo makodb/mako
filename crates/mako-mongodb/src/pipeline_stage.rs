@@ -11,11 +11,16 @@ use bson::Bson;
 pub(crate) enum Transform {
     Project(Projection),
     Replace(Expression),
+    DocumentsRoot,
 }
 
 impl Transform {
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) -> bool {
         match self {
+            Self::DocumentsRoot => {
+                dependencies.whole = true;
+                true
+            }
             Self::Project(projection) => projection.dependencies(dependencies),
             Self::Replace(expression) => {
                 expression.dependencies(dependencies);
@@ -30,6 +35,7 @@ impl Transform {
 
     pub fn parsed_classic_group(&self) -> bool {
         match self {
+            Self::DocumentsRoot => true,
             Self::Project(projection) => projection.parsed_classic_group(),
             Self::Replace(expression) => expression.parsed_classic_group(),
         }
@@ -37,6 +43,7 @@ impl Transform {
 
     pub fn optimize(&mut self) -> Result<()> {
         match self {
+            Self::DocumentsRoot => Ok(()),
             Self::Project(projection) => projection.optimize(),
             Self::Replace(expression) => {
                 *expression = std::mem::replace(expression, Expression::Remove).optimize()?;
@@ -56,7 +63,7 @@ impl Transform {
     pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         match self {
             Self::Project(projection) => projection.input_path(path),
-            Self::Replace(_) => None,
+            Self::Replace(_) | Self::DocumentsRoot => None,
         }
     }
 
@@ -146,6 +153,29 @@ impl Transform {
     pub fn apply(&self, input: &Value) -> Result<Value> {
         match self {
             Self::Project(projection) => projection.apply_pipeline(input),
+            Self::DocumentsRoot => {
+                let value = input
+                    .get("_tempDocumentsField")
+                    .expect("documents source field");
+                if value.fields().is_some() {
+                    return Ok(value.clone());
+                }
+                let mut message = b"elements within the array passed to $documents must evaluate to an object, but resulting value was: ".to_vec();
+                crate::bson_diagnostic::shared(&mut message, value, true)?;
+                message.extend_from_slice(b". Type of resulting value: '");
+                let kind = match value.data() {
+                    crate::expression_value::Data::Array(_) => "array",
+                    crate::expression_value::Data::Scalar(value) => {
+                        crate::command::bson_type_name(value)
+                    }
+                    crate::expression_value::Data::Missing => "missing",
+                    crate::expression_value::Data::Object { .. } => unreachable!(),
+                };
+                message.extend_from_slice(kind.as_bytes());
+                message.extend_from_slice(b"'. Input document: ");
+                crate::bson_diagnostic::shared(&mut message, input, true)?;
+                Err(Error::from_bytes(40228, "Location40228", message))
+            }
             Self::Replace(expression) => expression
                 .evaluate(input, None)?
                 .filter(|value| value.fields().is_some())

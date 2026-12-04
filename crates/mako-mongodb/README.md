@@ -1800,3 +1800,44 @@ and 69 Node scenarios. This is not a full-suite pass. Older frozen full runs
 remain attributed to their own source commits. Command inventory counts remain
 39 partial and 121 pending; 16 aggregation stages are partial and 31 pending.
 Completion and inventory audit remain false.
+
+
+## Shared foreign intermediates and lazy document sources
+
+Foreign pipelines now return shared expression values to `$lookup`, delaying
+BSON serialization until client output. Groups, projections, nested joins and
+`$documents` can produce documents above 16 MiB when later stages reduce them.
+The lookup collector checks each returned value before requesting another;
+foreign `$documents` arrays no longer materialize every element as BSON first.
+
+`$documents` root validation participates in pipeline ordering. An early limit
+does not consume later invalid elements, and skips can move before root
+validation. Nonarray operands and invalid elements now retain the reference's
+error codes, diagnostics and aggregate/getMore timing. The external producer
+stops requesting input after a limit while preserving pending expansions.
+
+The 192 new exact reply comparisons cover source shapes, invalid elements,
+limits, skips, filters, counts, three batch sizes and large foreign groups,
+projections, document sources and nested joins. Native tests also verify shared
+value identity and the separate BSON output boundary. Validation passes 40,545
+targeted Python checks, 323 distinct Rust tests, formatting, strict Clippy/build
+and all 69 Node scenarios; six focused native repeats are excluded from the
+distinct count. Evidence is in
+`tests/mongodb/lookup_intermediates_provenance.json`.
+
+An additional 88 reference-only cache probes show that an uncorrelated prefix
+can be cached before correlated projections. Match reordering, lexical variable
+scope and even unreachable variable references affect cache placement. Unused
+let bindings still evaluate on later outer rows. These probes are not candidate
+passes. Caches, collection/index pins, lookup/unwind coalescing, exact resource
+accounting and output diagnostics, outer collectionless aggregation and the
+remaining compatibility audits are still open.
+
+Full-suite expectations are 1,250,460 Python checks including 24 safety checks
+and 69 Node scenarios, not a full-suite pass. The frozen full run of parent
+`6591954ee1db0b4d1b89c07c0d8816b21e165016` retains its own source and results.
+Its first run stopped when a capture filename was reused inside session tests;
+the failed run is retained, and a separately frozen retry uses numbered capture
+files with the same source archive and binary.
+Command and stage status counts are unchanged; completion and inventory audit
+remain false.

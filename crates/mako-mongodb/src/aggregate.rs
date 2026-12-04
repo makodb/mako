@@ -76,9 +76,45 @@ enum Stage {
 }
 
 struct Batch {
-    rows: Vec<Document>,
+    rows: Rows,
     budget: crate::cursor_batch::Budget,
     limit: usize,
+}
+
+enum Rows {
+    Documents(Vec<Document>),
+    Values(Vec<Value>),
+}
+
+impl Rows {
+    fn new(internal: bool) -> Self {
+        if internal {
+            Self::Values(Vec::new())
+        } else {
+            Self::Documents(Vec::new())
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Documents(rows) => rows.len(),
+            Self::Values(rows) => rows.len(),
+        }
+    }
+
+    fn documents(self) -> Vec<Document> {
+        let Self::Documents(rows) = self else {
+            unreachable!("expected BSON output")
+        };
+        rows
+    }
+
+    fn values(self) -> Vec<Value> {
+        let Self::Values(rows) = self else {
+            unreachable!("expected internal output")
+        };
+        rows
+    }
 }
 
 fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()> {
@@ -413,7 +449,24 @@ impl Pipeline {
         collection_source: bool,
     ) -> Result<Self> {
         let source_stages = usize::from(!collection_source);
-        let mut stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
+        let stages = Self::parse_stages(values, context, allow_disk, collection_source)?;
+        Self::from_stages(stages, hint, collection_source, source_stages)
+    }
+
+    fn parse_documents(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
+        let mut stages = Self::parse_stages(values, context, allow_disk, false)?;
+        stages.insert(0, Stage::Transform(Box::new(Transform::DocumentsRoot)));
+        // $documents expands to a source queue, array projection, unwind and
+        // root replacement. The first three are supplied by the producer.
+        Self::from_stages(stages, &Hint::None, false, 3)
+    }
+
+    fn from_stages(
+        mut stages: Vec<Stage>,
+        hint: &Hint,
+        collection_source: bool,
+        source_stages: usize,
+    ) -> Result<Self> {
         validate_expanded_length(&stages, source_stages)?;
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         reorder(&mut stages);
@@ -789,6 +842,17 @@ impl Pipeline {
     }
 
     fn emit(&mut self, value: Value, batch: &mut Batch) -> Result<()> {
+        if let Rows::Values(rows) = &mut batch.rows {
+            // A foreign pipeline passes shared intermediates to its consumer.
+            // BSON depth and size limits apply at the client output boundary.
+            if !batch.budget.accepts(value.bytes()) {
+                self.pending = Some(value);
+            } else {
+                batch.budget.push(value.bytes());
+                rows.push(value);
+            }
+            return Ok(());
+        }
         if value.depth() > 200 {
             return Err(Error::new(
                 15,
@@ -813,7 +877,10 @@ impl Pipeline {
             else {
                 unreachable!("aggregation stages emit documents");
             };
-            batch.rows.push(document);
+            let Rows::Documents(rows) = &mut batch.rows else {
+                unreachable!()
+            };
+            rows.push(document);
         }
         Ok(())
     }
@@ -827,7 +894,7 @@ impl Pipeline {
         self.after = None;
     }
 
-    fn full_batch(&mut self, batch: Batch, first: bool) -> (Vec<Document>, bool) {
+    fn full_batch(&mut self, batch: Batch, first: bool) -> (Rows, bool) {
         // Pure skip/limit pipelines run as a source query on the reference.
         // getMore can observe that query's exhausted limit without reading
         // another row. The initial aggregate batch does not make this check.
@@ -871,6 +938,30 @@ impl Pipeline {
         generation: Option<[u8; 12]>,
         limit: usize,
     ) -> Result<(Vec<Document>, bool)> {
+        let (rows, more) = self.page_mode(tx, database, collection, generation, limit, false)?;
+        Ok((rows.documents(), more))
+    }
+
+    fn page_values(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+    ) -> Result<(Vec<Value>, bool)> {
+        let (rows, more) = self.page_mode(tx, database, collection, generation, 1, true)?;
+        Ok((rows.values(), more))
+    }
+
+    fn page_mode(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        limit: usize,
+        internal: bool,
+    ) -> Result<(Rows, bool)> {
         let first = std::mem::replace(&mut self.first, false);
         // A source missing at cursor creation remains empty after later creates.
         // A drained source no longer depends on the collection's incarnation.
@@ -906,10 +997,10 @@ impl Pipeline {
             }
         }
         if limit == 0 {
-            return Ok((Vec::new(), !self.done));
+            return Ok((Rows::new(internal), !self.done));
         }
         let mut batch = Batch {
-            rows: Vec::new(),
+            rows: Rows::new(internal),
             budget: crate::cursor_batch::Budget::aggregate(first),
             limit,
         };
@@ -1012,7 +1103,7 @@ impl Pipeline {
         mut batch: Batch,
         first: bool,
         mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
-    ) -> Result<(Vec<Document>, bool)> {
+    ) -> Result<(Rows, bool)> {
         loop {
             crate::session_cache::check_interrupt()?;
             if let Some((start, value)) = self.next_expansion()? {
