@@ -322,7 +322,7 @@ compilation and C binding Clippy pass; the existing core lint diagnostics are
 unchanged. The expanded window metadata probe now differs only on unnamed
 SELECT numbering. The archived runtime-limit draft remains unintegrated.
 
-The next window-depth prototype preserves expression heights through column
+The first window-depth prototype preserves expression heights through column
 binding and window rewrites. It checks generated window inputs under the
 preceding window layers and excludes an outer ORDER BY when the window already
 supplies that order. The expanded baseline has 232 differences in 5,100 C
@@ -339,6 +339,25 @@ This is an incomplete prototype after checkpoint 13, with no new native Mako
 qualification or integrated patch update. The next step is to retain per-query
 root heights and account for SQLite's FROM-query flattening when applying parent
 budgets.
+
+The parent-query draft now retains those root heights and models SQLite's
+simple SELECT and eligible UNION ALL flattening. It waits for the complete
+outer query before validating nested window inputs. Stored window definitions
+retain full expression copies, and generated inputs follow SQLite's terminal
+and argument order. All 35 metadata tests and 49 depth/stack tests pass. The
+original window matrix, expanded parent matrix and scalar-origin controls
+match all 17,873 SQLite observations. The full frontend corpus passes 24,283
+cases with 873 existing skips. PostgreSQL compilation and strict AST/C binding
+library Clippy pass; core's 105 baseline diagnostics are unchanged.
+
+A further 24-query probe finds 65 differences in 2,520 observations. These cover
+named-window scalar budgets, correlated scalar inputs, subtype argument
+deduplication, joined predicates, implicit scalar LIMIT and compound-query
+limits and predicate pushdown. Native qualification is running on the frozen
+draft after adding explicit return values to two adapted C fixture entry
+points. The two earlier fixture-build failures remain recorded. Runtime API
+integration and full SQLite compatibility remain open. The next pass will
+register the new edge cases and fix them before repeating broader qualification.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.

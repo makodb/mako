@@ -455,7 +455,7 @@ and recovery gates stay open.
 
 ## Window code-generation prototype
 
-The next window-depth prototype preserves expression heights through column
+The first window-depth prototype preserves expression heights through column
 binding and window rewrites. It checks generated window inputs under the
 preceding window layers and excludes an outer ORDER BY when the window already
 supplies that order. The expanded baseline has 232 differences in 5,100 C
@@ -492,6 +492,41 @@ function. All eleven window tests run again after that cleanup, with four
 passing and the same seven failures. Core lint returns to its unchanged
 105-diagnostic baseline. The full corpus and C comparison use the source before
 this two-expression lint cleanup; the archive records both source trees.
+
+## Parent-query depth draft
+
+The expanded parent baseline has 803 differences in 12,600 observations, and
+all twenty new Rust regressions fail before the change. The draft retains
+expression-root metadata before scalar and window rewrites, models simple
+SELECT and eligible UNION ALL flattening, and validates at the complete outer
+query. It also preserves full window-definition copies from stored views and
+keeps SQLite's generated-input ordering separate from Turso's physical column
+deduplication.
+
+All 35 metadata tests and 49 depth/stack tests now pass. The C comparison matches
+5,100 original window observations, 12,600 parent observations and 173
+scalar-origin controls. The 68 focused SQL regressions and full frontend corpus
+pass, with 24,283 passing cases and 873 existing skips. PostgreSQL compilation
+and strict AST/C binding library Clippy pass. The core lint comparison adds and
+removes no diagnostics from its 105-message baseline; it is not a strict pass.
+
+`sql-window-parent-qualified-01.json` records these checks against tree
+`c3a8d1fffe9f541ef96b132802f169d74a1d613d`. The later tree
+`35fa28f335dd88846c7a652631d2d64e8fb70141` adds explicit success returns to the
+two C fixture entry points. The adapter renames `main`, so C's implicit return
+rule no longer applies. Production Rust is unchanged. Native attempts 01 and
+02 stop at fixture compilation and execute no native comparison cases. Attempt
+03 is running against the corrected fixtures, with 288 registered tests across
+50 suites, including the manifest test.
+
+The separate `sql-window-depth-edges-01.json` probe retains 65 differences in
+2,520 observations across 24 queries and five contexts. They include named
+window scalars, correlated scalar projections, subtype argument deduplication,
+combined join predicates, implicit scalar LIMIT and compound LIMIT/ORDER BY
+and predicate pushdown. `sql-window-depth-trace-05.json` records the corresponding
+SQLite resolution and generation heights. These remain open work; the passing
+parent matrix does not close the window-depth requirement or runtime API
+integration.
 
 ## Source and records
 
