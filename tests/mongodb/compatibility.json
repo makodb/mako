@@ -1571,9 +1571,8 @@
         "nonbinary collation and remaining query/projection operators, canonical rewrites and cache keys",
         "secondary-index, covered, blocking-sort and SBE plan families and complete cache-command key audit",
         "positive command deadlines, full generic-option and namespace validation",
-        "sessions, transactions, causal concerns, authorization and distributed cache administration",
-        "remaining resource, concurrent DDL, cancellation and failure audits",
-        "Implicit driver lsid is rejected with code 115; 24 search-metadata command histories reproduce this on both the previous binary and the raw-name candidate."
+        "remaining session/duplicate-field audits, replicated transactions, causal concerns, authorization and distributed cache administration",
+        "remaining resource, concurrent DDL, cancellation and failure audits"
       ],
       "evidence": [
         "crates/mako-mongodb/src/plan_cache_clear.rs",
@@ -1584,7 +1583,10 @@
         "tests/mongodb/plan_cache_clear_lifetime_cases.py",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/plan_cache_session_cases.py",
+        "tests/mongodb/session_driver.mjs",
+        "tests/mongodb/plan_cache_session_observations_provenance.json"
       ]
     },
     "planCacheClearFilters": {
@@ -4995,7 +4997,8 @@
     "Snappy/zlib/Zstandard OP_COMPRESSED transport and connection-local negotiation pass 1786 new comparisons, 273 Rust tests, 2303 targeted Python checks, 10204 session checks and 68 Node scenarios. A 606-case corrupted-payload corpus retains 119 uncompressed BSON/parser mismatches; transport equivalence is checked but those cases are excluded from passing API counts. Compression configuration/metrics and complete protocol/resource/concurrency audits remain open. See tests/mongodb/compression_observations_provenance.json and compression_parser_gaps.json.",
     "Structural BSON, OP_MSG section errors, legacy conversion and body/sequence/comment limits pass 750 new wire comparisons. Shared protocol metadata validation and the structural validator resolve 91 of 119 retained corruption gaps; the 28 remaining cases are unchanged and excluded from passing API counts. Six accepted legacy BSON representation gaps remain in wire_bson_pending.json. Validation passes 275 Rust tests, 3144 targeted Python checks, 10204 session checks and 68 Node scenarios. Raw names, duplicates, dotted sequence conflicts, other commands' comment limits and complete protocol coverage remain pending. See tests/mongodb/wire_bson_observations_provenance.json.",
     "Legacy BSON byte payloads pass 4020 new comparisons and resolve all six excluded structural cases. Index format 2 retains full old-binary payloads and has bounded, resumable startup migration. Validation passes 276 Rust tests, 17374 distinct targeted Python checks, 992 old-to-new upgrade comparisons and 68 Node scenarios. The 28 malformed-name cases remain pending, along with broader BSON/operator and protocol coverage. See tests/mongodb/legacy_bson_observations_provenance.json.",
-    "Raw BSON field names pass 678 new reference histories and resolve all 28 pending corruption cases. Validation passes 280 Rust tests, strict Clippy/build, 29628 distinct targeted Python checks and 68 Node scenarios. A separate 120-case command group retains 24 existing planCacheClear implicit-session mismatches and is excluded from passing counts. Both BSON pending lists are empty, but broader BSON/operator/protocol and feature audits remain incomplete. Full-suite expectations are 1226076 Python checks including 24 safety checks and 68 Node scenarios, not a full-suite pass. See tests/mongodb/raw_field_name_observations_provenance.json."
+    "Raw BSON field names pass 678 new reference histories and resolve all 28 pending corruption cases. Validation passes 280 Rust tests, strict Clippy/build, 29628 distinct targeted Python checks and 68 Node scenarios. A separate 120-case command group retains 24 existing planCacheClear implicit-session mismatches and is excluded from passing counts. Both BSON pending lists are empty, but broader BSON/operator/protocol and feature audits remain incomplete. Full-suite expectations are 1226076 Python checks including 24 safety checks and 68 Node scenarios, not a full-suite pass. See tests/mongodb/raw_field_name_observations_provenance.json.",
+    "PlanCacheClear now accepts ordinary driver sessions after shared validation. All 336 new metadata/activity cases pass, along with the previously failing 120-case command group and existing cache/cursor lifetime checks. Validation passes 280 Rust tests, strict Clippy/build, 11723 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1226412 Python checks including 24 safety checks, not a full-suite pass. Other command options, deadlines, duplicate fields and distributed features remain incomplete. See tests/mongodb/plan_cache_session_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

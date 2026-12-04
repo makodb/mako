@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from session_lifecycle_cases import session_lifecycle_commands
 from session_activity_cases import session_activity
+from plan_cache_session_cases import plan_cache_session_activity
 from session_cache_cases import session_cache_lifecycle
 from session_background_cases import session_background, session_capacity
 from session_kill_cases import session_kill_commands, session_kill_cursors, session_kill_persistence
@@ -35,6 +36,7 @@ def session_cache_suite(binary, mongod, results, client, process, wait_ready):
         ('timeout0', ['localLogicalSessionTimeoutMinutes=0'], [partial(session_startup, timeout=0)]),
         ('manual', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true'],
          [partial(session_startup, disabled=True), session_lifecycle_commands, session_cache_lifecycle, session_activity,
+          plan_cache_session_activity,
           session_kill_commands, session_kill_cursors, session_kill_persistence,
           session_interrupt_operations, session_interrupt_cursors, session_refresh_concurrency,
           session_write_concurrency, session_driver, transaction_commands, transaction_raw_commands,

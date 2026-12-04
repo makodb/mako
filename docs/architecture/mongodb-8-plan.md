@@ -5675,3 +5675,33 @@ remain 36 partial and 124 pending; completion and inventory-audit flags stay fal
 Raw-name diagnostics in other parsers, automatic index names, duplicates, dotted
 sequence collisions, comment limits, security, replication, distributed execution
 and the other feature stages remain unfinished.
+
+
+### Plan-cache session validation and activity
+
+Removed planCacheClear's obsolete rejection of lsid and transaction fields after
+shared session validation. Ordinary sessions now clear plans, null transaction
+fields act as omitted values, and standalone transaction requests still fail
+before command execution. Read-concern validation uses the shared local-concern
+parser. Namespace-type, Stable API, write-concern and negative maxTimeMS errors
+now match the captured reference messages.
+
+All 336 new cases pass: 312 metadata/error-order histories and 24 session-activity
+checks. The baseline matched 240 and differed on 96. The previously recorded
+24 mismatches in the 120-case search-metadata command group are resolved. Existing
+coverage passes 641 ordinary and 24 raw cache-validation cases, 240 cache/cursor
+lifetime cases and 144 search-metadata reads. The registered session suite passes
+10,228 checks, including the 24 new activity cases. With 14 protocol checks and
+that overlap excluded, distinct targeted Python passes total 11,723.
+
+All 280 Rust tests, formatting, strict Clippy/build and 68 Node scenarios pass.
+The Node session scenario now clears plans with implicit and explicit sessions.
+Captured before/after replies, source/executable bindings and closed artifacts
+are indexed in `tests/mongodb/plan_cache_session_observations_provenance.json`.
+
+Full-suite expectations become 1,226,412 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. Earlier
+frozen runs retain their original sources, including their session gap. Command
+statuses remain 36 partial and 124 pending, with completion and inventory-audit
+flags false. Other plan-cache options, deadlines, duplicate fields, complete plan
+families, security, replication and distributed execution remain unfinished.

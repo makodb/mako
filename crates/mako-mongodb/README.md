@@ -1323,14 +1323,34 @@ secondary keys, and storage/index metadata across reopen and a later update.
 
 Validation passes 280 Rust tests, formatting, strict Clippy/build, 29,628 distinct
 targeted Python checks and 68 Node driver scenarios. A separate 120-case command
-group has 24 mismatches because `planCacheClear` rejects implicit session `lsid`.
-The previous binary reproduces the same failure. That group remains registered
-and is excluded from the passing total. Evidence and failed attempts are indexed
+group initially exposed 24 existing `planCacheClear` session mismatches, excluded
+from that checkpoint's passing total. The update below resolves them. Evidence and failed attempts are indexed
 in `tests/mongodb/raw_field_name_observations_provenance.json`.
 
 These checks do not establish complete raw-name or BSON compatibility. The
 remaining work includes byte-exact diagnostics in other parsers, duplicate
 fields, automatic index names, dotted sequence collisions, other commands'
-comment limits, and the broader protocol and operator audits. Session handling
-for `planCacheClear`, authentication, replication and distributed execution also
-remain unfinished.
+comment limits, and the broader protocol and operator audits. Authentication,
+replication and distributed execution also remain unfinished.
+
+
+## Plan-cache commands with sessions
+
+`planCacheClear` now accepts ordinary explicit and implicit driver sessions after
+shared session validation. The command no longer rejects metadata that the
+dispatcher has already validated and attached. Invalid session IDs and standalone
+transaction requests retain their reference errors. Null transaction fields have
+the same behavior as omitted fields. Session activity persists even when later
+namespace, query or option validation fails, matching the reference phases.
+
+The new suite adds 312 metadata/error-order cases and 24 activity checks. All pass,
+along with the formerly failing 120-case search-metadata command group, 665 cache
+validation cases and 240 cache/cursor lifetime cases. Node coverage exercises
+implicit and explicit sessions on cache-clear commands. Validation passes 280
+Rust tests, formatting, strict Clippy/build, 11,723 distinct targeted Python checks
+and all 68 Node scenarios. Evidence is indexed in
+`tests/mongodb/plan_cache_session_observations_provenance.json`.
+
+Plan-cache support remains partial. Positive command deadlines, other generic
+options, duplicate-field behavior, nonbinary collations, complete plan families,
+replicated transactions and distributed cache administration remain unfinished.

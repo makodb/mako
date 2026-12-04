@@ -29,13 +29,15 @@ for (const address of JSON.parse(process.argv[2])) {
         const implicit = events.slice(before).filter(event => ['find','getMore'].includes(event.name));
         assert.ok(implicit.length > 1 && implicit[0].sid);
         assert.ok(implicit.every(event => event.sid === implicit[0].sid));
-        assert.ok(events.filter(event => ['insert','find','getMore'].includes(event.name)).every(event => event.sid && !event.transaction));
+        assert.equal((await db.command({planCacheClear: 'rows'})).ok, 1);
+        assert.ok(events.filter(event => ['insert','find','getMore','planCacheClear'].includes(event.name)).every(event => event.sid && !event.transaction));
         outcome.push('implicit cursor session and standalone retry behavior');
         const first = client.startSession({causalConsistency: true});
         const second = client.startSession();
         try {
             before = events.length;
             await rows.createIndex({n: 1}, {name: 'n_idx', session: first});
+            assert.equal((await db.command({planCacheClear: 'rows', query: {n: 1}}, {session: first})).ok, 1);
             assert.equal((await rows.updateOne({_id: 0}, {$inc: {n: 10}}, {session: first})).modifiedCount, 1);
             assert.equal((await db.listCollections({}, {session: first}).toArray()).length, 1);
             assert.equal((await rows.listIndexes({session: first}).toArray()).length, 2);

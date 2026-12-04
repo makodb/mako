@@ -335,11 +335,13 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
             )
         })
     {
-        return Err(Error::new(
-            323,
-            "APIStrictError",
-            format!("{} is not in API Version 1", command.keys().next().unwrap()),
-        ));
+        let name = command.keys().next().unwrap();
+        let message = if name == "planCacheClear" {
+            "Provided apiStrict:true, but the command planCacheClear is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.".to_owned()
+        } else {
+            format!("{name} is not in API Version 1")
+        };
+        return Err(Error::new(323, "APIStrictError", message));
     }
     Ok(())
 }

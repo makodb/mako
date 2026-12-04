@@ -31,13 +31,9 @@ pub(crate) struct Request<'a> {
 impl<'a> Request<'a> {
     pub fn parse(command: &'a Document) -> Result<Self> {
         crate::command::validate_generic_fields(command)?;
-        // BasicCommand ignores ordinary unknown options, but accepting these
-        // would claim session, transaction or causal behavior we do not provide.
+        // The dispatcher has already validated and attached session metadata.
+        // These other generic options still require separate implementation.
         for field in [
-            "lsid",
-            "txnNumber",
-            "autocommit",
-            "startTransaction",
             "stmtId",
             "stmtIds",
             "$clusterTime",
@@ -52,9 +48,12 @@ impl<'a> Request<'a> {
         if let Some(value) = command.get("maxTimeMS") {
             let count = crate::key::numeric_i64(value)?
                 .ok_or_else(|| Error::bad_value("maxTimeMS must be a number"))?;
-            if !(0..=i64::from(i32::MAX)).contains(&count)
-                || crate::compare::compare(value, &Bson::Int64(count))? != Ordering::Equal
-            {
+            if !(0..=i64::from(i32::MAX)).contains(&count) {
+                return Err(Error::bad_value(format!(
+                    "{count} value for maxTimeMS is out of range [0, 2147483647]"
+                )));
+            }
+            if crate::compare::compare(value, &Bson::Int64(count))? != Ordering::Equal {
                 return Err(Error::bad_value(
                     "maxTimeMS must be an integer in [0, 2147483647]",
                 ));
@@ -63,12 +62,12 @@ impl<'a> Request<'a> {
                 return Err(Error::unsupported("command deadlines are not implemented"));
             }
         }
-        crate::index_catalog::local_read_concern(command, "planCacheClear")?;
+        crate::read_metadata::local_concern(command, "planCacheClear", None)?;
         if command.contains_key("writeConcern") {
             return Err(Error::new(
                 72,
                 "InvalidOptions",
-                "planCacheClear does not support writeConcern",
+                "Command does not support writeConcern",
             ));
         }
         let collection = match command.get("planCacheClear") {
@@ -76,6 +75,16 @@ impl<'a> Request<'a> {
                 if !name.is_empty() && !name.starts_with('.') && !name.contains('\0') =>
             {
                 name
+            }
+            Some(value) if !matches!(value, Bson::String(_) | Bson::Symbol(_)) => {
+                return Err(Error::new(
+                    73,
+                    "InvalidNamespace",
+                    format!(
+                        "collection name has invalid type {}",
+                        crate::command::bson_type_name(value)
+                    ),
+                ))
             }
             _ => {
                 return Err(Error::new(
