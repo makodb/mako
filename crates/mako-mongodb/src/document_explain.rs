@@ -62,6 +62,17 @@ impl Cursor {
         {
             doc! {"stage":"EOF"}
         } else {
+            if let CursorSource::Data {
+                projection,
+                sort: Some(sort),
+                ..
+            } = &self.source
+            {
+                sort.validate_collection()?;
+                projection_before_sort =
+                    self.remaining.is_none() && projection.can_project_before_sort(&sort.fields);
+                blocking_sort = Some(sort.explain_pattern());
+            }
             match &self.source {
                 CursorSource::Data {
                     query,
@@ -90,18 +101,10 @@ impl Cursor {
                 }
                 CursorSource::Data {
                     query,
-                    projection,
-                    sort,
                     branches: None,
                     order: ScanOrder::Natural(reverse),
                     ..
                 } => {
-                    if let Some(sort) = sort {
-                        sort.validate_collection()?;
-                        projection_before_sort = self.remaining.is_none()
-                            && projection.can_project_before_sort(&sort.fields);
-                        blocking_sort = Some(sort.explain_pattern());
-                    }
                     let mut plan = doc! {"stage":"COLLSCAN"};
                     if !query.match_all() {
                         plan.insert("filter", query.explain_filter()?);
@@ -109,6 +112,13 @@ impl Cursor {
                     plan.insert("direction", if *reverse { "backward" } else { "forward" });
                     plan
                 }
+                CursorSource::Data {
+                    query,
+                    bounds,
+                    branches: None,
+                    order: ScanOrder::Identifier(reverse),
+                    ..
+                } => query.explain_identifier_plan(bounds.as_deref(), *reverse)?,
                 _ => {
                     return Err(Error::unsupported(
                         "explain for this index, trial, or blocking-sort plan is not implemented",
@@ -118,6 +128,17 @@ impl Cursor {
         };
         let parsed = self.diagnostic_query().explain_document()?;
         let base_stage = plan.get_str("stage").unwrap().to_owned();
+        let skip_before_fetch = base_stage == "FETCH"
+            && blocking_sort.is_none()
+            && matches!(&self.source, CursorSource::Data { query, branches: None, .. }
+                if query.count_identifier_exact());
+        if skip_before_fetch && self.skip != 0 {
+            let input = plan.remove("inputStage").expect("fetch input stage");
+            plan.insert(
+                "inputStage",
+                doc! {"stage":"SKIP","skipAmount":self.skip as i64,"inputStage":input},
+            );
+        }
         let projection = request
             .command
             .get_document("projection")
@@ -139,7 +160,7 @@ impl Cursor {
                     plan.insert("limitAmount", top as i64);
                 }
             }
-            if self.skip != 0 {
+            if self.skip != 0 && !skip_before_fetch {
                 plan = doc! {"stage":"SKIP", "skipAmount": self.skip as i64, "inputStage":plan};
             }
             if let Some(projection) = projection.filter(|_| !projection_before_sort) {

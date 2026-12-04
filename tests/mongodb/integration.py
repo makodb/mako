@@ -26,6 +26,7 @@ from explain_sort_paths_cases import explain_sort_paths
 from explain_sort_bounds_cases import explain_sort_bounds
 from explain_point_cases import explain_point_forms
 from explain_point_values_cases import explain_point_values
+from explain_identifier_cases import explain_index_points, explain_identifier_ranges, explain_identifier_values
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -777,7 +778,9 @@ def main():
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
                                      + explain_sort_paths(addresses, client) + explain_sort_bounds(addresses, client)
-                                     + explain_point_forms(addresses, client) + explain_point_values(addresses, client))
+                                     + explain_point_forms(addresses, client) + explain_point_values(addresses, client)
+                                     + explain_index_points(addresses, client) + explain_identifier_ranges(addresses, client)
+                                     + explain_identifier_values(addresses, client))
                     idle_connections = connection_idle_cases(addresses, client)
                     document_checks = document_cases(addresses)
                     boundary_checks = boundary_cases(addresses)

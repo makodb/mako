@@ -56,6 +56,23 @@ for (const address of JSON.parse(process.argv[2])) {
                 assert.deepEqual(fetch.inputStage.indexBounds,{_id:['[4, 4]']});
             }
         }
+        for (const direction of [1,-1]) {
+            const indexed=await db.collection('rows').find({_id:{$gte:3,$lt:10}},{session})
+                .hint('_id_').sort({_id:direction}).skip(2).limit(3).explain('executionStats');
+            const stats=indexed.executionStats;
+            assert.equal(stats.nReturned,3);
+            assert.equal(stats.totalDocsExamined,3);
+            assert.equal(stats.totalKeysExamined,5);
+            const scan=stats.executionStages.inputStage.inputStage.inputStage;
+            assert.equal(scan.stage,'IXSCAN');
+            assert.equal(scan.direction,direction===1?'forward':'backward');
+            assert.deepEqual(scan.indexBounds,{_id:[direction===1?'[3, 10)':'(10, 3]']});
+            result.push([stats.nReturned,stats.totalKeysExamined,scan.direction,scan.indexBounds]);
+        }
+        const skipped=await db.collection('rows').find({_id:{$eq:4}}).skip(1).explain('executionStats');
+        assert.equal(skipped.executionStats.nReturned,0);
+        assert.equal(skipped.executionStats.totalDocsExamined,0);
+        assert.equal(skipped.executionStats.totalKeysExamined,1);
         const sorted=await db.collection('rows').find({a:1},{session})
             .hint({$natural:1}).sort({a:1,_id:-1}).skip(1).limit(2).project({_id:0,a:1})
             .explain('executionStats');

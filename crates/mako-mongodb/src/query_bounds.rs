@@ -25,6 +25,29 @@ impl Query {
         filter_kind(&self.root) == FilterKind::Exact
     }
 
+    /// Bounds already enforce exact identifier terms. Keep the predicates
+    /// that still need a document when describing the fetch stage.
+    pub fn identifier_residual(&self) -> Self {
+        fn residual(value: &Expression) -> Option<Expression> {
+            if filter_kind(value) == FilterKind::Exact {
+                None
+            } else if let Expression::And(children) = value {
+                Some(Expression::And(
+                    children.iter().filter_map(residual).collect(),
+                ))
+            } else {
+                Some(value.clone())
+            }
+        }
+        Self {
+            root: residual(&self.root)
+                .unwrap_or(Expression::Always(true))
+                .normalize(),
+            literal_id: false,
+            classic_group: self.classic_group,
+        }
+    }
+
     /// Competing access paths for a bounded OR beneath common identifier
     /// predicates. General Boolean factoring and multiple OR choices are
     /// handled separately from this initial enumeration path.

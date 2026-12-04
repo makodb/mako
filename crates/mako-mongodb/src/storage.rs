@@ -418,6 +418,7 @@ impl RecordRef {
 }
 
 pub(crate) struct CursorScan<'a> {
+    pub index_skip: usize,
     pub limit: usize,
     pub budget: crate::cursor_batch::Budget,
     pub pending: Option<BufferedRow>,
@@ -1610,14 +1611,40 @@ impl DocumentTransaction<'_> {
         bounds: Option<&crate::index_bounds::Bounds>,
         visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
+        self.visit_identifier_skipping(
+            database,
+            collection,
+            IdentifierScan {
+                after,
+                reverse,
+                bounds,
+                branches: None,
+            },
+            &mut 0,
+            visitor,
+        )
+    }
+
+    fn visit_identifier_skipping(
+        &mut self,
+        database: &str,
+        collection: &str,
+        scan: IdentifierScan<'_>,
+        skip: &mut usize,
+        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
         let Some(namespace) = self.collection(database, collection, false)? else {
             return Ok(true);
         };
         let mut tree = Tree::new(&mut self.inner, self.table, namespace, true);
-        match bounds {
-            Some(bounds) => tree.visit_bounds(bounds, after, reverse, visitor),
-            None => tree.visit(after, reverse, visitor),
-        }
+        let all = crate::index_bounds::Bounds::all();
+        tree.visit_bounds_skipping(
+            scan.bounds.unwrap_or(&all),
+            scan.after,
+            scan.reverse,
+            skip,
+            visitor,
+        )
     }
 
     pub(crate) fn scan_identifier_batch(
@@ -1639,12 +1666,17 @@ impl DocumentTransaction<'_> {
             collector.append(&key, document)?;
         }
         if collector.batch.rows.len() < collector.limit {
-            self.visit_identifier_bounds(
+            let mut skip = request.index_skip;
+            self.visit_identifier_skipping(
                 database,
                 collection,
-                after.as_deref(),
-                reverse,
-                request.bounds.as_deref(),
+                IdentifierScan {
+                    after: after.as_deref(),
+                    reverse,
+                    bounds: request.bounds.as_deref(),
+                    branches: None,
+                },
+                &mut skip,
                 |key, document| {
                     let Some(document) = (collector.transform)(document)? else {
                         return Ok(true);

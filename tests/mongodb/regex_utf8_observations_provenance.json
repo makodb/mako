@@ -47,7 +47,7 @@
       }
     },
     "duplicate_protocol_checks_excluded": 28,
-    "distinct_targeted_python": 102679,
+    "distinct_targeted_python": 102775,
     "node_scenarios": 68
   },
   "baseline_analysis": {
@@ -98,14 +98,6 @@
     "iteration_probe_v3": "Successful UTF versus byte-mode diagnostic; byte mode is not the production fix.",
     "inputs_v1_and_baseline": "Both recorded 1044 identical message differences. Final inputs v2 passes all 1740."
   },
-  "pending_resource_validation": {
-    "reference_and_v1_candidate_runner": "run_regex_utf8_runtime_v1.py",
-    "final_candidate_capture_runner": "run_regex_utf8_resource_candidate_v2.py",
-    "large_subject_cases": 60,
-    "capture_limit_cases": 36,
-    "counted_as_passed": false,
-    "mutable_logs_and_observations_excluded_from_closed_artifact_index": true
-  },
   "source_binding": {
     "native_manifest": "regex-utf8-native-v2-inputs.json",
     "runtime_manifests": [
@@ -125,7 +117,7 @@
     "python_including_24_safety": 1230804,
     "node_scenarios": 68
   },
-  "limitations": "36 partial and 124 pending commands; resource comparisons and remaining expression, error, optimizer, security, replication and distributed audits are unfinished.",
+  "limitations": "Historical regex checkpoint remains partial. These 96 resource comparisons are complete; remaining expression, error, optimizer, security, replication and distributed audits are unfinished.",
   "artifact_root": "/var/tmp/mako-mongodb8-target",
   "artifacts": {
     "analyze_regex_utf8_inputs_v1.py": {
@@ -703,6 +695,50 @@
     "run_regex_validated_utf_probe_v1.py": {
       "sha256": "507649953b8800559e2e828b848c33d6adaae60ae9de057a8acafac6b35f5470",
       "bytes": 1229
+    },
+    "regex-utf8-runtime-v1-expression_regex_resources-observations.json": {
+      "sha256": "acc01230ef0a5c1d037fba394699bd14ad063b09eb75eb7c7ec638099beacaea",
+      "bytes": 14700
+    },
+    "regex-utf8-resource-candidate-v2-expression_regex_resources-observations.json": {
+      "sha256": "fb40b94c9bc34ea6f26d097f22ef26e3afb82f0abb6931204b0e2e1202d28ded",
+      "bytes": 5436
+    },
+    "regex-utf8-runtime-v1-expression_regex_capture_limits-observations.json": {
+      "sha256": "09586714107862e61cb3e3dba055c7304673da734fb2fec322036fb33bfad5ba",
+      "bytes": 8510
+    },
+    "regex-utf8-resource-candidate-v2-expression_regex_capture_limits-observations.json": {
+      "sha256": "ff8ef75f7807ace87a46f6ff4cfdaf29f3abcb57539afe47971011df5625dc7a",
+      "bytes": 3104
+    },
+    "regex-utf8-runtime-v1-result.json": {
+      "sha256": "dc2a4d816a1e029f346526b0d440ecf37bf229f39a6f741713139c409682b259",
+      "bytes": 383
+    },
+    "regex-utf8-resource-candidate-v2-result.json": {
+      "sha256": "1513279d4b2a63f6ae96c24c22d95e76bcea17e88a71675f0fb2395c3849c0f3",
+      "bytes": 211
+    },
+    "compare_regex_utf8_resources_v2.py": {
+      "sha256": "541154fa07ddabf2788209c69d9cee2c5c2ba3e84409b4e6b6acba906c7f3a1e",
+      "bytes": 4001
+    },
+    "regex-utf8-resources-v2-comparison.json": {
+      "sha256": "0557f94223a2dc16ecc5e3da67cd2c5e83bf517f095aca5ab05048c70b323c50",
+      "bytes": 2191
     }
+  },
+  "completed_resource_validation": {
+    "reference_and_v1_candidate_runner": "run_regex_utf8_runtime_v1.py",
+    "final_candidate_capture_runner": "run_regex_utf8_resource_candidate_v2.py",
+    "large_subject_cases": 60,
+    "capture_limit_cases": 36,
+    "counted_as_passed": true,
+    "mutable_logs_and_observations_excluded_from_closed_artifact_index": false,
+    "comparison": "regex-utf8-resources-v2-comparison.json",
+    "candidate_sha256": "c1622359171fdd867a83c0d2fbe1663b8342bb2a5822bc547c60de01e1a0b560",
+    "checks": 96,
+    "attribution": "Final regex v2 binary only; not subsequent checkpoints."
   }
 }

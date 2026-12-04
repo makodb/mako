@@ -5808,9 +5808,10 @@ JIT attempts are retained along with the successful diagnostic probes, upstream
 archive, patch, source manifests, test captures and binaries. Evidence is indexed
 in `tests/mongodb/regex_utf8_observations_provenance.json`.
 
-The 60 large-subject and 36 capture-allocation comparisons remain pending on the
-final candidate. Frozen runs continue separately and are excluded from the
-passing total. Full-suite expectations become 1,230,804 Python checks including
+The deferred 60 large-subject and 36 capture-allocation comparisons now pass
+on the final regex candidate. Exact captured cases and cursor traces match the
+reference, bringing that candidate's distinct targeted total to 102,775. This
+comparison is bound to the regex binary, not subsequent checkpoints. Full-suite expectations become 1,230,804 Python checks including
 24 safety checks and 68 Node scenarios, not a full-suite pass. Command statuses
 remain 36 partial and 124 pending; completion and inventory-audit flags remain
 false. Remaining expression dependencies, complete error/resource/optimizer
@@ -5981,3 +5982,59 @@ explained commands remain unfinished. Full-suite expectations become 1,237,786
 Python checks including 24 safety checks and 69 Node scenarios, not a full-suite
 pass. The inventory remains 38 partial and 122 pending commands, with completion
 and inventory audit false.
+
+
+### Identifier scan explanations
+
+Explain now describes identifier scans with explicit hints, numeric ranges,
+forward or reverse order, residual document filters, projections and blocking
+sorts. It renders the chosen intervals and retains BSON types for endpoints
+supplied by the query. Single-key bounds use forward scans. Bounds whose generated endpoints
+cannot yet be rendered return an explicit unsupported error.
+
+Exact identifier scans now skip index keys before fetching documents. This also
+avoids unnecessary reads in ordinary find scans. Residual predicates and blocking
+sorts retain their required document reads. Explained point queries with a skip
+consume the index key and report `FETCH -> SKIP -> IXSCAN`. Counters measure keys
+delivered by the index and actual document reads, including reads needed to
+reconstruct long index keys. They do not invent MongoDB's physical work counts.
+
+All 3,186 new Python checks pass: 720 remaining point forms, 1,224 hinted/range
+cases and 1,242 hinted BSON-value cases. Validation passes 29,495 targeted
+Python checks, 314 Rust tests, formatting, strict Clippy/build and 69 Node
+scenarios. Passing ordinary identifier, hint, point-plan, pagination and large-key
+checks are included. Driver checks cover both scan directions, limits and skipped points.
+
+The broader identifier-range group found one existing aggregate cursor-exhaustion
+difference. An empty OR branch reduced to an identifier equality needs an extra
+empty getMore in Mako. All 432 empty-rewrite cases were repeated against the
+preceding point binary and reproduced the same single difference. The main run
+therefore remains failed, with 28,615 passing checks counted separately. The
+pagination and large-key checks that followed that failure ran separately on the
+same final binary. Successful subgroups inside the failed range group are not
+included in the passing total. This cursor behavior remains a tracked follow-up.
+
+The first candidate passed the prior 8,812 checks. It exposed 276 point and 168
+range differences involving skip placement, single-key direction and redundant
+fetch predicates. The final candidate fixes them. The second native attempt passed all tests but
+strict Clippy rejected two scan helpers that now have only test callers; the
+third build limits those helpers to tests and passes the strict check. Raw captures, native
+attempts and driver attempts remain recorded in
+`tests/mongodb/explain_identifier_observations_provenance.json`.
+
+Typed range boundaries beyond the implemented endpoints, full index-bound and
+residual-filter audits, secondary and covered plans, branch/trial plans, other
+explained commands and complete resource/cancellation/concurrency validation
+remain open. Disjoint scans can perform different amounts of index work than
+MongoDB; their statistics need broader comparison. Full-suite expectations are
+1,240,972 Python checks including 24 safety checks and 69 Node scenarios. This is
+not a full-suite pass. The inventory remains 38 partial and 122 pending commands,
+with completion and inventory audit false.
+
+The older read-preference full run stopped after 474 passed groups with three
+delete-expression differences in `expression_set_matches`. A separate run of
+all 21 cases reproduced those differences on the preceding point checkpoint.
+An expanded 1,080-case probe found 300 reply differences across delete,
+update and find-and-modify, including diagnostic text. All probes use the preceding
+point binary. The failure captures and frozen database are preserved. The remaining frozen
+full runs are independent evidence for their own source snapshots.

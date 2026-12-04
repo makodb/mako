@@ -21,6 +21,8 @@ mod cache;
 mod diagnostic;
 #[path = "query_explain.rs"]
 mod explain;
+#[path = "query_explain_index.rs"]
+mod explain_index;
 pub(crate) use diagnostic::{PlanContext, ProjectionSpec};
 #[path = "query_membership.rs"]
 mod membership;

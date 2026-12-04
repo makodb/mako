@@ -55,6 +55,12 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
+    pub fn is_point(&self) -> bool {
+        matches!(self.intervals.as_slice(), [interval]
+            if interval.lower.inclusive && interval.upper.inclusive
+                && interval.lower.key == interval.upper.key)
+    }
+
     pub fn empty() -> Self {
         Self {
             intervals: Vec::new(),

@@ -187,6 +187,105 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
 }
 
 #[test]
+fn identifier_explain_scans_bounds_and_consumes_skipped_points() {
+    let directory = tempfile::tempdir().unwrap();
+    let engine = Engine::new(Store::open(directory.path()).unwrap());
+    let mut context = Context::new(Arc::clone(&engine)).unwrap();
+    let documents: Vec<_> = (0..11).map(|id| doc! {"_id":id,"a":id%4}).collect();
+    assert_eq!(
+        context
+            .execute(
+                &doc! {"insert":"rows","documents":documents,"$db":"explain"},
+                1
+            )
+            .get_i32("n"),
+        Ok(11)
+    );
+    let outer = crate::explain::Execution::new();
+    for (options, returned, documents, keys, interval, direction) in [
+        (
+            doc! {"hint":"_id_"},
+            11,
+            11,
+            11,
+            "[MinKey, MaxKey]",
+            "forward",
+        ),
+        (
+            doc! {"filter":{"_id":{"$eq":3}},"skip":1},
+            0,
+            0,
+            1,
+            "[3, 3]",
+            "forward",
+        ),
+        (
+            doc! {"filter":{"_id":{"$gt":3,"$lt":10}},"hint":"_id_"},
+            6,
+            6,
+            6,
+            "(3, 10)",
+            "forward",
+        ),
+        (
+            doc! {"filter":{"_id":{"$gte":3,"$lte":10}},"sort":{"_id":-1},"skip":2,"limit":3},
+            3,
+            3,
+            5,
+            "[10, 3]",
+            "backward",
+        ),
+        (
+            doc! {"filter":{"_id":{"$gte":3},"a":2},"hint":"_id_"},
+            2,
+            8,
+            8,
+            "[3, inf.0]",
+            "forward",
+        ),
+    ] {
+        let mut nested = doc! {"find":"rows"};
+        nested.extend(options);
+        let planner = context.execute(
+            &doc! {"explain":nested.clone(),"verbosity":"queryPlanner","$db":"explain"},
+            1,
+        );
+        assert_eq!(planner.get_f64("ok"), Ok(1.0), "{planner:?}");
+        assert_eq!(outer.counters().documents, 0);
+        assert_eq!(outer.counters().keys, 0);
+        let reply = context.execute(
+            &doc! {"explain":nested,"verbosity":"executionStats","$db":"explain"},
+            1,
+        );
+        let stats = reply.get_document("executionStats").unwrap();
+        assert_eq!(stats.get_i64("nReturned"), Ok(returned), "{reply:?}");
+        assert_eq!(
+            stats.get_i64("totalDocsExamined"),
+            Ok(documents),
+            "{reply:?}"
+        );
+        assert_eq!(stats.get_i64("totalKeysExamined"), Ok(keys), "{reply:?}");
+        let mut stage = stats.get_document("executionStages").unwrap();
+        while let Ok(child) = stage.get_document("inputStage") {
+            stage = child;
+        }
+        assert_eq!(stage.get_str("stage"), Ok("IXSCAN"));
+        assert_eq!(stage.get_str("direction"), Ok(direction));
+        assert_eq!(
+            stage
+                .get_document("indexBounds")
+                .unwrap()
+                .get_array("_id")
+                .unwrap(),
+            &vec![Bson::String(interval.into())]
+        );
+    }
+    assert!(engine.cursors.lock().unwrap().active.is_empty());
+    assert_eq!(outer.counters().documents, 0);
+    assert_eq!(outer.counters().keys, 0);
+}
+
+#[test]
 fn blocking_sort_counts_input_output_and_early_failures() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();

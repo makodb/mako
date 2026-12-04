@@ -362,6 +362,9 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
     fn document(&mut self, entry: &Entry) -> Result<Document> {
         let record = self.record(entry)?;
         let bytes = self.get(&record)?.ok_or_else(invalid)?;
+        // Long keys may require a record read during tree comparisons too.
+        // Explain counts those reads instead of assuming one fetch per key.
+        crate::explain::examined_document(false);
         crate::codec::decode(&bytes)
     }
 
@@ -663,6 +666,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok((self.balance(id, node)?, entry))
     }
 
+    #[cfg(test)]
     pub fn visit(
         &mut self,
         after: Option<&[u8]>,
@@ -680,11 +684,23 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         self.visit_bounds(&bounds, after, reverse, visitor)
     }
 
+    #[cfg(test)]
     pub fn visit_bounds(
         &mut self,
         bounds: &crate::index_bounds::Bounds,
         after: Option<&[u8]>,
         reverse: bool,
+        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+    ) -> Result<bool> {
+        self.visit_bounds_skipping(bounds, after, reverse, &mut 0, visitor)
+    }
+
+    pub fn visit_bounds_skipping(
+        &mut self,
+        bounds: &crate::index_bounds::Bounds,
+        after: Option<&[u8]>,
+        reverse: bool,
+        skip: &mut usize,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
         self.visit_entries(
@@ -693,6 +709,11 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             reverse,
             true,
             |tree, key, entry, document| {
+                crate::explain::examined_key();
+                if *skip != 0 {
+                    *skip -= 1;
+                    return Ok(true);
+                }
                 let document = match document {
                     Some(document) => document,
                     None => tree.document(entry)?,

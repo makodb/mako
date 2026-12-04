@@ -176,11 +176,13 @@ pub(crate) fn point_fetch(value: &bson::Bson) -> Result<Document> {
         Ok(value) => bson::Bson::String(value),
         Err(error) => bson::Bson::RawString(error.into_bytes()),
     };
-    Ok(
-        doc! {"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_id":1},
-        "indexName":"_id_","isMultiKey":false,"isUnique":true,"isSparse":false,"isPartial":false,
-        "indexVersion":2,"direction":"forward","indexBounds":{"_id":[interval]}}},
-    )
+    Ok(identifier_fetch(doc! {"_id":[interval]}, false))
+}
+
+pub(crate) fn identifier_fetch(bounds: Document, reverse: bool) -> Document {
+    doc! {"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_id":1},
+    "indexName":"_id_","isMultiKey":false,"isUnique":true,"isSparse":false,"isPartial":false,
+    "indexVersion":2,"direction":if reverse {"backward"} else {"forward"},"indexBounds":bounds}}
 }
 
 #[derive(Clone, Copy, Default)]
@@ -216,6 +218,15 @@ pub(crate) fn examined_document(point: bool) {
         if let Some(mut counters) = slot.get() {
             counters.documents += 1;
             counters.keys += i64::from(point);
+            slot.set(Some(counters));
+        }
+    });
+}
+
+pub(crate) fn examined_key() {
+    COUNTERS.with(|slot| {
+        if let Some(mut counters) = slot.get() {
+            counters.keys += 1;
             slot.set(Some(counters));
         }
     });

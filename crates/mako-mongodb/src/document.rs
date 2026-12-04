@@ -360,11 +360,20 @@ impl Cursor {
             return Ok((batch, more));
         }
         let matched_in_branches = branches.is_some();
+        // An exact identifier predicate can discard keys before reading BSON.
+        // Residual filters must still fetch each candidate before skipping.
+        let index_skip =
+            if order.identifier() && !matched_in_branches && query.count_identifier_exact() {
+                std::mem::take(&mut self.skip)
+            } else {
+                0
+            };
         let (scanned, next) = tx.scan_batch_with(
             &self.database,
             &self.collection,
             after.as_deref(),
             crate::storage::CursorScan {
+                index_skip,
                 limit: size,
                 budget: crate::cursor_batch::Budget::find(first),
                 pending: pending.take(),
@@ -1974,7 +1983,11 @@ impl Context {
             None
         };
         let order = if index_sort {
-            ScanOrder::Identifier(!sort.as_ref().unwrap().fields[0].1)
+            ScanOrder::Identifier(
+                !sort.as_ref().unwrap().fields[0].1
+                    && !(explain.is_some()
+                        && bounds.as_ref().is_some_and(|bounds| bounds.is_point())),
+            )
         } else if hint.index() || bounds.is_some() {
             ScanOrder::Identifier(false)
         } else {
@@ -1999,6 +2012,9 @@ impl Context {
             query.prepare_expression_constants(bounds.is_some());
         }
         let sort = sort.filter(|_| !index_sort);
+        // An explained sorted/skipped point uses the identifier scan that its
+        // FETCH/IXSCAN plan describes. It must consume a row before skipping.
+        let disable_point = disable_point || explain.is_some() && (skip != 0 || index_sort);
         let cache_key = if explain.is_none() && trial.is_some() && !hint.explicit() {
             Some(crate::plan_cache::Key::new(
                 &query,
