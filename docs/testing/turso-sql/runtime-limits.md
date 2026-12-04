@@ -562,7 +562,13 @@ that diagnostic remains unresolved. The expanded callback probe 06 retains
 eight differences in 37 cases. Eighteen additional Rust tests are registered
 for aliases inside expressions, parentheses and COLLATE wrappers, computed
 projection aliases, correlated keys and empty inputs, with passing controls.
-These cases and the two new lints are the next work.
+The expanded Rust baseline passes 29 cases and fails the same eight. A later
+cleanup reuses the ORDER BY and UPDATE expression boxes and makes terminal
+rewriting borrow an aggregate slice. Audit 19 introduces no diagnostics and
+removes the existing UPDATE diagnostic, leaving 104 baseline diagnostics.
+It is still not a strict core Clippy pass. The callback failures are the next
+work; the full-corpus result above applies to the archived source before this
+cleanup.
 
 Named-depth probe 02 retains 30 differences in 1,995 observations, down from
 97. Both parent modes now match. Depth-edge probe 02 still retains 65 differences

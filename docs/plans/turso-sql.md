@@ -376,12 +376,15 @@ and 35 metadata tests pass. The full frontend corpus passes 24,283 cases with
 PostgreSQL compilation and strict AST Clippy also pass.
 
 `sql-window-codegen-prototype-03.json` archives this incomplete draft. Core
-Clippy finds two introduced cleanup issues; an existing UPDATE diagnostic also
-has changed source text because of the new metadata field. The expanded
+Clippy initially finds two introduced cleanup issues; an existing UPDATE
+diagnostic also has changed source text because of the new metadata field.
+The subsequent cleanup removes all three issues. Audit 19 retains 104 baseline
+diagnostics, introduces none, and removes the existing UPDATE warning. The expanded
 callback matrix retains eight differences in 37 cases, covering aliases inside
 expressions, wrapped aliases, correlated sort keys and empty inputs. Eighteen
-additional Rust regressions are registered. The next pass fixes these cases and
-the lint issues before further native qualification. The named-window depth
+additional Rust regressions reproduce eight failures, with 29 of the 37 cases
+passing. The next pass fixes the remaining callback cases before further native
+qualification. The named-window depth
 probe now retains 30 differences, down from 97; the separate depth-edge probe
 still retains 65. There is no new native Mako qualification for this prototype,
 and runtime API integration remains open. Mainline fetch 23 again finds
