@@ -35,9 +35,12 @@ in VM registers. All 216 aggregate/window histories match, while 48 of 1,296
 scalar histories still differ in text conversion or ordered compound queries.
 Ownership regression checks pass 2,302 Rust tests and all 24,428 frontend SQL
 tests. FTS and PostgreSQL compile, strict C binding lint passes, and core lint
-has no new findings. Native ownership qualification remains pending. These runtime
-drafts remain separate from the integrated 89-patch frontend. Full compatibility
-is incomplete.
+has no new findings. The following concatenation fix returns TEXT for two BLOB
+operands and passes all 24,435 frontend SQL tests. PostgreSQL retains its bytea
+operator behavior. Expanded conversion tests find 972 lifetime differences in
+2,160 histories; release and debug SQLite agree on the expected results.
+Native ownership qualification remains pending. These runtime drafts remain
+separate from the integrated 89-patch frontend. Full compatibility is incomplete.
 
 Patch 0074 implements application window callbacks and synchronous SQL writes
 from callbacks. Its frontend tree is

@@ -1095,7 +1095,25 @@ Seven new SQL regressions isolate the preexisting BLOB concatenation difference.
 All agree with pinned SQLite; five fail on the captured earlier frontend.
 Two BLOB operands should produce TEXT, preserving their bytes. The failures
 also cover embedded NULs, register reuse and a persisted result's type. The
-implementation is still pending.
+fix now passes all seven regressions and all 64 C value-operation checks.
+The full SQLite corpus passes 24,435 tests with 873 existing skips. The 56
+value unit tests, 46 focused SQL tests and strict C binding lint pass. Core
+lint retains 103 baseline findings and adds none; strict core lint still fails.
+PostgreSQL's bytea suite passes 67 recorded expectations, including seven
+existing compatibility gaps. A private PostgreSQL 16.15 oracle confirms the
+five bytea/text concatenation cases. The embedded PG runner now propagates
+text and COPY conversion errors. Earlier missing-server and compile failures
+remain in the records. The nightly allocation-fault expectation was updated,
+but that nightly test was not run.
+
+The concatenation checkpoint is `3f645380ed83276e7fabc620bac6c59aadfa3386`,
+tree `5244bfe80b30e3ef8f1f80dab4ffee1a457d97ec`. It retains the 48 known
+scalar lifetime differences. A broader conversion probe compares 2,160
+histories against release and debug SQLite, which agree throughout. The
+frontend differs in 972 histories. Explicit-length text can retain a custom
+buffer too long when read as NUL-terminated text; CAST can release it too early.
+Those failures now guide the next ownership change. Native Mako qualification
+of these callback changes remains pending.
 
 ## Source and records
 
@@ -1516,3 +1534,8 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-core-clippy-audit-38.json`, `sql-result-owner-checkpoint-01.json` | No new core lint findings; committed partial ownership source and patch archives |
 | `sql-blob-concat-type-before-01.json` | Seven reference SQL cases reproduce five frontend type failures |
 | `sql-limits-mainline-42.json` | Mainline already included; no merge required |
+
+| `sql-blob-concat-type-after-01.json`, `sql-blob-concat-type-qualification-01.json` through `sql-blob-concat-type-qualification-03.json` | Concatenation fix, retained runner failures and successful SQLite/PG continuation |
+| `sql-limits-core-clippy-audit-39.json`, `sql-blob-concat-type-checkpoint-01.json` | No new core lint findings; concatenation source and patch archives |
+| `sql-result-conversion-owner-before-01.json` | Release/debug SQLite agree on 2,160 histories; frontend has 972 lifetime differences |
+| `sql-limits-mainline-43.json` | Mainline already included; no merge required |
