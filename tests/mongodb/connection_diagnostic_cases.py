@@ -9,8 +9,8 @@ SID = {'id': Binary(bytes([235])*16, 4)}
 VALUES = [None, False, True, 0, 1, Int64(1), 1.5, Decimal128('1.5'), 'x', [], {}, Binary(b'x'), Timestamp(1, 1)]
 
 
-def requests():
-    for name, database in product(['buildInfo', 'buildinfo', 'connectionStatus'], ['admin', 'test']):
+def requests(names=('buildInfo', 'buildinfo', 'connectionStatus')):
+    for name, database in product(names, ['admin', 'test']):
         for index, value in enumerate(VALUES):
             yield [name, database, 'parameter', index], BSON.encode({name:value, '$db':database})
         for field, value in product(['showPrivileges','unknown','help','maxTimeMS','readConcern','writeConcern'], VALUES):
@@ -25,7 +25,7 @@ def requests():
     bad = [('showPrivileges','bad'),('unknown',1),('help','bad'),('maxTimeMS',-1),
            ('readConcern',{'unknown':1}),('writeConcern',{'w':2}),('lsid',{}),
            ('txnNumber',Int64(1)),('apiVersion','2'),('$readPreference',{'mode':'bad'})]
-    for name in ['buildInfo','buildinfo','connectionStatus']:
+    for name in names:
         for first, second in product(bad, bad):
             if first[0] == second[0]:continue
             for help_fields in [[], [('help',True)]]:

@@ -6,8 +6,8 @@ from transaction_generic_wire_cases import frame, exchange
 from connection_diagnostic_cases import normalize
 
 
-def requests():
-    for name in ['buildInfo','buildinfo','connectionStatus']:
+def requests(names=('buildInfo', 'buildinfo', 'connectionStatus')):
+    for name in names:
         cases = [[('help',False),('help',False)], [('help',False),('help','bad')],
                  [('showPrivileges',False),('showPrivileges',False)], [(name,1)],
                  [('comment',rawdoc([('x',1),('x',False)]))]]

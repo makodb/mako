@@ -1,0 +1,481 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "a7f4d9a0c1b89d4bca4a893e7b17550e4fc12ea7",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-whatsmyuri-v2",
+  "candidate_sha256": "13407844d14cb4c7be68429d309fd797ca440f28393d7ed3732f63259c1533ca",
+  "validation": {
+    "rust_tests": 309,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 695,
+    "new_command_cases": 537,
+    "new_wire_histories": 144,
+    "new_session_activity": 14,
+    "runtime": {
+      "exit": 0,
+      "checks": 695,
+      "results": {
+        "protocol_cases": 14,
+        "whatsmyuri_cases": 537,
+        "whatsmyuri_wire": 144
+      }
+    },
+    "registered_session_checks": 10923,
+    "overlapping_command_wire_histories": 681,
+    "distinct_targeted_python": 10937,
+    "node_scenarios": 68
+  },
+  "baseline": {
+    "file": "whatsmyuri-baseline-v1-result.json",
+    "cases": 537,
+    "mismatched": 537,
+    "reason": "CommandNotFound"
+  },
+  "retained_attempts": {
+    "first_wire_candidate": "116 of 144 wire histories matched; 28 document-sequence differences were fixed in native/runtime v2. The v1 session suite stopped at the same assertion.",
+    "fixture_v1": "Five duplicate-command labels retained connectionStatus although the raw command keys were already whatsmyuri. Fixture v2 maps those labels, then asserts every raw command equals the canonical generator. No reply normalization changed."
+  },
+  "normalization": "Successful you fields are asserted equal to the actual socket address before substitution with a fixed marker. Error BSON bytes remain exact. Wire normalization preserves reply opcode, compressor, response-to, flags and normalized BSON; build/hello replies retain existing explicit normalization.",
+  "fixture_binding": {
+    "histories": 537,
+    "baseline_observations_sha256": "bea7a162e8bd0d5466e4599f15951cfaff3a8a8f2e7891ff69c91f5d0f87038e",
+    "fixture_sha256": "cf18a4f2951a97320d768a17e3b06cf7156ea8e554f31cbd85f6aa804f4952e2",
+    "generator_sha256": "1793ee1e3bd51a24ff56c853589c474c7fdda9f762e6145ec379e0ddec226098"
+  },
+  "source_binding": {
+    "native_manifest": "whatsmyuri-native-v2-inputs.json",
+    "runtime_manifests": [
+      "whatsmyuri-runtime-v2-inputs.json",
+      "whatsmyuri-sessions-v2-inputs.json",
+      "whatsmyuri-node-all-v2_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/whatsmyuri_observations_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1231499,
+    "python_session_cache_cases": 10923,
+    "node_scenarios": 68
+  },
+  "limitations": "37 partial and 123 pending commands. IPv6 transport, full generic/resource/concurrency audits, TLS, authentication, authorization, replication and distributed execution remain unfinished.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_whatsmyuri_baseline_v1.py": {
+      "sha256": "879b0a7bc9f12000cb7fc81c9564c651b8d916d9b02aec5230d97df4a3db6ab0",
+      "bytes": 536
+    },
+    "analyze_whatsmyuri_wire_v1.py": {
+      "sha256": "df077a0035372baa6b3e4dd231815a864eaf9e16fdfd231a897f23dd1b62516f",
+      "bytes": 1634
+    },
+    "finalize_whatsmyuri_docs_v1.py": {
+      "sha256": "2c515c5b63ab4c52f13544185271426f53407cc5c09a99837af0d0f571eee626",
+      "bytes": 10133
+    },
+    "freeze_whatsmyuri_final_source_v1.py": {
+      "sha256": "a95b6fd0184fc8f4ea254377c3edbca8331247b268053c018e501b4deaf95d92",
+      "bytes": 1867
+    },
+    "freeze_whatsmyuri_fixture_v1.py": {
+      "sha256": "7e04edb5e994a1045dabff1dd35ed168753e3f973b40abfa51af20b65ce45aaf",
+      "bytes": 1113
+    },
+    "freeze_whatsmyuri_fixture_v2.py": {
+      "sha256": "0617b0b8cf8edc0c2c5aa1918f5ec841c41cbbff121323bc3efbb4b14d6c0d6c",
+      "bytes": 1209
+    },
+    "mako-mongodb-regex-utf8-v2": {
+      "sha256": "c1622359171fdd867a83c0d2fbe1663b8342bb2a5822bc547c60de01e1a0b560",
+      "bytes": 82492968
+    },
+    "mako-mongodb-whatsmyuri-v1": {
+      "sha256": "4ba548ba68aa6d52ee8e42df116590625791667d02f77ae52d802f932c1c27f7",
+      "bytes": 82547016
+    },
+    "mako-mongodb-whatsmyuri-v2": {
+      "sha256": "13407844d14cb4c7be68429d309fd797ca440f28393d7ed3732f63259c1533ca",
+      "bytes": 82573008
+    },
+    "probe_whatsmyuri_baseline_v1.py": {
+      "sha256": "a00a861a1899de67458f763edaff9a5c4a6c280854e43f322df17f9f6e3c5122",
+      "bytes": 4936
+    },
+    "record_whatsmyuri_commit_v1.py": {
+      "sha256": "48153c3cd84b1026063f9215d934ce97eef8bde964d9111b25c6b7d7e9011821",
+      "bytes": 1426
+    },
+    "regex-utf8-commit-v1.json": {
+      "sha256": "525a2f9be9a34c3133c13d9d18fa8e5e11e548ad70bdb88a828bed38d3103702",
+      "bytes": 766
+    },
+    "run_whatsmyuri_native_v1.py": {
+      "sha256": "11a60f907e1708091e4355b4c856b502fc5bd4c39a4842d05e228b944f9170d9",
+      "bytes": 2747
+    },
+    "run_whatsmyuri_native_v2.py": {
+      "sha256": "b738eb6ac863060a7c026b3dfcd1a3a0b3036cd6081f0f0622a3a537cf720664",
+      "bytes": 2747
+    },
+    "run_whatsmyuri_node_all_v1.py": {
+      "sha256": "025291aec5ebf90b8af8e8d97729670c13136af64b94e34cb6ceef47c2a2d45d",
+      "bytes": 2982
+    },
+    "run_whatsmyuri_node_all_v2.py": {
+      "sha256": "66950de3269579daaafd7d4c74275932110b3abd8260a64b8536a756401a4068",
+      "bytes": 2982
+    },
+    "run_whatsmyuri_runtime_v1.py": {
+      "sha256": "b8d266b5f0cef9f16d5cca14d00e7dbbacf29b8c7b02369ac67d1ec309b6983b",
+      "bytes": 3866
+    },
+    "run_whatsmyuri_runtime_v2.py": {
+      "sha256": "82d8023180dd25ba2f6df3cefa1db936b535fb15808b02dbf6e0582ef77b70c8",
+      "bytes": 3866
+    },
+    "run_whatsmyuri_sessions_v1.py": {
+      "sha256": "4471adbcf971039774d95af2d06024ddef24ad423590372a78527ac755b81d0b",
+      "bytes": 4332
+    },
+    "run_whatsmyuri_sessions_v2.py": {
+      "sha256": "6d1d75f5ee9b089f4796de226eccc9ce9659510f76ac79b8f2ab23691c3afa7b",
+      "bytes": 4332
+    },
+    "whatsmyuri-baseline-v1-differences.json": {
+      "sha256": "90813b4be290a01cb84f059a56e0d6f750cfbc829fd791406a42eebc5a1aa1fc",
+      "bytes": 300811
+    },
+    "whatsmyuri-baseline-v1-inputs.json": {
+      "sha256": "667a9c0fbd127125e805696c04eccdbcb632bc4144e01721933c98fc0e3f459b",
+      "bytes": 106795
+    },
+    "whatsmyuri-baseline-v1-mako.log": {
+      "sha256": "9dd5106502470f67cf3c80dc793327ed3c1dcf5f1446bed160dc81bed674f15d",
+      "bytes": 2610
+    },
+    "whatsmyuri-baseline-v1-observations.json": {
+      "sha256": "bea7a162e8bd0d5466e4599f15951cfaff3a8a8f2e7891ff69c91f5d0f87038e",
+      "bytes": 953225
+    },
+    "whatsmyuri-baseline-v1-reference.log": {
+      "sha256": "324e00ddb89d09907883675e047892cb02b72b42f12e3288305286c4fe22769b",
+      "bytes": 439059
+    },
+    "whatsmyuri-baseline-v1-result.json": {
+      "sha256": "f7c4155781e82ba36d3c253cbd72628499e924db76cc70921de4e85888c53bc4",
+      "bytes": 70
+    },
+    "whatsmyuri-baseline-v1-source.zip": {
+      "sha256": "881a17ef234cd6ac4a24f9a8cabcadcde111afd3ea0d6aa256f5e83e3d50be9b",
+      "bytes": 1051612
+    },
+    "whatsmyuri-baseline-v1-summary.log": {
+      "sha256": "2a3962ad5c33f97db31303a16f70f1a42188a07c25e2b89e6e0f9f86adf717b1",
+      "bytes": 16717
+    },
+    "whatsmyuri-baseline-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "whatsmyuri-fixture-attempt-v1.json": {
+      "sha256": "3ba44dab0a6cc773bbc627d4b5b3376dda16a00087a0f99ba198eb287a788196",
+      "bytes": 287
+    },
+    "whatsmyuri-fixture-binding-v2.json": {
+      "sha256": "46fbbed9b011480f85d72b6da3188d386e382fef1d1663b74a731ff02961c92b",
+      "bytes": 303
+    },
+    "whatsmyuri-native-v1-inputs.json": {
+      "sha256": "d136249012b4ca2bc6562a8b047bbdad26d705b8fa097c9a287e3594728c06b1",
+      "bytes": 55898
+    },
+    "whatsmyuri-native-v1-result.json": {
+      "sha256": "82259fa42ac03e6904498097391d9d682b573c2adfac0f7dc7a685b50f6e5e4c",
+      "bytes": 1328
+    },
+    "whatsmyuri-native-v1-source.zip": {
+      "sha256": "b2e781431d6f8d9e3a21fa75ae55c5afafc230a29f79003d18b0d6dd542e5319",
+      "bytes": 2729372
+    },
+    "whatsmyuri-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "whatsmyuri-native-v1.log": {
+      "sha256": "191ccb06d09d2da436bca646bca81dbe8dcb3ef34642a247ae4ce73fa00fab0e",
+      "bytes": 43592
+    },
+    "whatsmyuri-native-v2-inputs.json": {
+      "sha256": "774528e20145802321d0e64436ab2b0d8cf27b5902e3a6740f27197bd29de206",
+      "bytes": 55898
+    },
+    "whatsmyuri-native-v2-result.json": {
+      "sha256": "5ac35e1932e8846d908055fe3041f8d4e69d023ec121c5016995d2cde56f881f",
+      "bytes": 1328
+    },
+    "whatsmyuri-native-v2-source.zip": {
+      "sha256": "d678aa52f5391d7e51ac3ecf589cf66fe7cde85d250f6b076d2c00295c55d1bf",
+      "bytes": 2729381
+    },
+    "whatsmyuri-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "whatsmyuri-native-v2.log": {
+      "sha256": "15c3899678e951f4e1f17a4b2a830428e1f4bb3ae3c47eb6862d06ba1ed60499",
+      "bytes": 43592
+    },
+    "whatsmyuri-node-all-v1-frozen.zip": {
+      "sha256": "8b4ff18de24dfed6cd9ca17f7b792c9e9ace38795b02f60a3147ea0199f9c865",
+      "bytes": 1042059
+    },
+    "whatsmyuri-node-all-v1-native-binding.json": {
+      "sha256": "90251c3152d63de8217af9f86a9e4b2ecb742a9550a0a026eca7bc6a0a5231d8",
+      "bytes": 58358
+    },
+    "whatsmyuri-node-all-v1_inputs.json": {
+      "sha256": "d345494f7bd49ab20613a71c8bf37c5562150e035c690478c8ccfd16974d26c5",
+      "bytes": 48635
+    },
+    "whatsmyuri-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-node-all-v1_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "whatsmyuri-node-all-v2-frozen.zip": {
+      "sha256": "8b4ff18de24dfed6cd9ca17f7b792c9e9ace38795b02f60a3147ea0199f9c865",
+      "bytes": 1042059
+    },
+    "whatsmyuri-node-all-v2-native-binding.json": {
+      "sha256": "ecf6054a0cc85d8c6d83bb4c36c87489aebf41e966f837f20d9cb41f3051ed4b",
+      "bytes": 58358
+    },
+    "whatsmyuri-node-all-v2_inputs.json": {
+      "sha256": "49dbb8a7714c2eef59dd38787d6aaa1b61f30f91946bcdb976be6276c5ac9599",
+      "bytes": 48635
+    },
+    "whatsmyuri-node-all-v2_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-node-all-v2_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "whatsmyuri-runtime-v1-inputs.json": {
+      "sha256": "cbd7ab2b79f48198fb9b6e9e6c34be28714a578be13ad556a65fce1acfc7b4a2",
+      "bytes": 107029
+    },
+    "whatsmyuri-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-runtime-v1-reference.log": {
+      "sha256": "69046d18f1e2ac5b9fed294e787ca582a9c7a0dce99677653c418ef6b4e48bea",
+      "bytes": 590599
+    },
+    "whatsmyuri-runtime-v1-result.json": {
+      "sha256": "2e3bcf950b2379091f4221e09d2ca9a7228401388347e4d7f02f3dd156066048",
+      "bytes": 136
+    },
+    "whatsmyuri-runtime-v1-results.json": {
+      "sha256": "e0abcdc359c3dbeed56564df009bc674ea2dd4fb3934501eaa67cf4368f781c9",
+      "bytes": 81
+    },
+    "whatsmyuri-runtime-v1-source.zip": {
+      "sha256": "10fa6734f53a129704f4071cdb154c06616c7088a4123fd3a2130b90284c9e0b",
+      "bytes": 1054143
+    },
+    "whatsmyuri-runtime-v1-whatsmyuri_cases-observations.json": {
+      "sha256": "12e4dcd1f1f5ab6b633a97ffb49e0d1029c0ccb16fe6a3058cba0bc63e0751e1",
+      "bytes": 1246272
+    },
+    "whatsmyuri-runtime-v1-whatsmyuri_wire-failure.txt": {
+      "sha256": "65b1ffdd87acd48ca7a00e260edadde347eaa06f01b609cf90d13990f7a29534",
+      "bytes": 14494
+    },
+    "whatsmyuri-runtime-v1-whatsmyuri_wire-observations.json": {
+      "sha256": "1a10cf0630065f48b9db42f8be8bddca0cf6573b079322502598896db3b82c38",
+      "bytes": 531478
+    },
+    "whatsmyuri-runtime-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "whatsmyuri-runtime-v2-inputs.json": {
+      "sha256": "5e90daa238cd8b58e6d1f847749fa9f6f389c029ba17ef2f2661b31c92e67d7e",
+      "bytes": 107029
+    },
+    "whatsmyuri-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-runtime-v2-reference.log": {
+      "sha256": "757a36a7cce8962e715a82312496d31dce274595cce1ea5a5f9f15180e599703",
+      "bytes": 590582
+    },
+    "whatsmyuri-runtime-v2-result.json": {
+      "sha256": "e78f1a5377fc242469b16509952d138be2fbcbef646f36e3944ec328bdf2745a",
+      "bytes": 135
+    },
+    "whatsmyuri-runtime-v2-results.json": {
+      "sha256": "29d92cc0d71c7b68d1945dd40edd663303ff31f7a73157346c23799b38e418c2",
+      "bytes": 80
+    },
+    "whatsmyuri-runtime-v2-source.zip": {
+      "sha256": "10fa6734f53a129704f4071cdb154c06616c7088a4123fd3a2130b90284c9e0b",
+      "bytes": 1054143
+    },
+    "whatsmyuri-runtime-v2-whatsmyuri_cases-observations.json": {
+      "sha256": "92630046638791890130051d3e0f120587905129ce9d511b95463b1ab54f90f5",
+      "bytes": 1246272
+    },
+    "whatsmyuri-runtime-v2-whatsmyuri_wire-observations.json": {
+      "sha256": "1b5f15e276d76501ac3c20710ffa6f17b3f3fcbdf11857b61f0f119197d31fab",
+      "bytes": 536902
+    },
+    "whatsmyuri-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "whatsmyuri-sessions-v1-frozen.zip": {
+      "sha256": "ebc7eb3b92f425789d561e8ab64b4aa36cfa9d7f8a74861ca4c398aadcf35dc4",
+      "bytes": 2441390
+    },
+    "whatsmyuri-sessions-v1-inputs.json": {
+      "sha256": "c44908baace9c19819d702ccd236e6238441ef2a27acfc7808d795d2928dcb9f",
+      "bytes": 58101
+    },
+    "whatsmyuri-sessions-v1-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v1-logs/session-manual-reference.log": {
+      "sha256": "3aa58d0aaf3c38db86c6e864d851a00f1c1c605ba5ccf297dba239e039e70bbd",
+      "bytes": 8849576
+    },
+    "whatsmyuri-sessions-v1-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v1-logs/session-startup-reference.log": {
+      "sha256": "3fd04cc7bf6b36272993e5d90de347afd3c301f825a5f0296b062a5eda682609",
+      "bytes": 46071
+    },
+    "whatsmyuri-sessions-v1-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v1-logs/session-timeout0-reference.log": {
+      "sha256": "a6c124e5448b8220f0d645292ecdb49069550772cc140e0137b90cb591f20677",
+      "bytes": 45109
+    },
+    "whatsmyuri-sessions-v1-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v1-logs/session-timeout2-reference.log": {
+      "sha256": "c43d1f118cb455b82bf8b16886dbea511a1dc063d841104d489df0d594c3cfcf",
+      "bytes": 45126
+    },
+    "whatsmyuri-sessions-v1-native-binding.json": {
+      "sha256": "90251c3152d63de8217af9f86a9e4b2ecb742a9550a0a026eca7bc6a0a5231d8",
+      "bytes": 58358
+    },
+    "whatsmyuri-sessions-v1-observations.json": {
+      "sha256": "97ab25b1f87759793c02efc12ede6d7ed069de27e93c2bf095305e12186e9095",
+      "bytes": 18455789
+    },
+    "whatsmyuri-sessions-v1-source.zip": {
+      "sha256": "ebc7eb3b92f425789d561e8ab64b4aa36cfa9d7f8a74861ca4c398aadcf35dc4",
+      "bytes": 2441390
+    },
+    "whatsmyuri-sessions-v1-terminal.json": {
+      "sha256": "b588de9508714bb0053e289cc36cee9516029a692af4773431862b2670608fc6",
+      "bytes": 354
+    },
+    "whatsmyuri-sessions-v2-frozen.zip": {
+      "sha256": "ebc7eb3b92f425789d561e8ab64b4aa36cfa9d7f8a74861ca4c398aadcf35dc4",
+      "bytes": 2441390
+    },
+    "whatsmyuri-sessions-v2-inputs.json": {
+      "sha256": "c2b07691b5d8a857ad2eca2bf2715641f2e80851674655377595d9313cb88f3d",
+      "bytes": 58101
+    },
+    "whatsmyuri-sessions-v2-logs/session-background-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v2-logs/session-background-reference.log": {
+      "sha256": "cbb57984990c86f3d90c10230324bffabd32cb61408c611f97ca68827b4ca587",
+      "bytes": 72059
+    },
+    "whatsmyuri-sessions-v2-logs/session-capacity-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v2-logs/session-capacity-reference.log": {
+      "sha256": "cc8a20bae17f46e3c3be8a3d71f8cdab91e539769a09b005edbba588f71432cc",
+      "bytes": 55239
+    },
+    "whatsmyuri-sessions-v2-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v2-logs/session-manual-reference.log": {
+      "sha256": "567f9e3fa3b8e1c708fdaf77dfe6bee132e11ff8473425ed96ac46ccbc56dc04",
+      "bytes": 10099362
+    },
+    "whatsmyuri-sessions-v2-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v2-logs/session-startup-reference.log": {
+      "sha256": "ff8df563b8eb76645dc71cd8175f52b4c5d6f77540f5a3ef014078d1442a74d9",
+      "bytes": 44816
+    },
+    "whatsmyuri-sessions-v2-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v2-logs/session-timeout0-reference.log": {
+      "sha256": "f013661d2b88ab90798e176b7865e7029df17a8e72478bd6e2c8990804086c4a",
+      "bytes": 46377
+    },
+    "whatsmyuri-sessions-v2-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "whatsmyuri-sessions-v2-logs/session-timeout2-reference.log": {
+      "sha256": "5b7322766f6473408653fff036a6717ea8f979d8d274576432ffde0919268f8f",
+      "bytes": 45125
+    },
+    "whatsmyuri-sessions-v2-native-binding.json": {
+      "sha256": "ecf6054a0cc85d8c6d83bb4c36c87489aebf41e966f837f20d9cb41f3051ed4b",
+      "bytes": 58358
+    },
+    "whatsmyuri-sessions-v2-observations.json": {
+      "sha256": "61e04d4066e295742bb8b02d3c8f07b7c29e2c0c1531e318abb0dff157a090b7",
+      "bytes": 20974698
+    },
+    "whatsmyuri-sessions-v2-result.json": {
+      "sha256": "d9d54c1652676e8f9b1e4c743ba3fecf81e2c7c004e82cf74377a25eaed7c8ae",
+      "bytes": 34
+    },
+    "whatsmyuri-sessions-v2-source.zip": {
+      "sha256": "ebc7eb3b92f425789d561e8ab64b4aa36cfa9d7f8a74861ca4c398aadcf35dc4",
+      "bytes": 2441390
+    },
+    "whatsmyuri-wire-analysis-v1.json": {
+      "sha256": "b0ece867484ce4a8cd4198c7fbe8c9bae522a2f11c6a500b81769c7696ed74f5",
+      "bytes": 12788
+    }
+  }
+}

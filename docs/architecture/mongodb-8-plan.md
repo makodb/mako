@@ -5815,3 +5815,37 @@ passing total. Full-suite expectations become 1,230,804 Python checks including
 remain 36 partial and 124 pending; completion and inventory-audit flags remain
 false. Remaining expression dependencies, complete error/resource/optimizer
 audits, security, replication and distributed execution are unfinished.
+
+
+### Client address diagnostic
+
+Added `whatsmyuri` using the active connection's stored peer address. The command
+shares ordered request metadata validation with the existing diagnostics, while
+retaining its own transaction validation and help text. It rejects document
+sequences at the reference phase. The TCP decoder preserves duplicate fields
+for this command. Embedded calls without a remote address return an explicit
+internal error.
+
+All 537 initial reference cases failed on the baseline because the command was
+unknown. The first implementation passed those cases; a further 144 wire
+histories found 28 document-sequence differences. The final implementation fixes
+them. The wire histories cover checksums, moreToCome, subsequent commands on the
+same socket, sequence validation order and all three supported compressors.
+Fourteen session-activity histories check attachment before later command errors.
+The raw tests assert every successful address against the socket before
+normalizing the ephemeral port. Node tests check stable addresses with one pooled
+connection and distinct addresses for separate clients.
+
+All 309 Rust tests, formatting, strict Clippy/build and 68 Node scenarios pass.
+The registered session suite passes 10,923 checks. A separate runtime passes 695;
+681 command/wire histories overlap with the session suite, leaving 10,937
+distinct targeted Python passes. Captures, the first wire failure, the fixture
+label correction, source bindings and binaries are indexed in
+`tests/mongodb/whatsmyuri_observations_provenance.json`.
+
+Full-suite expectations become 1,231,499 Python checks including 24 safety checks
+and 68 Node scenarios, not a full-suite pass. Frozen earlier full runs continue
+with their original sources. The command inventory now has 37 partial and 123
+pending entries; completion and inventory-audit flags remain false. IPv6
+transport, remaining generic arguments, wider resource/concurrency validation,
+security, replication and distributed execution remain unfinished.

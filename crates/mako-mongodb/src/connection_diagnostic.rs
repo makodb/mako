@@ -8,7 +8,10 @@ use crate::{
 use bson::{doc, Document};
 
 pub(crate) fn handles(name: &str) -> bool {
-    matches!(name, "buildInfo" | "buildinfo" | "connectionStatus")
+    matches!(
+        name,
+        "buildInfo" | "buildinfo" | "connectionStatus" | "whatsmyuri"
+    )
 }
 
 pub(crate) fn execute(
@@ -41,11 +44,11 @@ pub(crate) fn execute(
     {
         read_metadata::read_preference_field(field)?;
     }
-    if name == "buildInfo" && has_document_sequences {
+    if matches!(name, "buildInfo" | "whatsmyuri") && has_document_sequences {
         return Err(Error::new(
             40472,
             "Location40472",
-            "The buildInfo command does not support document sequences.",
+            format!("The {name} command does not support document sequences."),
         ));
     }
     let mut privileges = false;
@@ -74,10 +77,10 @@ pub(crate) fn execute(
     request.session.validate(name)?;
     request_metadata::validate_database(&request.database)?;
     if crate::distinct::help_requested(&request.command)? {
-        let text = if name == "buildInfo" {
-            "get version #, etc.\n{ buildinfo:1 }"
-        } else {
-            "no help defined"
+        let text = match name {
+            "buildInfo" => "get version #, etc.\n{ buildinfo:1 }",
+            "whatsmyuri" => "{whatsmyuri:1}",
+            _ => "no help defined",
         };
         return Ok(doc! {"help":format!("help for: {name} {text}"),"ok":1.0});
     }
@@ -95,6 +98,9 @@ pub(crate) fn execute(
     read_metadata::check_deadline(deadline)?;
     if name == "buildInfo" {
         return Ok(build_info());
+    }
+    if name == "whatsmyuri" {
+        return Ok(doc! {"you":crate::operation::client_address()?,"ok":1.0});
     }
     // Authentication is not enabled by this endpoint. These arrays describe
     // authenticated identities, not anonymous access granted by server policy.
@@ -189,5 +195,55 @@ mod tests {
             differences.join("\n")
         );
         assert_eq!(count, 1611);
+    }
+
+    #[test]
+    fn remote_address_contracts_match_reference() {
+        let registry = crate::operation::Registry::new("test".into());
+        let connection = registry.connect(1, Some("127.0.0.1:27017".into())).unwrap();
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/whatsmyuri.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+        {
+            let (command, expected) = line.split_once('\t').unwrap();
+            let bytes = unhex(command);
+            let command = crate::codec::decode(&bytes).unwrap();
+            let _scope = connection.begin(&command).unwrap();
+            let mut actual = execute(&command, Some(&bytes), false, "whatsmyuri")
+                .unwrap_or_else(|error| error.response());
+            if actual.contains_key("you") {
+                assert_eq!(actual.get_str("you"), Ok("127.0.0.1:27017"));
+                actual.insert("you", "<observed-client-address>");
+            }
+            assert_eq!(
+                crate::codec::encode(&actual).unwrap(),
+                unhex(expected),
+                "case {count}: {command:?}, actual: {actual:?}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 537);
+    }
+
+    #[test]
+    fn remote_address_tracks_the_active_connection_scope() {
+        let registry = crate::operation::Registry::new("test".into());
+        let first = registry.connect(1, Some("127.0.0.1:32001".into())).unwrap();
+        let second = registry.connect(2, Some("[::1]:32002".into())).unwrap();
+        let command = doc! {"whatsmyuri":1,"$db":"admin"};
+        let _first_scope = first.begin(&command).unwrap();
+        assert_eq!(
+            crate::operation::client_address().unwrap(),
+            "127.0.0.1:32001"
+        );
+        {
+            let _second_scope = second.begin(&command).unwrap();
+            assert_eq!(crate::operation::client_address().unwrap(), "[::1]:32002");
+        }
+        assert_eq!(
+            crate::operation::client_address().unwrap(),
+            "127.0.0.1:32001"
+        );
     }
 }

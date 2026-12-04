@@ -358,6 +358,27 @@ pub(crate) fn registry() -> Result<Arc<Registry>> {
         .ok_or_else(|| Error::new(1, "InternalError", "missing operation scope"))
 }
 
+pub(crate) fn client_address() -> Result<String> {
+    CURRENT.with(|slot| {
+        let current = slot.borrow();
+        let current = current
+            .as_ref()
+            .ok_or_else(|| Error::new(1, "InternalError", "missing operation scope"))?;
+        let state = current.registry.state.lock().map_err(|_| poisoned())?;
+        state
+            .connections
+            .get(&current.connection)
+            .and_then(|client| client.address.clone())
+            .ok_or_else(|| {
+                Error::new(
+                    1,
+                    "InternalError",
+                    "current connection has no remote address",
+                )
+            })
+    })
+}
+
 pub(crate) fn current_token() -> Option<Arc<AtomicI32>> {
     CURRENT.with(|slot| {
         slot.borrow()

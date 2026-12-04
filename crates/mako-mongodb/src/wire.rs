@@ -558,6 +558,7 @@ impl<'a> Input<'a> {
                         | b"buildInfo"
                         | b"buildinfo"
                         | b"connectionStatus"
+                        | b"whatsmyuri"
                         | b"currentOp"
                         | b"killOp"
                         | b"planCacheClear"

@@ -3,7 +3,7 @@ import {MongoClient, BSON} from 'mongodb';
 
 const results=[];
 for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
-    const client=new MongoClient(`mongodb://${address}`,{directConnection:true,retryWrites:false,monitorCommands:true});
+    const client=new MongoClient(`mongodb://${address}`,{directConnection:true,retryWrites:false,monitorCommands:true,maxPoolSize:1});
     const requests=[];
     client.on('commandStarted',event=>requests.push({name:event.commandName,command:event.command}));
     await client.connect();
@@ -36,12 +36,29 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         const request=requests.findLast(event=>event.name==='connectionStatus').command;
         assert.deepEqual(BSON.serialize(request.lsid),BSON.serialize(session.id));
         assert.equal(request.txnNumber,undefined);
+        let observedAddress;
+        for (const database of ['admin','sample','other']) {
+            const reply=await client.db(database).command({whatsmyuri:1},{session});
+            assert.deepEqual(Object.keys(reply),['you','ok']);
+            assert.equal(reply.ok,1);
+            assert.match(reply.you,/^127\.0\.0\.1:\d+$/);
+            observedAddress??=reply.you;
+            assert.equal(reply.you,observedAddress);
+            result.push({you:'<observed-client-address>',ok:reply.ok});
+        }
+        const other=new MongoClient(`mongodb://${address}`,{directConnection:true,retryWrites:false});
+        try {
+            const reply=await other.db('admin').command({whatsmyuri:1});
+            assert.match(reply.you,/^127\.0\.0\.1:\d+$/);
+            assert.notEqual(reply.you,observedAddress);
+        } finally { await other.close(); }
         for (const [command,code] of [
             [{connectionStatus:1,showPrivileges:'bad'},14],
             [{connectionStatus:1,unknown:1},40415],
             [{connectionStatus:1,apiVersion:'1',apiStrict:true},323],
             [{buildInfo:1,apiVersion:'1',apiStrict:true},323],
             [{buildinfo:1,writeConcern:{w:1}},72],
+            [{whatsmyuri:1,apiVersion:'1',apiStrict:true},323],
         ]) {
             await assert.rejects(client.db('admin').command(command,{session}),error=>{
                 assert.equal(error.code,code);

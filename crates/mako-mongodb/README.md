@@ -1425,3 +1425,26 @@ pending for this candidate. Their independent frozen runs continue. Full-suite
 expectations become 1,230,804 Python checks including 24 safety checks and 68 Node
 scenarios; this is not a full-suite pass. Complete error, resource, optimizer,
 security and distributed compatibility audits remain open.
+
+
+## Client connection address
+
+`whatsmyuri` returns the remote address of the active TCP connection. It uses
+the connection registry, so repeated calls on one socket return the same address
+and separate clients receive their own addresses. Ordered generic fields, help,
+Stable API rejection, session attachment, concerns and document-sequence errors
+follow the captured MongoDB 8.0.38 behavior. Direct embedded calls without a
+network connection return an internal error because no remote address exists.
+
+Validation passes 537 command cases, 144 persistent/checksummed/compressed wire
+histories and 14 session-activity histories. Successful address replies are
+checked against the socket before their ephemeral port is normalized. The full
+registered session suite passes 10,923 checks. Including protocol checks and
+excluding overlap gives 10,937 distinct targeted Python passes. All 309 Rust
+tests, formatting, strict Clippy/build and 68 Node scenarios pass.
+
+Evidence is indexed in `tests/mongodb/whatsmyuri_observations_provenance.json`.
+Full-suite expectations become 1,231,499 Python checks including 24 safety checks
+and 68 Node scenarios, not a full-suite pass. IPv6 transport, broader generic
+options, resource/concurrency audits, security and distributed deployments remain
+open. The command remains partial in the compatibility inventory.

@@ -1977,8 +1977,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validatedbmetadata/"
     },
     "whatsmyuri": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/whatsmyuri/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/whatsmyuri/",
+      "evidence": [
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/tests/fixtures/whatsmyuri.tsv",
+        "tests/mongodb/whatsmyuri_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/session_cache_suite.py",
+        "tests/mongodb/whatsmyuri_observations_provenance.json"
+      ],
+      "gaps": [
+        "IPv6 transport and remaining generic arguments, cancellation, resource and concurrency audits",
+        "TLS, authentication, authorization and distributed deployment behavior"
+      ]
     },
     "getMore": {
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getMore/",
@@ -5016,7 +5030,8 @@
     "PlanCacheClear now accepts ordinary driver sessions after shared validation. All 336 new metadata/activity cases pass, along with the previously failing 120-case command group and existing cache/cursor lifetime checks. Validation passes 280 Rust tests, strict Clippy/build, 11723 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1226412 Python checks including 24 safety checks, not a full-suite pass. Other command options, deadlines, duplicate fields and distributed features remain incomplete. See tests/mongodb/plan_cache_session_observations_provenance.json.",
     "PlanCacheClear honors positive command deadlines and ordered generic metadata and duplicate-field rules. All 1536 new cases pass, resolving 1114 baseline differences including 380 connection closures. Validation passes 281 Rust tests, strict Clippy/build, 13115 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1227948 Python checks including 24 safety checks, not a full-suite pass. Nested query duplicates, broader generic/namespace audits, collations, plan families, security and distributed features remain incomplete. See tests/mongodb/plan_cache_metadata_observations_provenance.json.",
     "PlanCacheClear namespace validation now matches early database/prefix checks, later empty-collection errors and dollar-database read lookups. All 1116 new histories pass, resolving 135 baseline differences. Validation passes 281 Rust tests, strict Clippy/build, 13991 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1229064 Python checks including 24 safety checks, not a full-suite pass. Arbitrary-byte namespaces, broader namespace lifecycle, query duplicates, comment bounds, collations, plan families and distributed features remain incomplete. See tests/mongodb/plan_cache_namespace_observations_provenance.json.",
-    "Regex expressions validate UTF-8 once for repeated matches and preserve checked matching for malformed strings or invalid boundaries. All 1740 new histories pass, resolving 1044 existing error-message differences. Validation passes 307 Rust tests, strict Clippy/build, 102679 distinct targeted Python checks and 68 Node scenarios. The 60 large-subject and 36 capture-limit comparisons remain pending for this candidate. Full-suite expectations are 1230804 Python checks including 24 safety checks, not a full-suite pass. Remaining expression, error, optimizer, resource and distributed audits are open. See tests/mongodb/regex_utf8_observations_provenance.json."
+    "Regex expressions validate UTF-8 once for repeated matches and preserve checked matching for malformed strings or invalid boundaries. All 1740 new histories pass, resolving 1044 existing error-message differences. Validation passes 307 Rust tests, strict Clippy/build, 102679 distinct targeted Python checks and 68 Node scenarios. The 60 large-subject and 36 capture-limit comparisons remain pending for this candidate. Full-suite expectations are 1230804 Python checks including 24 safety checks, not a full-suite pass. Remaining expression, error, optimizer, resource and distributed audits are open. See tests/mongodb/regex_utf8_observations_provenance.json.",
+    "whatsmyuri now returns the active TCP connection address and matches ordered validation, help, session attachment and document-sequence rejection. All 695 new histories pass: 537 command, 144 wire and 14 session-activity cases. Validation passes 309 Rust tests, strict Clippy/build, 10937 distinct targeted Python checks and 68 Node scenarios. Full-suite expectations are 1231499 Python checks including 24 safety checks, not a full-suite pass. The inventory has 37 partial and 123 pending commands; full support and the inventory audit remain incomplete. See tests/mongodb/whatsmyuri_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
