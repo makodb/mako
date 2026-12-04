@@ -1305,18 +1305,65 @@ with 873 existing skips, FTS/PostgreSQL compilation, strict C binding lint and
 suite retains its 70 recorded expectations and seven existing bytea gaps.
 Core lint adds no findings to its 104 existing findings; its strict run still
 returns 101. This draft has not been integrated or qualified on native Mako.
-The concurrent native run uses the earlier merge checkpoint. An independent
-provider now registers all four later C fixtures, including scalar compounds.
-Its 85 suites contain 429 modes and 430 native fixture tests. It has not run
-yet. The local
-callback allocation-failure flag does not yet establish the complete nested,
-connection-wide OOM lifecycle.
+The earlier merge native run has now completed: 302 selected checks and
+45,385 observations passed on RocksDB; 301 checks and 45,378 observations
+passed on Masstree. One Masstree initialization failed before its SQL body,
+after a saved Commit. Copied-history recovery returned Commit twice across
+coordinator reopen, and a separate fresh recheck matched all seven observations.
+The failure remains in the original result, and its cause remains open.
+
+The result API provider registers 85 suites, 429 modes and 430 native fixture
+tests. Its first run passed the 2,592 scalar ownership observations but timed
+out after 180 seconds in the error-code fixture. It produced 1,026 of 2,641
+observations; the last reported unavailable participant completion after a saved
+Abort. The peer shut down when the timed-out parent's stdin closed. This is
+consistent with deadline-induced peer loss; it does not establish a storage
+liveness defect. The original output and 52-file history archive are retained.
+Copied-history recovery returned Abort twice across coordinator reopen without
+replaying SQL or changing the original history. This run is incomplete and has
+no passing native qualification claim.
+The local callback allocation-failure flag does not yet establish the complete
+nested, connection-wide OOM lifecycle.
 
 The records retain the initial missing exports, behavioral differences and
 intermediate build failures. An edit-driver retry duplicated a field, and a
 later build referenced a private subtype enum. Both compile failures were fixed
 before the passing C run. The original invalid-byte and schema-diagnostic
 differences remain available for comparison.
+
+## Callback transaction draft
+
+The independent `turso-result-transaction-draft` starts from `5247707acf`.
+Its checkpoint is `20e7a1ee01ec4953a0577bac399d6256b770ce7b`, tree
+`3c82b991ea9826c9606ad3907785820951dde88c`.
+Callback error codes now determine whether an error rolls back the statement
+or the whole transaction, including earlier writes. Read-only interruption and
+constant SELECTs keep their SQLite exceptions. Failed DML clears `changes()`.
+A full rollback clears named savepoints on every backend. The C API converts
+`SQLITE_IOERR_NOMEM` to `SQLITE_NOMEM` after applying IOERR rollback rules.
+
+The original 241 observations exposed 128 differences. The expanded 937
+observations exposed 609 differences and now match both release and debug
+SQLite. They cover twelve SQL shapes, autocommit, explicit BEGIN, application
+savepoints, partial writes, triggers, RETURNING, conflict clauses, extended
+error codes and actual callback allocation failure. Intermediate failures,
+including the missing Rust error-code constant, remain recorded. All 31,922
+selected C observations now match. Regression qualification passes 2,302 Rust
+tests, 24,455 frontend SQL tests with 873 existing skips, FTS/PostgreSQL builds,
+strict C binding lint and 24 PostgreSQL scalar cases. Core lint retains 104
+existing findings with no new findings. Two new C sanitizer runs pass with
+linked database libraries uninstrumented.
+
+Forty comparison rows prove that eight error-code groups and twelve transaction
+groups preserve every original scenario. Only the API-availability observation
+repeats across groups. The independent native provider has 86 suites, 448 modes
+and 449 fixture tests. Its current qualification selects 325 checks and 59,729
+C observations per engine, with the same 180-second deadline per case. That
+native run is in progress. A separate 61-observation sibling-statement probe
+finds seven remaining differences: six paused SELECT cases lose their remaining
+rows, and direct ROLLBACK returns BUSY with a paused RETURNING statement where
+SQLite permits rollback. Both direct ROLLBACK failures also reproduce on the
+parent checkpoint. These gaps remain open. No runtime draft is integrated yet.
 
 ## Source and records
 
@@ -1794,8 +1841,22 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-api-capi-inventory-01.json` | 121 exports, 157 missing reference functions and three globals, eight stubs and 42 declaration differences |
 | `sql-result-api-qualification-01.json`, `sql-limits-core-clippy-audit-46.json` | Full frontend regression checks pass; no new core lint findings |
 | `sql-result-api-checkpoint-01.json` | Committed result API source, hashes and patch archives |
-| `sql-compound-merge-native-failure-01.json` | Masstree callback-length fixture initialization reports saved Commit with participant completion timeout; original run continues |
+| `sql-compound-merge-native-failure-01.json` | Masstree callback-length fixture initialization reports saved Commit with participant completion timeout; original run now finished with that failure retained |
 | `sql-compound-merge-native-failure-archive-01.json` | Verified archive of the 52 original failed-history files; original retained untouched |
 | `sql-limits-mainline-49.json`, `sql-limits-mainline-50.json` | Mainline already included; no merge required |
 
-| `sql-result-api-provider-preparation-01.json` | Independent provider prepared with 85 suites, 429 modes and 430 native fixture tests; native run not started |
+| `sql-result-api-provider-preparation-01.json` | Independent provider prepared with 85 suites, 429 modes and 430 native fixture tests; first native run retained incomplete after an error-code fixture timeout |
+
+| `sql-compound-merge-native-result-01.json`, `sql-compound-merge-native-audit-02.json` | Completed parent selection with one retained initialization failure |
+| `sql-compound-merge-native-recovery-01.json`, `sql-compound-merge-group-recheck-01.json` | Copied history resolves Commit twice; fresh unchanged SQL recheck passes |
+| `sql-result-api-native-result-01.json`, `sql-result-api-native-failure-01.json` | Later fixture timeout and partial observations retained |
+| `sql-result-api-native-failure-archive-01.json`, `sql-result-api-native-recovery-01.json` | Original history archived; copied history resolves Abort twice |
+| `sql-result-transactions-expanded-before-02.json`, `sql-result-transactions-expanded-after-04.json` | 937 transaction observations, 609 initial differences, all matching after fixes |
+| `sql-result-transaction-c-after-01.json` | All 31,922 selected C observations match SQLite |
+| `sql-result-transaction-groups-01.json` | Smaller groups preserve all original scenario coverage |
+| `sql-result-transaction-c-sanitizer-01.json` | Both new transaction C sanitizer runs pass; database libraries uninstrumented |
+| `sql-result-transactions-sibling-before-01.json`, `sql-result-transactions-sibling-before-02.json`, `sql-result-transactions-sibling-parent-01.json` | Expanded 61-observation sibling probe retains seven differences; direct ROLLBACK gaps reproduce on the parent |
+| `sql-limits-mainline-51.json` | Mainline already included; no merge required |
+| `sql-result-transaction-qualification-01.json`, `sql-limits-core-clippy-audit-47.json` | Full frontend regression selection passes; no new core lint findings |
+| `sql-result-transaction-checkpoint-01.json` | Committed transaction source, hashes and patch archives |
+| `sql-result-transaction-provider-preparation-01.json` | Independent 86-suite provider prepared; native qualification running |
