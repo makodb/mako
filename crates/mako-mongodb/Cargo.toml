@@ -13,7 +13,7 @@ bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }
 crc32c = "0.6"
 mako-mongodb-compression = { path = "../mako-mongodb-compression" }
 num-bigint = "0.4"
-pcre2 = "=0.2.11"
+pcre2 = { version = "=0.2.11", path = "../../third-party/pcre2-0.2.11" }
 sha2 = "0.10"
 sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
 tempfile = "3"

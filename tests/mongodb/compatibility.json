@@ -3637,7 +3637,10 @@
         "tests/mongodb/expression_regex_nested_cases.py",
         "tests/mongodb/expression_regex_driver.mjs",
         "tests/mongodb/expression_regex_observations_provenance.json",
-        "tests/mongodb/expression_regex_large_sweep_provenance.json"
+        "tests/mongodb/expression_regex_large_sweep_provenance.json",
+        "third-party/pcre2-0.2.11/MAKO_PATCH.md",
+        "tests/mongodb/regex_utf8_cases.py",
+        "tests/mongodb/regex_utf8_observations_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
@@ -3660,7 +3663,10 @@
         "tests/mongodb/expression_regex_nested_cases.py",
         "tests/mongodb/expression_regex_driver.mjs",
         "tests/mongodb/expression_regex_observations_provenance.json",
-        "tests/mongodb/expression_regex_large_sweep_provenance.json"
+        "tests/mongodb/expression_regex_large_sweep_provenance.json",
+        "third-party/pcre2-0.2.11/MAKO_PATCH.md",
+        "tests/mongodb/regex_utf8_cases.py",
+        "tests/mongodb/regex_utf8_observations_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
@@ -3683,7 +3689,10 @@
         "tests/mongodb/expression_regex_nested_cases.py",
         "tests/mongodb/expression_regex_driver.mjs",
         "tests/mongodb/expression_regex_observations_provenance.json",
-        "tests/mongodb/expression_regex_large_sweep_provenance.json"
+        "tests/mongodb/expression_regex_large_sweep_provenance.json",
+        "third-party/pcre2-0.2.11/MAKO_PATCH.md",
+        "tests/mongodb/regex_utf8_cases.py",
+        "tests/mongodb/regex_utf8_observations_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
@@ -5006,7 +5015,8 @@
     "Raw BSON field names pass 678 new reference histories and resolve all 28 pending corruption cases. Validation passes 280 Rust tests, strict Clippy/build, 29628 distinct targeted Python checks and 68 Node scenarios. A separate 120-case command group retains 24 existing planCacheClear implicit-session mismatches and is excluded from passing counts. Both BSON pending lists are empty, but broader BSON/operator/protocol and feature audits remain incomplete. Full-suite expectations are 1226076 Python checks including 24 safety checks and 68 Node scenarios, not a full-suite pass. See tests/mongodb/raw_field_name_observations_provenance.json.",
     "PlanCacheClear now accepts ordinary driver sessions after shared validation. All 336 new metadata/activity cases pass, along with the previously failing 120-case command group and existing cache/cursor lifetime checks. Validation passes 280 Rust tests, strict Clippy/build, 11723 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1226412 Python checks including 24 safety checks, not a full-suite pass. Other command options, deadlines, duplicate fields and distributed features remain incomplete. See tests/mongodb/plan_cache_session_observations_provenance.json.",
     "PlanCacheClear honors positive command deadlines and ordered generic metadata and duplicate-field rules. All 1536 new cases pass, resolving 1114 baseline differences including 380 connection closures. Validation passes 281 Rust tests, strict Clippy/build, 13115 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1227948 Python checks including 24 safety checks, not a full-suite pass. Nested query duplicates, broader generic/namespace audits, collations, plan families, security and distributed features remain incomplete. See tests/mongodb/plan_cache_metadata_observations_provenance.json.",
-    "PlanCacheClear namespace validation now matches early database/prefix checks, later empty-collection errors and dollar-database read lookups. All 1116 new histories pass, resolving 135 baseline differences. Validation passes 281 Rust tests, strict Clippy/build, 13991 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1229064 Python checks including 24 safety checks, not a full-suite pass. Arbitrary-byte namespaces, broader namespace lifecycle, query duplicates, comment bounds, collations, plan families and distributed features remain incomplete. See tests/mongodb/plan_cache_namespace_observations_provenance.json."
+    "PlanCacheClear namespace validation now matches early database/prefix checks, later empty-collection errors and dollar-database read lookups. All 1116 new histories pass, resolving 135 baseline differences. Validation passes 281 Rust tests, strict Clippy/build, 13991 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1229064 Python checks including 24 safety checks, not a full-suite pass. Arbitrary-byte namespaces, broader namespace lifecycle, query duplicates, comment bounds, collations, plan families and distributed features remain incomplete. See tests/mongodb/plan_cache_namespace_observations_provenance.json.",
+    "Regex expressions validate UTF-8 once for repeated matches and preserve checked matching for malformed strings or invalid boundaries. All 1740 new histories pass, resolving 1044 existing error-message differences. Validation passes 307 Rust tests, strict Clippy/build, 102679 distinct targeted Python checks and 68 Node scenarios. The 60 large-subject and 36 capture-limit comparisons remain pending for this candidate. Full-suite expectations are 1230804 Python checks including 24 safety checks, not a full-suite pass. Remaining expression, error, optimizer, resource and distributed audits are open. See tests/mongodb/regex_utf8_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

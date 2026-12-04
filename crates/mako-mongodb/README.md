@@ -1398,3 +1398,30 @@ expectation is now 1,229,064 Python checks including 24 safety checks and 68 Nod
 scenarios, not a full-suite pass. Arbitrary-byte namespace handling, nested query
 duplicates, comment bounds, nonbinary collations, complete plan families,
 security, replication and distributed execution remain unfinished.
+
+
+## Regex UTF-8 matching
+
+Regex expressions validate a valid UTF-8 subject once before iterating over its
+matches. A small patch to the pinned pcre2 0.2.11 Rust wrapper accepts `&str` and
+checks the starting character boundary before using `PCRE2_NO_UTF_CHECK`.
+Malformed strings and offsets inside a character retain the checked byte path.
+The native PCRE2 10.40 library and Unicode matching rules remain unchanged.
+Execution errors now include the reference operator-specific diagnostics, and
+captures that split a UTF-8 character return the reference boundary error.
+
+All 1,740 new literal/stored string histories pass, resolving 1,044 existing
+error-message differences. Validation passes 307 Rust tests, formatting, strict
+Clippy/build, 102,679 distinct targeted Python checks and 68 Node scenarios.
+The Rust count includes 26 vendored wrapper tests, two of them new. A focused
+wrapper benchmark measured 96,000 Unicode matches at 11.36 seconds with repeated
+validation and 18.26 milliseconds with validation skipped after checking the
+subject. Match counts and capture checksums agree. This is a wrapper benchmark,
+not an end-to-end server throughput result.
+
+Evidence is indexed in `tests/mongodb/regex_utf8_observations_provenance.json`.
+The 60-case large-subject reference sweep and 36 capture-limit cases remain
+pending for this candidate. Their independent frozen runs continue. Full-suite
+expectations become 1,230,804 Python checks including 24 safety checks and 68 Node
+scenarios; this is not a full-suite pass. Complete error, resource, optimizer,
+security and distributed compatibility audits remain open.

@@ -181,6 +181,7 @@ from expression_regex_cases import (expression_regex_parser, expression_regex_va
 from expression_regex_context_cases import (expression_regex_raw, expression_regex_scopes,
     expression_regex_updates, expression_regex_resources, expression_regex_capture_limits)
 from expression_regex_nested_cases import expression_regex_nested
+from regex_utf8_cases import regex_utf8_inputs
 from expression_replace_all_bytes_cases import (
     expression_replace_all_bytes,
     expression_replace_all_buffer_limits,
@@ -1082,6 +1083,7 @@ def main():
                                           + expression_regex_nested(addresses, client)
                                           + expression_regex_resources(addresses, client)
                                           + expression_regex_capture_limits(addresses, client)
+                                          + regex_utf8_inputs(addresses, client)
                                           + expression_sqrt_parser(addresses, client)
                                           + expression_sqrt_values(addresses, client)
                                           + expression_sqrt_precision(addresses, client)

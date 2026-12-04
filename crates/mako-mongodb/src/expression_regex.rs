@@ -204,14 +204,19 @@ impl Function {
 
     fn matches(&self, regex: &Regex, input: &[u8]) -> Result<Value> {
         let mut locations = regex.capture_locations();
+        // Validate once for repeated matches. Invalid BSON string bytes retain
+        // the checked PCRE path and its existing error behavior.
+        let utf8 = std::str::from_utf8(input).ok();
         let mut start = 0;
         let mut points = 0;
         let mut total = 0usize;
         let mut output = Vec::new();
         loop {
-            let result = regex
-                .captures_read_at(&mut locations, input, start)
-                .map_err(|_| error(if self.classic { 51156 } else { 5073403 }))?;
+            let result = match utf8 {
+                Some(input) => regex.captures_read_utf8_at(&mut locations, input, start),
+                None => regex.captures_read_at(&mut locations, input, start),
+            }
+            .map_err(|failure| matching_error(self.name, self.classic, failure))?;
             let Some(found) = result else {
                 break;
             };
@@ -462,6 +467,21 @@ fn named_error(name: &str, code: i32) -> Error {
     error
 }
 
+fn matching_error(name: &str, classic: bool, failure: pcre2::Error) -> Error {
+    if !classic {
+        return named_error(name, 5073403);
+    }
+    let message = failure.to_string();
+    let detail = message
+        .strip_prefix("PCRE2: error matching: ")
+        .unwrap_or(&message);
+    Error::new(
+        51156,
+        "Location51156",
+        format!("Error occurred while executing the regular expression in {name}. Result code: {detail}"),
+    )
+}
+
 fn point_width(byte: u8) -> usize {
     if byte < 0x80 {
         1
@@ -482,7 +502,12 @@ fn error(code: i32) -> Error {
         51156, 16493, 12407700, 5073401, 5073402, 5073403, 5073406, 5126601, 5126602, 5126603,
         5126604, 5126605, 5126606
     );
-    Error::new(code, name, "invalid regex expression argument or result")
+    let message = if code == 12407700 {
+        "regex match boundary falls inside a UTF-8 character"
+    } else {
+        "invalid regex expression argument or result"
+    };
+    Error::new(code, name, message)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ]; then
 fi
 cargo fmt --manifest-path crates/Cargo.toml -p mako-mongodb -p sto-rocksdb -p mrx-rocks -- --check
 cargo test --manifest-path crates/Cargo.toml -p mako-mongodb -p sto-rocksdb -p mrx-rocks --locked
+cargo test --manifest-path crates/Cargo.toml -p pcre2 --lib --locked
 cargo clippy --manifest-path crates/Cargo.toml -p mako-mongodb -p sto-rocksdb -p mrx-rocks --all-targets --locked --no-deps -- -D warnings
 cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
 python3 tests/mongodb/provision.py

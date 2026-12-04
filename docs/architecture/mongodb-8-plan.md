@@ -5775,3 +5775,43 @@ statuses remain 36 partial and 124 pending, with completion and inventory-audit
 flags false. Arbitrary-byte namespaces and remaining namespace lifecycle audits,
 nested query duplicates, comment bounds, collations, plan families, security,
 replication and distributed execution remain unfinished.
+
+
+### Regex UTF-8 validation and execution errors
+
+The large-subject regression investigation found that the Rust PCRE wrapper
+revalidated the remaining UTF-8 input on every match. Added a safe `&str` entry
+point in a vendored copy of the exact pcre2 0.2.11 release. It checks character
+boundaries before skipping PCRE's redundant validation. Invalid input bytes and
+invalid start boundaries retain the original checked API. The wrapper's capture
+values remain byte slices, including patterns containing `\C`.
+
+The new wrapper tests compare captures and errors at all byte offsets across
+ASCII, Unicode, empty strings, NUL, anchors, lookbehind and byte-splitting
+patterns in UTF and byte modes. All 26 wrapper tests and the 281 server and
+compression tests pass. Formatting, strict Clippy and the locked build pass.
+
+Added 1,740 reference histories covering stored and literal valid/malformed
+string bytes with all three regex expressions in project and group execution.
+The previous binary and the first optimized binary produced identical replies,
+including 1,044 error-message differences. The final candidate fixes those
+diagnostics, and all histories now pass without relaxing the comparator.
+Existing regex semantics, matching, scopes, writes, raw strings and legacy BSON
+regressions bring the distinct targeted Python total to 102,679 after excluding
+28 repeated protocol checks. All 68 Node scenarios pass.
+
+The focused wrapper benchmark preserves counts and capture checksums at ten
+paired ASCII/Unicode sizes. At 96,000 matches over 224,000 UTF-8 bytes, repeated
+validation took 11.36 seconds and the new API took 18.26 milliseconds. These are
+wrapper measurements, not server throughput. The initial linker and unavailable
+JIT attempts are retained along with the successful diagnostic probes, upstream
+archive, patch, source manifests, test captures and binaries. Evidence is indexed
+in `tests/mongodb/regex_utf8_observations_provenance.json`.
+
+The 60 large-subject and 36 capture-allocation comparisons remain pending on the
+final candidate. Frozen runs continue separately and are excluded from the
+passing total. Full-suite expectations become 1,230,804 Python checks including
+24 safety checks and 68 Node scenarios, not a full-suite pass. Command statuses
+remain 36 partial and 124 pending; completion and inventory-audit flags remain
+false. Remaining expression dependencies, complete error/resource/optimizer
+audits, security, replication and distributed execution are unfinished.
