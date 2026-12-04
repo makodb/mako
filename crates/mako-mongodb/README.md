@@ -11,11 +11,11 @@ operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
 
-BSON string payloads retain arbitrary bytes through reads, writes, indexes,
-expression values, spills and restart. The local `bson` 2.15.0 dependency adds
-an explicit raw-string variant; Mako's codec preserves its BSON string type.
-Malformed field names, variable/field paths and legacy text types remain open
-representation work. Generic Serde conversion rejects raw strings explicitly.
+BSON field names, string payloads and accepted legacy text values retain their
+original bytes in the server's BSON representation. Targeted tests cover reads,
+writes, indexes, expression values, spills and restart. Generic Serde conversion
+rejects raw names and values explicitly. Remaining representation and operator
+audits are tracked below.
 
 ## Run the tests
 
@@ -1324,8 +1324,9 @@ secondary keys, and storage/index metadata across reopen and a later update.
 Validation passes 280 Rust tests, formatting, strict Clippy/build, 29,628 distinct
 targeted Python checks and 68 Node driver scenarios. A separate 120-case command
 group initially exposed 24 existing `planCacheClear` session mismatches, excluded
-from that checkpoint's passing total. The update below resolves them. Evidence and failed attempts are indexed
-in `tests/mongodb/raw_field_name_observations_provenance.json`.
+from that checkpoint's passing total. The update below resolves them. Evidence
+and failed attempts are indexed in
+`tests/mongodb/raw_field_name_observations_provenance.json`.
 
 These checks do not establish complete raw-name or BSON compatibility. The
 remaining work includes byte-exact diagnostics in other parsers, duplicate
