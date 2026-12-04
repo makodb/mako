@@ -37,6 +37,9 @@ pub(crate) use binary::Binary;
 #[path = "arithmetic_logarithm.rs"]
 mod logarithm;
 
+#[path = "arithmetic_exponential.rs"]
+mod exponential;
+
 pub(crate) fn cast_decimal(value: &Bson) -> Decimal128 {
     Decimal::from_bson(value).encode()
 }

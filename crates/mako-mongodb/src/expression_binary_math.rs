@@ -22,6 +22,7 @@ impl Function {
             Binary::Divide => "$divide",
             Binary::Modulo => "$mod",
             Binary::Log => "$log",
+            Binary::Pow => "$pow",
         }
     }
 
@@ -36,9 +37,9 @@ impl Function {
             .collect::<Result<Vec<_>>>()?
             .try_into()
             .map_err(|_| {
-                let message = if operator == "$log" {
+                let message = if matches!(operator, "$log" | "$pow") {
                     format!(
-                        "Expression $log takes exactly 2 arguments. {} were passed in.",
+                        "Expression {operator} takes exactly 2 arguments. {} were passed in.",
                         values.len()
                     )
                 } else {
@@ -52,6 +53,7 @@ impl Function {
                 "$divide" => Binary::Divide,
                 "$mod" => Binary::Modulo,
                 "$log" => Binary::Log,
+                "$pow" => Binary::Pow,
                 _ => unreachable!("binary arithmetic operators are dispatched explicitly"),
             },
             operands: Box::new(operands),
@@ -100,6 +102,31 @@ impl Function {
                 Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
             )
         };
+        if self.operation == Binary::Pow {
+            for (value, code, name, operand) in [
+                (&left, 28762, "Location28762", "base"),
+                (&right, 28763, "Location28763", "exponent"),
+            ] {
+                if !value.scalar().is_some_and(numeric) {
+                    return Err(if self.classic {
+                        Error::new(
+                            code,
+                            name,
+                            format!(
+                                "$pow's {operand} must be numeric, not {}",
+                                super::inspection::type_name(Some(value))
+                            ),
+                        )
+                    } else {
+                        Error::new(
+                            5154200,
+                            "Location5154200",
+                            "$pow only supports numeric types",
+                        )
+                    });
+                }
+            }
+        }
         if self.operation == Binary::Log {
             for (value, code, name, operand) in [
                 (&left, 28756, "Location28756", "argument"),
@@ -160,7 +187,7 @@ impl Function {
     }
 
     pub fn known_missing_initializer(&self) -> bool {
-        if self.operation == Binary::Log {
+        if matches!(self.operation, Binary::Log | Binary::Pow) {
             return false;
         }
         // A literal null eliminates the newer executor's remaining binding.

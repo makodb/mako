@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 111 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 113 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -6905,3 +6905,49 @@ and 121 pending; stages remain 19 partial and 28 pending. Expressions now includ
 111 partial entries. Complete raw-BSON, optimizer, collation, resource/lifecycle,
 platform and distributed execution audits remain open. Completion and inventory
 audit remain false.
+
+
+## Exponential and power expressions
+
+`$exp` and `$pow` now execute with observed MongoDB 8.0 numeric promotion,
+integer widths, overflow fallback, null propagation and complete errors.
+Power operands evaluate before null propagation in both executors. Integer
+powers retain int32 or int64 where representable and fall back to double on
+overflow. Decimal powers preserve signaling NaNs until calculation, use the
+pinned library's specialized base-two and base-ten operations, and retain the
+reference's final decimal coefficient and exponent.
+
+Validation passes 35,454 newly registered comparisons, 140,970 targeted Python
+checks, 354 native tests, formatting, strict Clippy/build and 72 Node scenarios.
+The 31,628 focused checks repeat in the 137,130-check broader run. An additional
+3,840 competing-operand cases passed on that same binary, were registered,
+and passed through their public test entry point. Their supplemental run
+repeats 14 protocol checks, which are excluded from the distinct total. Only
+one test import, one invocation and its unchanged probe file were added
+after the broad validation. Earlier test bodies and every native input remain
+identical. Comparisons cover raw
+BSON outputs, integer boundaries, non-finite payloads, optimizer/read contexts,
+cursor batches and pipeline writes. All new cases differ against the retained
+pre-exponential binary. The first candidate's 12 null/evaluation differences
+and 192 signaling-NaN differences remain captured in
+`tests/mongodb/exponential_provenance.json`.
+
+An initial Node assertion expected native-group errors after an identifier
+shortcut. MongoDB itself returned the classic error there. The corrected test
+asserts that exact error and separately checks the native-group error. Both
+failed runs and the corrected scenario remain recorded. The full integration
+runner now discovers every driver file. Its former explicit list omitted the
+facet and logarithm files that had passed in the standalone driver suite.
+The report now also counts the already-executed count driver, which its
+previous summary omitted. Three initial final-validation launches stopped on
+a Python function-name import error before starting any comparisons. Their
+frozen source and reproduced tracebacks remain recorded; registration was
+corrected before the successful validation runs.
+
+The registered full expectation is 1,324,500 Python checks including 24 safety
+checks and 72 Node scenarios. This is not a full-suite pass. The independent
+full run from 4f6b1cfe3 retains its own frozen source. Commands remain 39 partial
+and 121 pending; stages remain 19 partial and 28 pending. Expressions now have
+113 partial and 40 pending entries. Full raw-BSON, optimizer, collation,
+resource/lifecycle, platform and distributed audits remain open. Completion
+and inventory audit remain false.

@@ -514,10 +514,10 @@ impl Expression {
                         "$round" | "$trunc" => Ok(Self::Rounding(rounding::Function::parse(
                             operator, value, context,
                         )?)),
-                        "$abs" | "$ceil" | "$floor" | "$sqrt" | "$ln" | "$log10" => Ok(
+                        "$abs" | "$ceil" | "$floor" | "$sqrt" | "$ln" | "$log10" | "$exp" => Ok(
                             Self::UnaryMath(unary_math::Function::parse(operator, value, context)?),
                         ),
-                        "$subtract" | "$divide" | "$mod" | "$log" => Ok(Self::BinaryMath(
+                        "$subtract" | "$divide" | "$mod" | "$log" | "$pow" => Ok(Self::BinaryMath(
                             binary_math::Function::parse(operator, value, context)?,
                         )),
                         "$add" | "$multiply" => {

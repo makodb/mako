@@ -12,10 +12,14 @@ pub(crate) enum Unary {
     Sqrt,
     Ln,
     Log10,
+    Exp,
 }
 
 impl Unary {
     pub fn apply(self, value: &Bson, classic: bool) -> Result<Bson> {
+        if self == Self::Exp {
+            return Ok(super::exponential::natural(value));
+        }
         if matches!(self, Self::Ln | Self::Log10) {
             return super::logarithm::unary(value, self == Self::Log10, classic);
         }
@@ -45,7 +49,7 @@ impl Unary {
                 _ if value.is_nan() => f64::from_bits(value.to_bits() | (1u64 << 51)),
                 Self::Ceil => value.ceil(),
                 Self::Floor => value.floor(),
-                Self::Sqrt | Self::Ln | Self::Log10 => {
+                Self::Sqrt | Self::Ln | Self::Log10 | Self::Exp => {
                     unreachable!("nonlinear arithmetic is evaluated separately")
                 }
             }),

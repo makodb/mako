@@ -1,0 +1,1884 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-exponential-v2",
+  "candidate_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff",
+  "validation": {
+    "rust_tests": 354,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 35454,
+    "runtime": {
+      "exit": 0,
+      "checks": 137130,
+      "results": {
+        "protocol_cases": 14,
+        "exponential_values": 990,
+        "exponential_parser": 600,
+        "power_bases": 5400,
+        "exponential_precision": 3960,
+        "exponential_contexts": 9000,
+        "power_integers": 6864,
+        "power_signals": 4608,
+        "exponential_updates": 192,
+        "logarithm_values": 1320,
+        "logarithm_parser": 900,
+        "facet_logarithm_rotation": 72,
+        "logarithm_bases": 5400,
+        "logarithm_precision": 7920,
+        "logarithm_contexts": 11880,
+        "logarithm_signaling": 1280,
+        "logarithm_updates": 192,
+        "expression_binary_parser": 1008,
+        "expression_binary_values": 14700,
+        "expression_binary_precision": 2784,
+        "expression_binary_nan_payloads": 3072,
+        "expression_binary_order": 1116,
+        "expression_binary_optimization": 1080,
+        "expression_binary_updates": 40,
+        "expression_binary_composition": 120,
+        "expression_binary_variables": 12,
+        "expression_unary_parser": 1350,
+        "expression_unary_values": 1458,
+        "expression_unary_groups": 1458,
+        "expression_unary_precision": 3072,
+        "expression_unary_optimization": 1782,
+        "expression_unary_group_composition": 1536,
+        "expression_unary_updates": 60,
+        "expression_unary_composition": 135,
+        "expression_unary_variables": 18,
+        "expression_unary_shared_intermediates": 24,
+        "expression_sqrt_parser": 1350,
+        "expression_sqrt_values": 1458,
+        "expression_sqrt_precision": 7563,
+        "expression_sqrt_optimization": 10368,
+        "expression_sqrt_legacy": 36,
+        "expression_sqrt_updates": 40,
+        "expression_sqrt_unary_nulls": 2916,
+        "expression_sqrt_regex_bindings": 5184,
+        "facet_memory": 16,
+        "replace_diagnostics": 192,
+        "facet_rotation": 72,
+        "facet_pause": 42,
+        "facet_stage_cases": 492,
+        "facet_contexts": 288,
+        "facet_length": 144,
+        "facet_validation_cases": 272,
+        "cardinality_validation": 288,
+        "group_context_execution": 72,
+        "aggregate_cases": 3448,
+        "aggregate_transform_cases": 6331,
+        "group_counts": 130,
+        "operation_validation": 987,
+        "operation_pipeline": 24
+      }
+    },
+    "distinct_targeted_python": 140970,
+    "supplemental_order_runtime": {
+      "exit": 0,
+      "checks": 3854,
+      "results": {
+        "protocol_cases": 14,
+        "power_orders": 3840
+      }
+    },
+    "node_scenarios": 72,
+    "focused_python_repeated_in_runtime": 31628
+  },
+  "source_binding": {
+    "native_manifest": "exponential-native-v2-inputs.json",
+    "runtime_manifests": [
+      "exponential-focused-v3-inputs.json",
+      "exponential-runtime-v3-inputs.json",
+      "exponential-node-all-v3_inputs.json",
+      "exponential-order-v4-inputs.json"
+    ],
+    "native_reuse": "exponential-registration-v4.json",
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/exponential_provenance.json"
+    ]
+  },
+  "retained_baselines": [
+    {
+      "label": "exponential-value-baseline-v1",
+      "cases": 990,
+      "differences": 990,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "exponential-parser-baseline-v1",
+      "cases": 600,
+      "differences": 600,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "power-base-baseline-v1",
+      "cases": 5400,
+      "differences": 5400,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "exponential-precision-baseline-v1",
+      "cases": 3960,
+      "differences": 3960,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "exponential-context-baseline-v1",
+      "cases": 9000,
+      "differences": 9000,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "power-integer-baseline-v1",
+      "cases": 6864,
+      "differences": 6864,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "power-signal-baseline-v1",
+      "cases": 4608,
+      "differences": 4608,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "exponential-update-baseline-v1",
+      "cases": 192,
+      "differences": 192,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    },
+    {
+      "label": "power-order-baseline-v1",
+      "cases": 3840,
+      "differences": 3840,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b"
+    }
+  ],
+  "failed_attempts": [
+    {
+      "label": "exponential-context-candidate-v1",
+      "exit": 1,
+      "cases": 9000,
+      "differences": 12
+    },
+    {
+      "label": "power-signal-candidate-v1",
+      "exit": 1,
+      "cases": 4608,
+      "differences": 192
+    },
+    {
+      "label": "exponential-node-probe-v1",
+      "exit": 1,
+      "reason": "Incorrect native error expectation for identifier shortcut; reproduced on the reference server."
+    },
+    {
+      "label": "exponential-node-reference-v1",
+      "exit": 1,
+      "reason": "Reference confirms classic error 28764; corrected v2 also checks native 5154201 without the shortcut."
+    },
+    {
+      "label": "exponential-library-experiment-v1",
+      "cases": 42,
+      "differences": 8,
+      "reason": "Missing specialized kernels and final decimal cohort adjustment."
+    }
+  ],
+  "added_after_broad_validation": {
+    "before_integration_sha256": "13f98c5c4477033f3f01672b70d908bcd30aff82201eda72ecf855e9738d2c77",
+    "after_integration_sha256": "7bb325e3489de74f13473ec36aeb50e451860e418424e6d97bd124b64c3d5952",
+    "registered_file": "tests/mongodb/power_order_cases.py",
+    "probe_sha256": "b844ec9eff18f015c729db749257054bb37f5de07630ad49a45ff529ff43bdd4",
+    "reason": "An additional 3840 competing-operand cases passed against the same frozen binary. Register them and validate the public test entry point without repeating unchanged broad groups. Only one import, one test invocation and the unchanged probe file were added."
+  },
+  "failed_registration": "exponential-registration-failed-v2.json",
+  "registration_repair": {
+    "before_sha256": "d9c7523c6b05c835ed8eae3a1e0e8ddab2e0c2082254b5a4638c0db712b5cc62",
+    "after_sha256": "13f98c5c4477033f3f01672b70d908bcd30aff82201eda72ecf855e9738d2c77",
+    "failed_runtime_attempts": [
+      {
+        "label": "exponential-focused-v2",
+        "exit": 1,
+        "reason": "Integration imported power_signaling, but the unchanged probe exports power_signals. No server or comparison started.",
+        "frozen_integration_sha256": "d9c7523c6b05c835ed8eae3a1e0e8ddab2e0c2082254b5a4638c0db712b5cc62",
+        "reproduced_import_log": "exponential-focused-v2-import-failure-v3.txt",
+        "reproduced_import_log_sha256": "763d1524f2335cb6c80fb03d043fa52717c86cb9c35148b740b03de54ce36922"
+      },
+      {
+        "label": "exponential-runtime-v2",
+        "exit": 1,
+        "reason": "Integration imported power_signaling, but the unchanged probe exports power_signals. No server or comparison started.",
+        "frozen_integration_sha256": "d9c7523c6b05c835ed8eae3a1e0e8ddab2e0c2082254b5a4638c0db712b5cc62",
+        "reproduced_import_log": "exponential-runtime-v2-import-failure-v3.txt",
+        "reproduced_import_log_sha256": "32584ce09b6c1952aecd9be77328d93829f8b5e198c6fb6de941a023e16a971e"
+      },
+      {
+        "label": "exponential-node-all-v2",
+        "exit": 1,
+        "reason": "Integration imported power_signaling, but the unchanged probe exports power_signals. No server or comparison started.",
+        "frozen_integration_sha256": "d9c7523c6b05c835ed8eae3a1e0e8ddab2e0c2082254b5a4638c0db712b5cc62",
+        "reproduced_import_log": "exponential-node-all-v2-import-failure-v3.txt",
+        "reproduced_import_log_sha256": "6a0154659d896303a190175b7eb1180dfc57db909760daaed4d367a57bb4254d"
+      }
+    ],
+    "native_inputs_unchanged": 836
+  },
+  "driver_registration": {
+    "before_sha256": "2470523db11f88e1801057a00f1a96164fd0fcb9af6e9afeeba8ca8b8dae8e53",
+    "after_sha256": "58bdc990e2fc6eb113c469ad6182ace40bd5686fda2ad6e8fde996eda99745d3",
+    "previous_files": [
+      "driver.mjs",
+      "explain_driver.mjs",
+      "create_index_driver.mjs",
+      "drop_index_driver.mjs",
+      "secondary_hint_driver.mjs",
+      "secondary_aggregate_driver.mjs",
+      "count_driver.mjs",
+      "group_driver.mjs",
+      "stddev_driver.mjs",
+      "group_n_driver.mjs",
+      "group_minmax_driver.mjs",
+      "group_ranked_driver.mjs",
+      "group_quantile_driver.mjs",
+      "expression_quantile_driver.mjs",
+      "expression_accumulator_driver.mjs",
+      "expression_n_driver.mjs",
+      "expression_merge_driver.mjs",
+      "expression_math_driver.mjs",
+      "expression_binary_driver.mjs",
+      "expression_unary_driver.mjs",
+      "expression_round_driver.mjs",
+      "expression_bitwise_driver.mjs",
+      "expression_measure_driver.mjs",
+      "expression_sequence_driver.mjs",
+      "expression_set_driver.mjs",
+      "expression_lookup_driver.mjs",
+      "expression_conversion_driver.mjs",
+      "expression_field_driver.mjs",
+      "expression_let_driver.mjs",
+      "expression_iteration_driver.mjs",
+      "expression_zip_driver.mjs",
+      "expression_sort_array_driver.mjs",
+      "expression_planner_driver.mjs",
+      "expression_planner_bytes_driver.mjs",
+      "expression_string_driver.mjs",
+      "expression_string_position_driver.mjs",
+      "expression_trim_driver.mjs",
+      "expression_replace_one_driver.mjs",
+      "expression_replace_all_driver.mjs",
+      "expression_regex_driver.mjs",
+      "expression_sqrt_driver.mjs",
+      "expression_cast_driver.mjs",
+      "write_reply_driver.mjs",
+      "find_error_driver.mjs",
+      "automatic_sort_driver.mjs",
+      "automatic_sparse_driver.mjs",
+      "read_collation_driver.mjs",
+      "distinct_driver.mjs",
+      "find_modify_driver.mjs",
+      "bulk_write_driver.mjs",
+      "statement_write_driver.mjs",
+      "write_envelope_driver.mjs",
+      "shared_concern_driver.mjs",
+      "ddl_concern_driver.mjs",
+      "database_listing_driver.mjs",
+      "database_stats_driver.mjs",
+      "collection_stats_driver.mjs",
+      "data_size_driver.mjs",
+      "session_driver.mjs",
+      "transaction_command_driver.mjs",
+      "connection_diagnostic_driver.mjs",
+      "operation_driver.mjs",
+      "read_deadline_driver.mjs",
+      "read_concern_driver.mjs",
+      "read_preference_driver.mjs",
+      "compression_driver.mjs"
+    ],
+    "discovered_files": [
+      "automatic_sort_driver.mjs",
+      "automatic_sparse_driver.mjs",
+      "bulk_write_driver.mjs",
+      "collection_stats_driver.mjs",
+      "compression_driver.mjs",
+      "connection_diagnostic_driver.mjs",
+      "count_driver.mjs",
+      "create_index_driver.mjs",
+      "data_size_driver.mjs",
+      "database_listing_driver.mjs",
+      "database_stats_driver.mjs",
+      "ddl_concern_driver.mjs",
+      "distinct_driver.mjs",
+      "driver.mjs",
+      "drop_index_driver.mjs",
+      "explain_driver.mjs",
+      "exponential_driver.mjs",
+      "expression_accumulator_driver.mjs",
+      "expression_binary_driver.mjs",
+      "expression_bitwise_driver.mjs",
+      "expression_cast_driver.mjs",
+      "expression_conversion_driver.mjs",
+      "expression_field_driver.mjs",
+      "expression_iteration_driver.mjs",
+      "expression_let_driver.mjs",
+      "expression_lookup_driver.mjs",
+      "expression_math_driver.mjs",
+      "expression_measure_driver.mjs",
+      "expression_merge_driver.mjs",
+      "expression_n_driver.mjs",
+      "expression_planner_bytes_driver.mjs",
+      "expression_planner_driver.mjs",
+      "expression_quantile_driver.mjs",
+      "expression_regex_driver.mjs",
+      "expression_replace_all_driver.mjs",
+      "expression_replace_one_driver.mjs",
+      "expression_round_driver.mjs",
+      "expression_sequence_driver.mjs",
+      "expression_set_driver.mjs",
+      "expression_sort_array_driver.mjs",
+      "expression_sqrt_driver.mjs",
+      "expression_string_driver.mjs",
+      "expression_string_position_driver.mjs",
+      "expression_trim_driver.mjs",
+      "expression_unary_driver.mjs",
+      "expression_zip_driver.mjs",
+      "facet_driver.mjs",
+      "find_error_driver.mjs",
+      "find_modify_driver.mjs",
+      "group_driver.mjs",
+      "group_minmax_driver.mjs",
+      "group_n_driver.mjs",
+      "group_quantile_driver.mjs",
+      "group_ranked_driver.mjs",
+      "logarithm_driver.mjs",
+      "operation_driver.mjs",
+      "read_collation_driver.mjs",
+      "read_concern_driver.mjs",
+      "read_deadline_driver.mjs",
+      "read_preference_driver.mjs",
+      "secondary_aggregate_driver.mjs",
+      "secondary_hint_driver.mjs",
+      "session_driver.mjs",
+      "shared_concern_driver.mjs",
+      "statement_write_driver.mjs",
+      "stddev_driver.mjs",
+      "transaction_command_driver.mjs",
+      "write_envelope_driver.mjs",
+      "write_reply_driver.mjs"
+    ],
+    "previous_reported_scenario_fields": {
+      "node_explain_scenarios": 1,
+      "node_index_scenarios": 4,
+      "node_group_scenarios": 35,
+      "node_write_reply_scenarios": 1,
+      "node_find_error_scenarios": 1,
+      "node_automatic_sort_scenarios": 1,
+      "node_automatic_sparse_scenarios": 1,
+      "node_read_collation_scenarios": 1,
+      "node_distinct_scenarios": 1,
+      "node_find_modify_scenarios": 1,
+      "node_bulk_write_scenarios": 1,
+      "node_statement_write_scenarios": 1,
+      "node_write_envelope_scenarios": 1,
+      "node_shared_concern_scenarios": 1,
+      "node_ddl_concern_scenarios": 1,
+      "node_database_listing_scenarios": 1,
+      "node_database_stats_scenarios": 1,
+      "node_collection_stats_scenarios": 1,
+      "node_data_size_scenarios": 1,
+      "node_session_scenarios": 1,
+      "node_transaction_command_scenarios": 1,
+      "node_connection_diagnostic_scenarios": 1,
+      "node_operation_scenarios": 1,
+      "node_read_deadline_scenarios": 1,
+      "node_read_concern_scenarios": 1,
+      "node_read_preference_scenarios": 1,
+      "node_compression_scenarios": 1
+    },
+    "previous_reported_scenario_sum": 64,
+    "added_files": [
+      "exponential_driver.mjs",
+      "facet_driver.mjs",
+      "logarithm_driver.mjs"
+    ],
+    "reason": "The standalone driver runner covered facet and logarithm, but the full integration runner omitted them from its explicit list. The full runner now discovers all driver files."
+  },
+  "driver_report_audit": "exponential-driver-report-audit-v1.json",
+  "initial_candidate_passes": {
+    "focused_comparisons": 10950,
+    "integer_comparisons": 6864,
+    "write_comparisons": 192
+  },
+  "decimal_kernel": {
+    "fixture_rows": 42,
+    "raw_precision_checks": 375,
+    "fixture_sha256": "461da8980493ce8ab05d898fbe3d121980629b9b67a68db8fdb082d6023e2310",
+    "library_unchanged_from_parent": true
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1324500,
+    "node_scenarios": 72
+  },
+  "limitations": [
+    "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+    "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_exponential_focused_v1.py": {
+      "sha256": "453b655812821045f4eaa89470f96eb5a5aa842835b85916d98ef845b913e2bd",
+      "bytes": 2098
+    },
+    "analyze_exponential_focused_v2.py": {
+      "sha256": "4a936ae2adc8adab67902da64b8cb211b93111a703be2b35e8a3a0c80a9b97a2",
+      "bytes": 2326
+    },
+    "analyze_exponential_focused_v3.py": {
+      "sha256": "33c7538a824c3c8a4b95fa75586ef5c3ce566b2aef722166547a9c76202aff37",
+      "bytes": 2324
+    },
+    "analyze_exponential_order_v4.py": {
+      "sha256": "f6a470cd0fb4ca0fd1739ce510a3fa9890876f5e3ece63d938d06640fc9d1c26",
+      "bytes": 1928
+    },
+    "audit_exponential_driver_report_v1.py": {
+      "sha256": "3e3664e757b6049940b2daaaf20e1edb391851701da5421dacd3507435138940",
+      "bytes": 2382
+    },
+    "build_exponential_library_experiment_v1.py": {
+      "sha256": "7d549f5a7def2f0918834157f8f35374d65ef28b9080a121a944a8006dbaadeb",
+      "bytes": 2257
+    },
+    "build_exponential_library_experiment_v2.py": {
+      "sha256": "076ffcb0b2a4792c41e875d6686dc5e3a47b4d00dc9caf2f2c08c41b08717b8b",
+      "bytes": 2677
+    },
+    "check_exponential_library_experiment_v1.py": {
+      "sha256": "40ab5ef7376c45a153779ea5c36f2b9924a9392a1fd0c2138301dc48d1684ad9",
+      "bytes": 2334
+    },
+    "check_exponential_library_experiment_v2.py": {
+      "sha256": "9f23958871c3b09290038f8e26a73b6ee51ec25fc6f75ab6d19b927e139e8bfe",
+      "bytes": 2334
+    },
+    "check_exponential_library_precision_v1.py": {
+      "sha256": "50049a84d98d3ed0296260db2fef7032e3ad377424ee8f17e8d856266402d9ba",
+      "bytes": 2364
+    },
+    "closed-evidence-relocation-v23.json": {
+      "sha256": "adbb19ca4e1fc96b6b7fb43399466818b3f7fc0231fac62371021001cb2103fc",
+      "bytes": 66800
+    },
+    "closed-evidence-relocation-v24.json": {
+      "sha256": "0f2ef7c84409066c9fc0af69023e566c04be333b584209f7056552fe76a65be4",
+      "bytes": 18779
+    },
+    "commit_exponential_v3.py": {
+      "sha256": "30cc854d2d8800049053982e21031920eb170ea23b0da2c906e07cc944955dbf",
+      "bytes": 2383
+    },
+    "commit_exponential_v4.py": {
+      "sha256": "a77d6ac08296453ffcad2993f4102fa5b20846526831bafa6467b244becb2b53",
+      "bytes": 2397
+    },
+    "decimal-library-experiment-v2-inputs.json": {
+      "sha256": "e6485c9fa30cccf7ff63f1fabe12af0e05b98904dab95cc48a5f727ccf6bd3cf",
+      "bytes": 66201
+    },
+    "exponential-context-baseline-v1-analysis.json": {
+      "sha256": "500b95978cd104aac53a8be4d6816d73aec986c070aa57095575e114e082dc4a",
+      "bytes": 5431674
+    },
+    "exponential-context-baseline-v1-inputs.json": {
+      "sha256": "7343c2640b2122a64ec127dc61d45bbf4c87d67ff844579259ae7d22d7671a36",
+      "bytes": 166487
+    },
+    "exponential-context-baseline-v1-observations.json": {
+      "sha256": "4d7d80d75ecac0974a15d4c1bb8345de9346c1e7bb14363d72062548127b17fe",
+      "bytes": 8445723
+    },
+    "exponential-context-baseline-v1-result.json": {
+      "sha256": "15f84c8c7756f7c9b8422d94a95da8dda375ad374633efdeee731d871178a731",
+      "bytes": 33
+    },
+    "exponential-context-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-context-baseline-v1-source.zip": {
+      "sha256": "696853f6bd2fad94363cf2169e00f94e1f1bace5666fd429b80c0a9e3ee501a4",
+      "bytes": 1388683
+    },
+    "exponential-context-candidate-v1-analysis.json": {
+      "sha256": "03cfbd34b932e17ccf09bc9f606c4dff679b32efe748282d86d6aa92206c9030",
+      "bytes": 9953
+    },
+    "exponential-context-candidate-v1-inputs.json": {
+      "sha256": "6be4ac0a763e2bf6827c7c59f3a855943b0b79c2c1ebd738ded991f47deb4979",
+      "bytes": 166749
+    },
+    "exponential-context-candidate-v1-observations.json": {
+      "sha256": "9ea7520ef52a07194552a60136069923a1daf7739fcbcfbec870fbefc2fe9549",
+      "bytes": 10543708
+    },
+    "exponential-context-candidate-v1-result.json": {
+      "sha256": "15f84c8c7756f7c9b8422d94a95da8dda375ad374633efdeee731d871178a731",
+      "bytes": 33
+    },
+    "exponential-context-candidate-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-context-candidate-v1-source.zip": {
+      "sha256": "696853f6bd2fad94363cf2169e00f94e1f1bace5666fd429b80c0a9e3ee501a4",
+      "bytes": 1388683
+    },
+    "exponential-context-reference-v1-inputs.json": {
+      "sha256": "564189e6ce9a119ca0fe813c90d83cd6f6fea37d219959852284cabfb0867f46",
+      "bytes": 59858
+    },
+    "exponential-context-reference-v1-observations.json": {
+      "sha256": "1fef0fed2a6d648f13fcf92faf131fb68492520f762a68826632d585bc452e32",
+      "bytes": 10546340
+    },
+    "exponential-context-reference-v1-result.json": {
+      "sha256": "74e472fd0d4bfc95fdb3802f88ba10ef413018a51ec1004033d54e47203ef374",
+      "bytes": 33
+    },
+    "exponential-context-reference-v1-server.log": {
+      "sha256": "3ad1b80bc0791daf0e57f646c9fa6a139d2bc44ba464520609965e3ade4b6731",
+      "bytes": 15632914
+    },
+    "exponential-decimal-fixture-v1.json": {
+      "sha256": "2bac8d59d2b24ec9a669b84e255bd4039d9709d7f28a60ef6cddd4d8b84bbdc0",
+      "bytes": 226
+    },
+    "exponential-driver-registration-before-v3.py": {
+      "sha256": "2470523db11f88e1801057a00f1a96164fd0fcb9af6e9afeeba8ca8b8dae8e53",
+      "bytes": 133994
+    },
+    "exponential-driver-report-audit-v1.json": {
+      "sha256": "488d95ca91d93996ada77e9015fd3d0ec7c7f736904199029400a052857c2575",
+      "bytes": 1812
+    },
+    "exponential-driver-report-before-v1.py": {
+      "sha256": "58bdc990e2fc6eb113c469ad6182ace40bd5686fda2ad6e8fde996eda99745d3",
+      "bytes": 132242
+    },
+    "exponential-focused-v1-analysis.json": {
+      "sha256": "9b4f6c39b1189ec5901c0b471b2dc8470e4ccd24490ebe9556d37c8176bd7dc8",
+      "bytes": 2550
+    },
+    "exponential-focused-v1-exponential_parser-observations.json": {
+      "sha256": "d0705d735a7a19146d6bd80a757fbb04b52e7fad1a50c0c0df77b2bcd7e6fc27",
+      "bytes": 994092
+    },
+    "exponential-focused-v1-exponential_precision-observations.json": {
+      "sha256": "664b56b2bca5a22bc51f9f53fad199200a4f5e738e5dfc8e92250cfe9c088f85",
+      "bytes": 9017892
+    },
+    "exponential-focused-v1-exponential_values-observations.json": {
+      "sha256": "04851e5f3ea244c1f156f32c05edf001dd9a4419a12f3b51c991250064de64f5",
+      "bytes": 2238568
+    },
+    "exponential-focused-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "exponential-focused-v1-inputs.json": {
+      "sha256": "4df154570112511b364622c093860261c3522bf836246b64fa5ab33144f45c06",
+      "bytes": 168190
+    },
+    "exponential-focused-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-focused-v1-power_bases-observations.json": {
+      "sha256": "6ee87717bf7dd918b77f916d090a02133c5b36bffef670a8ca4eae650719e67f",
+      "bytes": 11876598
+    },
+    "exponential-focused-v1-reference-binding.json": {
+      "sha256": "259a0dd7b3f442aee374b2d3f9ed2f3665bb3a21693115dc0c8f2f2b38774f2e",
+      "bytes": 180
+    },
+    "exponential-focused-v1-reference.log": {
+      "sha256": "b5d8278565ea6754dec0cc4547b0aac84d75490592dd843291e6644b2d23cf17",
+      "bytes": 19806399
+    },
+    "exponential-focused-v1-result.json": {
+      "sha256": "e89b17af10685850bf2d15ca038349f3302ea38506739d60c565c3c84af1c031",
+      "bytes": 202
+    },
+    "exponential-focused-v1-results.json": {
+      "sha256": "022807d9ce973804846a3b2b4ca08f7e925812b31efb3862aab22f8f641d76e7",
+      "bytes": 141
+    },
+    "exponential-focused-v1-source.zip": {
+      "sha256": "5aab10a49f96e57bf81f2fdd2c23accb94999b5bf76aefdacd5c1875afa42c2a",
+      "bytes": 1470904
+    },
+    "exponential-focused-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "exponential-focused-v2-import-failure-v3.txt": {
+      "sha256": "763d1524f2335cb6c80fb03d043fa52717c86cb9c35148b740b03de54ce36922",
+      "bytes": 417
+    },
+    "exponential-focused-v2-inputs.json": {
+      "sha256": "038360636cafec3a8fd3c0e66d5918fdabb6c6fc503a1425809c70fc1f9d4ec2",
+      "bytes": 168760
+    },
+    "exponential-focused-v2-source.zip": {
+      "sha256": "a2bd922d3da856b87748988f5d676b2b4b726c6ebb3844d2a9920cabf26cf395",
+      "bytes": 1478101
+    },
+    "exponential-focused-v3-analysis.json": {
+      "sha256": "671a48590aede5a7aa5eee4c656724a868ad1ef24ce7f76cd79c65eea4faf632",
+      "bytes": 3291
+    },
+    "exponential-focused-v3-exponential_contexts-observations.json": {
+      "sha256": "95f9d66471822720ec826e8310aeabecddb76b34236fa551cb7bed025e1562ac",
+      "bytes": 17897102
+    },
+    "exponential-focused-v3-exponential_parser-observations.json": {
+      "sha256": "30d7abd75be234559fc04f5c51591e73f0d69ddcca4b3a684f44cade14119323",
+      "bytes": 994094
+    },
+    "exponential-focused-v3-exponential_precision-observations.json": {
+      "sha256": "11751852ea17913ca03ecfdde14c0618c54462345259ebef590a590a32ec2787",
+      "bytes": 9017892
+    },
+    "exponential-focused-v3-exponential_updates-observations.json": {
+      "sha256": "393766f3a3e60c69bec816e0dca0635b69310d68383946f13337bff08e61ee5f",
+      "bytes": 724672
+    },
+    "exponential-focused-v3-exponential_values-observations.json": {
+      "sha256": "be63e4491f8f1576b53ad24366497cc334d975acaff331c8f5cd9a5cd96b7d9f",
+      "bytes": 2238580
+    },
+    "exponential-focused-v3-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "exponential-focused-v3-inputs.json": {
+      "sha256": "f4bcfdb5b5f434597b09062085f877a24954a0d33745a9d187e3e505478453cf",
+      "bytes": 168760
+    },
+    "exponential-focused-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-focused-v3-power_bases-observations.json": {
+      "sha256": "ab6f57ba3048a848f381ba3f23426cad7ec7684a84701d9bbfc83b877ff0577f",
+      "bytes": 11876594
+    },
+    "exponential-focused-v3-power_integers-observations.json": {
+      "sha256": "dffcff9e303f72ad7acc6e2de4e4d3026c600899ef9be590ab2dc8b37a4d7b72",
+      "bytes": 14857198
+    },
+    "exponential-focused-v3-power_signals-observations.json": {
+      "sha256": "2d69b856eabfa6b3c9e22bea1a7c0f1064fd905ac7164b62b36b085f4a3c0927",
+      "bytes": 10321588
+    },
+    "exponential-focused-v3-reference-binding.json": {
+      "sha256": "28c9e06f20851bd1d185dff04e984e0e6da46d0d241c6ab04515d41a6da03ba3",
+      "bytes": 180
+    },
+    "exponential-focused-v3-reference.log": {
+      "sha256": "b7ac1a1531cbd6a03b4ac63a9ceac990cffb5053321bf8e1efe2d767c0c077e3",
+      "bytes": 56913822
+    },
+    "exponential-focused-v3-result.json": {
+      "sha256": "9c4a1f942d6806d1d168b9cda26e1191f19fd30fdcaf1596355126fd788d3637",
+      "bytes": 323
+    },
+    "exponential-focused-v3-results.json": {
+      "sha256": "be19b9bdd6e60ca00f65dd5867a11c867cacfa685c50f7a1ca3dbc056d784537",
+      "bytes": 254
+    },
+    "exponential-focused-v3-source.zip": {
+      "sha256": "6953ef1ed022cb266833bdf3cbbd799faa85129c131356ba0bba582ab0814fac",
+      "bytes": 1478099
+    },
+    "exponential-focused-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "exponential-library-experiment-v1-check.json": {
+      "sha256": "b8fa183947b77aa7174338c596df2fb3cd1fbe582287add54d47a00c87e18c60",
+      "bytes": 19567
+    },
+    "exponential-library-experiment-v1-inputs.json": {
+      "sha256": "20d5b21adbea7ff9d546672607920bec5840046eb277760e1bb82f345ddd4290",
+      "bytes": 66108
+    },
+    "exponential-library-experiment-v1-result.json": {
+      "sha256": "a6d7897dc89085d9ada32c923c718583d18eeb39fd2b50965aa14514cc7dfb3e",
+      "bytes": 294
+    },
+    "exponential-library-experiment-v1/libmako_exponential.so": {
+      "sha256": "837d524c007ea7077645b333f24cfdcae887f88554c5dcf2d69562fe025d30c9",
+      "bytes": 4036536
+    },
+    "exponential-library-experiment-v1/link.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-library-experiment-v1/wrapper.c": {
+      "sha256": "9216d336370df617aa0d01b58b0b569c7efe090bbae2f0a82c5ed082bd8f4bd6",
+      "bytes": 664
+    },
+    "exponential-library-experiment-v1/wrapper.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-library-experiment-v1/wrapper.o": {
+      "sha256": "9555522f9884ed7f2d2e67e11508c7ca618fa957a4be0fa3bd133894135cdf09",
+      "bytes": 1616
+    },
+    "exponential-library-experiment-v2-check.json": {
+      "sha256": "ce674d6852ae1bb6a9f0a20356039143937cd77868c12d254ddf5932a7a3b2c4",
+      "bytes": 16493
+    },
+    "exponential-library-experiment-v2-inputs.json": {
+      "sha256": "b5ce8800b557248831e9edf07dca52a989e745c3f6838b79e429ac231caa4dca",
+      "bytes": 66108
+    },
+    "exponential-library-experiment-v2-result.json": {
+      "sha256": "b71b69f3b6c354393b19d9fb08e79d1f6f959d360b345c391ee6722b844f9853",
+      "bytes": 294
+    },
+    "exponential-library-experiment-v2/libmako_exponential.so": {
+      "sha256": "9385ef5ceb36eb0e3388aab42e3d3bd88b36086a6decaac8c70a141c981a29e4",
+      "bytes": 4036536
+    },
+    "exponential-library-experiment-v2/link.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-library-experiment-v2/wrapper.c": {
+      "sha256": "3d36c3d62b2dda5e48c264fee8197731eeb8ae87bb4529bd6d8ef50f51a30b83",
+      "bytes": 1084
+    },
+    "exponential-library-experiment-v2/wrapper.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-library-experiment-v2/wrapper.o": {
+      "sha256": "c8b92467295bf2fb8add64a4660c3200388b1f8ccc32449f8ac89c77dd5c0d0b",
+      "bytes": 2128
+    },
+    "exponential-library-precision-v1-check.json": {
+      "sha256": "2e6b9455410df0d9adb8fbc7b0fc7066eac97745aaca394014ac97d7e8c4f908",
+      "bytes": 144411
+    },
+    "exponential-native-v1-inputs.json": {
+      "sha256": "bf75e49428612efffb3d5a30e5a47a274fd7c72319deba021f80b0c47426b9d5",
+      "bytes": 103284
+    },
+    "exponential-native-v1-result.json": {
+      "sha256": "bb55911d5444ed8f80507fa06a4bd9a191346ad704d9ca32e24e75903aa5f931",
+      "bytes": 1542
+    },
+    "exponential-native-v1-source.zip": {
+      "sha256": "0969009140d02c94771e9647fbdd9d97094d55f0a213a7a0f54bdbcc5037cf13",
+      "bytes": 8085647
+    },
+    "exponential-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "exponential-native-v1.log": {
+      "sha256": "4b25837ccd9a7dd6e727a4c776c0a50584f78d0b0daf6b2f228cb2469a393ee8",
+      "bytes": 48513
+    },
+    "exponential-native-v2-inputs.json": {
+      "sha256": "27253e3ef43d605c54e699967430847b8b3634d964ba0e85e2664358aacda6fa",
+      "bytes": 103284
+    },
+    "exponential-native-v2-result.json": {
+      "sha256": "59576c6287f2a8883eff0a57d15466e3abd06c56f7dd0e9335032b27b287456d",
+      "bytes": 1542
+    },
+    "exponential-native-v2-source.zip": {
+      "sha256": "c236120a385990d855ccce6d9975785556fb7445d381d821cf476cb750fd48ee",
+      "bytes": 8085803
+    },
+    "exponential-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "exponential-native-v2.log": {
+      "sha256": "5f86477a2652ca9091d535731081620743393257611430d33b7413005f1e4cf2",
+      "bytes": 48305
+    },
+    "exponential-node-all-v2-frozen.zip": {
+      "sha256": "a13851c2bee66ab33cf1a2194ca0d8de9d23e74acca24f73a7f94d1e1d5c260b",
+      "bytes": 1447155
+    },
+    "exponential-node-all-v2-import-failure-v3.txt": {
+      "sha256": "6a0154659d896303a190175b7eb1180dfc57db909760daaed4d367a57bb4254d",
+      "bytes": 419
+    },
+    "exponential-node-all-v2-native-binding.json": {
+      "sha256": "f2f2526a3e9bce19cafd2236abe86ae52809d7df104da5682977e080bd167dfc",
+      "bytes": 106692
+    },
+    "exponential-node-all-v3-frozen.zip": {
+      "sha256": "b74be8ed998525af588783f581a3e0cfab86b59a7cc2bcf7e1ad226b1d8e048a",
+      "bytes": 1447153
+    },
+    "exponential-node-all-v3-native-binding.json": {
+      "sha256": "f2f2526a3e9bce19cafd2236abe86ae52809d7df104da5682977e080bd167dfc",
+      "bytes": 106692
+    },
+    "exponential-node-all-v3-reference-binding.json": {
+      "sha256": "ca2224727e99380acea09c71f9bf8860f210c8cb4f0c5c926833b15a04cf9c13",
+      "bytes": 180
+    },
+    "exponential-node-all-v3_inputs.json": {
+      "sha256": "38e4d21711dac2e29a921f91f4da39e6d3289ee192922526e6a9b54df6693bd9",
+      "bytes": 61766
+    },
+    "exponential-node-all-v3_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-node-all-v3_results.json": {
+      "sha256": "6f1a74e0ff71fc49774a15627e051857985062aa0c95fec52bdbfd342a61dd5b",
+      "bytes": 27
+    },
+    "exponential-node-probe-v1-inputs.json": {
+      "sha256": "c23f4adf543b380c21c367d3adda9587264176959c87b9824c31899072f0adf0",
+      "bytes": 2073
+    },
+    "exponential-node-probe-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-node-probe-v1-reference.log": {
+      "sha256": "4d8948fc5993be67d3d06b028022e3db397d18750d204922646461aa4b21aa99",
+      "bytes": 37005
+    },
+    "exponential-node-probe-v1-result.json": {
+      "sha256": "6a2b7eebaff81ede0236be2bf07e6653e5f01181842af8db3844a10252f8ffa5",
+      "bytes": 34
+    },
+    "exponential-node-probe-v1.log": {
+      "sha256": "584eb0c222473e89eea11ab6837e4b1f93170d28eda4bee4f2f5e971757ac4e5",
+      "bytes": 2362
+    },
+    "exponential-node-probe-v2-inputs.json": {
+      "sha256": "602b04b91b6c267cd5bf5b7e7f71ce00f645b3b3a633276b55511d871aaab6d5",
+      "bytes": 2073
+    },
+    "exponential-node-probe-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-node-probe-v2-reference.log": {
+      "sha256": "1f0ee5a34f3341b1c8b8808edfdb915b99ef3b7316340c94015ab7d623044650",
+      "bytes": 45828
+    },
+    "exponential-node-probe-v2-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "exponential-node-probe-v2.log": {
+      "sha256": "f46c876439e042e405b657736f81993afd1ae84ac3506edc46156b44b8721238",
+      "bytes": 69
+    },
+    "exponential-node-reference-v1-inputs.json": {
+      "sha256": "fc3a12f9c3f467c13523fe928ef6e7fe618e73b9504a3ce4be9050d80c0a0793",
+      "bytes": 2073
+    },
+    "exponential-node-reference-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-node-reference-v1-reference.log": {
+      "sha256": "cd4921d26be188519c7624c4b6fb7a9504eaea4a95c7a38f8ed161ba356075fa",
+      "bytes": 45460
+    },
+    "exponential-node-reference-v1-result.json": {
+      "sha256": "6a2b7eebaff81ede0236be2bf07e6653e5f01181842af8db3844a10252f8ffa5",
+      "bytes": 34
+    },
+    "exponential-node-reference-v1.log": {
+      "sha256": "5145f0ee3c0ec84304a3a87b228826c3dac7caa5d832b8c12716e029ab730439",
+      "bytes": 2366
+    },
+    "exponential-order-v4-analysis.json": {
+      "sha256": "577e6f840c89050be819930f6412feeed2f5b88086e5aa2c82c3863e000a1be9",
+      "bytes": 1988
+    },
+    "exponential-order-v4-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "exponential-order-v4-inputs.json": {
+      "sha256": "b3eeb6594da2f577d8adf49a44c0d063d33b310e9dbad4e5e2eb716ec5f7d856",
+      "bytes": 168870
+    },
+    "exponential-order-v4-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-order-v4-power_orders-observations.json": {
+      "sha256": "fd2debc8f30d274f6615bcbe9afa31e1b2bd22a5da4bfe352b308385a3de02bd",
+      "bytes": 7328574
+    },
+    "exponential-order-v4-reference-binding.json": {
+      "sha256": "275fcefc6c2c32b70bbde7f652dd68fed9871463b0d24e6f59f274e5f59831fc",
+      "bytes": 180
+    },
+    "exponential-order-v4-reference.log": {
+      "sha256": "549ce1c2f1361d881274d64d9b216c7d2dacf6436565534650e4b0aed00c3d96",
+      "bytes": 6866106
+    },
+    "exponential-order-v4-result.json": {
+      "sha256": "47ec20e19801010ddf8310387d8982af75b6bfa369c255a3a80e526564add1aa",
+      "bytes": 105
+    },
+    "exponential-order-v4-results.json": {
+      "sha256": "0fc06084386676bcc519b483d110e81f0b9ab86b15c4b1ac2bee067d3183452d",
+      "bytes": 51
+    },
+    "exponential-order-v4-source.zip": {
+      "sha256": "2b43cef7d50ac9440566f3d5b90e20cfbcff6c74901c09e136225b7c27fd5bbb",
+      "bytes": 1479608
+    },
+    "exponential-order-v4.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "exponential-parser-baseline-v1-analysis.json": {
+      "sha256": "d2df5e858c918c16a3afd7295bd5b71fecf39094137d85f4ce9c18075162469d",
+      "bytes": 383602
+    },
+    "exponential-parser-baseline-v1-inputs.json": {
+      "sha256": "221398706cc4384be04e3177c9571ef2b68eb481f8f68ea96d9e955e855155c5",
+      "bytes": 166486
+    },
+    "exponential-parser-baseline-v1-observations.json": {
+      "sha256": "9e33e17d706cbd7f64cf96c8a1ceef6e41226b7e6a5bce69021defa46351acb3",
+      "bytes": 552519
+    },
+    "exponential-parser-baseline-v1-result.json": {
+      "sha256": "d80fb622b7a4b99cc8e2639748a01ae7f37da142e6c6b268c80df9f23aec924f",
+      "bytes": 32
+    },
+    "exponential-parser-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-parser-baseline-v1-source.zip": {
+      "sha256": "f65669f8cf38044285e063e732cebe9e2c76d09534643a922f3f3a6b10224b92",
+      "bytes": 1388363
+    },
+    "exponential-parser-reference-v1-inputs.json": {
+      "sha256": "480c954be4a413d5984e66104fb16701959fd0452931e6a1add91b05f2b1268f",
+      "bytes": 59857
+    },
+    "exponential-parser-reference-v1-observations.json": {
+      "sha256": "31b77649bbaec59bdc340af3ce9209e7b2f91995b457bb433dd2885c7ac400c9",
+      "bytes": 598041
+    },
+    "exponential-parser-reference-v1-result.json": {
+      "sha256": "c6d81585fb739bd02014f30b736c6077ea2450b4e35e9c30874058f8bd03f5a9",
+      "bytes": 32
+    },
+    "exponential-parser-reference-v1-server.log": {
+      "sha256": "4a1b9b9efbcc712ce6c0a76fcb2e1b369f9d9c4a7183d8e22504b3b838c85004",
+      "bytes": 686065
+    },
+    "exponential-precision-baseline-v1-analysis.json": {
+      "sha256": "063fa246b826e62ef1219e9ed5576dfca6e08f59dd942efb7dbcb458f855bc0e",
+      "bytes": 2564061
+    },
+    "exponential-precision-baseline-v1-inputs.json": {
+      "sha256": "5da849087596f5d18ff2ff2b0c25d82047146198daa1b5ccbfef95e429bded9e",
+      "bytes": 166489
+    },
+    "exponential-precision-baseline-v1-observations.json": {
+      "sha256": "ff0d5e22f508462b661bd797f7d39bca1c08df79680dda8a3f2534eeb8382c78",
+      "bytes": 3749583
+    },
+    "exponential-precision-baseline-v1-result.json": {
+      "sha256": "e8ad7017dd7ccdde9a19f4b657f28a20f135b77b8ba36dcd23304ad3070a11e0",
+      "bytes": 33
+    },
+    "exponential-precision-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-precision-baseline-v1-source.zip": {
+      "sha256": "964c26508a4a808ec17ce4265c135fe2589640a943d9edaeb215a13762f2effb",
+      "bytes": 1388902
+    },
+    "exponential-precision-reference-v1-inputs.json": {
+      "sha256": "02ae38c1d10d4111ce10850dacc90d646d96126b524b293b62727edd70312ec7",
+      "bytes": 59860
+    },
+    "exponential-precision-reference-v1-observations.json": {
+      "sha256": "6fbc6c9e1e3640c13ebd8829ba779e47aca3a287ead57f4e5c48c7fff5f194db",
+      "bytes": 5261283
+    },
+    "exponential-precision-reference-v1-result.json": {
+      "sha256": "1fef1605d273c266a9cbad3f1d3c12b70c526980aeae39980b6734678939166e",
+      "bytes": 33
+    },
+    "exponential-precision-reference-v1-server.log": {
+      "sha256": "3c59f1945de1380632738b95e6bc1f2fa3f9b17b496686fcc7ea5afb09b462a6",
+      "bytes": 7281524
+    },
+    "exponential-registration-failed-v2.json": {
+      "sha256": "e29de67aa4565c64017961a7cd622099c21ff21d5464abb787cf42ccd2d2360f",
+      "bytes": 450
+    },
+    "exponential-registration-v2.json": {
+      "sha256": "bd4794a569256b3b22f112e0318efcd930086b0d9744b320d63b1141a7de0edb",
+      "bytes": 7627
+    },
+    "exponential-registration-v3.json": {
+      "sha256": "5240b88be5cdb6965c190f778d4caa358bd87d44735b0607862c3e384b9903c4",
+      "bytes": 9535
+    },
+    "exponential-registration-v4.json": {
+      "sha256": "25f5f8a9327afc35d13755790a0b4355f168dd3645180e60904f30970e24a997",
+      "bytes": 10358
+    },
+    "exponential-runtime-v2-import-failure-v3.txt": {
+      "sha256": "32584ce09b6c1952aecd9be77328d93829f8b5e198c6fb6de941a023e16a971e",
+      "bytes": 417
+    },
+    "exponential-runtime-v2-inputs.json": {
+      "sha256": "038360636cafec3a8fd3c0e66d5918fdabb6c6fc503a1425809c70fc1f9d4ec2",
+      "bytes": 168760
+    },
+    "exponential-runtime-v2-source.zip": {
+      "sha256": "a2bd922d3da856b87748988f5d676b2b4b726c6ebb3844d2a9920cabf26cf395",
+      "bytes": 1478101
+    },
+    "exponential-runtime-v3-cardinality_validation-observations.json": {
+      "sha256": "c77de1b58d2fc882beb83dc91706f5ef51830d0dcdf58f7c37a5ce76719c7d2f",
+      "bytes": 509296
+    },
+    "exponential-runtime-v3-exponential_contexts-observations.json": {
+      "sha256": "ed00f9de3855ca7bb07d4913466821826ac6683b236c0bd2c102b39c00c657d5",
+      "bytes": 17897072
+    },
+    "exponential-runtime-v3-exponential_parser-observations.json": {
+      "sha256": "55280b26866795b926d16fd431595fb21f4a1c4b32a2c7bd21889eb162e83e54",
+      "bytes": 994098
+    },
+    "exponential-runtime-v3-exponential_precision-observations.json": {
+      "sha256": "9806e5ea5326424e936f37eaef8037bce126fa55b5cfe3a3de80aa3987be5e39",
+      "bytes": 9017892
+    },
+    "exponential-runtime-v3-exponential_updates-observations.json": {
+      "sha256": "393766f3a3e60c69bec816e0dca0635b69310d68383946f13337bff08e61ee5f",
+      "bytes": 724672
+    },
+    "exponential-runtime-v3-exponential_values-observations.json": {
+      "sha256": "79bec3788d6f50b55bc864f792875b422b1f1e5dcc685719c4f9fe8b986c6a3d",
+      "bytes": 2238570
+    },
+    "exponential-runtime-v3-facet_contexts-observations.json": {
+      "sha256": "6f737be2186742ec5ef4822492a5b70499d596a5ff4bf627d9fd4b758eb2e9f4",
+      "bytes": 1789640
+    },
+    "exponential-runtime-v3-facet_length-observations.json": {
+      "sha256": "e584fea934be03b3fdf79822c3bdc39600b7d5185d99b518614b09adb3f9f93b",
+      "bytes": 18157498
+    },
+    "exponential-runtime-v3-facet_logarithm_rotation-observations.json": {
+      "sha256": "bd0481eac6f7f5e8101294e3a1ebb0f8f757e10a5bc5f6218782226b0bb83a70",
+      "bytes": 274508
+    },
+    "exponential-runtime-v3-facet_memory-observations.json": {
+      "sha256": "9a1f838dd2d10039bf54c34d0af8e0fc843481a28c64ebdbf52b3a491139db93",
+      "bytes": 108034
+    },
+    "exponential-runtime-v3-facet_pause-observations.json": {
+      "sha256": "5cf5e30f5c3413b33d9c70a4559024f864190c8bbe2f2f0d1e2d71dc8bcbcdfc",
+      "bytes": 131772
+    },
+    "exponential-runtime-v3-facet_rotation-observations.json": {
+      "sha256": "05600f2b4d786f7533e881c6bf431f000466f3a7157212b8c7d4a1265f58dd3e",
+      "bytes": 274354
+    },
+    "exponential-runtime-v3-facet_stage_cases-observations.json": {
+      "sha256": "3042dce67d1c7cb1804f359052ee326aec3ec2c54f7a38392423b6ecc9d98a01",
+      "bytes": 958266
+    },
+    "exponential-runtime-v3-facet_validation_cases-observations.json": {
+      "sha256": "fed0d360ba12b49531f48151d65496d4eb4c85e046597a3d83e851477c452d21",
+      "bytes": 514078
+    },
+    "exponential-runtime-v3-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "exponential-runtime-v3-group_context_execution-observations.json": {
+      "sha256": "2c3a30922236477689ae28c318ff449a020ed3c08b9616d9ec01f66c4555b9f6",
+      "bytes": 231116
+    },
+    "exponential-runtime-v3-inputs.json": {
+      "sha256": "f4bcfdb5b5f434597b09062085f877a24954a0d33745a9d187e3e505478453cf",
+      "bytes": 168760
+    },
+    "exponential-runtime-v3-logarithm_bases-observations.json": {
+      "sha256": "6729b285e776a422157d20a42a4550508631fb06d6bd54e085f6f200fd170495",
+      "bytes": 12471104
+    },
+    "exponential-runtime-v3-logarithm_contexts-observations.json": {
+      "sha256": "28a8c934d8c36352e341542283a1c00af430681059028cd70cdb671296a1b45f",
+      "bytes": 22845698
+    },
+    "exponential-runtime-v3-logarithm_parser-observations.json": {
+      "sha256": "da1a6a286918b4ba50b7b3bdecc4b2672b14e7307d67a7e1aadabe2c8b99279c",
+      "bytes": 1501446
+    },
+    "exponential-runtime-v3-logarithm_precision-observations.json": {
+      "sha256": "9594373481176aa32cc6bc9db9ebd3a21dc73b3433d8eb5c0ab21faef84a432b",
+      "bytes": 18559244
+    },
+    "exponential-runtime-v3-logarithm_signaling-observations.json": {
+      "sha256": "337b091b773239e14fc3f79e479b125480f0099a4342760e0ad5f9dddcedf37a",
+      "bytes": 2867968
+    },
+    "exponential-runtime-v3-logarithm_updates-observations.json": {
+      "sha256": "6c16d773b76ee2f32cbd21377513fd552024d76d971da3244689d359a6ea00f1",
+      "bytes": 747932
+    },
+    "exponential-runtime-v3-logarithm_values-observations.json": {
+      "sha256": "69e61448fe8c18ef189e7105630638a7cbe988ac7410ba4cec6a2db2ac6abcd8",
+      "bytes": 3030850
+    },
+    "exponential-runtime-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-runtime-v3-operation_pipeline-observations.json": {
+      "sha256": "c998934aa70721ab0d02b6d50ce06c7f7b8d0d8fd5ae6f62985d6bc5abf8f3f5",
+      "bytes": 78876
+    },
+    "exponential-runtime-v3-operation_validation-observations.json": {
+      "sha256": "5dd3edb19bb675dddd70edfec3d3526bcee4a3496a6a46e96eb3ca695b3edef5",
+      "bytes": 1003678
+    },
+    "exponential-runtime-v3-power_bases-observations.json": {
+      "sha256": "c19de0ee527a1328911f88d3e334f248e5f24ef6ff302e8faa243fe6290dae91",
+      "bytes": 11876600
+    },
+    "exponential-runtime-v3-power_integers-observations.json": {
+      "sha256": "4f59deff918cdf4ce52046357be8d8291a0221173089e0ce8c641d1a6034051b",
+      "bytes": 14857190
+    },
+    "exponential-runtime-v3-power_signals-observations.json": {
+      "sha256": "ee96d5a71c0fd73aedaa59da4ada7388065a8e6b68255bab8a02591e6a605d1b",
+      "bytes": 10321606
+    },
+    "exponential-runtime-v3-reference-binding.json": {
+      "sha256": "13a283ca527aefac38991d3b173e389027aa4c4350261d13b5ccf548b5df70fa",
+      "bytes": 180
+    },
+    "exponential-runtime-v3-reference.log": {
+      "sha256": "b5fab3b9a0db007bcdc5e0ff383e63d1efe16d2bed1a23ebbbda55929b273001",
+      "bytes": 131934650
+    },
+    "exponential-runtime-v3-replace_diagnostics-observations.json": {
+      "sha256": "67bb5a205e5673c5ef196c432de1f15e0ddb3dbad044777dd6e8ab8b0f69bda8",
+      "bytes": 624852
+    },
+    "exponential-runtime-v3-result.json": {
+      "sha256": "c1f1e602b935e79c503d0b4584cc1985a7a1ac8247f5cd590ab5014dd6d2568b",
+      "bytes": 2100
+    },
+    "exponential-runtime-v3-results.json": {
+      "sha256": "32c2470e53002779eb25df92faf151ce8e748cbbd4365b7940177ca66fe7b835",
+      "bytes": 1930
+    },
+    "exponential-runtime-v3-source.zip": {
+      "sha256": "6953ef1ed022cb266833bdf3cbbd799faa85129c131356ba0bba582ab0814fac",
+      "bytes": 1478099
+    },
+    "exponential-runtime-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "exponential-update-baseline-v1-analysis.json": {
+      "sha256": "8efbcc31be97864c7c53a45e89b4b8a1b1f4cc6a34bc2914c126daef47b74a82",
+      "bytes": 413612
+    },
+    "exponential-update-baseline-v1-inputs.json": {
+      "sha256": "4c93e24d7e69acdc6fbd693856823c53af28f5efdb562138035f97d6a1352c65",
+      "bytes": 166486
+    },
+    "exponential-update-baseline-v1-observations.json": {
+      "sha256": "fa24d6a2759e6887d34248af5f6bd9bb48307688befbbc1da5d9a6ce1c9379e7",
+      "bytes": 499875
+    },
+    "exponential-update-baseline-v1-result.json": {
+      "sha256": "212465a4197a7c26be3ba1259b2e09e1d84574abb83bd8bfa7e0b20d4cdf02ef",
+      "bytes": 32
+    },
+    "exponential-update-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-update-baseline-v1-source.zip": {
+      "sha256": "e45a450b5d8eaad105b17f1aedba412b7e1a37fcf2939dc2fc820a77daed64c4",
+      "bytes": 1388277
+    },
+    "exponential-update-candidate-v1-analysis.json": {
+      "sha256": "2bfad51182aa7cfda5a63b38e375c463d201ea815c557f4629aa503542df57b2",
+      "bytes": 138
+    },
+    "exponential-update-candidate-v1-inputs.json": {
+      "sha256": "bb73946080ff2c7dda2693cf98ec78cce9db06cf3af805fa8dceb09b73546a85",
+      "bytes": 166748
+    },
+    "exponential-update-candidate-v1-observations.json": {
+      "sha256": "baf532780fca16939963f3b9cde9fb73728a2353c0e75cb842e4e480da8cb526",
+      "bytes": 397795
+    },
+    "exponential-update-candidate-v1-result.json": {
+      "sha256": "6705a0ada8b427c088b8ebd421eaab39a52cf874fd9b6f3325c293b5fb5ad654",
+      "bytes": 32
+    },
+    "exponential-update-candidate-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-update-candidate-v1-source.zip": {
+      "sha256": "bf9495e6a92a180431b1f4d270c0ac5de0dba7e73cd515bdf3fd6f5425c49dab",
+      "bytes": 1388277
+    },
+    "exponential-update-reference-v1-inputs.json": {
+      "sha256": "70c750fd8b42a03b2fa899b183bb0ce6e5493227c862d4996cf6ebe1060e8ca0",
+      "bytes": 59857
+    },
+    "exponential-update-reference-v1-observations.json": {
+      "sha256": "91d76760a4127804c5829a489ba46b1b968a2b876d2437fe365bf40472d71d7a",
+      "bytes": 397795
+    },
+    "exponential-update-reference-v1-result.json": {
+      "sha256": "6705a0ada8b427c088b8ebd421eaab39a52cf874fd9b6f3325c293b5fb5ad654",
+      "bytes": 32
+    },
+    "exponential-update-reference-v1-server.log": {
+      "sha256": "59175292ec049ff94b30489cfb7153c55ad7ef89cdd6ec07f66eb4135c9c4a9a",
+      "bytes": 397594
+    },
+    "exponential-value-baseline-v1-analysis.json": {
+      "sha256": "13a49940dc8eda316fba298329e06dfa4a36cded4ff18605a65abeb4976f1316",
+      "bytes": 652674
+    },
+    "exponential-value-baseline-v1-inputs.json": {
+      "sha256": "7363d65675f6951e7c6e2b1ab432e3188b05c7aabf39ff3443f3e2dbd8a1aea5",
+      "bytes": 166485
+    },
+    "exponential-value-baseline-v1-observations.json": {
+      "sha256": "da2be97d63a6eec4a413b243173d1309e619634c09c9e145d319736d8ec3a705",
+      "bytes": 947793
+    },
+    "exponential-value-baseline-v1-result.json": {
+      "sha256": "843e45fc9c70687034e1953b5ece18ac46078be61392b29ceba084d9c5682e07",
+      "bytes": 32
+    },
+    "exponential-value-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "exponential-value-baseline-v1-source.zip": {
+      "sha256": "994ce267d9b4a8e8da51c7f66f8ac270fd9b1db92a4fd32aa4a5964a3554fd26",
+      "bytes": 1388679
+    },
+    "exponential-value-reference-v1-inputs.json": {
+      "sha256": "214412de067c5c7028371c15416b3f871e58070d78ed9cfd0ee3895f291f0371",
+      "bytes": 59856
+    },
+    "exponential-value-reference-v1-observations.json": {
+      "sha256": "b999c576451ed2a7064cb95a876c893eee167d87f7914c67a99266d682f2783a",
+      "bytes": 1310783
+    },
+    "exponential-value-reference-v1-result.json": {
+      "sha256": "8fdc7b570fd67627f91ea9a49116c5ec021217550ce883f32f576d08424d26c9",
+      "bytes": 32
+    },
+    "exponential-value-reference-v1-server.log": {
+      "sha256": "1799dae77535abc78cc891d4fc042df89773b5858993b0566de5a85b852cd429",
+      "bytes": 1876201
+    },
+    "exponential_context_probe_v1.py": {
+      "sha256": "3eacc7a2374daf7fc08705370dbe7ce364024781a7734c82355ee4f5d1566c15",
+      "bytes": 4254
+    },
+    "exponential_decimal_fixture_v1.tsv": {
+      "sha256": "461da8980493ce8ab05d898fbe3d121980629b9b67a68db8fdb082d6023e2310",
+      "bytes": 5158
+    },
+    "exponential_design_v1.txt": {
+      "sha256": "b1eb4bc0bfedf0dcc43991b410fc50fb276f96200deda40d22ff122e577f0c86",
+      "bytes": 513
+    },
+    "exponential_design_v2.txt": {
+      "sha256": "398de6346a3d79b4f39b6f07d3c2f5af34d221a2f5d2423c4cbbbd1e3476f54d",
+      "bytes": 3725
+    },
+    "exponential_design_v3.txt": {
+      "sha256": "7da2204900c0152a8f14ab19973999b927d7bbe4efe0648c232e03193c56e213",
+      "bytes": 3430
+    },
+    "exponential_driver_v1.mjs": {
+      "sha256": "ebacc012122435ada331eabdab11c6a11eb238749758f84aafeb0562908d8a2b",
+      "bytes": 3135
+    },
+    "exponential_driver_v2.mjs": {
+      "sha256": "5997cc21b3a2f5105e8ff13e7fa908d25f9147286a07b4eef0ab21e4035e11fa",
+      "bytes": 3261
+    },
+    "exponential_parser_probe_v1.py": {
+      "sha256": "be053ee6e83844c2691d6971ab1dac6054d905a6decc8d662159fe246c9f919a",
+      "bytes": 3250
+    },
+    "exponential_precision_probe_v1.py": {
+      "sha256": "b8b80617c7103f9e16c75b9a78c57f01302d2d20629ea93ad6b3f8dd06492d06",
+      "bytes": 5039
+    },
+    "exponential_update_probe_v1.py": {
+      "sha256": "fb4590162e220a733d5c8e6272cfafac6626476b677d51a9583189b0ee14154e",
+      "bytes": 2592
+    },
+    "exponential_value_probe_v1.py": {
+      "sha256": "e0d1bdbe6b0b1cee2c5c886205cf37f0e96439084fc807585abf26363ed735db",
+      "bytes": 4300
+    },
+    "facet-commit-v4.json": {
+      "sha256": "3418cf96696e4506c03e7f3d1c6419c05eca75b2fbdd8e2fd565719bbf5d72f9",
+      "bytes": 768
+    },
+    "facet-final-source-v4.zip": {
+      "sha256": "5c609c27268d59637ef2fc6d3d3591cca8624eca8031367400fe03da2f3e5e39",
+      "bytes": 4364946
+    },
+    "finalize_exponential_v2.py": {
+      "sha256": "136d7670446d9673362a02e7cb41af4e64e860cb4d8af34a52c654d6e7541bc7",
+      "bytes": 13035
+    },
+    "finalize_exponential_v3.py": {
+      "sha256": "67a5138f5586210616d50e2d6d3e733e4efb62079dc337d4e64fd7e8cbdbb9c8",
+      "bytes": 13415
+    },
+    "finalize_exponential_v4.py": {
+      "sha256": "36c7b855cb0425e9c7ae99172599cf938b2971ea807bd067c5fcc917a0f53f30",
+      "bytes": 14641
+    },
+    "freeze_exponential_final_source_v2.py": {
+      "sha256": "071d679e56dadb736b90e578e48ff979d586245f3327d9fba51d8d265ba49d7d",
+      "bytes": 1912
+    },
+    "freeze_exponential_final_source_v3.py": {
+      "sha256": "418b20309ad9b1587a9984b5a89fb5c92702e2714fe89a48a8e55b493ecc6347",
+      "bytes": 1912
+    },
+    "freeze_exponential_final_source_v4.py": {
+      "sha256": "fc8253b1780748291d67a7e30d16ad03bbb6e76a67d10ddd50a689f2c3399b8f",
+      "bytes": 1912
+    },
+    "generate_exponential_fixture_v1.py": {
+      "sha256": "c5daf8d43d9c32efbf20414c880eee47d621e3b41563a3b323e42a81417ca521",
+      "bytes": 1067
+    },
+    "inspect_exponential_precision_v1.py": {
+      "sha256": "3dde4f3f87faa3bc1ff6899d0918928ae90020c342bee64013dbd61ade360e9d",
+      "bytes": 368
+    },
+    "inspect_exponential_reference_v1.py": {
+      "sha256": "c2dbc8eb8bcb9bb1b09b8244ac38f3725041da2299e3afbfe9b0a77d4ccfd964",
+      "bytes": 811
+    },
+    "inspect_power_signal_v1.py": {
+      "sha256": "3804d6ea7fbf6b906f0a5ef37e512136e5a68cddb4386f985e327507765acdfc",
+      "bytes": 835
+    },
+    "inspect_power_signal_v2.py": {
+      "sha256": "80d7f85fba5c4d6e695f72167d750a452a98a6ed4e3f7016b69717b9b1fca851",
+      "bytes": 910
+    },
+    "logarithm-commit-v4.json": {
+      "sha256": "5c9f5a5b94b8bae750290a5e5b241365a5fadb8d35834349b0ff2bd734344a73",
+      "bytes": 768
+    },
+    "logarithm-final-source-v4.json": {
+      "sha256": "8fff30e801108c54da0b178b30ccb7d7a4404e3141a5f60797d7884a50f20149",
+      "bytes": 162843
+    },
+    "logarithm-final-source-v4.zip": {
+      "sha256": "c65a0aa47dd6c3e01172a6967dbb5cb364663615b01fd500950d760562928d1f",
+      "bytes": 9656765
+    },
+    "logarithm-native-v3-inputs.json": {
+      "sha256": "9b9c19640a56334a9cefdc0ff4b4ce7422aaeb03b60522e1cc9b76c4880d92bd",
+      "bytes": 103028
+    },
+    "logarithm-native-v3-result.json": {
+      "sha256": "cbee22280ed61dd267845175602567f208ef32827711ac23c1f46048b06b634d",
+      "bytes": 1540
+    },
+    "logarithm-native-v3-source.zip": {
+      "sha256": "7fef41eaba6a6c16965a13f41bdc1806adcff7f8258deb5a7ed3b4646b44d4a7",
+      "bytes": 8082235
+    },
+    "logarithm-reference-v1-decimal128.cpp": {
+      "sha256": "fa4296b23ca26165541b4fb52fd6feed3d842f8cf0079ce4be20b8c9aa58ca71",
+      "bytes": 43719
+    },
+    "logarithm-reference-v2-expression.cpp": {
+      "sha256": "3116b2b576d1dd98a3fc07916adadb43c6fc7562db6e17c8848b4929405da689",
+      "bytes": 376611
+    },
+    "logarithm-reference-v2.json": {
+      "sha256": "7ca605be7f0b75e2e9b658f0d25ac6296ff1ab7bd19e5b70cd15eb762a61bf70",
+      "bytes": 1184
+    },
+    "logarithm-runtime-v4-result.json": {
+      "sha256": "0b9aca83d59843e10b29a62a8cced72352bf72a37aa3bc4940e3385aa65b45ba",
+      "bytes": 1857
+    },
+    "mako-mongodb-exponential-v1": {
+      "sha256": "5f986f64c68c1fe19e3dc994dc39d0a72973b0cbb1995b09026a456efe6cad0a",
+      "bytes": 86248688
+    },
+    "mako-mongodb-exponential-v2": {
+      "sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff",
+      "bytes": 86233560
+    },
+    "mako-mongodb-logarithm-v3": {
+      "sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "bytes": 86177848
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    },
+    "power-base-baseline-v1-analysis.json": {
+      "sha256": "cd03c829fcd3bfc462d1dc5714f3a19bb7da4d3a02746e71ef754394d4cd0e2b",
+      "bytes": 3535354
+    },
+    "power-base-baseline-v1-inputs.json": {
+      "sha256": "706392789bcb0b2ee9ca680eda7b187998f375069c4d57061fd6cbaaa125a26e",
+      "bytes": 166478
+    },
+    "power-base-baseline-v1-observations.json": {
+      "sha256": "a3aa9646130dee09fd7c5cffdc546eddbcbc5d792342e255b0f2bab282e94e8f",
+      "bytes": 5295963
+    },
+    "power-base-baseline-v1-result.json": {
+      "sha256": "faa392bd26c3ce30c8169447a63b68299b2107d96c09b93eb3ddaf31ee1d7994",
+      "bytes": 33
+    },
+    "power-base-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-base-baseline-v1-source.zip": {
+      "sha256": "3c0c42f3cdbc3b831b3bcd0c27e752f1526a118e23412c07a806260bdc36d521",
+      "bytes": 1388563
+    },
+    "power-base-reference-v1-inputs.json": {
+      "sha256": "e4edd4c158f385dde64b9285c5d383e0897ca5ec8c7866669b49800b34fa1565",
+      "bytes": 59849
+    },
+    "power-base-reference-v1-observations.json": {
+      "sha256": "70fa62c6b740f2fedcae4c5c93b98c9419e9ae1015e2504f27f0bb30fdd7dd36",
+      "bytes": 6989446
+    },
+    "power-base-reference-v1-result.json": {
+      "sha256": "ff32b5bce684f66dba5d4951779b4656e3432a9325e5a694972618b4e4a46946",
+      "bytes": 33
+    },
+    "power-base-reference-v1-server.log": {
+      "sha256": "fcfab5e7da092acfc6b05966caf514cdb674835a399a192d97724ad74622c6ba",
+      "bytes": 10005736
+    },
+    "power-integer-baseline-v1-analysis.json": {
+      "sha256": "b4012bcd518a82d2bd8218f20aab3502ec62a490a82d8204fb8b0324cd9224f9",
+      "bytes": 4310809
+    },
+    "power-integer-baseline-v1-inputs.json": {
+      "sha256": "e419bda042965b1e8d0d6fa1a062516d1fa1b62ce3e119db56d84686826cf346",
+      "bytes": 166481
+    },
+    "power-integer-baseline-v1-observations.json": {
+      "sha256": "7b42476970704fa2dd8c81ac84efe7d1d4bac5d4d9b1ddca8bba8c186d3dc3e8",
+      "bytes": 6703051
+    },
+    "power-integer-baseline-v1-result.json": {
+      "sha256": "b07288670c0402474ac0dea35a42a16fb8209fe87ddfb934c7a0e07855a05b2a",
+      "bytes": 33
+    },
+    "power-integer-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-integer-baseline-v1-source.zip": {
+      "sha256": "4732c1ec54841edbe5a79a9cdf16ee0f6c971a0ddd9e79e963ae39d8e8d05c85",
+      "bytes": 1388530
+    },
+    "power-integer-candidate-v1-analysis.json": {
+      "sha256": "8e50ffd5307c8302e3d7c9a57ef1740bed88794d847c60af269f80e5c1732099",
+      "bytes": 139
+    },
+    "power-integer-candidate-v1-inputs.json": {
+      "sha256": "b14e1be098b9c575114e6e9e6f568844d56ff619a92c2c146dc99d23e9c35412",
+      "bytes": 166743
+    },
+    "power-integer-candidate-v1-observations.json": {
+      "sha256": "a9565367ccd7e20c92bdda523ebf07e306e542ef9cf80224c055a70ce29e184c",
+      "bytes": 8737101
+    },
+    "power-integer-candidate-v1-result.json": {
+      "sha256": "7e79e223105b7ffb209a077ca91a2348693aa56adfa1c3531aa945d761557e41",
+      "bytes": 33
+    },
+    "power-integer-candidate-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-integer-candidate-v1-source.zip": {
+      "sha256": "4732c1ec54841edbe5a79a9cdf16ee0f6c971a0ddd9e79e963ae39d8e8d05c85",
+      "bytes": 1388530
+    },
+    "power-integer-reference-v1-inputs.json": {
+      "sha256": "42d6f47fa76be76a43eff25bbeb3818cd9efd99f28572aed1e3624144c069177",
+      "bytes": 59852
+    },
+    "power-integer-reference-v1-observations.json": {
+      "sha256": "450f5a490b58dd810fc434b423aa87b9d39b0fe628e8beac3ab874e4dd3e54b9",
+      "bytes": 8737103
+    },
+    "power-integer-reference-v1-result.json": {
+      "sha256": "7e79e223105b7ffb209a077ca91a2348693aa56adfa1c3531aa945d761557e41",
+      "bytes": 33
+    },
+    "power-integer-reference-v1-server.log": {
+      "sha256": "f25d1779c5ccac0738df365637fcb41981d42ccd6d008b6fe6455ff17db3524b",
+      "bytes": 12622730
+    },
+    "power-order-baseline-v1-analysis.json": {
+      "sha256": "bebcd982ed5225d5b114148f03fdbef7bed0c1c2606d6538f4f53a9e0e2b3732",
+      "bytes": 2336457
+    },
+    "power-order-baseline-v1-inputs.json": {
+      "sha256": "f5ec0036afbb87fa49b4998d454fa243b31573ab273ac14a64904dd66fb45600",
+      "bytes": 167633
+    },
+    "power-order-baseline-v1-observations.json": {
+      "sha256": "6a3345664870102ba0824176f06c5c539de7a006fa7a92eadc9cd77299fd7266",
+      "bytes": 3510187
+    },
+    "power-order-baseline-v1-result.json": {
+      "sha256": "8031b3b8bf7af561ff7508de4974bdb67b2d2aa27295960ee223d013f6992a09",
+      "bytes": 33
+    },
+    "power-order-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-order-baseline-v1-source.zip": {
+      "sha256": "476e96aa1d9929e7747aad626f7dca15aa6282edb7ca99cd7647994502ffb53f",
+      "bytes": 1435026
+    },
+    "power-order-candidate-v1-analysis.json": {
+      "sha256": "97ae4d240dff22e72b8d1556680b7f2df2769902d23b2963362244c9df4c5f38",
+      "bytes": 139
+    },
+    "power-order-candidate-v1-inputs.json": {
+      "sha256": "d8a96aa0467c9ad32b12535286cd4fe69a3d61f9f3fdf3555796f68e7d3845ee",
+      "bytes": 167895
+    },
+    "power-order-candidate-v1-observations.json": {
+      "sha256": "6515513248dfb90337688f4a1bd8beaf11e784207e6d361d8a5da3f6d0157c9a",
+      "bytes": 4359523
+    },
+    "power-order-candidate-v1-result.json": {
+      "sha256": "0847c61ba132e36fea43fd0b23ae85953f5840dbaa86529339e22f3a567055a5",
+      "bytes": 33
+    },
+    "power-order-candidate-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-order-candidate-v1-source.zip": {
+      "sha256": "a74003132983e19ea12a91ca703a8a318a39383f89dc5ce15eb88727ed47bb95",
+      "bytes": 1435026
+    },
+    "power-order-reference-v1-inputs.json": {
+      "sha256": "6e70f95a48f158683b20e31dd49be54929282d66dadb19c9214eb817c3dd5ace",
+      "bytes": 61004
+    },
+    "power-order-reference-v1-observations.json": {
+      "sha256": "9f1e654875cdf51d46618e5afe267e9310600a838eaa8431c5be5246b1cafd81",
+      "bytes": 4359497
+    },
+    "power-order-reference-v1-result.json": {
+      "sha256": "0847c61ba132e36fea43fd0b23ae85953f5840dbaa86529339e22f3a567055a5",
+      "bytes": 33
+    },
+    "power-order-reference-v1-server.log": {
+      "sha256": "e85d30696eb62f823beee6277497959c14f64b7cd1c52922e8dc51ea6bca2c25",
+      "bytes": 6857436
+    },
+    "power-signal-baseline-v1-analysis.json": {
+      "sha256": "146f32995d67684bff89da0c79d77d06719130f76068c789b963b2a347bf4dcc",
+      "bytes": 2948183
+    },
+    "power-signal-baseline-v1-inputs.json": {
+      "sha256": "6085ab2cd13532f0e42d4b9adf97b040982ef51513db2a7056f2c13987f0f11f",
+      "bytes": 166480
+    },
+    "power-signal-baseline-v1-observations.json": {
+      "sha256": "6a3222c457955604f86534704e35d81f75049a1b71557a2b37553ea33442175a",
+      "bytes": 4483587
+    },
+    "power-signal-baseline-v1-result.json": {
+      "sha256": "98ae6d630362a33bf83b4a57a1932d8726a434a44174d15b7f39b90855231686",
+      "bytes": 33
+    },
+    "power-signal-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-signal-baseline-v1-source.zip": {
+      "sha256": "395b35d90154058bb2e1264889e60a61a09fdf767fc23a64c6d702976b494a83",
+      "bytes": 1388653
+    },
+    "power-signal-candidate-v1-analysis.json": {
+      "sha256": "b9bbe1b293bb6679726e863811af27826e71cc385447f54e705140134558cda3",
+      "bytes": 125677
+    },
+    "power-signal-candidate-v1-inputs.json": {
+      "sha256": "3c5f9d6b6bc8eaad764615777ed9870712c1d9b16f83ec0da3ef7eaa729abbc6",
+      "bytes": 166742
+    },
+    "power-signal-candidate-v1-observations.json": {
+      "sha256": "3bb541db948a15a5961672264cc699416433f246b11d80090ebaf9fa7b579764",
+      "bytes": 6041335
+    },
+    "power-signal-candidate-v1-result.json": {
+      "sha256": "98ae6d630362a33bf83b4a57a1932d8726a434a44174d15b7f39b90855231686",
+      "bytes": 33
+    },
+    "power-signal-candidate-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "power-signal-candidate-v1-source.zip": {
+      "sha256": "395b35d90154058bb2e1264889e60a61a09fdf767fc23a64c6d702976b494a83",
+      "bytes": 1388653
+    },
+    "power-signal-reference-v1-inputs.json": {
+      "sha256": "7abc84b17014dc5107e8a31549102e2f11132916bf85a5fd063857cbd2805e27",
+      "bytes": 59851
+    },
+    "power-signal-reference-v1-observations.json": {
+      "sha256": "6dfe0877e2063acf4179fdb0b039cc694838b934ce05d85ca86b1abba959ac42",
+      "bytes": 6041337
+    },
+    "power-signal-reference-v1-result.json": {
+      "sha256": "814ebdf94684769e850e336603c889b9b1c48c5b054ae3b23076e84c07d9c84d",
+      "bytes": 33
+    },
+    "power-signal-reference-v1-server.log": {
+      "sha256": "90e293fb4c0a2c76f7450980470217dbc606128d85af9b575186d33083c9b7f1",
+      "bytes": 8472774
+    },
+    "power_base_probe_v1.py": {
+      "sha256": "31454d98ae59546d28ec6d143bbb197a27b97b1ee6c1241cd5552fb1ade22d77",
+      "bytes": 3864
+    },
+    "power_integer_probe_v1.py": {
+      "sha256": "bacae560c149271504569f982c76b63ca49b870ff4ffad785e6d16479432dd20",
+      "bytes": 3763
+    },
+    "power_order_probe_v1.py": {
+      "sha256": "b844ec9eff18f015c729db749257054bb37f5de07630ad49a45ff529ff43bdd4",
+      "bytes": 3848
+    },
+    "power_signal_probe_v1.py": {
+      "sha256": "c2eb5e75ef8b6b4597fafd7e63381e04aa0a06662e138f50b893daa9f835121a",
+      "bytes": 4281
+    },
+    "probe_exponential_context_baseline_v1.py": {
+      "sha256": "a489775b505bbdbbf8c79c2030410f70dd055f8a47c2b5f7195f061ebb80fac2",
+      "bytes": 3706
+    },
+    "probe_exponential_context_candidate_v1.py": {
+      "sha256": "7f00e77ad40c2d9ac52e8b847e5b376abdb3623a99f9a64bc39c5e046eeac99c",
+      "bytes": 3713
+    },
+    "probe_exponential_context_reference_v1.py": {
+      "sha256": "5cddb6d1849fe3b3cccb35a0bd0f80561bc391d87805444bfb56cc24caeac3d1",
+      "bytes": 2380
+    },
+    "probe_exponential_parser_baseline_v1.py": {
+      "sha256": "8c3f82b548b28e77c29676cd49cdcad288ddcef6461bd2a958a1b22111f4ea87",
+      "bytes": 3697
+    },
+    "probe_exponential_parser_reference_v1.py": {
+      "sha256": "6aeee83ac55d0a7c8b1857eaaa39b7872d45a4846cfa7c69fc304ee66f574d57",
+      "bytes": 2375
+    },
+    "probe_exponential_precision_baseline_v1.py": {
+      "sha256": "7c7ceae23bf6d47f65f58e59aaabbd41a44b1a447e87040e2e8caa790e8212c6",
+      "bytes": 3720
+    },
+    "probe_exponential_precision_reference_v1.py": {
+      "sha256": "200eca67cf9a42f9c3cc8aac1973ceab9c2af9f846bf2a173cb132611934ad46",
+      "bytes": 2388
+    },
+    "probe_exponential_update_baseline_v1.py": {
+      "sha256": "6a3f10f4682293725f49a911ac9941413a2e6507307002c6f5c40c8e7e7ec48d",
+      "bytes": 3697
+    },
+    "probe_exponential_update_candidate_v1.py": {
+      "sha256": "d9fdcd16a66784e33ee6a29de2c4a2a76f904886a8efd3a6cad39060dee50d63",
+      "bytes": 3704
+    },
+    "probe_exponential_update_reference_v1.py": {
+      "sha256": "eeb878b2a9671285bc0408b875b06991aa7823ca88e0cc819b46c6e007eb8b3b",
+      "bytes": 2375
+    },
+    "probe_exponential_value_baseline_v1.py": {
+      "sha256": "1c176dccdaac1182ff2b50b059c396c6a4c9e8ab6adb6d16b03ff0e209ca5463",
+      "bytes": 3690
+    },
+    "probe_exponential_value_reference_v1.py": {
+      "sha256": "1e029f25cd7ecdd2beeac5bc91e82f37fbe47d3037c03137362fb855b450e4b3",
+      "bytes": 2371
+    },
+    "probe_power_base_baseline_v1.py": {
+      "sha256": "f08e76e1aea462a7517f56464802f25356c599c379643ce68b6a1c4a72de96c2",
+      "bytes": 3643
+    },
+    "probe_power_base_reference_v1.py": {
+      "sha256": "88ec6a7fd80665963be3aec5bdaa67da06c876d60f4ddfefe9d1d74cbe67d60d",
+      "bytes": 2344
+    },
+    "probe_power_integer_baseline_v1.py": {
+      "sha256": "d0b500f30997df6825a9609aa27268ffd5da3d322a8611e2d04a390d05ae58df",
+      "bytes": 3664
+    },
+    "probe_power_integer_candidate_v1.py": {
+      "sha256": "232245da8cc108d28fd7cff9461bcfc1f1ae9e3bd7c880015b7b267e35ef7893",
+      "bytes": 3671
+    },
+    "probe_power_integer_reference_v1.py": {
+      "sha256": "a0051e637f2055577ff0d63254b25c726367e7fbfb801ee96acf82272c91d20e",
+      "bytes": 2356
+    },
+    "probe_power_order_baseline_v1.py": {
+      "sha256": "b1e391c215771f73f8b00d7135e54b1149ce731102ab5f70a9e08d0cd34ee926",
+      "bytes": 3658
+    },
+    "probe_power_order_candidate_v1.py": {
+      "sha256": "a10b120f905f659b1311d4d8028176938f0522722372caf152ecff49b6a79e81",
+      "bytes": 3665
+    },
+    "probe_power_order_reference_v1.py": {
+      "sha256": "488ab9b2b926ef9b23623a6666fc327d23112a2acd1b9779e15fbbbe8c36d58c",
+      "bytes": 2356
+    },
+    "probe_power_signal_baseline_v1.py": {
+      "sha256": "d9999fad841cd8d021956ff0351303eeb35490e0275c6defd0943398ffc83e70",
+      "bytes": 3657
+    },
+    "probe_power_signal_candidate_v1.py": {
+      "sha256": "ab2e133e13d7edf429e91ec50e5d11cf384be88e5471d57db82cef7f7d43224c",
+      "bytes": 3664
+    },
+    "probe_power_signal_reference_v1.py": {
+      "sha256": "10cf47f602b01aa4d8a11696452b21ecae7db033888a5360bdfc4f9148ec340f",
+      "bytes": 2352
+    },
+    "record_mongodb_commit_batched_v1.py": {
+      "sha256": "636436f49728dce453ae30375d92b76b13fca0ce2c96efd925537c0397e12db6",
+      "bytes": 2423
+    },
+    "register_exponential_final_v2.py": {
+      "sha256": "66690d0f549caaf0bd203dfa303899a40c29b33dd39a19ade3fd4173b0bcfa53",
+      "bytes": 4197
+    },
+    "register_exponential_final_v3.py": {
+      "sha256": "ccdc1a44612d3382c3d153cfcc3624d408b4d13fec8131d1bfe317ae479d7c91",
+      "bytes": 4248
+    },
+    "register_exponential_order_v4.py": {
+      "sha256": "dfd3990de67fdc97672a360c37471d7115f75761e27f1547d722de62b9f7347c",
+      "bytes": 2921
+    },
+    "repair_exponential_registration_v3.py": {
+      "sha256": "76dd45cd47fadc80f2b3d274eb7ad2582cb4de36e81dd2e7c36afc4e6b0c0402",
+      "bytes": 2335
+    },
+    "run_exponential_focused_v1.py": {
+      "sha256": "73944b3bf2cd3095e3b203613ab5ebe1292cbceb069db6fff8232ea587ecccb6",
+      "bytes": 5365
+    },
+    "run_exponential_focused_v2.py": {
+      "sha256": "199f05f288ba2208282316f9df0982289a85abdd5bbc2ef8c62fac3c81e1035e",
+      "bytes": 5566
+    },
+    "run_exponential_focused_v3.py": {
+      "sha256": "c8b251c5a6261595496c48e4d237769a4d15c67a7bfbc7934be4cafa831bce3a",
+      "bytes": 5564
+    },
+    "run_exponential_native_v1.py": {
+      "sha256": "2907b5a41fb64924c15d71513604d0a230537fdfe608760c16c6aa1ed87898b6",
+      "bytes": 2965
+    },
+    "run_exponential_native_v2.py": {
+      "sha256": "bd1f2a00111621b1d0693b1b379d286f36c98ce4f236541d0f20e4590069d562",
+      "bytes": 2965
+    },
+    "run_exponential_node_all_v2.py": {
+      "sha256": "e537ca5f160db1c23f800b108f97829a117f192a06620065fd3821328b4093a7",
+      "bytes": 3391
+    },
+    "run_exponential_node_all_v3.py": {
+      "sha256": "19774839fe0a9fc544c9bae1da5caa8f89b7f2eb9374f15c3f84edcba7cd6dd1",
+      "bytes": 3391
+    },
+    "run_exponential_node_probe_v1.py": {
+      "sha256": "cfe8376d775f9fd3fdd34b30e2d868b9c28fbec39d364a2583468c5f40bc5c09",
+      "bytes": 2609
+    },
+    "run_exponential_node_probe_v2.py": {
+      "sha256": "2c5f9693e0f6395e533f0e235b06e72acffb93932fc8b989d4c466e139bae640",
+      "bytes": 2609
+    },
+    "run_exponential_node_reference_v1.py": {
+      "sha256": "707092c5fbbfacedbf75f2dbf3b1e4c1d036df63a3fe98a824309ad6c31a0892",
+      "bytes": 2631
+    },
+    "run_exponential_order_v4.py": {
+      "sha256": "ff2b071eea7e9f1edf060430b2f7fd2f7b6cb0c8a341d7959a76fcc794a4726f",
+      "bytes": 5210
+    },
+    "run_exponential_runtime_v2.py": {
+      "sha256": "87cbab437722d522470a436a1168b1e574a7ebb0cd2907d603a7847ed838566c",
+      "bytes": 8270
+    },
+    "run_exponential_runtime_v3.py": {
+      "sha256": "a6b69a04d003dac1b2f96f5cfb9b279af5e668cfc823299880f6c87632a135be",
+      "bytes": 8268
+    }
+  }
+}

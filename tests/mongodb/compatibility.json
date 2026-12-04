@@ -305,7 +305,19 @@
         "tests/mongodb/logarithm_provenance.json",
         "crates/mako-mongodb/src/arithmetic_logarithm.rs",
         "crates/mako-mongodb-decimal/src/lib.rs",
-        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json",
+        "tests/mongodb/exponential_value_cases.py",
+        "tests/mongodb/exponential_parser_cases.py",
+        "tests/mongodb/power_base_cases.py",
+        "tests/mongodb/exponential_precision_cases.py",
+        "tests/mongodb/exponential_context_cases.py",
+        "tests/mongodb/power_integer_cases.py",
+        "tests/mongodb/power_signal_cases.py",
+        "tests/mongodb/exponential_update_cases.py",
+        "tests/mongodb/power_order_cases.py",
+        "tests/mongodb/exponential_driver.mjs",
+        "tests/mongodb/exponential_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_exponential.rs"
       ]
     },
     "analyzeShardKey": {
@@ -1283,7 +1295,19 @@
         "tests/mongodb/logarithm_provenance.json",
         "crates/mako-mongodb/src/arithmetic_logarithm.rs",
         "crates/mako-mongodb-decimal/src/lib.rs",
-        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json",
+        "tests/mongodb/exponential_value_cases.py",
+        "tests/mongodb/exponential_parser_cases.py",
+        "tests/mongodb/power_base_cases.py",
+        "tests/mongodb/exponential_precision_cases.py",
+        "tests/mongodb/exponential_context_cases.py",
+        "tests/mongodb/power_integer_cases.py",
+        "tests/mongodb/power_signal_cases.py",
+        "tests/mongodb/exponential_update_cases.py",
+        "tests/mongodb/power_order_cases.py",
+        "tests/mongodb/exponential_driver.mjs",
+        "tests/mongodb/exponential_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_exponential.rs"
       ]
     },
     "findAndModify": {
@@ -2119,7 +2143,19 @@
         "tests/mongodb/logarithm_provenance.json",
         "crates/mako-mongodb/src/arithmetic_logarithm.rs",
         "crates/mako-mongodb-decimal/src/lib.rs",
-        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json",
+        "tests/mongodb/exponential_value_cases.py",
+        "tests/mongodb/exponential_parser_cases.py",
+        "tests/mongodb/power_base_cases.py",
+        "tests/mongodb/exponential_precision_cases.py",
+        "tests/mongodb/exponential_context_cases.py",
+        "tests/mongodb/power_integer_cases.py",
+        "tests/mongodb/power_signal_cases.py",
+        "tests/mongodb/exponential_update_cases.py",
+        "tests/mongodb/power_order_cases.py",
+        "tests/mongodb/exponential_driver.mjs",
+        "tests/mongodb/exponential_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_exponential.rs"
       ]
     },
     "updateRole": {
@@ -3113,8 +3149,27 @@
       ]
     },
     "$exp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/exp/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/exp/",
+      "evidence": [
+        "tests/mongodb/exponential_value_cases.py",
+        "tests/mongodb/exponential_parser_cases.py",
+        "tests/mongodb/power_base_cases.py",
+        "tests/mongodb/exponential_precision_cases.py",
+        "tests/mongodb/exponential_context_cases.py",
+        "tests/mongodb/power_integer_cases.py",
+        "tests/mongodb/power_signal_cases.py",
+        "tests/mongodb/exponential_update_cases.py",
+        "tests/mongodb/power_order_cases.py",
+        "tests/mongodb/exponential_driver.mjs",
+        "tests/mongodb/exponential_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_exponential.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$filter": {
       "status": "partial",
@@ -3816,8 +3871,27 @@
       ]
     },
     "$pow": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/pow/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/pow/",
+      "evidence": [
+        "tests/mongodb/exponential_value_cases.py",
+        "tests/mongodb/exponential_parser_cases.py",
+        "tests/mongodb/power_base_cases.py",
+        "tests/mongodb/exponential_precision_cases.py",
+        "tests/mongodb/exponential_context_cases.py",
+        "tests/mongodb/power_integer_cases.py",
+        "tests/mongodb/power_signal_cases.py",
+        "tests/mongodb/exponential_update_cases.py",
+        "tests/mongodb/power_order_cases.py",
+        "tests/mongodb/exponential_driver.mjs",
+        "tests/mongodb/exponential_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_exponential.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$radiansToDegrees": {
       "status": "pending",
@@ -5318,7 +5392,8 @@
     "Sort-by-count and outer document sources pass 986 new comparisons and 21736 targeted Python checks, 352 native tests and 69 Node scenarios. Foreign groups now select classic execution and covered expression/path errors retain exact messages. The failed first candidate and 918 retained baseline differences across two binary versions are recorded in tests/mongodb/sort_by_count_provenance.json. Full expectation 1256534 includes 24 safety checks and is not a full-suite pass.",
     "Bucket aggregation and foreign scan trials pass 1742 newly registered comparisons, 23478 targeted Python checks, 352 native tests and 69 Node scenarios. The 96 previously supplemental document lifetime comparisons are now registered. Failed candidate and baseline evidence is retained in tests/mongodb/bucket_provenance.json. Full expectation 1258276 includes 24 safety checks and is not a full-suite pass.",
     "Facet branches and shared stage diagnostics pass 1806 newly registered comparisons, 25284 targeted Python checks, 352 native tests and 70 Node scenarios. Failed attempts and the scheduling probe revision remain in tests/mongodb/facet_provenance.json. Full expectation 1260082 includes 24 safety checks and is not a full-suite pass.",
-    "Logarithms pass 28964 newly registered comparisons, 105516 targeted Python checks, 353 native tests and 71 Node scenarios. Pinned decimal library, failed attempts and update comparator audit are recorded in tests/mongodb/logarithm_provenance.json. Full expectation 1289046 includes 24 safety checks and is not a full-suite pass."
+    "Logarithms pass 28964 newly registered comparisons, 105516 targeted Python checks, 353 native tests and 71 Node scenarios. Pinned decimal library, failed attempts and update comparator audit are recorded in tests/mongodb/logarithm_provenance.json. Full expectation 1289046 includes 24 safety checks and is not a full-suite pass.",
+    "Exponentials pass 35454 newly registered comparisons, 140970 targeted Python checks, 354 native tests and 72 Node scenarios. Exact integer widths, Decimal128 signaling NaNs and operand evaluation are covered. Full runner driver discovery now includes the previously standalone facet and logarithm files. Full expectation 1324500 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/exponential_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

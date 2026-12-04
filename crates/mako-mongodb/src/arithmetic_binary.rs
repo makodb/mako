@@ -10,10 +10,14 @@ pub(crate) enum Binary {
     Divide,
     Modulo,
     Log,
+    Pow,
 }
 
 impl Binary {
     pub fn apply(self, left: &Bson, right: &Bson, classic: bool) -> Result<Bson> {
+        if self == Self::Pow {
+            return super::exponential::power(left, right, classic);
+        }
         if self == Self::Log {
             return super::logarithm::binary(left, right);
         }
@@ -39,7 +43,9 @@ impl Binary {
             let right = Decimal::from_bson(right);
             let value = match self {
                 Self::Subtract => left.subtract(right),
-                Self::Log => unreachable!("logarithms are evaluated separately"),
+                Self::Log | Self::Pow => {
+                    unreachable!("nonlinear arithmetic is evaluated separately")
+                }
                 Self::Divide | Self::Modulo => {
                     if matches!(&right, Decimal::Finite { coefficient, .. } if *coefficient == BigUint::from(0u8))
                     {
@@ -100,7 +106,7 @@ impl Binary {
             Self::Subtract => left - right,
             Self::Divide => left / right,
             Self::Modulo => left % right,
-            Self::Log => unreachable!("logarithms are evaluated separately"),
+            Self::Log | Self::Pow => unreachable!("nonlinear arithmetic is evaluated separately"),
         };
         if value.is_nan() {
             f64::from_bits(0xfff8_0000_0000_0000)

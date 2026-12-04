@@ -63,6 +63,15 @@ from logarithm_precision_cases import logarithm_precision
 from logarithm_context_cases import logarithm_contexts
 from logarithm_signal_cases import logarithm_signaling
 from logarithm_update_cases import logarithm_updates
+from exponential_value_cases import exponential_values
+from exponential_parser_cases import exponential_parser
+from power_base_cases import power_bases
+from exponential_precision_cases import exponential_precision
+from exponential_context_cases import exponential_contexts
+from power_integer_cases import power_integers
+from power_signal_cases import power_signals
+from power_order_cases import power_orders
+from exponential_update_cases import exponential_updates
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
 from facet_rotation_cases import facet_rotation
@@ -1454,6 +1463,15 @@ def main():
                                     + logarithm_contexts(addresses, client)
                                     + logarithm_signaling(addresses, client)
                                     + logarithm_updates(addresses, client)
+                                    + exponential_values(addresses, client)
+                                    + exponential_parser(addresses, client)
+                                    + power_bases(addresses, client)
+                                    + exponential_precision(addresses, client)
+                                    + exponential_contexts(addresses, client)
+                                    + power_integers(addresses, client)
+                                    + power_signals(addresses, client)
+                                    + power_orders(addresses, client)
+                                    + exponential_updates(addresses, client)
                                     + facet_memory(addresses, client)
                                     + replace_diagnostics(addresses, client)
                                     + facet_rotation(addresses, client)
@@ -1587,7 +1605,8 @@ def main():
                     sorts = sort_cases(addresses, client)
                     natural = natural_cases(addresses, client)
                     node_project = Path(paths["node_project"])
-                    for driver in ["driver.mjs", "explain_driver.mjs", "create_index_driver.mjs", "drop_index_driver.mjs", "secondary_hint_driver.mjs", "secondary_aggregate_driver.mjs", "count_driver.mjs", "group_driver.mjs", "stddev_driver.mjs", "group_n_driver.mjs", "group_minmax_driver.mjs", "group_ranked_driver.mjs", "group_quantile_driver.mjs", "expression_quantile_driver.mjs", "expression_accumulator_driver.mjs", "expression_n_driver.mjs", "expression_merge_driver.mjs", "expression_math_driver.mjs", "expression_binary_driver.mjs", "expression_unary_driver.mjs", "expression_round_driver.mjs", "expression_bitwise_driver.mjs", "expression_measure_driver.mjs", "expression_sequence_driver.mjs", "expression_set_driver.mjs", "expression_lookup_driver.mjs", "expression_conversion_driver.mjs", "expression_field_driver.mjs", "expression_let_driver.mjs", "expression_iteration_driver.mjs", "expression_zip_driver.mjs", "expression_sort_array_driver.mjs", "expression_planner_driver.mjs", "expression_planner_bytes_driver.mjs", "expression_string_driver.mjs", "expression_string_position_driver.mjs", "expression_trim_driver.mjs", "expression_replace_one_driver.mjs", "expression_replace_all_driver.mjs", "expression_regex_driver.mjs", "expression_sqrt_driver.mjs", "expression_cast_driver.mjs", "write_reply_driver.mjs", "find_error_driver.mjs", "automatic_sort_driver.mjs", "automatic_sparse_driver.mjs", "read_collation_driver.mjs", "distinct_driver.mjs", "find_modify_driver.mjs", "bulk_write_driver.mjs", "statement_write_driver.mjs", "write_envelope_driver.mjs", "shared_concern_driver.mjs", "ddl_concern_driver.mjs", "database_listing_driver.mjs", "database_stats_driver.mjs", "collection_stats_driver.mjs", "data_size_driver.mjs", "session_driver.mjs", "transaction_command_driver.mjs", "connection_diagnostic_driver.mjs", "operation_driver.mjs", "read_deadline_driver.mjs", "read_concern_driver.mjs", "read_preference_driver.mjs", "compression_driver.mjs"]:
+                    drivers = sorted(path.name for path in source.glob("*driver.mjs"))
+                    for driver in drivers:
                         shutil.copy2(source / driver, node_project / driver)
                         subprocess.run([paths["node"], str(node_project / driver), json.dumps(addresses)], check=True)
                     report = {"reference": "MongoDB 8.0.38", "python_driver": pymongo.version,
@@ -1716,7 +1735,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

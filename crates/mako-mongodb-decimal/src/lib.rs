@@ -2,7 +2,7 @@
 //! Parsing, type validation and expression errors belong to the server crate.
 
 unsafe extern "C" {
-    fn mako_decimal_log(operation: u32, input: *const u8, base: *const u8, output: *mut u8);
+    fn mako_decimal_math(operation: u32, input: *const u8, base: *const u8, output: *mut u8);
 }
 
 fn evaluate(operation: u32, input: [u8; 16], base: [u8; 16]) -> [u8; 16] {
@@ -11,7 +11,7 @@ fn evaluate(operation: u32, input: [u8; 16], base: [u8; 16]) -> [u8; 16] {
     // copies exactly that width, retains no pointers and initializes all output
     // bytes. Its rounding mode and status flags are local to this invocation.
     unsafe {
-        mako_decimal_log(
+        mako_decimal_math(
             operation,
             input.as_ptr(),
             base.as_ptr(),
@@ -36,6 +36,15 @@ pub fn log2(input: [u8; 16]) -> [u8; 16] {
 /// Generic bases divide separately rounded decimal natural logarithms.
 pub fn log(input: [u8; 16], base: [u8; 16]) -> [u8; 16] {
     evaluate(3, input, base)
+}
+
+pub fn exp(input: [u8; 16]) -> [u8; 16] {
+    evaluate(4, input, [0; 16])
+}
+
+/// Powers use specialized base kernels and retain the reference's output cohort.
+pub fn pow(input: [u8; 16], exponent: [u8; 16]) -> [u8; 16] {
+    evaluate(5, input, exponent)
 }
 
 #[cfg(test)]
@@ -65,6 +74,24 @@ mod tests {
                 "1" => log10(input),
                 "2" => log2(input),
                 "3" => log(input, bytes(fields[2])),
+                _ => panic!("unknown fixture operation"),
+            };
+            assert_eq!(actual, bytes(fields[3]), "fixture {index}");
+        }
+    }
+
+    #[test]
+    fn exponentials_match_captured_decimal_bytes() {
+        for (index, line) in include_str!("../tests/fixtures/exponentials.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .enumerate()
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let input = bytes(fields[1]);
+            let actual = match fields[0] {
+                "0" => exp(input),
+                "1" => pow(input, bytes(fields[2])),
                 _ => panic!("unknown fixture operation"),
             };
             assert_eq!(actual, bytes(fields[3]), "fixture {index}");

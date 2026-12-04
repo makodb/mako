@@ -24,6 +24,7 @@ impl Function {
             Unary::Sqrt => "$sqrt",
             Unary::Ln => "$ln",
             Unary::Log10 => "$log10",
+            Unary::Exp => "$exp",
         }
     }
 
@@ -38,7 +39,7 @@ impl Function {
             .collect::<Result<Vec<_>>>()?
             .try_into()
             .map_err(|_| {
-                let message = if matches!(operator, "$ln" | "$log10") {
+                let message = if matches!(operator, "$ln" | "$log10" | "$exp") {
                     format!(
                         "Expression {operator} takes exactly 1 arguments. {} were passed in.",
                         values.len()
@@ -56,6 +57,7 @@ impl Function {
                 "$sqrt" => Unary::Sqrt,
                 "$ln" => Unary::Ln,
                 "$log10" => Unary::Log10,
+                "$exp" => Unary::Exp,
                 _ => unreachable!("unary arithmetic operators are dispatched explicitly"),
             },
             operand: Box::new(operand),
@@ -111,9 +113,10 @@ impl Function {
                 Unary::Sqrt => (7157709, "Location7157709"),
                 Unary::Ln => (7157705, "Location7157705"),
                 Unary::Log10 => (7157707, "Location7157707"),
+                Unary::Exp => (7157704, "Location7157704"),
             }
         };
-        let message = if matches!(self.operation, Unary::Ln | Unary::Log10) {
+        let message = if matches!(self.operation, Unary::Ln | Unary::Log10 | Unary::Exp) {
             let mut message = format!("{} only supports numeric types", self.name());
             if self.classic {
                 message.push_str(&format!(
