@@ -28,6 +28,7 @@ pub(super) struct Lookup {
     input_cache: Option<super::source::LookupInputCache>,
     basic: bool,
     classic_keys: bool,
+    foreign_exists: Option<bool>,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -304,6 +305,7 @@ impl Lookup {
             input_cache: None,
             basic,
             classic_keys: true,
+            foreign_exists: None,
         })
     }
 
@@ -326,6 +328,17 @@ impl Lookup {
         self.classic_keys = classic || !self.basic;
     }
 
+    pub fn prepare(&mut self, tx: &mut DocumentTransaction<'_>, database: &str) -> Result<()> {
+        if !self.classic_keys && self.foreign_exists.is_none() {
+            let database = self.database.as_deref().unwrap_or(database);
+            self.foreign_exists = Some(
+                tx.collection_read_identity(database, &self.collection)?
+                    .is_some(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn apply(
         &mut self,
         input: Value,
@@ -333,6 +346,11 @@ impl Lookup {
         database: &str,
     ) -> Result<Value> {
         crate::session_cache::check_interrupt()?;
+        // A basic join resolves a missing foreign source at cursor creation,
+        // including an empty initial batch. Later creates cannot supply rows.
+        if self.foreign_exists == Some(false) {
+            return Ok(write(&input, &self.output, Value::array(Vec::new())));
+        }
         let database = self.database.as_deref().unwrap_or(database);
         let mut context = self.context.clone();
         for (name, expression) in &self.bindings {

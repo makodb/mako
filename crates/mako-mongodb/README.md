@@ -2036,3 +2036,41 @@ safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
 remain attributed to their own commits. Inventory counts remain 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Missing foreign collections at lookup cursor creation
+
+Eligible basic lookups now resolve whether their foreign collection exists
+while the aggregation cursor is prepared, including an initial batch size of
+zero. A foreign source absent at that point stays empty for that cursor after
+a later collection or index creation. This state is retained across outer rows
+and batches. Classic prefixes and explicit foreign pipelines keep their
+existing collection-resolution behavior. Interrupt checks still precede each
+lookup, including the empty-source result.
+
+All 30 new comparisons pass against MongoDB 8.0.38. They cover basic joins with
+default and disabled disk use, classic prefixes, explicit empty pipelines and
+uncorrelated pipelines, with later collection creation, indexed creation or no
+mutation, and initial batch sizes zero and one. They resolve the eight retained
+differences captured against commit b6a8941bfde3f30ddaf34c1d981f1ec92a986443.
+Full request/reply BSON, returned document order, cursor namespace/liveness and
+decoded errors are preserved and compared without normalization.
+
+Validation passes all 4,239 targeted lookup/protocol comparisons, 326 distinct
+native tests, formatting, strict Clippy/build and 69 Node scenarios. The
+510-check focused run and three repeated native checks are excluded from
+distinct totals. The broader 41,011-check regression pass belongs to the
+preceding local-key commit, not this binary. See
+`tests/mongodb/lookup_missing_provenance.json`.
+
+Existing foreign collections still need native join strategies, collection/index
+dependencies and query-prefix buffering. The earlier 336-case mutation baseline
+retains 117 recorded differences and remains unregistered; this checkpoint does
+not claim those cases pass. Multiple joins, nested scopes and remaining optimizer,
+resource, collation, view and distributed behavior need further auditing.
+
+The registered full-suite expectation is 1,250,956 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
+remain attributed to their own commits. Inventory counts remain 39 partial and
+121 pending commands, 16 partial and 31 pending aggregation stages. Completion
+and inventory audit remain false.

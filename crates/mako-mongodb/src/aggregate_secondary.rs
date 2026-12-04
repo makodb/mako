@@ -318,6 +318,11 @@ impl Pipeline {
         } else {
             None
         };
+        for stage in &mut self.stages {
+            if let Stage::Lookup(lookup) = stage {
+                lookup.prepare(tx, database)?;
+            }
+        }
         let Some(index) = index else {
             return hint.validate_collection(exists);
         };

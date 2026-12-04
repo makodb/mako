@@ -239,7 +239,9 @@
         "tests/mongodb/lookup_dependencies_provenance.json",
         "tests/mongodb/lookup_local_key_cases.py",
         "tests/mongodb/lookup_local_key_plan_cases.py",
-        "tests/mongodb/lookup_local_key_provenance.json"
+        "tests/mongodb/lookup_local_key_provenance.json",
+        "tests/mongodb/lookup_missing_foreign_cases.py",
+        "tests/mongodb/lookup_missing_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -5120,7 +5122,8 @@
     "Uncorrelated foreign results and cursor input before a first correlated nested lookup pass 112 new cache comparisons, resolving all 34 parent-binary differences. Validation passes 40657 targeted Python checks, 324 distinct Rust tests and 69 Node scenarios. General prefix caches and basic join plans/dependencies remain incomplete. Full expectation 1250572 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_cache_observations_provenance.json.",
     "Foreign pipeline prefix caches resolve all 61 parent-binary differences in 160 new comparisons. Validation passes 40817 targeted Python checks, 325 distinct native tests and 69 Node scenarios. Full expectation 1250732 includes 24 safety checks and is not a full-suite pass. Basic join plans/dependencies and remaining cache/resource/optimizer audits are open. See tests/mongodb/lookup_prefix_observations_provenance.json.",
     "Lookup dependency and $documents prefix caching resolve all 19 parent differences in 96 new comparisons; a first-candidate four-case filter-movement regression is fixed and retained. Validation passes 40913 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 64-case local-key resource matrix retains 36 differences; basic join plans and resource semantics remain incomplete. Full expectation 1250828 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_dependencies_provenance.json.",
-    "Lookup local-key validation and planner BSON size diagnostics resolve all 60 parent differences across 98 new comparisons. Validation passes 41011 targeted Python checks, 326 distinct native tests and 69 Node scenarios. Basic join execution, dependency lifetime, query-prefix buffering and lookup/unwind coalescing remain incomplete. Full expectation 1250926 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_local_key_provenance.json."
+    "Lookup local-key validation and planner BSON size diagnostics resolve all 60 parent differences across 98 new comparisons. Validation passes 41011 targeted Python checks, 326 distinct native tests and 69 Node scenarios. Basic join execution, dependency lifetime, query-prefix buffering and lookup/unwind coalescing remain incomplete. Full expectation 1250926 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_local_key_provenance.json.",
+    "Missing foreign sources for eligible basic lookups remain empty after later collection/index creation, including batchSize0. All 30 new comparisons pass, resolving eight retained b6a8941bf baseline differences. Validation passes 4239 targeted lookup/protocol checks, 326 distinct native tests and 69 Node scenarios; the prior 41011 broad pass remains bound to 5bbac840f. Full expectation 1250956 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_missing_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5351,7 +5354,9 @@
         "tests/mongodb/lookup_dependencies_provenance.json",
         "tests/mongodb/lookup_local_key_cases.py",
         "tests/mongodb/lookup_local_key_plan_cases.py",
-        "tests/mongodb/lookup_local_key_provenance.json"
+        "tests/mongodb/lookup_local_key_provenance.json",
+        "tests/mongodb/lookup_missing_foreign_cases.py",
+        "tests/mongodb/lookup_missing_provenance.json"
       ],
       "gaps": [
         "Basic hash/index/nested-loop join plans, selected index and collection incarnation dependencies and query-prefix buffering remain incomplete. Uncorrelated whole results and initial deterministic pipeline prefixes have cache support; broader optimizer interactions and dependency audits remain open.",
@@ -5361,7 +5366,8 @@
         "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",
         "Classic equality-key construction validates shared BSON sizes and planner diagnostics; basic versus classic key eligibility has initial coverage. Eligible basic joins still materialize local keys for matching. Exact threshold, depth, buffer, optimizer and resource boundaries remain incomplete.",
         "Exact cache memory boundaries, dependency pruning, incomplete-cache and cancellation behavior beyond the captured shapes remain unaudited; nondeterministic stages/expressions need cache eligibility handling when implemented.",
-        "Initial clause-level bound-variable tracking, constant $documents prefix caching and independent match movement across lookup are supported. Broader optimizer interactions, nested scope/resource boundaries and cancellation audits remain incomplete."
+        "Initial clause-level bound-variable tracking, constant $documents prefix caching and independent match movement across lookup are supported. Broader optimizer interactions, nested scope/resource boundaries and cancellation audits remain incomplete.",
+        "Basic foreign sources missing at cursor preparation remain empty across later collection/index creation in the captured shapes. Existing collection/index dependency lifetimes, multiple joins and broader preparation/error-order interactions remain incomplete."
       ]
     },
     "$match": {
