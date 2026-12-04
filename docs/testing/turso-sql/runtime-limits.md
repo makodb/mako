@@ -453,6 +453,46 @@ patch, provider changes and evidence. Other runtime-limit measurements carry
 forward from checkpoint 11. Runtime integration and the remaining compatibility
 and recovery gates stay open.
 
+## Window code-generation prototype
+
+The next window-depth prototype preserves expression heights through column
+binding and window rewrites. It checks generated window inputs under the
+preceding window layers and excludes an outer ORDER BY when the window already
+supplies that order. The expanded baseline has 232 differences in 5,100 C
+observations; the prototype retains 195, all in FROM, view and CTE parent
+contexts. Raw-window and scalar controls match. A separate 170-observation
+ordering regression now passes, along with all 35 metadata tests and 18 existing
+stack tests. Seven permanent parent-context tests still fail.
+
+The prototype also passes 173 scalar-origin C controls, PostgreSQL compilation,
+strict AST and C binding library Clippy, and the full 24,283-case frontend SQL
+corpus with 873 existing skips. Core's 105 baseline diagnostics are unchanged.
+`sql-window-codegen-prototype-01.json` retains the source and remaining failures.
+This is an incomplete prototype after checkpoint 13, with no new native Mako
+qualification or integrated patch update. The next step is to retain per-query
+root heights and account for SQLite's FROM-query flattening when applying parent
+budgets.
+
+The first local check exposed two additional regressions during qualification.
+It counted a redundant outer ORDER BY, and it changed the error priority when
+both the planner nesting guard and expression limit were exceeded. Both failing
+runs are retained. The ordering cases now pass, and the original nesting guard
+runs first again. Intermediate registration and compile failures, including a
+zero-test run, remain recorded and do not count as passing coverage.
+
+The combined stack/window run has 22 passing tests and seven expected
+failures. Those seven are the same missing FROM/view/CTE parent-budget contexts
+shown by the C comparison. Native fixture registration now includes 268 tests
+across 49 suites and the manifest test, but this prototype has not passed that
+native inventory. The previous native results still belong to checkpoint 13.
+
+The first core lint comparison adds one warning for an eager optional-value
+fallback. The final cleanup uses lazy closures around the same pure default
+function. All eleven window tests run again after that cleanup, with four
+passing and the same seven failures. Core lint returns to its unchanged
+105-diagnostic baseline. The full corpus and C comparison use the source before
+this two-expression lint cleanup; the archive records both source trees.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -716,3 +756,21 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-scalar-origin-review-01.json` | Review patch and passing diff check |
 | `sql-limits-mainline-17.json` | Mainline fetch succeeds; no merge needed |
 | `sql-runtime-limits-checkpoint-13.json` | Full draft and provider archive with remaining gaps |
+| `sql-expression-window-depth-before-05.json` | Expanded baseline: 232 differences in 5,100 observations |
+| `sql-window-depth-trace-03.json` | Pinned SQLite trace of generated-input and parent budgets |
+| `sql-window-codegen-before-02.json` | Ten permanent tests run: two pass and eight fail |
+| `sql-preserved-column-heights-after-01.json` | Height metadata preserves 35 metadata and 18 existing stack tests |
+| `sql-window-codegen-budget-after-02.json` | Local window checks make raw cases pass; seven contexts remain |
+| `sql-window-order-elision-before-02.json` | Six observations fail before accounting for redundant ordering |
+| `sql-window-codegen-budget-after-03.json` | Order regression passes; nesting-error priority regression exposed |
+| `sql-window-codegen-budget-after-04.json` | Final 35 metadata tests pass; combined stack/window result is 22 pass, seven known failures |
+| `sql-expression-window-depth-local-after-01.json` | Final C comparison retains 195 parent-context differences |
+| `sql-window-local-origin-control-01.json` | All 173 scalar-origin controls match |
+| `sql-window-local-qualified-01.json` | Standalone build, PG compile, C binding lint and full SQL corpus pass |
+| `sql-window-ast-clippy-01.json` | Strict AST library Clippy passes |
+| `sql-limits-core-clippy-audit-15.json` | First comparison finds one new optional-value fallback warning |
+| `sql-window-codegen-budget-after-05.json` | After lint cleanup, four window tests pass and the same seven fail |
+| `sql-limits-core-clippy-audit-16.json` | Final core baseline remains 104 errors and one warning |
+| `sql-window-local-review-01.json`, `sql-window-local-review-02.json` | Pre-cleanup and final source deltas, including untracked draft files |
+| `sql-limits-mainline-18.json`, `sql-limits-mainline-19.json` | Mainline fetches succeed; already included |
+| `sql-window-codegen-prototype-01.json` | Incomplete prototype archive; seven regressions still fail |
