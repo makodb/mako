@@ -2,12 +2,17 @@
 //! client length. Malformed frames are connection-fatal; command errors are BSON.
 use crate::{error::Error, MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{Bson, Document};
+use mako_mongodb_compression::Algorithm;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
 
 pub const OP_REPLY: i32 = 1;
 pub const OP_QUERY: i32 = 2004;
+pub const OP_COMPRESSED: i32 = 2012;
 pub const OP_MSG: i32 = 2013;
+
+const _: () = assert!(MAX_MESSAGE_BYTES - 16 == mako_mongodb_compression::MAX_PAYLOAD);
 
 // MongoDB's BSONObjMaxWireMessageSize allows command metadata around a full
 // user document. The storage layer checks the separate 16 MiB document limit.
@@ -18,6 +23,7 @@ const MAX_WIRE_DEPTH: usize = 200;
 pub enum ReplyKind {
     Message,
     Legacy,
+    LegacyFailure,
 }
 
 #[derive(Debug)]
@@ -28,6 +34,8 @@ pub struct Request {
     pub more_to_come: bool,
     /// Reply with CRC-32C when the client supplied a checksummed OP_MSG.
     pub checksum: bool,
+    /// Compressed requests receive replies through the same compressor.
+    pub compressor: Option<Algorithm>,
     /// Framing succeeded, but BSON validation rejected the command before it
     /// could be decoded into owned values. Never execute its partial document.
     pub command_error: Option<Error>,
@@ -44,6 +52,27 @@ fn invalid(message: impl Into<String>) -> io::Error {
 /// connection can wait for its next message across socket timeouts; once the
 /// first byte arrives, a timeout leaves an incomplete frame and is fatal.
 pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
+    loop {
+        let Some(frame) = read_frame(reader)? else {
+            return Ok(None);
+        };
+        let (plain, compressor) = expand(&frame)?;
+        if plain.len() < 20 {
+            return Err(invalid("message has no operation data"));
+        }
+        // A second envelope is never recursively decompressed. Unknown
+        // non-command opcodes are discarded after their minimum framing check.
+        let opcode = i32::from_le_bytes(plain[12..16].try_into().unwrap());
+        if !matches!(opcode, OP_MSG | OP_QUERY | 2001 | 2002 | 2005 | 2006 | 2007) {
+            continue;
+        }
+        let mut request = decode_plain(&plain)?;
+        request.compressor = compressor;
+        return Ok(Some(request));
+    }
+}
+
+fn read_frame(reader: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     let mut prefix = [0u8; 4];
     loop {
         match reader.read(&mut prefix[..1]) {
@@ -70,10 +99,47 @@ pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
     let mut frame = vec![0; length as usize];
     frame[..4].copy_from_slice(&prefix);
     reader.read_exact(&mut frame[4..])?;
-    decode(&frame).map(Some)
+    Ok(Some(frame))
 }
 
 pub fn decode(frame: &[u8]) -> io::Result<Request> {
+    let (plain, compressor) = expand(frame)?;
+    let mut request = decode_plain(&plain)?;
+    request.compressor = compressor;
+    Ok(request)
+}
+
+fn expand(frame: &[u8]) -> io::Result<(Cow<'_, [u8]>, Option<Algorithm>)> {
+    if !(16..=MAX_MESSAGE_BYTES).contains(&frame.len()) {
+        return Err(invalid("invalid frame size"));
+    }
+    let mut input = Input(frame);
+    if input.i32()? != frame.len() as i32 {
+        return Err(invalid("message length mismatch"));
+    }
+    let id = input.i32()?;
+    if input.i32()? != 0 {
+        return Err(invalid("client responseTo must be zero"));
+    }
+    if input.i32()? != OP_COMPRESSED {
+        return Ok((Cow::Borrowed(frame), None));
+    }
+    let original = input.i32()?;
+    let expected =
+        usize::try_from(input.i32()?).map_err(|_| invalid("negative decompressed size"))?;
+    let algorithm =
+        Algorithm::from_id(input.take(1)?[0]).ok_or_else(|| invalid("unknown wire compressor"))?;
+    let payload = mako_mongodb_compression::decompress(input.0, expected, algorithm)
+        .map_err(|error| invalid(error.to_string()))?;
+    let mut plain = Vec::with_capacity(16 + payload.len());
+    for value in [(16 + payload.len()) as i32, id, 0, original] {
+        plain.extend_from_slice(&value.to_le_bytes());
+    }
+    plain.extend_from_slice(&payload);
+    Ok((Cow::Owned(plain), Some(algorithm)))
+}
+
+fn decode_plain(frame: &[u8]) -> io::Result<Request> {
     if !(16..=MAX_MESSAGE_BYTES).contains(&frame.len()) {
         return Err(invalid("invalid frame size"));
     }
@@ -158,6 +224,7 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 reply: ReplyKind::Message,
                 more_to_come: flags & 2 != 0,
                 checksum: flags & 1 != 0,
+                compressor: None,
                 command_error,
                 ordered_command,
                 has_document_sequences,
@@ -165,14 +232,10 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
         }
         OP_QUERY => {
             let flags = input.i32()?;
-            if flags & !4 != 0 {
-                return Err(invalid("unsupported legacy query flags"));
-            }
             let namespace = input.cstring()?.to_owned();
-            let database = namespace
-                .strip_suffix(".$cmd")
-                .filter(|db| !db.is_empty())
-                .ok_or_else(|| invalid("legacy queries are limited to the handshake"))?;
+            let Some(database) = namespace.strip_suffix(".$cmd").filter(|db| !db.is_empty()) else {
+                return Ok(legacy_failure(id, "OP_QUERY"));
+            };
             if input.i32()? != 0 || !matches!(input.i32()?, -1 | 1) {
                 return Err(invalid("invalid legacy handshake query"));
             }
@@ -180,13 +243,8 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
             if !input.0.is_empty() {
                 return Err(invalid("trailing legacy query data"));
             }
-            if command_error.is_none()
-                && !matches!(
-                    command.keys().next().map(String::as_str),
-                    Some("hello" | "isMaster" | "ismaster")
-                )
-            {
-                return Err(invalid("only hello and isMaster accept OP_QUERY"));
+            if flags & !4 != 0 {
+                return Err(invalid("unsupported legacy query flags"));
             }
             command.insert("$db", database);
             // Legacy query conversion reports BSON validation failures under
@@ -194,6 +252,12 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
             if let Some(error) = &mut command_error {
                 error.code = 22;
                 error.name = "InvalidBSON";
+            } else if !matches!(
+                command.keys().next().map(String::as_str),
+                Some("hello" | "isMaster" | "ismaster")
+            ) {
+                let name = command.keys().next().map(String::as_str).unwrap_or("");
+                command_error = Some(Error::new(352, "UnsupportedOpQueryCommand", format!("Unsupported OP_QUERY command: {name}. The client driver may require an upgrade. For more details see https://dochub.mongodb.org/core/legacy-opcode-removal")));
             }
             Ok(Request {
                 id,
@@ -201,12 +265,32 @@ pub fn decode(frame: &[u8]) -> io::Result<Request> {
                 reply: ReplyKind::Legacy,
                 more_to_come: false,
                 checksum: false,
+                compressor: None,
                 command_error,
                 ordered_command: None,
                 has_document_sequences: false,
             })
         }
+        2005 => {
+            input.i32()?;
+            input.cstring_bytes()?;
+            Ok(legacy_failure(id, "OP_GET_MORE"))
+        }
         _ => Err(invalid(format!("unsupported opcode {opcode}"))),
+    }
+}
+
+fn legacy_failure(id: i32, opcode: &str) -> Request {
+    Request {
+        id,
+        command: Document::new(),
+        reply: ReplyKind::LegacyFailure,
+        more_to_come: false,
+        checksum: false,
+        compressor: None,
+        command_error: Some(Error::new(5739101, "Location5739101", format!("{opcode} is no longer supported. The client driver may require an upgrade. For more details see https://dochub.mongodb.org/core/legacy-opcode-removal"))),
+        ordered_command: None,
+        has_document_sequences: false,
     }
 }
 
@@ -219,15 +303,22 @@ pub fn write_response(
     if request.more_to_come {
         return Ok(());
     }
+    let legacy_error = if request.reply == ReplyKind::LegacyFailure {
+        Some(bson::doc! {
+            "$err": body.get("errmsg").ok_or_else(|| invalid("missing legacy error message"))?.clone(),
+            "code": body.get("code").ok_or_else(|| invalid("missing legacy error code"))?.clone(),
+            "ok": 0.0,
+        })
+    } else {
+        None
+    };
+    let body = legacy_error.as_ref().unwrap_or(body);
+    let legacy = request.reply != ReplyKind::Message;
     let mut document =
         crate::codec::encode_reply(body).map_err(|error| invalid(error.to_string()))?;
     // Replies have a separate size allowance around the user-document limit.
     // Report a command error while retaining the connection and framing IDs.
-    let extra = if request.reply == ReplyKind::Legacy {
-        20
-    } else {
-        5
-    };
+    let extra = if legacy { 20 } else { 5 };
     let checksum_bytes = if request.checksum { 4 } else { 0 };
     let mut length = 16 + extra + document.len() + checksum_bytes;
     if length > MAX_WIRE_BSON_BYTES {
@@ -242,17 +333,18 @@ pub fn write_response(
             .map_err(|error| invalid(error.to_string()))?;
         length = 16 + extra + document.len() + checksum_bytes;
     }
-    let opcode = if request.reply == ReplyKind::Legacy {
-        OP_REPLY
-    } else {
-        OP_MSG
-    };
+    let opcode = if legacy { OP_REPLY } else { OP_MSG };
     let mut frame = Vec::with_capacity(length);
     for value in [length as i32, response_id, request.id, opcode] {
         frame.extend_from_slice(&value.to_le_bytes());
     }
-    if request.reply == ReplyKind::Legacy {
-        frame.extend_from_slice(&0i32.to_le_bytes());
+    if legacy {
+        let flags: i32 = if request.reply == ReplyKind::LegacyFailure {
+            2
+        } else {
+            8
+        };
+        frame.extend_from_slice(&flags.to_le_bytes());
         frame.extend_from_slice(&0i64.to_le_bytes());
         frame.extend_from_slice(&0i32.to_le_bytes());
         frame.extend_from_slice(&1i32.to_le_bytes());
@@ -265,7 +357,30 @@ pub fn write_response(
         let checksum = crc32c::crc32c(&frame);
         frame.extend_from_slice(&checksum.to_le_bytes());
     }
-    writer.write_all(&frame)
+    if let Some(algorithm) = request.compressor {
+        let compressed = mako_mongodb_compression::compress(&frame[16..], algorithm)
+            .map_err(|error| invalid(error.to_string()))?;
+        let length = 25 + compressed.len();
+        if length > MAX_MESSAGE_BYTES {
+            return Err(invalid("compressed response exceeds maximum message size"));
+        }
+        let mut envelope = Vec::with_capacity(length);
+        for value in [
+            length as i32,
+            response_id,
+            request.id,
+            OP_COMPRESSED,
+            opcode,
+            (frame.len() - 16) as i32,
+        ] {
+            envelope.extend_from_slice(&value.to_le_bytes());
+        }
+        envelope.push(algorithm as u8);
+        envelope.extend_from_slice(&compressed);
+        writer.write_all(&envelope)
+    } else {
+        writer.write_all(&frame)
+    }
 }
 
 struct Input<'a>(&'a [u8]);
@@ -282,13 +397,16 @@ impl<'a> Input<'a> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
     fn cstring(&mut self) -> io::Result<&'a str> {
+        std::str::from_utf8(self.cstring_bytes()?).map_err(|_| invalid("invalid UTF-8 cstring"))
+    }
+    fn cstring_bytes(&mut self) -> io::Result<&'a [u8]> {
         let end = self
             .0
             .iter()
             .position(|byte| *byte == 0)
             .ok_or_else(|| invalid("unterminated cstring"))?;
         let bytes = self.take(end + 1)?;
-        std::str::from_utf8(&bytes[..end]).map_err(|_| invalid("invalid UTF-8 cstring"))
+        Ok(&bytes[..end])
     }
     fn document(
         &mut self,

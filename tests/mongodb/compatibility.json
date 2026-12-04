@@ -265,12 +265,13 @@
         "tests/mongodb/connection_diagnostic_wire_cases.py",
         "tests/mongodb/connection_diagnostic_session_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/connection_diagnostic_observations_provenance.json"
+        "tests/mongodb/connection_diagnostic_observations_provenance.json",
+        "tests/mongodb/compression_observations_provenance.json"
       ],
       "gaps": [
         "authentication and authorization policy",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
-        "TLS, compression, replicated/distributed deployment and associated build or connection capabilities"
+        "TLS, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
       ]
     },
     "bulkWrite": {
@@ -446,12 +447,13 @@
         "tests/mongodb/connection_diagnostic_wire_cases.py",
         "tests/mongodb/connection_diagnostic_session_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/connection_diagnostic_observations_provenance.json"
+        "tests/mongodb/connection_diagnostic_observations_provenance.json",
+        "tests/mongodb/compression_observations_provenance.json"
       ],
       "gaps": [
         "authentication, authorization and role-aware replies",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
-        "TLS, compression, replicated/distributed deployment and associated build or connection capabilities"
+        "TLS, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
       ]
     },
     "connPoolStats": {
@@ -1243,7 +1245,8 @@
         "crates/mako-mongodb/src/session_maintenance_tests.rs",
         "tests/mongodb/session_negotiation_cases.py",
         "tests/mongodb/session_driver.mjs",
-        "tests/mongodb/session_negotiation_observations_provenance.json"
+        "tests/mongodb/session_negotiation_observations_provenance.json",
+        "tests/mongodb/compression_observations_provenance.json"
       ]
     },
     "hostInfo": {
@@ -4956,7 +4959,7 @@
   "protocol": {
     "OP_MSG": "partial",
     "OP_QUERY initial handshake": "partial",
-    "compression": "pending",
+    "compression": "partial",
     "TLS": "pending",
     "connection_lifetime": "partial",
     "logical_session_metadata": "partial",
@@ -4970,7 +4973,8 @@
     "Planner checks preserve canonical expression/projection BSON size, buffer and nesting limits, deferred references, collection/EOF/identifier-plan boundaries and native group conversion. Remaining planning paths, configurable limits and the complete error-order audit remain open. See tests/mongodb/expression_planner_cases.py and expression_planner_bytes_cases.py.",
     "Client session metadata, cursor ownership and persistent cache lifecycle are partially implemented. killSessions interrupts current matching operations and closes cursors while preserving persistent records and permitting ID reuse. Executing getMore cursors release the registry mutex; concurrent reuse returns CursorInUse, and killCursors can interrupt pinned cursors including those without sessions. Session negotiation remains disabled. A captured mismatch shows cache refresh waiting behind a long storage read, so endSessions cannot yet interrupt that pinned cursor. Authentication binding, retries, transactions, causal consistency, distributed sessions and full cancellation/validation/resource/concurrency audits remain pending. See tests/mongodb/session_kill_observations_provenance.json.",
     "The live-operation checkpoint adds 1,110 registered comparisons, including 987 exact parser replies, 18 cancellations and collectionless pipeline/cursor/deadline/truncation tests. Its 254 Rust tests, 10,204 session checks, 10,662 aggregation/group/sort checks and 64 Node scenarios pass. The full run on dda2ef38a failed statement_scans descending-index partial-write state after 67 completed checks with all 1,755 inputs unchanged; the isolated command and 672-case matrix pass, so the full-run failure remains unresolved. Expected full totals are 1,205,146 Python checks including safety checks and 64 Node scenarios, not a full-suite pass.",
-    "Internal record generations and new legacy locators use a durable 96-bit sequence committed with inserted records. Counter wrap no longer changes equal-key partial-write order. Upgrade preserves existing identities; older executables must not write upgraded stores. Eight native regressions, 192 fresh/upgrade restart comparisons, the existing write matrices and 64 Node scenarios pass. Only 96 fresh restart cases are newly registered; no full-suite pass or general MongoDB equal-key ordering guarantee is claimed. See tests/mongodb/record_sequence_observations_provenance.json."
+    "Internal record generations and new legacy locators use a durable 96-bit sequence committed with inserted records. Counter wrap no longer changes equal-key partial-write order. Upgrade preserves existing identities; older executables must not write upgraded stores. Eight native regressions, 192 fresh/upgrade restart comparisons, the existing write matrices and 64 Node scenarios pass. Only 96 fresh restart cases are newly registered; no full-suite pass or general MongoDB equal-key ordering guarantee is claimed. See tests/mongodb/record_sequence_observations_provenance.json.",
+    "Snappy/zlib/Zstandard OP_COMPRESSED transport and connection-local negotiation pass 1786 new comparisons, 273 Rust tests, 2303 targeted Python checks, 10204 session checks and 68 Node scenarios. A 606-case corrupted-payload corpus retains 119 uncompressed BSON/parser mismatches; transport equivalence is checked but those cases are excluded from passing API counts. Compression configuration/metrics and complete protocol/resource/concurrency audits remain open. See tests/mongodb/compression_observations_provenance.json and compression_parser_gaps.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

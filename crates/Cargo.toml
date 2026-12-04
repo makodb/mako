@@ -23,6 +23,7 @@ members = [
     "mako-local",
     "mako-local-sys",
     "mako-mongodb",
+    "mako-mongodb-compression",
     "masstree",
     "mrx",
     "mrx-ffi",

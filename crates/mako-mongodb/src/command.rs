@@ -153,6 +153,7 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
                     "backpressure",
                 ],
             )?;
+            let compressors = crate::compression::requested(command)?;
             if command.get_bool("loadBalanced").unwrap_or(false) {
                 return Err(Error::unsupported(
                     "load-balanced topology is not implemented",
@@ -176,8 +177,8 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             }
             // The storage-backed context adds its session timeout. This
             // protocol-only endpoint has no session cache or persistence.
-            if command.contains_key("compression") {
-                response.insert("compression", Vec::<Bson>::new());
+            if let Some(compressors) = compressors {
+                crate::compression::append(&mut response, &compressors);
             }
             if command.contains_key("saslSupportedMechs") {
                 response.insert("saslSupportedMechs", Vec::<Bson>::new());

@@ -652,12 +652,20 @@ dependencies = [
  "base64",
  "bson",
  "crc32c",
+ "mako-mongodb-compression",
  "num-bigint",
  "pcre2",
  "pkg-config",
  "sha2",
  "sto-rocksdb",
  "tempfile",
+]
+
+[[package]]
+name = "mako-mongodb-compression"
+version = "0.1.0"
+dependencies = [
+ "pkg-config",
 ]
 
 [[package]]

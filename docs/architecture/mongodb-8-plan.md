@@ -51,7 +51,7 @@ or advertised wire version does not establish complete compatibility.
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, fourteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
-| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Pending |
+| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
@@ -5494,3 +5494,56 @@ full-suite pass. Command status remains 36 partial and 124 pending, and both
 completion and inventory-audit flags remain false. Replicated routing, hedging
 and staleness enforcement remain pending, along with the broader command,
 operator, security, topology and operational stages above.
+
+
+### Wire compression and retained parser gaps
+
+The wire listener now accepts Snappy, zlib and Zstandard OP_COMPRESSED envelopes.
+It validates both sizes before allocating, expands one envelope, preserves IDs
+and OP_MSG checksums, and compresses replies with the incoming request's codec.
+Reply compression does not depend on the negotiated offer list. Ordinary requests
+remain ordinary even after negotiation; the selected offer list is retained per
+connection. Supported client order and duplicates, absent/null/undefined offers,
+empty arrays and invalid offer types match the pinned standalone server.
+
+A separate native helper crate wraps installed C libraries in a safe owned-buffer
+API. The adapter retains its unsafe-code prohibition. The existing container
+supplies zlib, Snappy and Zstandard; the lockfile adds only the local package and
+dependency. A boundary test found that zlib's zero-capacity special case could
+hide a one-byte result. Providing the already allocated byte now exposes that
+length and rejects the mismatch. Length limits are checked before allocation.
+
+The 383 captured native histories also required legacy reply corrections:
+handshake replies use flags 8; non-handshake commands sent to a command namespace
+return code 352; removed OP_QUERY/OP_GET_MORE operations return flags 2 and code
+5739101. Unknown non-command opcodes are ignored after the minimum body check.
+Nested compression is not recursively expanded. The complete legacy audit is
+still pending.
+
+The final executable passes 273 Rust tests, formatting, strict Clippy and the
+build. Runtime validation passes 2,303 targeted Python checks and 10,204 session
+checks, with no shared check functions, plus all 68 Node scenarios. New registered
+coverage is 1,786 checks: 383 captured histories, 876 negotiation histories, four
+PyMongo compression levels, 487 malformed-transport comparisons, nine message-size
+boundaries, 24 command/cursor histories and three maximum-document/batch cases.
+The driver proxy retains actual compressed frames in both directions. Large tests
+retain the raw compressed frames and hashes/lengths of decoded BSON instead of
+duplicating large decoded replies in the capture.
+
+The full damaged-payload probe found 119 cross-server differences among 606
+cases. A separate replay proved that every difference also occurs in ordinary
+uncompressed messages. They remain explicit parser gaps, with exact replies in
+`tests/mongodb/compression_parser_gaps.json`; they are not passing API comparisons.
+All 606 cases check compressed/uncompressed transport equivalence on each engine.
+The registered passing count is the other 487 cases. Earlier failing native,
+reference-harness and differential attempts remain archived. Evidence and exact
+source/executable bindings are indexed in
+`tests/mongodb/compression_observations_provenance.json`.
+
+Full-suite expectations become 1,220,503 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. The prior
+read-preference frozen run remains independent of this change. Command statuses
+stay at 36 partial and 124 pending, and completion/inventory-audit flags remain
+false. Compression configuration, metrics, full protocol/resource/concurrency
+audits and the retained parser gaps remain open, along with the security,
+replication and command/operator stages above.

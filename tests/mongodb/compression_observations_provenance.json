@@ -1,0 +1,882 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "370d6d125df3f6c73928a0937b16109ac171b8fc",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-compression-v4",
+  "candidate_sha256": "f8502b7af2682490fdf4692deb3e6f0bb984c3c366f485dfc3650d2504931845",
+  "validation": {
+    "rust_tests": 273,
+    "native_captured_histories": 383,
+    "fmt_clippy_build": "passed",
+    "targeted_python": 2303,
+    "breakdown": {
+      "protocol_cases": 14,
+      "compression_captured_frames": 383,
+      "compression_negotiation": 876,
+      "compression_pymongo": 4,
+      "compression_malformed_transport": 487,
+      "compression_limits": 9,
+      "compression_operations": 24,
+      "compression_large_batches": 3,
+      "wire_depth_cases": 244,
+      "wire_depth_envelopes": 99,
+      "read_preference_wire": 80,
+      "read_concern_wire": 80,
+      "compression_node": 1
+    },
+    "session_python": 10204,
+    "overlap_python": 0,
+    "distinct_python": 12507,
+    "new_registered_python": 1786,
+    "node_scenarios": 68,
+    "malformed_transport_invariants": 606,
+    "excluded_parser_gaps": 119
+  },
+  "failed_attempts": {
+    "native_v1": "20 legacy reply differences: flags and unsupported command reply shape. Fixed before V2.",
+    "native_v3": "270 adapter tests and two helper tests passed; one helper test exposed zlib zero-capacity result hiding. Fixed before V4.",
+    "runtime_v1": "Reference returned error text containing malformed UTF-8; the observer now preserves raw BSON without requiring UTF-8 decoding.",
+    "runtime_v2": "119 parser mismatches in 606 damaged payloads. The invariance replay proved all also occur uncompressed. Retained as pending; not counted as passing API parity.",
+    "runtime_v3": "The reference-only large payload assertion compared PyMongo Binary subtype 0 wrappers to decoded bytes; input expectations now use bytes. Limits passed.",
+    "contract_reference_v1_binding": "Its Python source manifest did not directly include the native compression fixture. The unchanged fixture is bound by native V1; final checks V2 directly include it in their own manifest and frozen archive."
+  },
+  "source_binding": {
+    "native_manifest": "compression-native-v4-inputs.json",
+    "runtime_manifest": "compression-checks-v2-inputs.json",
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "tests/mongodb/compatibility.json",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compression_observations_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1220503,
+    "node_scenarios": 68
+  },
+  "limitations": "36 partial and 124 pending commands. Compression configuration, metrics, full protocol/resource/concurrency audits and 119 inherited BSON/parser differences remain pending. Authentication, TLS, replication, distributed execution and other command/operator work remain unfinished.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "compression-checks-v1-compression_captured_frames-observations.json": {
+      "sha256": "a114d9070a4d24bd94689f854dce578b232c51818e4aa9b7e196b12ccfee93bd",
+      "bytes": 910406
+    },
+    "compression-checks-v1-compression_negotiation-observations.json": {
+      "sha256": "9b73c6cfc853e1abedee3f8c24d5ac904054df8759254847638df00223533a93",
+      "bytes": 7576164
+    },
+    "compression-checks-v1-compression_node-observations.json": {
+      "sha256": "7c530a022d2a7ee92159854aec6f137c5b4770542edc756d2177edb6bddf4d27",
+      "bytes": 116808
+    },
+    "compression-checks-v1-compression_pymongo-observations.json": {
+      "sha256": "419c09e6c55fb12bce457a5c11a9853ed63ffd36f10b6ef3fe1e6f52a12ded85",
+      "bytes": 3349472
+    },
+    "compression-checks-v1-inputs.json": {
+      "sha256": "39aabb41cdd771e1eefb0700b749dd16c6904dc3c9be637149e14634406a0c09",
+      "bytes": 101727
+    },
+    "compression-checks-v1-mako.log": {
+      "sha256": "a0f64f97771927f995c326fe58ab8b39f73d7d16f6f4cf43d83196a12ded5906",
+      "bytes": 9624
+    },
+    "compression-checks-v1-reference.log": {
+      "sha256": "9fabeed9205d7f2ca0d69fbccd23c48fe52dbd713409e9996cbb897aa19e5fb2",
+      "bytes": 1415157
+    },
+    "compression-checks-v1-result.json": {
+      "sha256": "f37120b2de2e00554b05e04e0db4350241c526798e3a4d06bb44a695b669b4b5",
+      "bytes": 186
+    },
+    "compression-checks-v1-results.json": {
+      "sha256": "3dc418fe060c04d767e6da1eadde010d5f49a9a4a6d7c6a6bb95d4fed76c9705",
+      "bytes": 103
+    },
+    "compression-checks-v1-source.zip": {
+      "sha256": "e9fa2866b74f2b6f807f0bea81aeac760571b7eaf0e452a0912968b552e0b1b0",
+      "bytes": 955616
+    },
+    "compression-checks-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-checks-v1.log": {
+      "sha256": "3b5d565b3ea360a1b52d267af95234fc08b7b645507dc1136c89a8c129457b66",
+      "bytes": 282
+    },
+    "compression-checks-v2-compression_captured_frames-observations.json": {
+      "sha256": "87c9a034c68e78a71c99419d7c7f905967129be8ecee171ab2f0d1427415885a",
+      "bytes": 910420
+    },
+    "compression-checks-v2-compression_large_batches-observations.json": {
+      "sha256": "a4566ffea0f1577b0d568200e497c0686f79f162adeece7e059c08432a3dad45",
+      "bytes": 14494922
+    },
+    "compression-checks-v2-compression_limits-observations.json": {
+      "sha256": "392c041a7091038588ab8e341792afb433b8718be38c0afa94b79c47fed2fd23",
+      "bytes": 27599928
+    },
+    "compression-checks-v2-compression_malformed_transport-observations.json": {
+      "sha256": "b326c7e961def243e558034de783fe3cd9a80767ec58d57df1f5876d5311b7c1",
+      "bytes": 862433
+    },
+    "compression-checks-v2-compression_negotiation-observations.json": {
+      "sha256": "9b2147a77c60a23dbe79f2c81747d902520df38fff8e373bd06d5dfaf6680f3f",
+      "bytes": 7580142
+    },
+    "compression-checks-v2-compression_node-observations.json": {
+      "sha256": "34967792d1c55607838ba027af84defd73cd88459b77fc5a8f94009da0ad981b",
+      "bytes": 116660
+    },
+    "compression-checks-v2-compression_operations-observations.json": {
+      "sha256": "de76fbc2be9ce48c4bb4dc140e71abebc0ed6754ec6728bee6221187c1162ce9",
+      "bytes": 7007254
+    },
+    "compression-checks-v2-compression_pymongo-observations.json": {
+      "sha256": "63556aa951ae42bf7174d2890b5502f07007540cb816dd2a062fe92b5e77c27e",
+      "bytes": 3349634
+    },
+    "compression-checks-v2-inputs.json": {
+      "sha256": "9f6426f30b5e64493a35f12e0b930aca230d651ddbaf0917eadc19654020fcb0",
+      "bytes": 101963
+    },
+    "compression-checks-v2-mako.log": {
+      "sha256": "ee3c8a0ded73bc8bdd944aebe93515484a18d838cd40a20bde24050bcd245d2a",
+      "bytes": 51773
+    },
+    "compression-checks-v2-read_concern_wire-observations.json": {
+      "sha256": "2739434dabc1705f41e6e5769a207663a1e90b774113de640c31beae2e2275f4",
+      "bytes": 92628
+    },
+    "compression-checks-v2-read_preference_wire-observations.json": {
+      "sha256": "ac601419063342b0b3ec7e90b1f22fc67331c74de46e707c857f50c9ff8a497d",
+      "bytes": 97954
+    },
+    "compression-checks-v2-reference.log": {
+      "sha256": "401d8c53b181f345e821c5f3f6424ad3f70e3134c30729b12c7ed3968fd6201a",
+      "bytes": 2662459
+    },
+    "compression-checks-v2-result.json": {
+      "sha256": "5068ee6cf5d1e40805399e2cc2f24db3b6a9bcc81c6be3e1266f04a54f580e86",
+      "bytes": 477
+    },
+    "compression-checks-v2-results.json": {
+      "sha256": "4639e71cb56d780223cba734de1c7247413792ffb759e5a5c2427c7fdf8ed13b",
+      "bytes": 376
+    },
+    "compression-checks-v2-source.zip": {
+      "sha256": "3c55ee1ea073c6562074387149d058e299c5eb29f657d54c1416454fa53cb385",
+      "bytes": 962098
+    },
+    "compression-checks-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-checks-v2.log": {
+      "sha256": "b6e954d6d7146bf9f63c4113d2848eb2cb5819a753367e0577b375eb64e3c5e8",
+      "bytes": 748
+    },
+    "compression-contract-reference-v1-compression_captured_frames-observations.json": {
+      "sha256": "80007925b13d23dd9156c3ec1d471bac4849fb6772154ccbc6c9e0eed51c25b9",
+      "bytes": 513150
+    },
+    "compression-contract-reference-v1-compression_negotiation-observations.json": {
+      "sha256": "b5416b70809b343eb19acbb3d2ba60df644b19bb03bd7c054dd1c5a0c6e12fd2",
+      "bytes": 4183889
+    },
+    "compression-contract-reference-v1-inputs.json": {
+      "sha256": "bcdb957c7de6f4f3138419250bfd0b0408774c87874578dd1335fe08be063851",
+      "bytes": 44991
+    },
+    "compression-contract-reference-v1-mongod.log": {
+      "sha256": "fbd7287be0aa12ed4d76dc1c040fc2775376c7514279ad6ee4f4d04ceb02d499",
+      "bytes": 1383583
+    },
+    "compression-contract-reference-v1-result.json": {
+      "sha256": "6bba6f8f244748ce4edcb2d0c94fcdea16bbc4ee84a41feff280ea99cdc989e6",
+      "bytes": 122
+    },
+    "compression-contract-reference-v1-source.zip": {
+      "sha256": "7f131ee78e13f8da88739176ff64d5e55e3c1d9737b9196c5327ec3710501408",
+      "bytes": 939798
+    },
+    "compression-contract-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-contract-reference-v1.log": {
+      "sha256": "580210ffec7d4691f4b33b8cc1e8ac60e52dccdf0ef8f4894a8b5513d0985f6f",
+      "bytes": 134
+    },
+    "compression-invariance-v1-inputs.json": {
+      "sha256": "6bc64e80a510c249409b08084d9f408bca5d6edfb01b937d60a99d8b8c3240b9",
+      "bytes": 101845
+    },
+    "compression-invariance-v1-mako.log": {
+      "sha256": "cb205d17e309cf79071d6ecdd1fbe10cef062717c101147aaaec77727d0eeb0c",
+      "bytes": 41240
+    },
+    "compression-invariance-v1-observations.json": {
+      "sha256": "6c7033ec082c6336ed9bcbdbcd523e5c768e9a465146c51443cc660ed4752a19",
+      "bytes": 886693
+    },
+    "compression-invariance-v1-parser-gaps.json": {
+      "sha256": "b4e185067bac9443641610230b9041508fe8c81c80acf879333e17f404301424",
+      "bytes": 83660
+    },
+    "compression-invariance-v1-reference.log": {
+      "sha256": "f54b80f7194d575c861bb9736a56c2af2630692886a7f265076c38576eb33fff",
+      "bytes": 708615
+    },
+    "compression-invariance-v1-result.json": {
+      "sha256": "bf172ae65acec83e6a0cbe013c285385d48d81843c7b8e997a1e41cff03d5443",
+      "bytes": 87
+    },
+    "compression-invariance-v1-results.json": {
+      "sha256": "59a593e3f096c599ed43fbb70d341488b7258eff76be2b0ac93636230275ccda",
+      "bytes": 36
+    },
+    "compression-invariance-v1-source.zip": {
+      "sha256": "b60e7af7bb1d15e4495f6dbe630fabcbdf8429602d9501562cb6569727928abe",
+      "bytes": 957999
+    },
+    "compression-invariance-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-invariance-v1.log": {
+      "sha256": "93304bd93a194744ba0bb12df491866741a02f07affe2bd1114f85ea2a05397f",
+      "bytes": 90
+    },
+    "compression-legacy-inspection-v1.log": {
+      "sha256": "75737303de4080d493a675e74c497f7021b3f9b9bd99ccdf39d1b35144ff2e06",
+      "bytes": 27780
+    },
+    "compression-legacy-reference-v1-inputs.json": {
+      "sha256": "15abd2a049633afd0ef5812c1c3a59ee881d14fcc7d8353552ef2bd8f0c87e64",
+      "bytes": 44883
+    },
+    "compression-legacy-reference-v1-mongod.log": {
+      "sha256": "50e2a8a2384c4b12ff807059ee5da0cc6476edfd837c0ac392d8a2b555b89fbd",
+      "bytes": 201259
+    },
+    "compression-legacy-reference-v1-observations.json": {
+      "sha256": "5047bda35983ab4b35cde958d6c6b65b8990528621cc22044a0dc6ea900691bd",
+      "bytes": 144451
+    },
+    "compression-legacy-reference-v1-result.json": {
+      "sha256": "f2f5bd8afbec851dfe6c7f67e9b23ad9fedfd4ebe8468e2064cd627474f32f0a",
+      "bytes": 26
+    },
+    "compression-legacy-reference-v1-source.zip": {
+      "sha256": "0eab59dee5d979f2168532df2a7a4809176cf83b29c3cdbcca770c59dbe7f251",
+      "bytes": 938257
+    },
+    "compression-legacy-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-legacy-reference-v1.log": {
+      "sha256": "f000726fbe3c25ebd5251047191fa03c2412f798b532971d53219d57361900a5",
+      "bytes": 10
+    },
+    "compression-legacy-reference-v2-inputs.json": {
+      "sha256": "15abd2a049633afd0ef5812c1c3a59ee881d14fcc7d8353552ef2bd8f0c87e64",
+      "bytes": 44883
+    },
+    "compression-legacy-reference-v2-mongod.log": {
+      "sha256": "796c33818dd14202e5fe9807b3e96a22114f5df0c0932258ce5e881e27445677",
+      "bytes": 324642
+    },
+    "compression-legacy-reference-v2-observations.json": {
+      "sha256": "dd3583a6d697426a29af97c0193fa4b40b432e0b94f02745933e252f1a9df46f",
+      "bytes": 190785
+    },
+    "compression-legacy-reference-v2-result.json": {
+      "sha256": "d78b2dfaae5d307433d3400d9ace0b26e3cc219598cf75c75c28f4755e1698fd",
+      "bytes": 26
+    },
+    "compression-legacy-reference-v2-source.zip": {
+      "sha256": "0eab59dee5d979f2168532df2a7a4809176cf83b29c3cdbcca770c59dbe7f251",
+      "bytes": 938257
+    },
+    "compression-legacy-reference-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-legacy-reference-v2.log": {
+      "sha256": "48983decbbb96603b352f20599d288d5eff5a1d372fce37cd0c8b16c5bb01d57",
+      "bytes": 10
+    },
+    "compression-library-check-v1.log": {
+      "sha256": "30f673e2ebe2964ccf993180c11142072d9d6747bb8a27d576693714d9ca9bfb",
+      "bytes": 184
+    },
+    "compression-native-v1-inputs.json": {
+      "sha256": "135ab2a6a754327cffdf56998679c247a6c052b6d1757a159ff07e6a7c42a8c4",
+      "bytes": 53307
+    },
+    "compression-native-v1-launch.log": {
+      "sha256": "a5a7b93289c1c535ac4d9cea3441ae3e1ffa281c96cce5c87f6fa29a0a18aed0",
+      "bytes": 209
+    },
+    "compression-native-v1-result.json": {
+      "sha256": "9f9c32dc5b5fb3095e8846a6da51a5a19da72090f21a084af181ab306a0a4c66",
+      "bytes": 331
+    },
+    "compression-native-v1-source.zip": {
+      "sha256": "5b02f98070faf3e02462740c5098024afee5d041ad687f03f3f24a1ad3e28e72",
+      "bytes": 2631526
+    },
+    "compression-native-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "compression-native-v1.log": {
+      "sha256": "0091ee699897cd4513fa74f1f3f5fbaad94d65b4022b47202c6f86a466e77b6e",
+      "bytes": 36819
+    },
+    "compression-native-v2-inputs.json": {
+      "sha256": "1d3951d4ddc8cea1fa28eab3c6e9a1ad0572a31a9676dee58b24ae9d9efcd6d3",
+      "bytes": 53307
+    },
+    "compression-native-v2-launch.log": {
+      "sha256": "1fdc24fca9ee9f86dc6dff94a44c7904cda2fc395211ae31446c2cdb4f73835a",
+      "bytes": 714
+    },
+    "compression-native-v2-result.json": {
+      "sha256": "a37a3d5a88ead00be84f06e9757835697919c26ec7a08e44312304f557e46ddd",
+      "bytes": 1116
+    },
+    "compression-native-v2-source.zip": {
+      "sha256": "ab3a04d63f9c543ee00a5fc04afb9e270bc387ebe47ade84a1a2de1ed22a3919",
+      "bytes": 2631564
+    },
+    "compression-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-native-v2.log": {
+      "sha256": "28330da60fcce8928bc12bcf4e5397c4805cf104fd946618bb0754c24ba9b72b",
+      "bytes": 41154
+    },
+    "compression-native-v3-inputs.json": {
+      "sha256": "9955967bc08b4c2fe8b0222e35efefcac0ff9ea95aa5c2f46adc91d63b6b1699",
+      "bytes": 53307
+    },
+    "compression-native-v3-launch.log": {
+      "sha256": "a5a7b93289c1c535ac4d9cea3441ae3e1ffa281c96cce5c87f6fa29a0a18aed0",
+      "bytes": 209
+    },
+    "compression-native-v3-result.json": {
+      "sha256": "9f9c32dc5b5fb3095e8846a6da51a5a19da72090f21a084af181ab306a0a4c66",
+      "bytes": 331
+    },
+    "compression-native-v3-source.zip": {
+      "sha256": "80f11128748474e41b6177dc0507191508c1c60f404ca9e99df746cc22e4f7f6",
+      "bytes": 2632164
+    },
+    "compression-native-v3.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "compression-native-v3.log": {
+      "sha256": "734c1d7e82b941a58e0759c6f4d0657e689200af9334a9612bad673b7b8546a9",
+      "bytes": 32300
+    },
+    "compression-native-v4-inputs.json": {
+      "sha256": "282344783c1e107e1955326fb254cce6af3e5aa6e557f9cf83d6519d922bc384",
+      "bytes": 53307
+    },
+    "compression-native-v4-launch.log": {
+      "sha256": "5fb5e9aadb4fe3d28e564b4aa780f05220308dfab98cfce0c7f4473aff61bc02",
+      "bytes": 714
+    },
+    "compression-native-v4-result.json": {
+      "sha256": "0a157086ba4abb484c19089e14418803bcf5853bcfa5275f6485e8ab3e713768",
+      "bytes": 1116
+    },
+    "compression-native-v4-source.zip": {
+      "sha256": "0d6b46672fe2ae1fcf01661f552ae09dce82f2f6443d240f165ced3a2b04b0a3",
+      "bytes": 2632314
+    },
+    "compression-native-v4.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-native-v4.log": {
+      "sha256": "c927c779e63488ea25452d049a3e5fc7848509ee6d8703ef7d19f30dd718f6d7",
+      "bytes": 41302
+    },
+    "compression-node-all-v1.log": {
+      "sha256": "50c3b37ff2954b84a383ef50e6325cd6ed1e1ecbba2a0087491df46d4a16b8ab",
+      "bytes": 4627
+    },
+    "compression-node-all-v1_inputs.json": {
+      "sha256": "1dea56c67712397093bae34e2041eebcc5fd7134a3f52402d7bdde3879843bb0",
+      "bytes": 46444
+    },
+    "compression-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-node-all-v1_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "compression-reference-inspection-v1.log": {
+      "sha256": "44b2dc7ef0d0836c682cd235fb15453dda04ad1eb569ff8e3f24b673b0e37aac",
+      "bytes": 7046
+    },
+    "compression-reference-inspection-v2.log": {
+      "sha256": "618a0457ed2ded0a346362295108fb7cfe5cabc650faee743ef7ea16d3d44156",
+      "bytes": 16190
+    },
+    "compression-reference-source-v1-index.json": {
+      "sha256": "162e140f27cce4dda02e05d95dbb038253488745d9fc5f65e4f21b47a92c9095",
+      "bytes": 1705
+    },
+    "compression-reference-source-v1-message_compressor_manager.cpp": {
+      "sha256": "ff22676e4c8f04e165eef1fb190daa50b36b31df4b5d4c7a9876f88c97c3b4a8",
+      "bytes": 11977
+    },
+    "compression-reference-source-v1-message_compressor_registry.cpp": {
+      "sha256": "a8a46ecb12de54dca2cfe0e9fdfeb6e7e0adc6472fe2b67bf738188a4cd949d4",
+      "bytes": 6037
+    },
+    "compression-reference-source-v1-message_compressor_snappy.cpp": {
+      "sha256": "5e685debc7dda3afa1d7f9fd0a850fe9cc076dc70c9128d5718baa07ff0846ec",
+      "bytes": 4038
+    },
+    "compression-reference-source-v1-message_compressor_zlib.cpp": {
+      "sha256": "414d56c4c954c68b34a01a035af2352b981dad0b304df9da23fd4c9e80a3fc25",
+      "bytes": 4013
+    },
+    "compression-reference-source-v1-message_compressor_zstd.cpp": {
+      "sha256": "70dd9895a7d6cfccfc2a82e6cae3a5cd3d1d880c59c0ae6bda3ac526e3c569fe",
+      "bytes": 4144
+    },
+    "compression-reference-source-v1-session_workflow.cpp": {
+      "sha256": "437cf4198a2f413cded999f2e7211f2e0b0c0f5812a75b10571242c53bc6a6ec",
+      "bytes": 36676
+    },
+    "compression-reference-source-v1.log": {
+      "sha256": "29a9e445c4e26484300973d2f57d2f1ff9572453372795a25232787b4d8e4ba6",
+      "bytes": 41
+    },
+    "compression-reference-v1-inputs.json": {
+      "sha256": "15abd2a049633afd0ef5812c1c3a59ee881d14fcc7d8353552ef2bd8f0c87e64",
+      "bytes": 44883
+    },
+    "compression-reference-v1-mongod.log": {
+      "sha256": "833867cf906f67611271cfb8bbdc87c6fb5e1674ed9702f86399a6b2e4a114b1",
+      "bytes": 120764
+    },
+    "compression-reference-v1-observations.json": {
+      "sha256": "61adaa5f0774e7c32b5b3e81bb5a271dcbcc2b6bea29da1de8652afb3c6a0ea6",
+      "bytes": 71542
+    },
+    "compression-reference-v1-result.json": {
+      "sha256": "2c073e1c677dc069a4971c394e885d2785beedb0c317676f04180d51d239e87e",
+      "bytes": 25
+    },
+    "compression-reference-v1-source.zip": {
+      "sha256": "0eab59dee5d979f2168532df2a7a4809176cf83b29c3cdbcca770c59dbe7f251",
+      "bytes": 938257
+    },
+    "compression-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-reference-v1.log": {
+      "sha256": "7c4557c751177fde90f1c2f0a3cb70f4db44c55cc017e1154b79ab64b30bade1",
+      "bytes": 24
+    },
+    "compression-reference-v2-inputs.json": {
+      "sha256": "15abd2a049633afd0ef5812c1c3a59ee881d14fcc7d8353552ef2bd8f0c87e64",
+      "bytes": 44883
+    },
+    "compression-reference-v2-mongod.log": {
+      "sha256": "c1eba14934472ce8ac2213ba86e31a2b906a2d473112221205cb1cd9a0366c3d",
+      "bytes": 131241
+    },
+    "compression-reference-v2-observations.json": {
+      "sha256": "4be3c3d550eeaae1df6cef4222127cf3a9a0e17a82cbc6dfd10b5bd258b83251",
+      "bytes": 265661
+    },
+    "compression-reference-v2-result.json": {
+      "sha256": "ce9e2f9b5949f5b964cb5c4b33034917520385dcbb4ad62612bf4e12c87b3342",
+      "bytes": 26
+    },
+    "compression-reference-v2-source.zip": {
+      "sha256": "0eab59dee5d979f2168532df2a7a4809176cf83b29c3cdbcca770c59dbe7f251",
+      "bytes": 938257
+    },
+    "compression-reference-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-reference-v2.log": {
+      "sha256": "851edb336a3fc6bc52fe636d3e984b40cbb5564e9bfdec010722c967f3d33bfd",
+      "bytes": 25
+    },
+    "compression-runtime-v1-compression_corrupt_payloads-observations.json": {
+      "sha256": "586bdf07a2b7362cabcbee26f1672b627ed684058c606b339344c140486b6473",
+      "bytes": 27909
+    },
+    "compression-runtime-v1-failure.txt": {
+      "sha256": "ec3b2934deec0ed4722e7ca44acf6bacb2ca13d11af70b42773808c21e6b058a",
+      "bytes": 1350
+    },
+    "compression-runtime-v1-inputs.json": {
+      "sha256": "a526554c32b05c09ccf015b580f138157d9e6d757d717d156cf4bfe73aab8654",
+      "bytes": 101845
+    },
+    "compression-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-runtime-v1-reference.log": {
+      "sha256": "c4e0ebe0546b5013845a3a14d68aef51f4f3e396bc12a2d86e6a86f58c160c1c",
+      "bytes": 101731
+    },
+    "compression-runtime-v1-result.json": {
+      "sha256": "33d101b80f3dda8448ff44c4cf10df9f3cab135495950088b81e540302e12c1a",
+      "bytes": 48
+    },
+    "compression-runtime-v1-source.zip": {
+      "sha256": "59c7e3173d56f73b10845d5c2b047b61b2f7a72cceeb13e5016441613f5953ce",
+      "bytes": 957882
+    },
+    "compression-runtime-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "compression-runtime-v1.log": {
+      "sha256": "37d94dbb4b24b4cd08f544e69b40c08b106d42b1f4464a063bc175adf007b9b9",
+      "bytes": 1383
+    },
+    "compression-runtime-v2-compression_corrupt_payloads-observations.json": {
+      "sha256": "971168beb7ccdb0023e627e4aa39e73a0a50c94ce088b3eb84c292da04dc8c34",
+      "bytes": 486034
+    },
+    "compression-runtime-v2-failure.txt": {
+      "sha256": "7f3d394565f26633d9c79a8a9c97a02ddab1f4391d711f1c98161254957c47e4",
+      "bytes": 6668
+    },
+    "compression-runtime-v2-inputs.json": {
+      "sha256": "6bc64e80a510c249409b08084d9f408bca5d6edfb01b937d60a99d8b8c3240b9",
+      "bytes": 101845
+    },
+    "compression-runtime-v2-mako.log": {
+      "sha256": "3e928440d2247224f5ff0a4a3edd18b9e693ca4b894caf83bfd74a77968ec26f",
+      "bytes": 31327
+    },
+    "compression-runtime-v2-reference.log": {
+      "sha256": "35ec4caab312a9c96b425428033f2ef1f8dd2b0c020c622a80dff1b885922ce6",
+      "bytes": 506520
+    },
+    "compression-runtime-v2-result.json": {
+      "sha256": "33d101b80f3dda8448ff44c4cf10df9f3cab135495950088b81e540302e12c1a",
+      "bytes": 48
+    },
+    "compression-runtime-v2-source.zip": {
+      "sha256": "b60e7af7bb1d15e4495f6dbe630fabcbdf8429602d9501562cb6569727928abe",
+      "bytes": 957999
+    },
+    "compression-runtime-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "compression-runtime-v2.log": {
+      "sha256": "237c0b441d5d1a62671f508715fe15286560f9084f35b56bf58141cdd28e135c",
+      "bytes": 6701
+    },
+    "compression-runtime-v3-compression_limits-observations.json": {
+      "sha256": "b83745aec1a57e5d9c74d49333325cd87727ad00846ccb4437730d454f61b524",
+      "bytes": 27599928
+    },
+    "compression-runtime-v3-compression_operations-observations.json": {
+      "sha256": "f31c5ed0ced8b0ea4958d3dc3728588da08dcffdfd4ff565c472a1ca86e6bfcd",
+      "bytes": 285666
+    },
+    "compression-runtime-v3-failure.txt": {
+      "sha256": "b881401c42f1617fc86bdfecdd9ac9814982d2623a719c648652f70db5527437",
+      "bytes": 402
+    },
+    "compression-runtime-v3-inputs.json": {
+      "sha256": "6bc64e80a510c249409b08084d9f408bca5d6edfb01b937d60a99d8b8c3240b9",
+      "bytes": 101845
+    },
+    "compression-runtime-v3-mako.log": {
+      "sha256": "f5c8c486d2cc70cb44f446a930bae521cc4c2eeb9f7202b59403af764d6932d3",
+      "bytes": 187
+    },
+    "compression-runtime-v3-reference.log": {
+      "sha256": "2ed573241069f37576f9bca7e559c0a299d0b008713ae9c6b0fc2ceb5d828ead",
+      "bytes": 58007
+    },
+    "compression-runtime-v3-result.json": {
+      "sha256": "27af486ed384a4cd803d1f87246d3972bcfe06b9b6987f662eaa20264499a797",
+      "bytes": 79
+    },
+    "compression-runtime-v3-results.json": {
+      "sha256": "b329e80df32dbd4d95245b276b037a5274090431e95cd8f192d4ffd1bd60f948",
+      "bytes": 30
+    },
+    "compression-runtime-v3-source.zip": {
+      "sha256": "b60e7af7bb1d15e4495f6dbe630fabcbdf8429602d9501562cb6569727928abe",
+      "bytes": 957999
+    },
+    "compression-runtime-v3.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "compression-runtime-v3.log": {
+      "sha256": "77327d94b0e7f8a352d7b4281ec812bd006d117f077e4447824b3ec6a8ff3fe9",
+      "bytes": 480
+    },
+    "compression-runtime-v4-compression_limits-observations.json": {
+      "sha256": "17a2b8422c7b9dd15a186701dad2e3fdaa3d3acad2f70dd62965774457acba22",
+      "bytes": 27599928
+    },
+    "compression-runtime-v4-compression_operations-observations.json": {
+      "sha256": "05ae1bf8a2a3f52676c05bdc798f7ec304386232dd9bf6e6fa8e5d78f3018c89",
+      "bytes": 16529650
+    },
+    "compression-runtime-v4-inputs.json": {
+      "sha256": "5e41c99739f041e498976aa09a33c4f9e29e25d4258449e5c02ba5ce819138e7",
+      "bytes": 101845
+    },
+    "compression-runtime-v4-mako.log": {
+      "sha256": "f5c8c486d2cc70cb44f446a930bae521cc4c2eeb9f7202b59403af764d6932d3",
+      "bytes": 187
+    },
+    "compression-runtime-v4-reference.log": {
+      "sha256": "e4af10a7ffacb0c3d35c762ab0ed61ebc7352586bc6963c82a42c7b7897340aa",
+      "bytes": 121701
+    },
+    "compression-runtime-v4-result.json": {
+      "sha256": "ffb883f10cccf46042dbb49dd992748b953aaeece38df116a4faeb67639168f7",
+      "bytes": 114
+    },
+    "compression-runtime-v4-results.json": {
+      "sha256": "5ebed90fd6772d013b1f85c01ce607022496ded5c530fd00480f34e95217c198",
+      "bytes": 62
+    },
+    "compression-runtime-v4-source.zip": {
+      "sha256": "802bc578796a9fdca54078b9490476d5612a09baaa59b02d99b4c158c0e121b6",
+      "bytes": 957989
+    },
+    "compression-runtime-v4.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "compression-runtime-v4.log": {
+      "sha256": "c1bf9bfd19ed82ec2dece0d35a167e27a6f3531c110d6dcbbbdeecf5a94a5930",
+      "bytes": 111
+    },
+    "compression-sessions-v1-inputs.json": {
+      "sha256": "ae36cfa820e47a2ba7010dd07af2533000f1cf4ef9c5e4ac7ae9b35ed94c0d19",
+      "bytes": 47603
+    },
+    "compression-sessions-v1-logs/session-background-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-sessions-v1-logs/session-background-reference.log": {
+      "sha256": "a76e5c26e034338e7b66fa0ce110e1dccba95cae39553018092dcf14f57be30f",
+      "bytes": 70412
+    },
+    "compression-sessions-v1-logs/session-capacity-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-sessions-v1-logs/session-capacity-reference.log": {
+      "sha256": "afa52355fdaf16a1fd454761dce90360b29b8a1e75ea6ec3f183f5209cd63cf5",
+      "bytes": 54917
+    },
+    "compression-sessions-v1-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-sessions-v1-logs/session-manual-reference.log": {
+      "sha256": "d137edd2255635702c0a7c87e7d13bf4229ded175fc89118b62f0b8d37cc2f4d",
+      "bytes": 9413418
+    },
+    "compression-sessions-v1-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-sessions-v1-logs/session-startup-reference.log": {
+      "sha256": "4fd3e127e3b7d5845fb7ec2e81c9f7ea39e8cf0fac170be12dcdee3908d4ee10",
+      "bytes": 44824
+    },
+    "compression-sessions-v1-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-sessions-v1-logs/session-timeout0-reference.log": {
+      "sha256": "daa69c5b78c2111f874cb17596fd16272b79e72fc5d86c50d90c41d7994cbd4a",
+      "bytes": 45118
+    },
+    "compression-sessions-v1-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "compression-sessions-v1-logs/session-timeout2-reference.log": {
+      "sha256": "5617d2a51cf1b0ef288ba344a224329aef7cbc5dc86765b35d167a29c80832d7",
+      "bytes": 46372
+    },
+    "compression-sessions-v1-observations.json": {
+      "sha256": "6d0c6bdb6555d49513d26948827eb42dfca0fd57e4a23fa1c4cf90dd2955ee34",
+      "bytes": 18802585
+    },
+    "compression-sessions-v1-result.json": {
+      "sha256": "e119987c955b551f4ba1c57df7914488e0030675c952cc40f6906232c2ea5ff4",
+      "bytes": 34
+    },
+    "compression-sessions-v1-source.zip": {
+      "sha256": "507d56a300554f099816aa4c703ddd3a8cfe72c3470c48a1aa962a2008edf559",
+      "bytes": 950014
+    },
+    "compression-sessions-v1.log": {
+      "sha256": "1b0a3d36898d82c89ebd2f0b0411d734bd7ff4f80929f57c94963fe6f5b391f1",
+      "bytes": 45
+    },
+    "compression_invariance_audit_v1.py": {
+      "sha256": "bd1cfce464c2564c528615f82a77f44ee8f15a47e559f2ed38e5596c2c47a55a",
+      "bytes": 2357
+    },
+    "fetch_compression_source_v1.py": {
+      "sha256": "0b4eb393ebd6e57dd8bfa9ccc7c4ea92664596b07ba8893dc084c1835238918b",
+      "bytes": 795
+    },
+    "finalize_compression_docs_v1.py": {
+      "sha256": "b7e270f8f0be371f979c4453e4c295826205b00c5cb6bbd4346586ae1fdf5f57",
+      "bytes": 11805
+    },
+    "group_quantile_compression_v2.py": {
+      "sha256": "2b97b94e9d6a6d43b17a5cd335334c1104bfa01b06d7e0f8638ffa719b6d8f0a",
+      "bytes": 1978
+    },
+    "group_quantile_compression_v3.py": {
+      "sha256": "05738b4b40a42a42a0c32b18f9b226d0d475c469e15b1fff318c6204146167b2",
+      "bytes": 1978
+    },
+    "group_quantile_compression_v3a.py": {
+      "sha256": "d6064f4ee1d89d91b9a48ecbb24b85aefd73a3ec20c2edcb0b6ed08aafdf1c73",
+      "bytes": 1979
+    },
+    "group_quantile_compression_v3b.py": {
+      "sha256": "0a3a58c7320f4e0a1074b8339e1de7a4f8586444216965632a03fd225f0e6c41",
+      "bytes": 1979
+    },
+    "inspect_compression_legacy_commands_v1.py": {
+      "sha256": "b6b9e3f888d99abf507acda40f1fa46a7176bebc2aaaf5fbfb07e18f1fd5eef9",
+      "bytes": 462
+    },
+    "inspect_compression_legacy_reference_v1.py": {
+      "sha256": "5ea819071dcf3e7e10e0fbc3605cd429d28c7c1b61ac5a74f67ab37c537f1ab7",
+      "bytes": 754
+    },
+    "inspect_compression_reference_v1.py": {
+      "sha256": "0757de4fff4eb9eb01e92b21b860f47ebfd62504ede18d6f64cf4ae30b8897c2",
+      "bytes": 747
+    },
+    "inspect_compression_reference_v2.py": {
+      "sha256": "48d518927fd7904f745123140f5e9c4cb9348dbb1e34cc2429a14c1e89fa0d96",
+      "bytes": 747
+    },
+    "make_compression_fixtures_v1.py": {
+      "sha256": "efb741aa1c76023fcf4eec09bf3fa315f3c0ffb07885d130ae4487d1ee55e392",
+      "bytes": 1431
+    },
+    "make_compression_fixtures_v2.py": {
+      "sha256": "edbc867b20ab674d385044693bb679477098a304cc7ecd5933fdbafd569f8f92",
+      "bytes": 1431
+    },
+    "mako-mongodb-compression-v2": {
+      "sha256": "61fbd30c95896c557950a98990b38541ccce970ca4d021cac05478627b577e7f",
+      "bytes": 79550736
+    },
+    "mako-mongodb-compression-v4": {
+      "sha256": "f8502b7af2682490fdf4692deb3e6f0bb984c3c366f485dfc3650d2504931845",
+      "bytes": 79550768
+    },
+    "probe_compression_contract_reference_v1.py": {
+      "sha256": "b7e158efbfcd394ba2493865f865c8d15283b59eab77dbf70788f77e9e50015b",
+      "bytes": 1900
+    },
+    "probe_compression_legacy_reference_v1.py": {
+      "sha256": "589a154a26f5ca3399af68df804c700b78a65d0c6f5a45ebe3e028c25c618331",
+      "bytes": 2930
+    },
+    "probe_compression_legacy_reference_v2.py": {
+      "sha256": "bf672d29ff205fcbb7a9f32401aa2426fcd9be7cdbbe57057a9650ce5ae7c4eb",
+      "bytes": 3308
+    },
+    "probe_compression_reference_v1.py": {
+      "sha256": "6f9fb993f7d1f9b9c31fc6a561eb3e936870d422c7924640d7612df702ba2699",
+      "bytes": 4046
+    },
+    "probe_compression_reference_v2.py": {
+      "sha256": "b81d11f494bff1c7dcec36d0c2dc2febc1916c4322a7d37379b4ef17aba7a00f",
+      "bytes": 4796
+    },
+    "run_compression_checks_v1.py": {
+      "sha256": "4ed443d37607af2c65165f53ef0f3732d338b27df509856e25b7b6b2fa0da0cd",
+      "bytes": 4562
+    },
+    "run_compression_checks_v2.py": {
+      "sha256": "30f3de48c0fee2d759182ff8596ee63de856cc04fc8838c93d46e5b10846157c",
+      "bytes": 5029
+    },
+    "run_compression_invariance_v1.py": {
+      "sha256": "647c85039e5c48cdd2a9e2e7530a902fa354ba62abfe478cc885082521c7d06b",
+      "bytes": 3602
+    },
+    "run_compression_native_v1.py": {
+      "sha256": "91c235addaa60db2453d364bf27a5b0ad762f1118c19c4c3f8a6ce346f5e02f2",
+      "bytes": 2422
+    },
+    "run_compression_native_v2.py": {
+      "sha256": "60cfffc4334d4a85d87414b38ca8ed65a71ddb26bb7712c3e1c351ffd04412b2",
+      "bytes": 2422
+    },
+    "run_compression_native_v3.py": {
+      "sha256": "228b804d92ba909f630a5208bcb84606e1104c1ee19e4490ad3439f8e01f2fb6",
+      "bytes": 2422
+    },
+    "run_compression_native_v4.py": {
+      "sha256": "ef4bf9c1daa956ba02877c11b359e39b51a8fd02d0fa7dea4bb1108f2581a2eb",
+      "bytes": 2422
+    },
+    "run_compression_node_all_v1.py": {
+      "sha256": "ff2478c14a17e1d33431f3f08f99b2cbd46786ac99335d5a5e441a7b08e9bfda",
+      "bytes": 2079
+    },
+    "run_compression_runtime_v1.py": {
+      "sha256": "af7a8f32fdbad158c9698ddd18ab2ce69e523d53e5979279d5e15bc6ee216567",
+      "bytes": 3636
+    },
+    "run_compression_runtime_v2.py": {
+      "sha256": "2f97efd4652ff1de30a7c75256de63b89fab2b13ce8477fea74425bddd8fecc3",
+      "bytes": 3636
+    },
+    "run_compression_runtime_v3.py": {
+      "sha256": "5b8b3ffbc520ed1775ba89a774a3a494b374ead7e99ec9cdcb13f51d7fa16634",
+      "bytes": 3605
+    },
+    "run_compression_runtime_v4.py": {
+      "sha256": "5b2d4c9d8033ca002195a046feb51c7e47e608c788e63d3fab6eb01da30b79ff",
+      "bytes": 3605
+    },
+    "run_compression_sessions_v1.py": {
+      "sha256": "2714357ac348e5fda6a7170c133fa4892922ce9dd2ee79c3a9a0ee1ce5b9cc5a",
+      "bytes": 2743
+    }
+  }
+}

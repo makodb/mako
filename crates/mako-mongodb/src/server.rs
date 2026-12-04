@@ -160,6 +160,7 @@ fn connection(
     engine: Option<Arc<document::Engine>>,
     operations: crate::operation::Connection,
 ) -> io::Result<()> {
+    let mut compression = crate::compression::Negotiation::default();
     let mut context = engine
         .map(document::Context::new)
         .transpose()
@@ -168,7 +169,7 @@ fn connection(
         let _operation = operations
             .begin(&request.command)
             .map_err(io::Error::other)?;
-        let response = match (&request.command_error, &mut context) {
+        let mut response = match (&request.command_error, &mut context) {
             (Some(error), _) => error.response(),
             (None, Some(context)) => context.execute_with_raw(
                 &request.command,
@@ -189,6 +190,9 @@ fn connection(
                 Some("hello" | "isMaster" | "ismaster")
             )
         {
+            compression
+                .accept(&request.command, &mut response)
+                .map_err(io::Error::other)?;
             if let Ok(metadata) = request.command.get_document("client") {
                 operations
                     .remember_client(metadata)

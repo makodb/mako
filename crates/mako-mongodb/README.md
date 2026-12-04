@@ -584,7 +584,7 @@ Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
 remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
 complete session lifecycle/expiration coverage, transactions spanning requests,
-authentication, TLS, compression, change streams and distributed execution remain
+authentication, TLS, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and
 intermediate computed-array sizes also need a wider audit. Read preferences
@@ -1209,3 +1209,35 @@ This is standalone option validation. Replica selection, tag-based routing,
 hedged execution and enforcement of replica staleness require the replicated
 server work that remains pending. Evidence and exact executable hashes are in
 `tests/mongodb/read_preference_observations_provenance.json`.
+
+
+## Wire compression
+
+The listener accepts OP_COMPRESSED with Snappy, zlib and Zstandard, and replies
+using the incoming request's compressor. Ordinary messages still receive ordinary
+replies. Handshake offers are connection-local: supported names preserve order
+and duplicates, omitted/null offers retain the prior selection, and an empty
+array clears it. Unsupported names are ignored. Invalid offers return an error
+without changing that connection's selection.
+
+The compression helper bounds input and output lengths before allocation and
+checks the exact decompressed result size. It calls installed native libraries
+through a small C ABI crate; the adapter continues to forbid unsafe Rust.
+Building requires pkg-config entries for zlib >= 1.2.11, Snappy >= 1.1.7 and
+libzstd >= 1.4.0. The existing container provides them; no packages were installed
+for this increment. Checksums cover the reconstructed OP_MSG, and unacknowledged
+writes retain their no-reply behavior. Compressed legacy handshake/error replies
+use their reference flags and error shapes.
+
+Validation includes all three codecs, 48 MB message boundaries, maximum-size
+stored BSON documents, document sequences, mixed-codec cursor continuation and
+actual PyMongo/Node zlib frame captures. Evidence is indexed in
+`tests/mongodb/compression_observations_provenance.json`.
+
+Compression remains partial pending configuration, metrics, exhaustive protocol
+and resource/concurrency audits. A damaged-payload corpus retains 119 BSON/parser
+differences that also occur without compression. The transport test verifies
+compression transparency for those cases, preserves their exact differing
+replies in `compression_parser_gaps.json`, and excludes them from passing API
+comparison counts. Authentication, TLS, replicated topology and full support
+remain unfinished.

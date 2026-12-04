@@ -9,7 +9,7 @@ use std::sync::{
 use std::time::Duration;
 
 #[test]
-fn capabilities_do_not_claim_sessions_replication_or_compression() {
+fn capabilities_negotiate_compression_without_claiming_sessions_or_replication() {
     let reply = command::execute(
         &doc! { "hello": 1, "$db": "admin", "compression": ["zstd"] },
         7,
@@ -18,7 +18,10 @@ fn capabilities_do_not_claim_sessions_replication_or_compression() {
     assert_eq!(reply.get_i64("connectionId").unwrap(), 7);
     assert!(!reply.contains_key("logicalSessionTimeoutMinutes"));
     assert!(!reply.contains_key("setName"));
-    assert!(reply.get_array("compression").unwrap().is_empty());
+    assert_eq!(
+        reply.get_array("compression").unwrap(),
+        &vec![bson::Bson::String("zstd".into())]
+    );
     assert_eq!(
         command::execute(&doc! { "madeUp": 1, "$db": "test" }, 1)
             .get_i32("code")
