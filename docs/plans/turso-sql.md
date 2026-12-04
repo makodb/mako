@@ -25,10 +25,14 @@ core and SQL regression suites passed with Mako's toolchain. See the
 The latest runtime-limit draft passes 1,954 focused C observations, 324 selected
 Rust tests and 24,428 frontend SQL tests with 873 existing skips. PostgreSQL
 compilation and strict C binding lint pass. The committed metadata, binding and
-hook corrections are now being qualified together on Mako with 291 selected
-cases per engine. The preceding value/literal/rollback checkpoint passes 284
-checks and 29,148 observations on each engine. These runtime drafts remain
-separate from the integrated 89-patch frontend. Full compatibility is incomplete.
+hook corrections are being qualified together on Mako with 291 selected cases
+per engine. That run is continuing after disk-full failures; the original
+histories remain preserved. The preceding value/literal/rollback checkpoint
+passes 284 checks and 29,148 observations on each engine. A separate callback
+error draft passes 421 selected Rust tests and fixes scalar, aggregate and
+window error propagation. Callback buffer lifetime is still open. These runtime
+drafts remain separate from the integrated 89-patch frontend. Full compatibility
+is incomplete.
 
 Patch 0074 implements application window callbacks and synchronous SQL writes
 from callbacks. Its frontend tree is

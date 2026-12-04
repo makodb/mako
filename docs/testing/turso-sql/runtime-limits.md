@@ -1001,13 +1001,58 @@ destructors run early. The independent result draft now uses a native Rust
 scalar factory and stores callback error status separately from the output
 value. Structured callback errors carry the code and message through core
 without changing the extension ABI. Result setters check sizes before copying.
-This draft is unqualified; its first C build is in progress. It includes the
-binding checkpoint through a preserved stash and conflict-free fast-forward.
-Accepted-result destructor timing is unchanged and remains open. The
-[SQLite result API contract](https://www.sqlite.org/c3ref/result_blob.html)
-ties destructor calls to result lifetime; broader reuse and cleanup evidence is
-needed before changing ownership. Mainline fetch 39 confirms the remote
-mainline is already included.
+The draft fixes 20 of those 30 differences. Its formatted library completes
+2,088 C observations with ten remaining differences, all in accepted-result
+destructor timing. All 1,954 earlier controls still match. A separate set of
+56 aggregate/window error histories exposes 36 differences on the previous
+library and matches completely on this draft. The existing callback controls
+also pass all 32 checks, with 128 observations and 12 basic-program assertions.
+The draft passes 421 selected Rust tests, PostgreSQL compilation, strict
+C binding lint and all 24,428 frontend SQL tests with 873 existing skips.
+Core audit 37 has 104 baseline findings and no new findings; strict core lint
+still fails. These results do not qualify full callback ownership.
+
+The first Rust qualification attempt failed during compilation with ENOSPC;
+it did not run integration tests. The native binding run stopped after 166
+checks, retaining 162 passing checks and four failures. Two histories have
+explicit disk-full initialization errors, one fails to open a SQL connection,
+and one has a saved Commit with participant completion still pending. The
+four histories have file inventories and hashes. Removing obsolete generated
+Rust compiler caches preserves all sources, captured libraries and executables,
+native C++ storage archives, logs and failed histories. Native continuation 02
+verifies the original inputs and reuses the passing checks. A successful retry
+will not explain the earlier commit-completion timeout.
+
+The [SQLite result API contract](https://www.sqlite.org/c3ref/result_blob.html)
+ties destructor calls to result lifetime. A 648-history probe covers text,
+negative-length text, BLOBs, replacements, multiple rows, expressions, sorting,
+reset, finalization and destructor reentry. All histories differ on both the
+previous library and the callback-error draft because accepted buffers are
+released inside the result setter. A separate ownership draft now retains
+buffers in the callback context until replacement or context destruction.
+The context change fixes 444 histories, leaving 204 scalar differences and the
+ten accepted-buffer differences in the length matrix. The earlier error and
+length controls still match. VM result ownership remains open.
+
+An additional 432-history aggregate probe includes ordinary results returned
+by successful step/inverse callbacks. The pinned SQLite debug build rejects
+those calls with its `pCtx->pOut->flags==MEM_Null` assertion. A first correction
+that cleared the output afterward still fails SQLite's close-time lookaside
+check. Those original histories remain diagnostic evidence. The corrected
+56-case error fixture omits ordinary output in four successful step/inverse
+controls, preserving every recorded SQL/API observation and passing both
+release and debug SQLite. Ownership coverage now uses 216 valid final/value
+histories. All 216 differ on the callback-error checkpoint; the context draft
+fixes 156 and leaves 60 open. The 648 scalar histories also pass debug SQLite.
+These fixture corrections do not waive valid ownership differences.
+
+The callback-error checkpoint is `1bb2443082d27aa5a1617e0df01cd3b56a46a3fa`,
+tree `ade8d33532e938f957266b90f56c4d4b2103ba4b`. The full and incremental patches
+are archived. A source comparison proves production bytes unchanged after
+qualification; only frontend documentation and the corrected fixture changed.
+The ownership draft preserves its previous source in a stash and now builds on
+this checkpoint. Native callback-result qualification remains pending.
+Mainline fetch 40 confirms the remote mainline is already included.
 
 ## Source and records
 
