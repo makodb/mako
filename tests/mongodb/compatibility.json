@@ -71,8 +71,7 @@
         "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
-        "Empty OR branch plus surviving identifier equality retains an extra empty getMore after an opening batchSize of zero; see identifier-empty-rewrites-repro-v1 evidence."
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -217,7 +216,9 @@
         "tests/mongodb/read_concern_observations_provenance.json",
         "tests/mongodb/read_preference_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/aggregate_point_cases.py",
+        "tests/mongodb/aggregate_point_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -5078,7 +5079,8 @@
     "Explain now recognizes equivalent single _id equality forms without sort/hint/skip, and projected nonliteral points report measured FETCH/IXSCAN stages with typed point bounds. All 558 new Python cases pass within 8812 targeted checks; 313 Rust tests, strict Clippy/build and 69 Node scenarios pass. Comparisons include index metadata/bounds, exact BSON command echo and stable exotic BSON scalars. Full-suite expectations are 1237786 Python checks including 24 safety checks, not a full-suite pass. The inventory remains 38 partial/122 pending and incomplete. See tests/mongodb/explain_point_observations_provenance.json.",
     "Identifier scan explain supports hinted/range/sorted/skipped plans with measured reads and exact-bound skip before fetch. All 3186 new cases pass within 29495 targeted Python checks, with 314 Rust tests and 69 Node scenarios. Full-suite expectation 1240972 includes 24 safety checks and is not a full pass. The earlier regex candidate also completed its 96 deferred resource comparisons. The older read-preference full run found three delete-expression differences, independently reproduced on point checkpoint 620f64707. See tests/mongodb/explain_identifier_observations_provenance.json.",
     "The broader identifier_range_cases run failed on one aggregate empty-OR cursor exhaustion difference also reproduced by point checkpoint 620f64707. Main-run passed checks and separate pagination/large-key passes are counted; successful subgroups within the failed group are excluded. Overall runtime validation is not fully green.",
-    "Write scans clear expression caches after optimization; delete rechecks also use an uncached original matcher. The 1080 complete write-reply comparisons and all 21 original cases pass, resolving the 300 baseline differences and three older read-preference full-run failures. Validation: 74313 distinct targeted Python checks, 316 Rust tests, 69 Node scenarios. Eleven runner-hook failures were retried on the same binary and passed. Full expectation 1242052 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/write_expression_cache_observations_provenance.json."
+    "Write scans clear expression caches after optimization; delete rechecks also use an uncached original matcher. The 1080 complete write-reply comparisons and all 21 original cases pass, resolving the 300 baseline differences and three older read-preference full-run failures. Validation: 74313 distinct targeted Python checks, 316 Rust tests, 69 Node scenarios. Eleven runner-hook failures were retried on the same binary and passed. Full expectation 1242052 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/write_expression_cache_observations_provenance.json.",
+    "Aggregate match recognizes canonical single identifier equality after empty membership pruning for unprojected, unhinted, unsorted plans. The prior extra-getMore failure is resolved; all 15952 identifier-range checks and 4032 new cursor comparisons pass within 31076 targeted Python checks. Native validation passes 317 tests and all 69 Node scenarios. Full expectation 1246084 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/aggregate_point_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

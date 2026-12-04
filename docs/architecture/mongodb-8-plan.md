@@ -6071,3 +6071,44 @@ and 69 Node scenarios. This is not a full-suite pass. The aggregate empty-branch
 cursor-exhaustion difference remains open, as do the broader command, optimizer,
 error, resource, security, replication and distributed audits. Inventory status
 remains 38 partial and 122 pending commands; completion and inventory audit are false.
+
+
+### Aggregate equality cursor exhaustion
+
+An unprojected aggregate match can now recognize a single identifier equality
+after singleton OR/membership normalization and removal of empty membership
+branches. With an opening batch size of zero, getMore closes the cursor when
+it returns that row. The inspection does not rewrite the matcher, fold computed
+predicates or infer an equality from contradictory or converging range bounds.
+It shares the existing BSON eligibility rules for identifier shortcuts.
+
+The new path applies without a hint or source sort. Projection, sort and hint
+controls retain their previous behavior. This resolves the earlier
+`range_empty_rewrites` failure. Both the original 432-case group and the complete
+15,952-case identifier-range suite pass on this candidate.
+
+All 4,032 new comparisons pass: 1,440 predicate/plan combinations and 2,592
+combinations spanning 24 BSON identifier values. Baseline probes found 12 and
+69 cursor-trace differences respectively. Null was already correct. The tests
+retain raw commands and every initial/getMore reply, compare document BSON,
+namespace and cursor liveness, and verify that stored documents are unchanged.
+The native regression also checks that inspecting the predicate preserves its
+serialized form and does not broaden eligibility to expressions or ranges.
+
+Validation passes 31,076 targeted Python checks, 317 Rust tests, formatting,
+strict Clippy/build and all 69 Node scenarios. The Node driver checks that the
+first getMore returns the row with a zero cursor ID for all three rewritten
+point forms. Evidence is recorded in
+`tests/mongodb/aggregate_point_observations_provenance.json`.
+
+Full-suite expectations are 1,246,084 Python checks including 24 safety checks
+and 69 Node scenarios. This is not a full-suite pass. General optimizer,
+plan-specific cursor, command, error, resource, security, replication and
+distributed audits remain open. The inventory remains 38 partial and 122 pending
+commands, with completion and inventory audit false.
+
+The older compression and wire-BSON full snapshots stopped after 481 and 485
+passed groups at the set-expression write regression fixed in the preceding
+checkpoint. Their failures and stopped databases remain preserved. All 1,816
+and 1,822 frozen input files respectively were verified against their manifests.
+Those historical full runs remain failed.

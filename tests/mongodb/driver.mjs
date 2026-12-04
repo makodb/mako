@@ -291,6 +291,20 @@ for (const address of addresses) {
         { promoteLongs: false })).cursor;
       assert(pointEnd.id instanceof Long && pointEnd.id.isZero());
       assert.deepEqual(pointEnd.nextBatch, []);
+      await points.collection('unique').insertOne({ _id: 1, a: 2 });
+      for (const query of [
+        { $or: [{ _id: 1 }] }, { _id: { $in: [1] } },
+        { $or: [{ $and: [{ _id: { $in: [] } }, { $expr: false }] }, { _id: 1 }] },
+      ]) {
+        const opening = (await points.command({ aggregate: 'unique', pipeline: [{ $match: query }],
+          cursor: { batchSize: 0 } }, { promoteLongs: false })).cursor;
+        assert(!opening.id.isZero());
+        assert.deepEqual(opening.firstBatch, []);
+        const ending = (await points.command({ getMore: opening.id, collection: 'unique', batchSize: 1 },
+          { promoteLongs: false })).cursor;
+        assert(ending.id.isZero());
+        assert.deepEqual(ending.nextBatch, [{ _id: 1, a: 2 }]);
+      }
       await assert.rejects(points.collection('rows').find({ _id: null }).sort({ a: 1, b: 1 }).toArray(),
         error => error.code === 2);
       await assert.rejects(points.collection('rows').aggregate([

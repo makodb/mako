@@ -4,6 +4,34 @@ use bson::{
 };
 
 #[test]
+fn canonical_points_prune_empty_membership_without_folding_expressions_or_ranges() {
+    for document in [
+        doc! {"$or":[{"_id":1}]},
+        doc! {"_id":{"$in":[1]}},
+        doc! {"$or":[{"a":{"$in":[]}},{"_id":1}]},
+        doc! {"$or":[{"$and":[{"$expr":false},{"_id":{"$in":[]}}]},{"_id":1}]},
+    ] {
+        let mut query = Query::parse(&document).unwrap();
+        query.optimize().unwrap();
+        let before = query.explain_document().unwrap();
+        assert_eq!(query.canonical_point_id(), Some(&Bson::Int32(1)));
+        assert_eq!(query.explain_document().unwrap(), before);
+    }
+    for document in [
+        doc! {"$or":[{"$expr":false},{"_id":1}]},
+        doc! {"$or":[{"_id":{"$gt":3,"$lt":1}},{"_id":1}]},
+        doc! {"_id":{"$gte":1,"$lte":1}},
+        doc! {"$or":[{"_id":1},{"_id":2}]},
+        doc! {"$or":[{"_id":{"$in":[]}},{"a":1}]},
+        doc! {"$or":[{"_id":{"$in":[]}},{"_id":null}]},
+    ] {
+        let mut query = Query::parse(&document).unwrap();
+        query.optimize().unwrap();
+        assert!(query.canonical_point_id().is_none());
+    }
+}
+
+#[test]
 fn bson_and_shared_inputs_agree_on_predicates_paths_and_runtime_errors() {
     let mut values = vec![
         Bson::Null,

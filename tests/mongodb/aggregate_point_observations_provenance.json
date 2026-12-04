@@ -1,0 +1,365 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "ec313aaad2d61b1c491f8c5fe1c6d78da6fc51bf",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-aggregate-point-v1",
+  "candidate_sha256": "81150a213f3ab775ee1c717f9c691f5bcf6877a65dac418d82e640f1311f9942",
+  "validation": {
+    "rust_tests": 317,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 4032,
+    "runtime": {
+      "exit": 0,
+      "checks": 31076,
+      "results": {
+        "protocol_cases": 14,
+        "aggregate_point_rewrites": 1440,
+        "aggregate_point_values": 2592,
+        "identifier_range_cases": 15952,
+        "identifier_index_cases": 681,
+        "point_plan_cases": 5904,
+        "cursor_batch_cases": 749,
+        "explain_point_forms": 144,
+        "explain_point_values": 414,
+        "explain_index_points": 720,
+        "explain_identifier_ranges": 1224,
+        "explain_identifier_values": 1242
+      }
+    },
+    "distinct_targeted_python": 31076,
+    "node_scenarios": 69,
+    "all_requested_runtime_groups_passed": true
+  },
+  "source_binding": {
+    "native_manifest": "aggregate-point-native-v1-inputs.json",
+    "runtime_manifests": [
+      "aggregate-point-runtime-v1-inputs.json",
+      "aggregate-point-node-all-v1_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/aggregate_point_observations_provenance.json"
+    ]
+  },
+  "normalization": "New comparisons preserve raw command and reply BSON; compare cursor liveness, namespace and exact document BSON. Random cursor IDs are represented by liveness. Full error replies are compared without exclusions. Existing suites retain their comparators.",
+  "baseline": {
+    "predicate_plan_cases": 1440,
+    "predicate_plan_differences": 12,
+    "bson_value_cases": 2592,
+    "bson_value_differences": 69,
+    "binary_sha256": "ebfab77c3db696811a2321e77561477503e057eb0979e572ced9875147296b4e",
+    "prior_empty_rewrites_reproduction": {
+      "cases": 432,
+      "differences": 1,
+      "binary_sha256": "e8a4f6791fe2f346342716d2f49bc2b48c5aa5a4e27e516f818cbaaef58ba0cc"
+    },
+    "unfixed": false
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1246084,
+    "node_scenarios": 69
+  },
+  "limitations": [
+    "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
+    "collectionless sources other than the initial $currentOp implementation, views, time series, nonbinary collation and full namespace validation",
+    "explain, replicated concerns, bypassDocumentValidation and remaining command options",
+    "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
+    "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
+    "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
+    "common-bound and normalized membership trials have active/inactive caching and replanning; general shared-predicate factoring, arbitrary multiple OR candidates and broader cache semantics remain incomplete",
+    "secondary hints support shared entry/seek scans, suffix merges and eligible nonblocking FETCH/IXSCAN cold trials; covered and automatic plans, general OR, intersection, blocking-sort and merge trials, full cursor/cache/resource and concurrency audit remain incomplete",
+    "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN, maxN, top, bottom, topN, bottomN, median and percentile; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete",
+    "command let supports sequential constants, CURRENT rebinding and dotted traversal; full expression availability, error payload, resource and cross-command variable audit remains open",
+    "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
+    "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
+    "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
+    "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
+    "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "aggregate-point-native-v1-inputs.json": {
+      "sha256": "e4775bd9d7b4a646869e408ee3e7be44b2c7c59ed94d2867b5eb6fb5fedcbbca",
+      "bytes": 57075
+    },
+    "aggregate-point-native-v1-result.json": {
+      "sha256": "8644a54e12d34e07559834455a05aa5d0417f5d1f9bb3f3b568dff121c97b10f",
+      "bytes": 1333
+    },
+    "aggregate-point-native-v1-source.zip": {
+      "sha256": "46e70c21daef4313ae014323e797653c766035a91629352f7cd4894d717ceecd",
+      "bytes": 2772174
+    },
+    "aggregate-point-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "aggregate-point-native-v1.log": {
+      "sha256": "8bad26870e463d92a7e00288c959475c92bd11c61a8dbd99c91ee7d0e1515e12",
+      "bytes": 44344
+    },
+    "aggregate-point-node-all-v1-frozen.zip": {
+      "sha256": "b9e00d85b4f185b511d2022c6db4c5cb52a1c8b8295daf62824cac209c45fb45",
+      "bytes": 1109288
+    },
+    "aggregate-point-node-all-v1-native-binding.json": {
+      "sha256": "e282cd0f24ca7ed3d37487a74f5b60bb0b3c36c0e411b8f83261b63145784d7f",
+      "bytes": 59560
+    },
+    "aggregate-point-node-all-v1_inputs.json": {
+      "sha256": "b669565022a5fa02363d37a5f0bfbd812c60071fa61a038cb4f45caed3673245",
+      "bytes": 50804
+    },
+    "aggregate-point-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "aggregate-point-node-all-v1_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "aggregate-point-rewrites-baseline-v1-analysis.json": {
+      "sha256": "751452434d4044dc197833fac4b14d0d31b9e50ab2262a62b224f61d13eae4ee",
+      "bytes": 12939
+    },
+    "aggregate-point-rewrites-baseline-v1-inputs.json": {
+      "sha256": "17889d2ccc85fca0684df5b66843bb806ce3f8b706272b0b252265aa6ead8a03",
+      "bytes": 52099
+    },
+    "aggregate-point-rewrites-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "aggregate-point-rewrites-baseline-v1-observations.json": {
+      "sha256": "7e410cc49f7f6af138a0dccffa65ff7721bd877bbee437f99aa87a4d6b5b8f7f",
+      "bytes": 2584280
+    },
+    "aggregate-point-rewrites-baseline-v1-reference.log": {
+      "sha256": "e2ad56cec5e919cd674faf51fc765f5995d6f2e252e3fb7248c4c597b5332178",
+      "bytes": 2490126
+    },
+    "aggregate-point-rewrites-baseline-v1-result.json": {
+      "sha256": "370354955c98713931235c3fc12208c06bcec6b259a2dd66853d9d6001694dcb",
+      "bytes": 53
+    },
+    "aggregate-point-runtime-v1-aggregate_point_rewrites-observations.json": {
+      "sha256": "5c8eac3559001dceebd6139dbe9e9a4d0d54716b72c84dc611b427d48d52de9e",
+      "bytes": 2866178
+    },
+    "aggregate-point-runtime-v1-aggregate_point_values-observations.json": {
+      "sha256": "d5e4cb0810889377568f7996ad1d078eab3d2c1d68cf58df43fa4ec8d8069d06",
+      "bytes": 5165422
+    },
+    "aggregate-point-runtime-v1-explain_identifier_ranges-observations.json": {
+      "sha256": "d5227d234ae5a2f774266a954f2472cd6d9e60f5eed4397acc4707063cd28dc3",
+      "bytes": 9564126
+    },
+    "aggregate-point-runtime-v1-explain_identifier_values-observations.json": {
+      "sha256": "75685b323d79035ccaa8efe333c25a56db3f6b764a21adc9d1e5dffdb39cd3f5",
+      "bytes": 9669536
+    },
+    "aggregate-point-runtime-v1-explain_index_points-observations.json": {
+      "sha256": "5930bbeef3eee67a5464beb52d926d392c4a44343f15a93387bcb427a5d2704c",
+      "bytes": 5765302
+    },
+    "aggregate-point-runtime-v1-explain_point_forms-observations.json": {
+      "sha256": "da4cf7dfcf34841589bc8692281d82d73ab5da46fb91171e0837eb7b09ca7274",
+      "bytes": 842772
+    },
+    "aggregate-point-runtime-v1-explain_point_values-observations.json": {
+      "sha256": "2b571ab8a730d429f259082980d1741f9cfc2a6fe2b2101cd649200f9355b568",
+      "bytes": 2727154
+    },
+    "aggregate-point-runtime-v1-inputs.json": {
+      "sha256": "99736fb780fd591ebb8ea10bac87dea80800c3318fcceacc0cdaa1275e8202e8",
+      "bytes": 110400
+    },
+    "aggregate-point-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "aggregate-point-runtime-v1-reference.log": {
+      "sha256": "6e959ef705dca0d6191253553af5a7f1a0fc4035c10c4cf2d564938986653988",
+      "bytes": 17347183
+    },
+    "aggregate-point-runtime-v1-result.json": {
+      "sha256": "27f3a3a8265c1a736224c8688b8c0afdcf77bf49a3ea09dcacdf398ddb00d5a1",
+      "bytes": 463
+    },
+    "aggregate-point-runtime-v1-results.json": {
+      "sha256": "d0944087d494fcb50bef852ce68f623bea77e9438f17ce76235510c8029f2c84",
+      "bytes": 388
+    },
+    "aggregate-point-runtime-v1-source.zip": {
+      "sha256": "56eac8b9ff6e47f47f068715c6b5eb04f871578a4e28977e988af6e279a7210d",
+      "bytes": 1121372
+    },
+    "aggregate-point-runtime-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "aggregate-point-values-baseline-v1-analysis.json": {
+      "sha256": "3b938fc52cbf89c4f1747fc860c22b6504cba6e81056cbcd238c226ab82abafa",
+      "bytes": 40620
+    },
+    "aggregate-point-values-baseline-v1-inputs.json": {
+      "sha256": "a4ee5505f5b291fdd185298a81d8205ca0c8aa44fd1ae33eaee9640b6be17fb0",
+      "bytes": 52097
+    },
+    "aggregate-point-values-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "aggregate-point-values-baseline-v1-observations.json": {
+      "sha256": "6fa37d0c5a0231bddf9adaa80f66a22fc497deb1267c6aac35073e6712734326",
+      "bytes": 4713916
+    },
+    "aggregate-point-values-baseline-v1-reference.log": {
+      "sha256": "979843bc277e599ce0531567ea6c226ff7a6ee2bf1fd3594460cb51a04cf1213",
+      "bytes": 4731270
+    },
+    "aggregate-point-values-baseline-v1-result.json": {
+      "sha256": "962db4627d9695291748ee65dd72e39b47aefb91de0bb875adb62f7038c072f4",
+      "bytes": 53
+    },
+    "aggregate_point_cases_draft_v1.py": {
+      "sha256": "494fb2e127d12976a53b87fed766a5186a2a4101da4fd12c39139e07fb6d1960",
+      "bytes": 4609
+    },
+    "aggregate_point_rewrite_probe_cases_v1.py": {
+      "sha256": "bff0e5d7312a486d37dd8baf33d3b434cbc0c2ede5bfc663d7a1e09c07cc82fa",
+      "bytes": 1078
+    },
+    "aggregate_point_value_probe_cases_v1.py": {
+      "sha256": "093143673d3dca94b604eba6df0cb1632d4eccdf6dcff092ebf3b78f6f2e4843",
+      "bytes": 1078
+    },
+    "analyze_aggregate_point_rewrites_v1.py": {
+      "sha256": "28b620ced5a9b4e52e0323d4374b6c588acc3b4210f2ddeec8b67d9b2ba8f0af",
+      "bytes": 1140
+    },
+    "analyze_aggregate_point_values_v1.py": {
+      "sha256": "b29461176012c10e95ea284223d9cf86c171ac0bda75504087497eac82ef2f00",
+      "bytes": 1244
+    },
+    "compression-full-write-failure-v1.json": {
+      "sha256": "4cd025cea223d2f65c7c2a2f33709a371994a12e3594e27f7334b4d919514b5d",
+      "bytes": 2884
+    },
+    "explain-identifier-commit-v1.json": {
+      "sha256": "d9a76a2a5f68120efa6e6be5c8623c07f061573dfc14df23f05b702107b0c354",
+      "bytes": 766
+    },
+    "finalize_aggregate_point_docs_v1.py": {
+      "sha256": "f72b9ec1128bd2204b4c51a7fda324a29fb3c72c00e38645a233c44879da888a",
+      "bytes": 8762
+    },
+    "freeze_aggregate_point_final_source_v1.py": {
+      "sha256": "778b5b5718e8b2e89eb9413e0cc86bfc207813cafa5388aebd528527a981eb22",
+      "bytes": 1848
+    },
+    "identifier-empty-rewrites-repro-v1-failure.txt": {
+      "sha256": "85d87bbddab503e3c8e67e459440662b73fd44b948fc6aa07f2505f6b68b971c",
+      "bytes": 1297
+    },
+    "identifier-empty-rewrites-repro-v1-inputs.json": {
+      "sha256": "cb2d624e3df3bf84caa6c15420145b3e81a9d3883575bfc5e17ea6b9b17a80c8",
+      "bytes": 51723
+    },
+    "identifier-empty-rewrites-repro-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "identifier-empty-rewrites-repro-v1-observations.json": {
+      "sha256": "cdea04878cfabb98e21c6112201d527ce29ee779ed61c35e8a721ac5ecb1e120",
+      "bytes": 316097
+    },
+    "identifier-empty-rewrites-repro-v1-reference.log": {
+      "sha256": "1d8c538d358dd2855611aa360722d478d889c990fe6ebf65368a48b3799c7606",
+      "bytes": 72247
+    },
+    "identifier-empty-rewrites-repro-v1-result.json": {
+      "sha256": "2a819cead46d9c52fafec277aed10c8f926fe29700ee795e2b771bf7a5d859b4",
+      "bytes": 51
+    },
+    "instrument_full_aggregate_point_v1.py": {
+      "sha256": "0bd167f5f6db3165261bfc53f577252a047ba235722ad14ee9dac1886c6a21aa",
+      "bytes": 9016
+    },
+    "mako-mongodb-aggregate-point-v1": {
+      "sha256": "81150a213f3ab775ee1c717f9c691f5bcf6877a65dac418d82e640f1311f9942",
+      "bytes": 83278144
+    },
+    "prepare_aggregate_point_checkpoint_v1.py": {
+      "sha256": "65b28edebfa60c9be176b33e6fe9d9d758924649d97e1ae7d3d6ee4eba94ca1e",
+      "bytes": 912
+    },
+    "prepare_aggregate_point_runners_v1.py": {
+      "sha256": "1706033b73cb98e88fa1bc8d5c414426b671198f8d75d695f726f7b12e2aa8a8",
+      "bytes": 1386
+    },
+    "prepare_aggregate_point_tests_v1.py": {
+      "sha256": "bda6b749e8750351608b0eb4b24acb7c278b0262b6f5eec3a0b3930b298a8a41",
+      "bytes": 3006
+    },
+    "prepare_aggregate_point_values_probe_v1.py": {
+      "sha256": "46b39dd83dd8af2eeb299c3875666168f8324f4912f704a780d7d8590bcc6378",
+      "bytes": 707
+    },
+    "prepare_full_aggregate_point_v1.py": {
+      "sha256": "9e5ab797708c270fded64d91459bd954bdbce2c49c9cfae78e42e32cc5d9c50a",
+      "bytes": 1547
+    },
+    "probe_aggregate_point_rewrites_v1.py": {
+      "sha256": "45c3e366b28f02173688ae7d9747ab353a77b14a703cd88f7c2274c3e389bd46",
+      "bytes": 4488
+    },
+    "probe_aggregate_point_values_v1.py": {
+      "sha256": "2f87a74ad7eecd9eb629baf1afd2fc2f735b85daaabbf124ea2d23cddc8f5b65",
+      "bytes": 4599
+    },
+    "record_aggregate_point_commit_v1.py": {
+      "sha256": "f8c9af674b85dd11321da5e96c4dd252069816c9d334ee2d5b26d59d5c959bfc",
+      "bytes": 1441
+    },
+    "record_closed_full_write_failures_v1.py": {
+      "sha256": "9d77476f40cfe02f9d004f2d219efa253785221e310272a3f2054c4a9e890e8b",
+      "bytes": 2009
+    },
+    "run_aggregate_point_native_v1.py": {
+      "sha256": "d15938321d4a0bd8bef5646340402bc2b08108c11761b3c971fda87dc1b3e9c1",
+      "bytes": 2757
+    },
+    "run_aggregate_point_node_all_v1.py": {
+      "sha256": "e329bb8d4736ed7c13e45915215a1a0876762854334371836e347ff005fdde8d",
+      "bytes": 3007
+    },
+    "run_aggregate_point_runtime_v1.py": {
+      "sha256": "6468cd8f9c3ac3a11d91cc85f42daff32ea862de5e2a6dbd68161a3c001e2b31",
+      "bytes": 4477
+    },
+    "run_full_aggregate_point_v1.py": {
+      "sha256": "13a6801761dfe43189e94ebb65f19b215c27e00a000291c498a840e9eb5f7a53",
+      "bytes": 4069
+    },
+    "run_identifier_empty_rewrites_repro_v1.py": {
+      "sha256": "ef68a3acb90f20888784c3a39dc4aab78544c170df83b2b6a34a2b1291351d4c",
+      "bytes": 2799
+    },
+    "verify_full_aggregate_point_v1.py": {
+      "sha256": "c12c405f312d687bbcab632d0669420b3a06b0680a542cffb66bb71a797daf5b",
+      "bytes": 2310
+    },
+    "wire-bson-full-write-failure-v1.json": {
+      "sha256": "256620f33fcfaa912002b28dee2316a3f87f4596826b46706a51471392ac2637",
+      "bytes": 2869
+    },
+    "write-expression-cache-commit-v1.json": {
+      "sha256": "fd036c10f67acb40870c00e94f6148a2c2550601688da99516c8a3bf1a8627dd",
+      "bytes": 765
+    }
+  }
+}
