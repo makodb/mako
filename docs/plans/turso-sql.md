@@ -30,17 +30,19 @@ engine, with strict owned lint. The original disk-full and participant-timeout
 histories remain preserved and unresolved. The preceding value/literal/rollback checkpoint
 passes 284 checks and 29,148 observations on each engine. A separate callback
 error draft passes 421 selected Rust tests and fixes scalar, aggregate and
-window error propagation. The ownership prototype now retains callback buffers
-in VM registers. All 216 aggregate/window histories match, while 48 of 1,296
-scalar histories still differ in text conversion or ordered compound queries.
-Ownership regression checks pass 2,302 Rust tests and all 24,428 frontend SQL
-tests. FTS and PostgreSQL compile, strict C binding lint passes, and core lint
-has no new findings. The following concatenation fix returns TEXT for two BLOB
-operands and passes all 24,435 frontend SQL tests. PostgreSQL retains its bytea
-operator behavior. Expanded conversion tests find 972 lifetime differences in
-2,160 histories; release and debug SQLite agree on the expected results.
-Native ownership qualification remains pending. These runtime drafts remain
-separate from the integrated 89-patch frontend. Full compatibility is incomplete.
+window error propagation. The ownership draft retains callback buffers in VM
+registers and through CAST, then releases them on the corresponding text
+conversion. All 216 aggregate/window output histories and 7,452 conversion/copy
+histories match SQLite. Of the older 1,296 scalar histories, 36 still differ in
+ordered compound queries. Separate probes retain 90 aggregate-input and 216
+mixed-numeric concatenation timing differences. Ownership regression checks
+pass 2,302 Rust tests and all 24,439 frontend SQL tests with 873 existing skips.
+FTS and PostgreSQL compile, strict C binding lint passes, and core lint adds no
+findings. The C allocation fixture passes ASan/UBSan and leak checks, with the
+linked database libraries uninstrumented. BLOB concatenation now returns TEXT;
+PostgreSQL retains its bytea operator behavior. Native ownership qualification
+remains pending. These runtime drafts remain separate from the integrated
+89-patch frontend. Full compatibility is incomplete.
 
 Patch 0074 implements application window callbacks and synchronous SQL writes
 from callbacks. Its frontend tree is

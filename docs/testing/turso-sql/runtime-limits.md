@@ -1098,7 +1098,7 @@ also cover embedded NULs, register reuse and a persisted result's type. The
 fix now passes all seven regressions and all 64 C value-operation checks.
 The full SQLite corpus passes 24,435 tests with 873 existing skips. The 56
 value unit tests, 46 focused SQL tests and strict C binding lint pass. Core
-lint retains 103 baseline findings and adds none; strict core lint still fails.
+lint retains 104 baseline findings and adds none; strict core lint still fails.
 PostgreSQL's bytea suite passes 67 recorded expectations, including seven
 existing compatibility gaps. A private PostgreSQL 16.15 oracle confirms the
 five bytea/text concatenation cases. The embedded PG runner now propagates
@@ -1114,6 +1114,48 @@ frontend differs in 972 histories. Explicit-length text can retain a custom
 buffer too long when read as NUL-terminated text; CAST can release it too early.
 Those failures now guide the next ownership change. Native Mako qualification
 of these callback changes remains pending.
+
+
+The conversion checkpoint is `3bb68d3c030f559011dfc19ef1fa5edc04b41796`, tree
+`cb747d90c356379a938196b296cd5a75919c050f`. It retains a buffer's termination state and
+lets protected C argument views refer to the original allocation through weak
+references. Value copies own their bytes. CAST retains the allocation until a
+later text conversion or register cleanup. Built-in scalar functions and C
+column/value reads now release buffers at the corresponding conversion.
+
+The valid expanded fixture compares 7,452 histories. Release and debug SQLite
+agree on every history; the earlier frontend differs in 3,480, and this
+checkpoint matches all of them. The fixture covers nested casts, value copies,
+bytes followed by text, reset/finalize and destructor reentry. An earlier
+fixture incorrectly read an unprotected column value through `value_text`.
+SQLite's debug assertion and the documented protected-value contract identified
+that invalid mode. The corrected fixture keeps `column_value -> value_dup`
+and the other valid cases. No valid difference was waived.
+
+The C allocation/destructor fixture also passes all 7,452 histories with
+AddressSanitizer, UndefinedBehaviorSanitizer and leak detection enabled. Its
+linked SQLite and Rust libraries were not instrumented. The older focused C
+checks retain 36 scalar timing differences in ordered compound queries.
+
+Four SQL regressions now verify LIKE/GLOB pattern evaluation order and LIKE
+ESCAPE validation before NULL propagation. All four fail before the fix and
+match SQLite afterward. Broader regression checks pass 2,302 Rust tests,
+24,439 frontend SQL tests with 873 existing skips, FTS/PostgreSQL compilation
+and strict C binding lint. Core lint retains 104 findings and adds none;
+strict core lint still fails. The PostgreSQL pattern/bytea checks pass 70
+recorded expectations, including seven existing bytea compatibility gaps.
+The concatenation checkpoint's initial prose count of 103 core findings was
+a reporting error; its audit records 104. A correction record preserves that
+history.
+
+Ownership remains incomplete. A separate 432-history aggregate-input fixture
+has 90 differences because the native aggregate path copies values without
+retaining their allocation reference. Another 432-history fixture has 216
+differences in mixed text/numeric `concat` and `concat_ws` calls. SQLite first
+reads argument byte counts, which can stringify numbers, before reading the
+text operands. Those fixtures agree between release and debug SQLite. Their
+failures and the 36 ordered-compound differences remain open. This checkpoint
+has not been qualified on native Mako storage.
 
 ## Source and records
 
@@ -1539,3 +1581,13 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-core-clippy-audit-39.json`, `sql-blob-concat-type-checkpoint-01.json` | No new core lint findings; concatenation source and patch archives |
 | `sql-result-conversion-owner-before-01.json` | Release/debug SQLite agree on 2,160 histories; frontend has 972 lifetime differences |
 | `sql-limits-mainline-43.json` | Mainline already included; no merge required |
+
+| `sql-result-conversion-after-01.json`, `sql-result-conversion-after-02.json` | Conversion and LIKE/GLOB ordering corrections; prior ordered-compound differences remain |
+| `sql-result-conversion-expanded-before-01.json`, `sql-result-conversion-expanded-after-01.json` | Expanded callback and mixed-operand discovery |
+| `sql-result-conversion-views-invalid-01.json`, `sql-result-conversion-views-before-02.json`, `sql-result-conversion-views-after-01.json` | Invalid unprotected-value mode corrected; 7,452 valid histories agree after the fix |
+| `sql-like-conversion-before-01.json`, `sql-result-conversion-explain-01.json` | Four SQL failures before the fix and SQLite/Turso execution plans |
+| `sql-result-conversion-c-sanitizer-01.json` | C fixture ASan/UBSan and leak checks pass; linked libraries are not instrumented |
+| `sql-result-conversion-qualification-01.json`, `sql-limits-core-clippy-audit-40.json`, `sql-result-conversion-checkpoint-01.json` | Regression checks, no new core lint findings and saved source/patches |
+| `sql-result-aggregate-input-owner-before-01.json`, `sql-result-concat-conversion-before-01.json` | Remaining aggregate-input and mixed-numeric concatenation ownership failures |
+| `sql-blob-concat-type-report-correction-01.json` | Corrects the prose core finding count from 103 to 104 |
+| `sql-runtime-limits-cache-cleanup-26.json` | Removed regenerable C static-library outputs; kept sources, shared libraries, native input archives and evidence |
