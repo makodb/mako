@@ -267,7 +267,9 @@ impl Expression {
                 Control::IfNull(operands) => nary("$ifNull", operands)?,
                 Control::Not(value) => unary("$not", value)?,
                 Control::Cond(values) => nary("$cond", values.as_slice())?,
-                Control::Switch { branches, default } => {
+                Control::Switch {
+                    branches, default, ..
+                } => {
                     let branches = branches
                         .iter()
                         .map(|(case, then)| {

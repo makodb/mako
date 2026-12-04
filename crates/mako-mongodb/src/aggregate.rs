@@ -12,6 +12,8 @@ use crate::{
 use bson::{Bson, Document};
 use std::sync::Arc;
 
+#[path = "aggregate_bucket.rs"]
+mod bucket;
 #[path = "aggregate_diagnostic.rs"]
 mod diagnostic;
 #[path = "aggregate_external.rs"]
@@ -20,6 +22,8 @@ mod external;
 mod grouping;
 #[path = "aggregate_lookup.rs"]
 mod lookup;
+#[path = "aggregate_lookup_trial.rs"]
+mod lookup_trial;
 #[path = "aggregate_plan.rs"]
 mod plan;
 #[path = "aggregate_secondary.rs"]
@@ -52,6 +56,9 @@ pub(crate) struct Pipeline {
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
     source_branches: Option<crate::index_branches::Cursor>,
     source_trial: Option<Box<crate::plan_trial::Executor>>,
+    source_trial_work_limit: Option<usize>,
+    source_trial_works: usize,
+    lookup_trial_rows: Option<(source::SourceBatch, bool)>,
     secondary: Option<secondary::Secondary>,
     secondary_hint: bool,
     api_strict: bool,
@@ -449,6 +456,16 @@ impl Pipeline {
                     after_stage(index);
                     Stage::Sort(Box::new(sorting::Sorting::parse(
                         &Bson::Document(bson::doc! {"count": -1}),
+                        allow_disk,
+                    )?))
+                }
+                Some("$bucket") => {
+                    let mut group = bucket::parse(operand, context, allow_disk)?;
+                    group.require_classic(parsed_classic);
+                    stages.push(Stage::Group(Box::new(group)));
+                    after_stage(index);
+                    Stage::Sort(Box::new(sorting::Sorting::parse(
+                        &Bson::Document(bson::doc! {"_id": 1}),
                         allow_disk,
                     )?))
                 }
@@ -978,6 +995,9 @@ impl Pipeline {
             source_match_in_branches: source_branches.is_some(),
             source_branches,
             source_trial,
+            source_trial_work_limit: None,
+            source_trial_works: 0,
+            lookup_trial_rows: None,
             secondary: None,
             secondary_hint,
             api_strict: false,
@@ -1236,6 +1256,7 @@ impl Pipeline {
         self.source_prefix = None;
         self.source_branches = None;
         self.source_trial = None;
+        self.lookup_trial_rows = None;
         self.secondary = None;
         self.source_done = true;
         self.finish = self.finish.max(finish);
@@ -1374,6 +1395,20 @@ impl Pipeline {
         }
         if batch.full() {
             return Ok(self.full_batch(batch, first));
+        }
+        if self.query_plan {
+            if let Some((mut rows, eof)) = self.lookup_trial_rows.take() {
+                while let Some(value) = rows.pop_front() {
+                    self.emit(value, &mut batch)?;
+                    if batch.full() || self.pending.is_some() {
+                        self.lookup_trial_rows = Some((rows, eof));
+                        return Ok(self.full_batch(batch, first));
+                    }
+                }
+                if eof {
+                    self.close_source(self.source_end);
+                }
+            }
         }
         if !self.query_plan {
             self.consume_source(tx, database, collection, generation, &mut batch)?;

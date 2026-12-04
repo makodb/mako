@@ -67,7 +67,7 @@ pub(super) fn coerce(value: Option<&Value>, classic: bool) -> Result<String> {
     })
 }
 
-fn double(value: f64) -> String {
+pub(super) fn double(value: f64) -> String {
     if value.is_nan() {
         return if value.is_sign_negative() {
             "-nan"

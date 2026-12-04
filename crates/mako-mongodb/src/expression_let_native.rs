@@ -114,7 +114,9 @@ impl Expression {
                         return false;
                     }
                 }
-                Self::Control(control::Control::Switch { branches, default }) => {
+                Self::Control(control::Control::Switch {
+                    branches, default, ..
+                }) => {
                     let mut retained = Vec::new();
                     for (condition, body) in std::mem::take(branches) {
                         match condition.static_native_truth(constants) {

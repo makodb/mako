@@ -89,9 +89,29 @@ impl Spec {
         let object = value
             .as_document()
             .filter(|object| object.keys().next().is_some_and(|key| key.starts_with('$')))
-            .ok_or_else(|| error(40234, "group output must be an accumulator object"))?;
+            .ok_or_else(|| {
+                Error::from_bytes(
+                    40234,
+                    "Location40234",
+                    [
+                        b"The field '".as_slice(),
+                        name.as_bytes(),
+                        b"' must be an accumulator object",
+                    ]
+                    .concat(),
+                )
+            })?;
         if name.contains('.') {
-            return Err(error(40235, "group output field must not contain '.'"));
+            return Err(Error::from_bytes(
+                40235,
+                "Location40235",
+                [
+                    b"The field name '".as_slice(),
+                    name.as_bytes(),
+                    b"' cannot contain '.'",
+                ]
+                .concat(),
+            ));
         }
         if name.starts_with('$') {
             return Err(error(40236, "group output field must not start with '$'"));

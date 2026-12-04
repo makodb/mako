@@ -4,6 +4,10 @@ use crate::error::{Error, Result};
 use crate::expression_value::{Data, Value};
 use bson::Bson;
 
+pub(crate) fn diagnostic_double(value: f64) -> String {
+    string_format::double(value)
+}
+
 pub(crate) fn diagnostic_date(millis: i64) -> String {
     string_format::date(millis, true).unwrap_or_else(|_| "illegal date".into())
 }
@@ -266,7 +270,9 @@ impl Expression {
                 }
                 Control::Not(value) => value.parsed_classic_group(),
                 Control::Cond(values) => values.iter().any(Self::parsed_classic_group),
-                Control::Switch { branches, default } => {
+                Control::Switch {
+                    branches, default, ..
+                } => {
                     branches.iter().any(|(case, then)| {
                         case.parsed_classic_group() || then.parsed_classic_group()
                     }) || default
@@ -432,11 +438,11 @@ impl Expression {
                     .filter(|(name, _)| name.starts_with('$'))
                 {
                     if document.len() != 1 {
-                        return Err(Error::new(
-                            15983,
-                            "Location15983",
-                            "an expression object must have exactly one field",
-                        ));
+                        let mut message =
+                            b"An object representing an expression must have exactly one field: "
+                                .to_vec();
+                        crate::bson_diagnostic::document(&mut message, document)?;
+                        return Err(Error::from_bytes(15983, "Location15983", message));
                     }
                     let operator = operator.as_str().ok_or_else(|| {
                         let mut message = b"Unrecognized expression '".to_vec();

@@ -261,6 +261,19 @@ impl Lookup {
                 self.absorbed_match.clone(),
             )?
         };
+        // Whole-result caching is external to Pipeline; its reference stage
+        // still contributes to the expanded length after cache placement.
+        if self.cacheable
+            || pipeline
+                .lookup_input_cache
+                .as_ref()
+                .is_some_and(|cache| !cache.abandoned())
+        {
+            super::super::validate_expanded_length(
+                &pipeline.stages,
+                1 + if self.documents.is_some() { 3 } else { 0 },
+            )?;
+        }
         pipeline.set_api_strict(context.api_strict());
         let generation = if self.documents.is_some() {
             None
@@ -268,9 +281,12 @@ impl Lookup {
             tx.collection_read_identity(database, &self.collection)?
                 .map(|identity| identity.0)
         };
-        if self.documents.is_none() {
+        let scan_trial = if self.documents.is_none() {
             pipeline.resolve_hint(tx, database, &self.collection, &hint, generation.is_some())?;
-        }
+            pipeline.prepare_lookup_trial(tx, database, &self.collection, generation)?
+        } else {
+            false
+        };
 
         if streaming && pipeline.query_plan {
             // A classic foreign cursor buffers the source query independently
@@ -291,7 +307,9 @@ impl Lookup {
             done: false,
             cache: Vec::new(),
             cache_bytes: 0,
-            read_snapshot: if streaming && self.documents.is_none() {
+            // Trial rows retain values already read. Later scan reads use
+            // the resumed command's view, including writes after the trial.
+            read_snapshot: if streaming && self.documents.is_none() && !scan_trial {
                 Some(tx.capture_read_snapshot()?)
             } else {
                 None

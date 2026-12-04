@@ -104,6 +104,19 @@ impl SourceBatch {
         self.len() == 0
     }
 
+    fn charge(&self, materialized: bool) -> usize {
+        match self {
+            Self::Rows(rows) => rows.iter().fold(0usize, |bytes, row| {
+                bytes.saturating_add(if materialized {
+                    row.cursor_bytes()
+                } else {
+                    112usize.saturating_add(row.bytes())
+                })
+            }),
+            Self::Empty { .. } => 0,
+        }
+    }
+
     /// Return the source byte-budget charge. An empty-document source retains
     /// only a count, regardless of the number of documents represented.
     fn push(&mut self, value: Value, materialized: bool) -> Result<usize> {
@@ -162,7 +175,7 @@ impl Pipeline {
         self.source_batch.push(value, self.source_materialized)
     }
 
-    fn load_source(
+    pub(super) fn load_source(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         database: &str,
@@ -170,7 +183,7 @@ impl Pipeline {
         generation: Option<[u8; 12]>,
     ) -> Result<()> {
         if self.source_prefix.is_some() {
-            let mut bytes = 0usize;
+            let mut bytes = self.source_batch.charge(self.source_materialized);
             loop {
                 crate::session_cache::check_interrupt()?;
                 let (rows, more) = self
@@ -214,11 +227,36 @@ impl Pipeline {
         if let Some(secondary) = &self.secondary {
             secondary.validate(tx, database, collection)?;
         }
+        if let Some((mut rows, eof)) = self.lookup_trial_rows.take() {
+            let mut bytes = self.source_batch.charge(self.source_materialized);
+            while let Some(row) = rows.pop_front() {
+                // The trial already applied source projection and cardinality.
+                bytes =
+                    bytes.saturating_add(self.source_batch.push(row, self.source_materialized)?);
+                if bytes > SOURCE_BYTES
+                    || (self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count)
+                {
+                    self.lookup_trial_rows = Some((rows, eof));
+                    if self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count
+                    {
+                        self.source_batch_count =
+                            self.source_batch_count.checked_mul(2).unwrap_or(0);
+                    }
+                    return Ok(());
+                }
+            }
+            if eof {
+                self.close_source(self.source_end);
+                return Ok(());
+            }
+        }
         if self.secondary.is_some() && (self.source_sort.is_none() || self.secondary_sorted) {
             return self.load_secondary_source(tx);
         }
         if self.source_trial.is_some() {
-            let mut bytes = 0usize;
+            let mut bytes = self.source_batch.charge(self.source_materialized);
             loop {
                 let Some(value) = self
                     .source_trial
@@ -255,7 +293,7 @@ impl Pipeline {
                 return self.load_identifier_source(tx, database, collection, index, reverse);
             }
             self.prepare_sort_source(tx, database, collection, index)?;
-            let mut bytes = 0usize;
+            let mut bytes = self.source_batch.charge(self.source_materialized);
             loop {
                 let Some(row) = self.next_sort_row(tx, index)? else {
                     self.close_source(self.source_end);
@@ -302,7 +340,7 @@ impl Pipeline {
             return Ok(());
         }
         let after = self.after.clone();
-        let mut bytes = 0usize;
+        let mut bytes = self.source_batch.charge(self.source_materialized);
         let bounds = self.source_bounds.clone();
         let mut branches = self.source_branches.take();
         let result = tx.visit_documents_after(
@@ -315,6 +353,9 @@ impl Pipeline {
                 branches: branches.as_mut(),
             },
             |key, document| {
+                if self.source_trial_work_limit.is_some() {
+                    self.source_trial_works += 1;
+                }
                 let output =
                     self.apply_range(Value::from_document(document)?, 0, self.source_end)?;
                 self.after = Some(key.to_vec());
@@ -322,6 +363,9 @@ impl Pipeline {
                     bytes = bytes.saturating_add(self.push_source(value)?);
                 }
                 Ok(self.cutoff.is_none()
+                    && self
+                        .source_trial_work_limit
+                        .is_none_or(|limit| self.source_trial_works < limit)
                     && bytes <= SOURCE_BYTES
                     && (self.source_batch_count == 0
                         || self.source_batch.len() < self.source_batch_count))
@@ -387,7 +431,7 @@ impl Pipeline {
         reverse: bool,
     ) -> Result<()> {
         let after = self.after.clone();
-        let mut bytes = 0usize;
+        let mut bytes = self.source_batch.charge(self.source_materialized);
         let bounds = self.source_bounds.clone();
         let mut branches = self.source_branches.take();
         let result = tx.visit_identifier_plan(
@@ -475,7 +519,7 @@ impl Pipeline {
     }
 
     fn load_secondary_source(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<()> {
-        let mut bytes = 0usize;
+        let mut bytes = self.source_batch.charge(self.source_materialized);
         loop {
             if self.cutoff.is_some() || self.secondary_limit_exhausted() {
                 self.close_source(self.source_end);

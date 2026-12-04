@@ -54,6 +54,18 @@ from lookup_unwind_match_cases import lookup_unwind_matches
 from lookup_match_guard_cases import lookup_match_guards
 from query_constant_cases import query_constants
 from query_constant_optimizer_cases import query_constant_optimizers
+from expression_object_cases import expression_object
+from bucket_value_cases import bucket_values
+from lookup_trial_cases import lookup_trial
+from lookup_trial_cursor_cases import lookup_trial_cursor_pins
+from lookup_trial_stream_cases import lookup_trial_stream
+from bucket_stage_cases import bucket_stage_cases
+from bucket_shape_cases import bucket_shapes
+from bucket_context_cases import bucket_contexts
+from switch_context_cases import switch_context
+from bucket_validation_cases import bucket_validation
+from bucket_length_cases import bucket_length
+from documents_lifetime_cases import documents_lifetimes
 from sort_by_count_cases import sort_by_count_cases
 from sort_by_count_context_cases import sort_by_count_contexts
 from documents_source_cases import documents_source_cases
@@ -1416,6 +1428,18 @@ def main():
                     constant_queries = (query_constants(addresses, client)
                                         + query_constant_optimizers(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
+                                    + expression_object(addresses, client)
+                                    + bucket_values(addresses, client)
+                                    + lookup_trial(addresses, client)
+                                    + lookup_trial_cursor_pins(addresses, client)
+                                    + lookup_trial_stream(addresses, client)
+                                    + bucket_stage_cases(addresses, client)
+                                    + bucket_shapes(addresses, client)
+                                    + bucket_contexts(addresses, client)
+                                    + switch_context(addresses, client)
+                                    + bucket_validation(addresses, client)
+                                    + bucket_length(addresses, client)
+                                    + documents_lifetimes(addresses, client)
                                     + sort_by_count_cases(addresses, client)
                                     + sort_by_count_contexts(addresses, client)
                                     + documents_source_cases(addresses, client)

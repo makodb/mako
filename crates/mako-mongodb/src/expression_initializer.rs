@@ -63,7 +63,9 @@ impl Expression {
                 };
                 parts[chosen].group_initializer_value(root, branch_position)
             }
-            Self::Control(Control::Switch { branches, default }) => {
+            Self::Control(Control::Switch {
+                branches, default, ..
+            }) => {
                 for (case, then) in branches {
                     if control::truthy(case.eval(root, None)?.as_ref())? {
                         return then.group_initializer_value(root, Position::Branch);

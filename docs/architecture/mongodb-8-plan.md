@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, seventeen aggregate stages, including outer and foreign `$documents` sources, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, eighteen aggregate stages, including outer and foreign `$documents` sources, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -6762,3 +6762,51 @@ The active full run from 4f6b1cfe3 has independent frozen inputs and does not
 validate these changes. Inventory remains 39 partial and 121 pending commands;
 17 aggregation stages are partial and 30 pending. Completion and inventory
 audit remain false.
+
+
+## Bucket aggregation and foreign scan trials
+
+`$bucket` validates constant boundaries and defaults, then expands to the shared
+group and ascending-sort executors. It preserves missing values, numeric type
+comparisons, lower-bound labels, output accumulators, option validation order
+and cursor error timing. Lookup cache stages count toward expanded limits.
+Shared switch execution retains native/classic error codes and constant-branch
+optimization errors. Group-field and expression-object diagnostics retain the
+captured field names and BSON text.
+
+Foreign unindexed, unsorted collection sources perform a planning trial even
+with one solution. Trial rows and EOF are retained separately from cursor source batches, so
+collection identity survives until the cursor consumes them. Later scan reads
+observe the resumed command view without evaluating projection twice. Fresh trials use the 101-result and scan-work limits. Query
+shapes with predicates use the existing collection-local cache and invalidation;
+empty queries trial without caching. Cached plans also buffer the initial result
+window. Exhausted sources skip planning when a prefix cache replays. Existing indexed, sorted and nested
+planner paths remain unchanged and require further auditing. Cached-plan work
+growth and replanning also remain open.
+
+Validation passes 1,742 newly registered comparisons, 23,478 targeted Python
+checks, 352 native tests, formatting, strict Clippy/build and 69 Node scenarios.
+The 2,116 focused checks repeat in the broader total. The first candidate passed
+native checks but retained 32 focused differences; a separate typed-boundary
+probe retained another 32 against that binary. The second candidate passed focused and Node checks but retained 109 differences
+in three broader lookup groups. Two further cursor probes retained 15 differences
+against that candidate. The 1,111 retained baseline differences span the parent
+binary and two failed candidates. The previously
+supplemental 96 document-cursor lifetime comparisons are now registered.
+Inputs, binaries and captures are recorded in `tests/mongodb/bucket_provenance.json`.
+
+A supplemental 60-case numeric-ID scan-work probe retained 12 differences
+against the second candidate. A 257-document diagnostic confirms differing
+physical scan orders, so numeric insertion positions did not identify the same
+trial-work positions. One repeated case with fixed-width string IDs and explicit
+scan-order assertions passes on this binary. Its comparator is unchanged. These
+unregistered probes are excluded from all totals above; the full ordered-fixture
+matrix remains open. See the retained fixture audit in the provenance record.
+
+Full BSON, expression, accumulator, collation, optimizer, resource, cancellation,
+source lifecycle and distributed audits remain open. Registered expectations
+are 1,258,276 Python checks including 24 safety checks and 69 Node scenarios,
+not a full-suite pass. The active full run from 4f6b1cfe3 has independent frozen
+inputs and does not validate this change. Inventory remains 39 partial and 121
+pending commands; 18 aggregation stages are partial and 29 pending. Completion
+and inventory audit remain false.

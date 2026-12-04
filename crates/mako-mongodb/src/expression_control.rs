@@ -19,6 +19,7 @@ pub(crate) enum Control {
     Switch {
         branches: Vec<(Expression, Expression)>,
         default: Option<Box<Expression>>,
+        classic: bool,
     },
 }
 
@@ -120,7 +121,11 @@ impl Control {
         if branches.is_empty() {
             return Err(invalid(40068, "$switch requires at least one branch"));
         }
-        Ok(Self::Switch { branches, default })
+        Ok(Self::Switch {
+            branches,
+            default,
+            classic: true,
+        })
     }
 
     pub fn is_constant(&self) -> bool {
@@ -130,7 +135,9 @@ impl Control {
             }
             Self::Not(value) => value.is_constant(),
             Self::Cond(parts) => parts.iter().all(Expression::is_constant),
-            Self::Switch { branches, default } => {
+            Self::Switch {
+                branches, default, ..
+            } => {
                 branches
                     .iter()
                     .all(|(case, then)| case.is_constant() && then.is_constant())
@@ -173,7 +180,11 @@ impl Control {
                 }
                 unreachable!("$ifNull has at least two operands")
             }
-            Self::Switch { branches, default } => {
+            Self::Switch {
+                branches,
+                default,
+                classic,
+            } => {
                 for (case, then) in branches {
                     if truthy(case.eval(root, None)?.as_ref())? {
                         return then.eval(root, None);
@@ -181,7 +192,7 @@ impl Control {
                 }
                 default
                     .as_ref()
-                    .ok_or_else(|| invalid(40066, "$switch has no matching branch or default"))?
+                    .ok_or_else(|| invalid(if *classic { 40066 } else { 7158303 }, "$switch could not find a matching branch for an input, and no default was specified."))?
                     .eval(root, None)
             }
         }
@@ -260,7 +271,11 @@ impl Control {
                 }
                 Self::IfNull(retained)
             }
-            Self::Switch { branches, default } => {
+            Self::Switch {
+                branches,
+                default,
+                classic: execution,
+            } => {
                 // The default is optimized first. Constant false cases discard
                 // their result without optimizing it; a true case ends the scan.
                 let mut default = default
@@ -282,13 +297,14 @@ impl Control {
                     return default.map(|value| *value).ok_or_else(|| {
                         invalid(
                             40069,
-                            "$switch has no matching branch or default after optimization",
+                            "Cannot execute a switch statement where all the cases evaluate to false without a default",
                         )
                     });
                 }
                 Self::Switch {
                     branches: retained,
                     default,
+                    classic: execution,
                 }
             }
         };
@@ -340,6 +356,7 @@ fn invalid(code: i32, message: &str) -> Error {
         40064 => "Location40064",
         40065 => "Location40065",
         40066 => "Location40066",
+        7158303 => "Location7158303",
         40067 => "Location40067",
         40068 => "Location40068",
         40069 => "Location40069",

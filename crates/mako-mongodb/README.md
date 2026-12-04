@@ -2340,3 +2340,51 @@ The active full run from 4f6b1cfe3 has independent frozen inputs and does not
 validate these changes. Inventory remains 39 partial and 121 pending commands;
 17 aggregation stages are partial and 30 pending. Completion and inventory
 audit remain false.
+
+
+## Bucket aggregation and foreign scan trials
+
+`$bucket` validates constant boundaries and defaults, then expands to the shared
+group and ascending-sort executors. It preserves missing values, numeric type
+comparisons, lower-bound labels, output accumulators, option validation order
+and cursor error timing. Lookup cache stages count toward expanded limits.
+Shared switch execution retains native/classic error codes and constant-branch
+optimization errors. Group-field and expression-object diagnostics retain the
+captured field names and BSON text.
+
+Foreign unindexed, unsorted collection sources perform a planning trial even
+with one solution. Trial rows and EOF are retained separately from cursor source batches, so
+collection identity survives until the cursor consumes them. Later scan reads
+observe the resumed command view without evaluating projection twice. Fresh trials use the 101-result and scan-work limits. Query
+shapes with predicates use the existing collection-local cache and invalidation;
+empty queries trial without caching. Cached plans also buffer the initial result
+window. Exhausted sources skip planning when a prefix cache replays. Existing indexed, sorted and nested
+planner paths remain unchanged and require further auditing. Cached-plan work
+growth and replanning also remain open.
+
+Validation passes 1,742 newly registered comparisons, 23,478 targeted Python
+checks, 352 native tests, formatting, strict Clippy/build and 69 Node scenarios.
+The 2,116 focused checks repeat in the broader total. The first candidate passed
+native checks but retained 32 focused differences; a separate typed-boundary
+probe retained another 32 against that binary. The second candidate passed focused and Node checks but retained 109 differences
+in three broader lookup groups. Two further cursor probes retained 15 differences
+against that candidate. The 1,111 retained baseline differences span the parent
+binary and two failed candidates. The previously
+supplemental 96 document-cursor lifetime comparisons are now registered.
+Inputs, binaries and captures are recorded in `tests/mongodb/bucket_provenance.json`.
+
+A supplemental 60-case numeric-ID scan-work probe retained 12 differences
+against the second candidate. A 257-document diagnostic confirms differing
+physical scan orders, so numeric insertion positions did not identify the same
+trial-work positions. One repeated case with fixed-width string IDs and explicit
+scan-order assertions passes on this binary. Its comparator is unchanged. These
+unregistered probes are excluded from all totals above; the full ordered-fixture
+matrix remains open. See the retained fixture audit in the provenance record.
+
+Full BSON, expression, accumulator, collation, optimizer, resource, cancellation,
+source lifecycle and distributed audits remain open. Registered expectations
+are 1,258,276 Python checks including 24 safety checks and 69 Node scenarios,
+not a full-suite pass. The active full run from 4f6b1cfe3 has independent frozen
+inputs and does not validate this change. Inventory remains 39 partial and 121
+pending commands; 18 aggregation stages are partial and 29 pending. Completion
+and inventory audit remain false.

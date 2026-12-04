@@ -88,6 +88,9 @@ impl Expression {
 
     pub fn configure_group_execution(&mut self, classic: bool) {
         self.visit(&mut |expression| match expression {
+            Self::Control(Control::Switch {
+                classic: execution, ..
+            }) => *execution = classic,
             Self::Math(function) => function.classic = classic,
             Self::BinaryMath(function) => function.classic = classic,
             Self::UnaryMath(function) => function.classic = classic,
@@ -354,7 +357,9 @@ impl Expression {
                         part.visit_if(visitor);
                     }
                 }
-                Control::Switch { branches, default } => {
+                Control::Switch {
+                    branches, default, ..
+                } => {
                     for (case, then) in branches {
                         case.visit_if(visitor);
                         then.visit_if(visitor);
