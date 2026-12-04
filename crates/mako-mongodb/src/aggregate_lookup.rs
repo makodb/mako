@@ -10,6 +10,9 @@ use crate::{
 };
 use bson::{doc, Bson, Document, FieldName};
 
+#[path = "aggregate_lookup_plan.rs"]
+mod plan;
+
 pub(super) struct Lookup {
     database: Option<String>,
     collection: String,
@@ -28,7 +31,7 @@ pub(super) struct Lookup {
     input_cache: Option<super::source::LookupInputCache>,
     basic: bool,
     classic_keys: bool,
-    foreign_exists: Option<bool>,
+    foreign_plan: Option<plan::Plan>,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -305,13 +308,16 @@ impl Lookup {
             input_cache: None,
             basic,
             classic_keys: true,
-            foreign_exists: None,
+            foreign_plan: None,
         })
     }
 
     pub fn clear(&mut self) {
         self.cached = None;
         self.input_cache = None;
+        if let Some(plan) = &mut self.foreign_plan {
+            plan.clear();
+        }
     }
 
     pub fn preserves_path(&self, path: &[FieldName]) -> bool {
@@ -333,12 +339,26 @@ impl Lookup {
     }
 
     pub fn prepare(&mut self, tx: &mut DocumentTransaction<'_>, database: &str) -> Result<()> {
-        if !self.classic_keys && self.foreign_exists.is_none() {
+        if !self.classic_keys && self.foreign_plan.is_none() {
             let database = self.database.as_deref().unwrap_or(database);
-            self.foreign_exists = Some(
-                tx.collection_read_identity(database, &self.collection)?
-                    .is_some(),
-            );
+            self.foreign_plan = Some(plan::Plan::prepare(
+                tx,
+                database,
+                &self.collection,
+                self.foreign.as_ref().unwrap(),
+                self.allow_disk,
+            )?);
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self, tx: &mut DocumentTransaction<'_>, database: &str) -> Result<()> {
+        if let Some(plan) = &self.foreign_plan {
+            plan.validate(
+                tx,
+                self.database.as_deref().unwrap_or(database),
+                &self.collection,
+            )?;
         }
         Ok(())
     }
@@ -352,7 +372,7 @@ impl Lookup {
         crate::session_cache::check_interrupt()?;
         // A basic join resolves a missing foreign source at cursor creation,
         // including an empty initial batch. Later creates cannot supply rows.
-        if self.foreign_exists == Some(false) {
+        if self.foreign_plan.as_ref().is_some_and(plan::Plan::missing) {
             return Ok(write(&input, &self.output, Value::array(Vec::new())));
         }
         let database = self.database.as_deref().unwrap_or(database);
@@ -401,6 +421,11 @@ impl Lookup {
             } else {
                 Document::from_iter([(foreign.clone(), Bson::Document(doc! {"$in":values}))])
             };
+            if let Some(plan) = &mut self.foreign_plan {
+                let query = crate::query::Query::parse(&query)?;
+                let matches = plan.execute(tx, database, &self.collection, &query)?;
+                return Ok(write(&input, &self.output, Value::array(matches)));
+            }
             stages.insert(0, Bson::Document(doc! {"$match":query}));
         }
         let replaying = self.prefix_cache

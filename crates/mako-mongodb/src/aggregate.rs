@@ -1189,6 +1189,19 @@ impl Pipeline {
         {
             return Err(self.source_dropped());
         }
+        if self.native_query && !self.done && generation.is_some() {
+            for stage in &self.stages {
+                if let Stage::Lookup(lookup) = stage {
+                    lookup.validate(tx, database).map_err(|error| {
+                        if !self.native_nested && error.code == 175 {
+                            error.before_execution()
+                        } else {
+                            error
+                        }
+                    })?;
+                }
+            }
+        }
         if self.query_plan && !self.source_done {
             if let Some(secondary) = &self.secondary {
                 secondary.validate(tx, database, collection)?;

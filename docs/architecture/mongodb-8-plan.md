@@ -6538,3 +6538,47 @@ safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
 remain attributed to their own commits. Inventory counts remain 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Foreign lookup snapshots and cursor dependencies
+
+Eligible basic lookups now choose a retained foreign snapshot, a selected ordered
+index, the identifier index, or a collection scan during cursor preparation.
+Visible ready nonsparse leading-field indexes take precedence; shorter key
+patterns and then BSON key-pattern order resolve competing supported indexes.
+Without an index, disk use permits a snapshot for at most 10,000 documents and
+100 MiB of BSON data. The preparation scan reads sizes without retaining rows.
+Execution captures the snapshot on its first pull, so foreign mutations after
+an empty opening batch remain visible. Indexed and ordinary scans reread rows.
+Snapshot matching currently uses the ordinary matcher, without a hash table.
+
+Foreign collection UUIDs and selected index incarnations remain dependencies
+until the native query prefix reaches EOF. Terminal restore errors are bare;
+errors from a prefix feeding residual stages receive the enclosing command's
+executor context. Exhausting a prefix releases its dependencies while its parent
+can retain buffered joined output. Missing foreign collections stay empty.
+
+The 756 new comparisons cover foreign mutations, retained snapshots, disabled
+disk use, selected and unused indexes, competing index patterns and cursor
+batch boundaries. They resolve 227 differences recorded against the binary
+later committed as 0e683aeb2. Returned BSON, cursor liveness and errors are compared;
+foreign UUIDs are validated against endpoint metadata before UUID normalization.
+Validation passes 42,097 targeted Python checks, 326 distinct native tests,
+formatting, strict Clippy/build and 69 Node scenarios. The repeated 1,566 focused
+checks and three repeated native tests are excluded from distinct totals.
+See `tests/mongodb/lookup_foreign_provenance.json`.
+
+A separate 36-case resource followup retains 16 differences and is excluded from
+passing totals. A further 48 output-boundary comparisons retain 32 differences;
+five reference-only lifecycle probes distinguish retained native wire-error
+cursors from cursors closed by classic BSON or native array errors. These are
+also excluded from passing totals. Native array accounting and diagnostics, final BSON/message
+limits, lookup/unwind coalescing and classic string diagnostics remain open.
+Shared local-key matching, hash-table execution, spilling, the physical storage
+threshold, broader multikey/index-order/deadline audits, multiple joins and
+outer selected-index retention after scan EOF also remain incomplete.
+
+The registered full-suite expectation is 1,252,012 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Inventory counts
+remain 39 partial and 121 pending commands, 16 partial and 31 pending aggregation
+stages. Completion and inventory audit remain false.

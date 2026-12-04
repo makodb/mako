@@ -756,6 +756,38 @@ impl DocumentTransaction<'_> {
             .map(|collection| (collection.generation, collection.uuid)))
     }
 
+    /// Read only the bounded count and BSON sizes used to choose a lookup
+    /// snapshot. Execution reads the actual rows later, including after batch 0.
+    pub(crate) fn lookup_snapshot_eligible(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<bool> {
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(false);
+        };
+        let (start, upper) = scan_range(&metadata.id, None)?;
+        let mut count = 0usize;
+        let mut bytes = 0usize;
+        let mut eligible = true;
+        let mut error = None;
+        self.inner
+            .visit_read_only(self.table, &start, Some(&upper), false, |_, value| {
+                if let Err(problem) = crate::session_cache::check_interrupt() {
+                    error = Some(problem);
+                    return false;
+                }
+                count += 1;
+                bytes = bytes.saturating_add(value.len());
+                eligible = count <= 10_000 && bytes <= 100 * 1024 * 1024;
+                eligible
+            })?;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        Ok(eligible)
+    }
+
     pub fn drop_collection(&mut self, database: &str, collection: &str) -> Result<bool> {
         Ok(self
             .drop_collection_index_count(database, collection)?
