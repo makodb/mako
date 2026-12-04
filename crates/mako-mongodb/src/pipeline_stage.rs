@@ -11,6 +11,7 @@ use bson::Bson;
 pub(crate) enum Transform {
     Project(Projection),
     Replace(Expression),
+    DocumentsArray(Expression),
     DocumentsRoot,
 }
 
@@ -22,7 +23,7 @@ impl Transform {
                 true
             }
             Self::Project(projection) => projection.dependencies(dependencies),
-            Self::Replace(expression) => {
+            Self::Replace(expression) | Self::DocumentsArray(expression) => {
                 expression.dependencies(dependencies);
                 true
             }
@@ -35,7 +36,7 @@ impl Transform {
 
     pub fn parsed_classic_group(&self) -> bool {
         match self {
-            Self::DocumentsRoot => true,
+            Self::DocumentsRoot | Self::DocumentsArray(_) => true,
             Self::Project(projection) => projection.parsed_classic_group(),
             Self::Replace(expression) => expression.parsed_classic_group(),
         }
@@ -45,7 +46,7 @@ impl Transform {
         match self {
             Self::DocumentsRoot => Ok(()),
             Self::Project(projection) => projection.optimize(),
-            Self::Replace(expression) => {
+            Self::Replace(expression) | Self::DocumentsArray(expression) => {
                 *expression = std::mem::replace(expression, Expression::Remove).optimize()?;
                 Ok(())
             }
@@ -63,7 +64,7 @@ impl Transform {
     pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         match self {
             Self::Project(projection) => projection.input_path(path),
-            Self::Replace(_) | Self::DocumentsRoot => None,
+            Self::Replace(_) | Self::DocumentsRoot | Self::DocumentsArray(_) => None,
         }
     }
 
@@ -153,6 +154,22 @@ impl Transform {
     pub fn apply(&self, input: &Value) -> Result<Value> {
         match self {
             Self::Project(projection) => projection.apply_pipeline(input),
+            Self::DocumentsArray(expression) => {
+                let value = expression.evaluate(input, None)?;
+                if !value.as_ref().is_some_and(|value| {
+                    matches!(value.data(), crate::expression_value::Data::Array(_))
+                }) {
+                    return Err(Error::new(
+                        5858203,
+                        "Location5858203",
+                        "an array is expected",
+                    ));
+                }
+                Ok(Value::object(vec![(
+                    "_tempDocumentsField".into(),
+                    value.unwrap(),
+                )]))
+            }
             Self::DocumentsRoot => {
                 let value = input
                     .get("_tempDocumentsField")

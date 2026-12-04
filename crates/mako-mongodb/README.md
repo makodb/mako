@@ -1751,7 +1751,7 @@ and nested joins. Missing local and foreign fields match as null; local arrays,
 numeric path components and regex equality use the ordinary query matcher.
 The `as` path overwrites the destination and replaces nonobject intermediate
 fields with objects. Foreign `$documents` sources work inside `$lookup`.
-Outer collectionless `$documents` aggregation remains unsupported.
+Outer collectionless `$documents` aggregation is supported by the later document-source checkpoint below.
 
 Foreign pipelines are parsed when the aggregate command opens. Optimization and
 binding evaluation wait for an outer input document, preserving empty-source
@@ -2302,3 +2302,41 @@ scenarios, not a full-suite pass. The full run from 4f6b1cfe3 has separate froze
 inputs and does not validate these new changes. Inventory remains 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Sort-by-count and outer document sources
+
+`$sortByCount` now parses its operand and expands to the existing group and
+count-sort executors. Binding observations follow both expanded stages so
+correlated lookup prefix caches remain aligned. Input and expanded pipeline
+limits retain their distinct reference error replies.
+
+Top-level `$documents` now supplies collectionless aggregation. Its expression,
+array check, unwind and document validation use the shared value pipeline.
+An empty initial batch defers source evaluation. Expression parsing precedes
+namespace and placement checks; optimization errors precede cursor execution.
+Document cursors retain the pending input and use ordinary cursor response
+budgets and storage access for following lookup stages.
+
+Foreign groups select classic expression execution, including correlated and
+keyed lookup pipelines. Empty field-path components retain the reference hint;
+negative square-root and native addition type errors retain their full messages.
+
+Validation passes 986 new comparisons, 21,736 targeted Python checks, 352 native
+tests, formatting, strict Clippy/build and 69 Node scenarios. The 1,000 focused
+checks repeat in the broader run and are excluded from its distinct total.
+The initial 842 cases retained 842 differences against 4f6b1cfe3. The first
+candidate passed native checks but retained 51 comparison differences. Two
+additional 72-case probes retained 76 differences against that candidate and
+now pass. A supplemental 96-case document cursor-lifetime probe also passes;
+it remains outside registered expectations and the targeted count above.
+All failed inputs, binaries and captures remain available through
+`tests/mongodb/sort_by_count_provenance.json`.
+
+Full source-option, lifecycle, raw BSON, resource/deadline, optimizer, collation
+and distributed audits remain open. Registered expectations are 1,256,534 Python
+checks including 24 safety checks and 69 Node scenarios, not a full-suite pass.
+The active full run from 4f6b1cfe3 has independent frozen inputs and does not
+validate these changes. Inventory remains 39 partial and 121 pending commands;
+17 aggregation stages are partial and 30 pending. Completion and inventory
+audit remain false.

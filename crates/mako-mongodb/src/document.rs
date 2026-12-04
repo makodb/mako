@@ -113,6 +113,10 @@ struct Cursor {
 
 enum CursorSource {
     Aggregate(Box<crate::aggregate::Pipeline>),
+    Documents {
+        pipeline: Box<crate::aggregate::Pipeline>,
+        input_pending: bool,
+    },
     Operations {
         pipeline: Box<crate::aggregate::Pipeline>,
         source: crate::operation_source::Source,
@@ -160,6 +164,21 @@ impl Cursor {
         batch_size: usize,
         first: bool,
     ) -> Result<(Vec<Document>, bool)> {
+        if let CursorSource::Documents {
+            pipeline,
+            input_pending,
+        } = &mut self.source
+        {
+            return pipeline
+                .page_document_source(tx, &self.database, batch_size, input_pending)
+                .map_err(|error| {
+                    error.with_executor_context(if self.diagnostic.is_new() {
+                        "PlanExecutor error during aggregation"
+                    } else {
+                        "Executor error during getMore"
+                    })
+                });
+        }
         if let CursorSource::Aggregate(pipeline) = &mut self.source {
             return pipeline
                 .page(
@@ -422,7 +441,7 @@ impl Engine {
             .filter(|(_, cursor)| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL)
             .map(|(id, cursor)| {
                 let plan = match &cursor.source {
-                    CursorSource::Aggregate(_) => "MAKO AGGREGATE",
+                    CursorSource::Aggregate(_) | CursorSource::Documents { .. } => "MAKO AGGREGATE",
                     CursorSource::Operations { .. } => "MAKO CURRENT_OP",
                     CursorSource::Secondary(_) => "MAKO SECONDARY_SCAN",
                     CursorSource::Trial(_) => "MAKO MULTI_PLAN",
@@ -1700,6 +1719,36 @@ impl Context {
                         crate::operation::registry()?,
                         &self.engine,
                     ),
+                },
+                remaining: None,
+                skip: 0,
+                remaining_time: None,
+                touched: Instant::now(),
+            };
+            let (batch, more) = self.page(&mut cursor, batch_size)?;
+            return self.first_batch(cursor, batch, more);
+        }
+        if collection.is_none()
+            && values
+                .iter()
+                .any(|stage| stage.as_document().unwrap().contains_key("$documents"))
+        {
+            let mut pipeline = crate::aggregate::Pipeline::parse_document_source(
+                values,
+                &context,
+                command.get_bool("allowDiskUse").unwrap_or(true),
+            )?;
+            pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+            let mut cursor = Cursor {
+                diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
+                database: database.into(),
+                collection: "$cmd.aggregate".into(),
+                api: command::ApiParameters::from_validated(command),
+                session: crate::session::Metadata::parse(command)?.id,
+                generation: None,
+                source: CursorSource::Documents {
+                    pipeline: Box::new(pipeline),
+                    input_pending: true,
                 },
                 remaining: None,
                 skip: 0,

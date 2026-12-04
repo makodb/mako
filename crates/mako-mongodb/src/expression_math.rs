@@ -132,7 +132,11 @@ impl Function {
                     return Err(crate::error::Error::new(
                         code,
                         name,
-                        "invalid arithmetic operand",
+                        if self.operation == Arithmetic::Add {
+                            "only numbers and dates are allowed in an $add expression"
+                        } else {
+                            "invalid arithmetic operand"
+                        },
                     ));
                 }
             }

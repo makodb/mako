@@ -292,6 +292,7 @@ impl Lookup {
             &validation,
             allow_disk,
             documents.is_none(),
+            false,
             |_| correlated.push(reads.take_observed()),
         )?;
         let cacheable =

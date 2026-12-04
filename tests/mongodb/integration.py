@@ -54,6 +54,11 @@ from lookup_unwind_match_cases import lookup_unwind_matches
 from lookup_match_guard_cases import lookup_match_guards
 from query_constant_cases import query_constants
 from query_constant_optimizer_cases import query_constant_optimizers
+from sort_by_count_cases import sort_by_count_cases
+from sort_by_count_context_cases import sort_by_count_contexts
+from documents_source_cases import documents_source_cases
+from group_context_execution_cases import group_context_execution
+from field_path_hint_cases import field_path_hints
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1411,6 +1416,11 @@ def main():
                     constant_queries = (query_constants(addresses, client)
                                         + query_constant_optimizers(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
+                                    + sort_by_count_cases(addresses, client)
+                                    + sort_by_count_contexts(addresses, client)
+                                    + documents_source_cases(addresses, client)
+                                    + group_context_execution(addresses, client)
+                                    + field_path_hints(addresses, client)
                                     + lookup_envelopes(addresses, client)
                                     + lookup_equality(addresses, client)
                                     + lookup_pipelines(addresses, client)

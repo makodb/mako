@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, sixteen aggregate stages, including foreign-only `$documents` sources, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, seventeen aggregate stages, including outer and foreign `$documents` sources, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -6173,7 +6173,7 @@ and nested joins. Missing local and foreign fields match as null; local arrays,
 numeric path components and regex equality use the ordinary query matcher.
 The `as` path overwrites the destination and replaces nonobject intermediate
 fields with objects. Foreign `$documents` sources work inside `$lookup`.
-Outer collectionless `$documents` aggregation remains unsupported.
+Outer collectionless `$documents` aggregation is supported by the later document-source checkpoint below.
 
 Foreign pipelines are parsed when the aggregate command opens. Optimization and
 binding evaluation wait for an outer input document, preserving empty-source
@@ -6724,3 +6724,41 @@ scenarios, not a full-suite pass. The full run from 4f6b1cfe3 has separate froze
 inputs and does not validate these new changes. Inventory remains 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Sort-by-count and outer document sources
+
+`$sortByCount` now parses its operand and expands to the existing group and
+count-sort executors. Binding observations follow both expanded stages so
+correlated lookup prefix caches remain aligned. Input and expanded pipeline
+limits retain their distinct reference error replies.
+
+Top-level `$documents` now supplies collectionless aggregation. Its expression,
+array check, unwind and document validation use the shared value pipeline.
+An empty initial batch defers source evaluation. Expression parsing precedes
+namespace and placement checks; optimization errors precede cursor execution.
+Document cursors retain the pending input and use ordinary cursor response
+budgets and storage access for following lookup stages.
+
+Foreign groups select classic expression execution, including correlated and
+keyed lookup pipelines. Empty field-path components retain the reference hint;
+negative square-root and native addition type errors retain their full messages.
+
+Validation passes 986 new comparisons, 21,736 targeted Python checks, 352 native
+tests, formatting, strict Clippy/build and 69 Node scenarios. The 1,000 focused
+checks repeat in the broader run and are excluded from its distinct total.
+The initial 842 cases retained 842 differences against 4f6b1cfe3. The first
+candidate passed native checks but retained 51 comparison differences. Two
+additional 72-case probes retained 76 differences against that candidate and
+now pass. A supplemental 96-case document cursor-lifetime probe also passes;
+it remains outside registered expectations and the targeted count above.
+All failed inputs, binaries and captures remain available through
+`tests/mongodb/sort_by_count_provenance.json`.
+
+Full source-option, lifecycle, raw BSON, resource/deadline, optimizer, collation
+and distributed audits remain open. Registered expectations are 1,256,534 Python
+checks including 24 safety checks and 69 Node scenarios, not a full-suite pass.
+The active full run from 4f6b1cfe3 has independent frozen inputs and does not
+validate these changes. Inventory remains 39 partial and 121 pending commands;
+17 aggregation stages are partial and 30 pending. Completion and inventory
+audit remain false.

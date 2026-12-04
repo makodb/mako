@@ -138,7 +138,7 @@ fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()
         Err(Error::new(
             5054701,
             "Location5054701",
-            "expanded pipeline exceeds the 1000 stage limit",
+            "Pipeline length must be no longer than 1000 stages",
         ))
     } else {
         Ok(())
@@ -375,7 +375,14 @@ impl Pipeline {
         allow_disk: bool,
         collection_source: bool,
     ) -> Result<Vec<Stage>> {
-        Self::parse_stages_observed(values, context, allow_disk, collection_source, |_| {})
+        Self::parse_stages_observed(
+            values,
+            context,
+            allow_disk,
+            collection_source,
+            false,
+            |_| {},
+        )
     }
 
     fn parse_stages_observed(
@@ -383,23 +390,42 @@ impl Pipeline {
         context: &Context,
         allow_disk: bool,
         collection_source: bool,
+        documents_source: bool,
         mut after_stage: impl FnMut(usize),
     ) -> Result<Vec<Stage>> {
         crate::pipeline_stage::validate_envelope(values)?;
         let source_stages = usize::from(!collection_source);
-        if values.len() + source_stages > 1000 {
+        if values.len() + usize::from(!collection_source && !documents_source) > 1000 {
             return Err(Error::new(
                 7749501,
                 "Location7749501",
-                "pipeline exceeds the 1000 stage limit",
+                "Pipeline length must be no longer than 1000 stages.",
             ));
         }
         let mut stages = Vec::new();
-        let mut projection_classic = false;
+        let mut parsed_classic = context.is_lookup_pipeline();
+        let mut documents = Vec::new();
         for (index, value) in values.iter().enumerate() {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
+            if name == "$documents" {
+                let expression = crate::expression::Expression::parse(operand, context)
+                    .map_err(|error| error.with_context("Invalid $documents"))?;
+                stages.push(Stage::Transform(Box::new(Transform::DocumentsArray(
+                    expression,
+                ))));
+                after_stage(index);
+                stages.push(Stage::Unwind(Box::new(unwind::Unwind::parse(
+                    &Bson::String("$_tempDocumentsField".into()),
+                )?)));
+                after_stage(index);
+                stages.push(Stage::Transform(Box::new(Transform::DocumentsRoot)));
+                after_stage(index);
+                parsed_classic = true;
+                documents.push(index);
+                continue;
+            }
             if let Some(transform) = Transform::parse(name, operand, context)? {
-                projection_classic |= transform.parsed_classic_group();
+                parsed_classic |= transform.parsed_classic_group();
                 stages.push(Stage::Transform(Box::new(transform)));
                 after_stage(index);
                 continue;
@@ -410,8 +436,21 @@ impl Pipeline {
                 )?)),
                 Some("$group") => {
                     let mut group = grouping::Grouping::parse(operand, context, allow_disk)?;
-                    group.require_classic(projection_classic);
+                    group.require_classic(parsed_classic);
                     Stage::Group(Box::new(group))
+                }
+                Some("$sortByCount") => {
+                    let mut group =
+                        grouping::Grouping::parse_sort_by_count(operand, context, allow_disk)?;
+                    group.require_classic(parsed_classic);
+                    stages.push(Stage::Group(Box::new(group)));
+                    // Keep lookup binding flags aligned with expanded stages.
+                    // The generated sort observes no additional local variables.
+                    after_stage(index);
+                    Stage::Sort(Box::new(sorting::Sorting::parse(
+                        &Bson::Document(bson::doc! {"count": -1}),
+                        allow_disk,
+                    )?))
                 }
                 Some("$sort") => {
                     Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?))
@@ -508,8 +547,46 @@ impl Pipeline {
             stages.push(stage);
             after_stage(index);
         }
-        validate_expanded_length(&stages, source_stages)?;
+        let document_queues = documents
+            .len()
+            .saturating_sub(usize::from(documents_source));
+        validate_expanded_length(&stages, source_stages + document_queues)?;
+        if !documents.is_empty() {
+            if collection_source {
+                return Err(Error::new(
+                    73,
+                    "InvalidNamespace",
+                    "'$documents' can only be run with {aggregate: 1}",
+                ));
+            }
+            if documents_source && documents[0] != 0 {
+                let first = values[0].as_document().unwrap().keys().next().unwrap();
+                return Err(Error::new(
+                    73,
+                    "InvalidNamespace",
+                    format!(
+                        "{{aggregate: 1}} is not valid for '{first}'; a collection is required."
+                    ),
+                ));
+            }
+            if !documents_source || documents.len() > 1 {
+                return Err(Error::new(
+                    40602,
+                    "Location40602",
+                    "$documents is only valid as the first stage in a pipeline",
+                ));
+            }
+        }
         Ok(stages)
+    }
+
+    pub fn parse_document_source(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+    ) -> Result<Self> {
+        let stages = Self::parse_stages_observed(values, context, allow_disk, false, true, |_| {})?;
+        Self::from_stages(stages, &Hint::None, false, 1)
     }
 
     fn parse_mode(

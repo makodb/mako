@@ -894,7 +894,8 @@ fn validate_field_name(part: impl AsRef<[u8]>) -> Result<()> {
             15998,
             "Location15998",
             "FieldPath field names may not be empty strings.",
-        ));
+        )
+        .with_context("Consider using $getField or $setField for a field path with '.' or '$'."));
     }
     if part.starts_with(b"$")
         && !matches!(

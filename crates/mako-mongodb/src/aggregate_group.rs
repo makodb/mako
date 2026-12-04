@@ -45,6 +45,40 @@ struct Record {
 }
 
 impl Grouping {
+    pub fn parse_sort_by_count(
+        operand: &Bson,
+        context: &Context,
+        allow_disk: bool,
+    ) -> Result<Self> {
+        let invalid = if let Some(fields) = operand.as_document() {
+            fields
+                .keys()
+                .next()
+                .is_none_or(|name| !name.as_bytes().starts_with(b"$"))
+                .then_some((40147, "Location40147"))
+        } else if let Some(path) = operand.as_string_bytes() {
+            (path.len() < 2 || !path.starts_with(b"$")).then_some((40148, "Location40148"))
+        } else {
+            return Err(Error::new(
+                40149,
+                "Location40149",
+                "the sortByCount field must be specified as a string or as an object",
+            ));
+        };
+        if let Some((code, name)) = invalid {
+            return Err(Error::new(
+                code,
+                name,
+                "the sortByCount field must be defined as a $-prefixed path or an expression inside an object",
+            ));
+        }
+        Self::parse(
+            &Bson::Document(doc! {"_id": operand.clone(), "count": {"$sum": 1}}),
+            context,
+            allow_disk,
+        )
+    }
+
     pub fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Self> {
         let object = operand
             .as_document()

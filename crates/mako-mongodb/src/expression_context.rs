@@ -21,6 +21,7 @@ pub(crate) struct Context {
     next_local: Arc<AtomicUsize>,
     binding: bool,
     query: bool,
+    foreign_pipeline: bool,
     api_strict: bool,
     database: Option<String>,
     local_reads: Vec<Arc<LocalReads>>,
@@ -47,6 +48,7 @@ impl Default for Context {
             next_local: Arc::new(AtomicUsize::new(0)),
             binding: false,
             query: false,
+            foreign_pipeline: false,
             api_strict: false,
             database: None,
             local_reads: Vec::new(),
@@ -55,6 +57,16 @@ impl Default for Context {
 }
 
 impl Context {
+    pub(crate) fn for_lookup_pipeline(&self) -> Self {
+        let mut context = self.clone();
+        context.foreign_pipeline = true;
+        context
+    }
+
+    pub(crate) fn is_lookup_pipeline(&self) -> bool {
+        self.foreign_pipeline
+    }
+
     /// Record parsed references before optimization can remove a dead branch.
     /// Slot identities distinguish outer bindings from lexical shadowing.
     pub(crate) fn track_locals(&mut self, ids: Vec<usize>) -> Arc<LocalReads> {

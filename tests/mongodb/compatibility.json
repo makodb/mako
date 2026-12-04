@@ -262,7 +262,13 @@
         "tests/mongodb/lookup_match_guard_cases.py",
         "tests/mongodb/query_constant_cases.py",
         "tests/mongodb/query_constant_optimizer_cases.py",
-        "tests/mongodb/lookup_match_provenance.json"
+        "tests/mongodb/lookup_match_provenance.json",
+        "tests/mongodb/sort_by_count_cases.py",
+        "tests/mongodb/sort_by_count_context_cases.py",
+        "tests/mongodb/documents_source_cases.py",
+        "tests/mongodb/group_context_execution_cases.py",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -2605,7 +2611,9 @@
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/expression_math_cases.py",
-        "tests/mongodb/expression_math_driver.mjs"
+        "tests/mongodb/expression_math_driver.mjs",
+        "tests/mongodb/group_context_execution_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ]
     },
     "$allElementsTrue": {
@@ -4138,7 +4146,9 @@
         "crates/mako-mongodb/tests/fixtures/planner_canonical_expression.tsv",
         "tests/mongodb/expression_sqrt_cases.py",
         "tests/mongodb/expression_sqrt_driver.mjs",
-        "tests/mongodb/expression_sqrt_observations_provenance.json"
+        "tests/mongodb/expression_sqrt_observations_provenance.json",
+        "tests/mongodb/group_context_execution_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
@@ -5158,7 +5168,8 @@
     "Streaming lookup/unwind and retained foreign read views resolve 77 parent-binary differences in 688 new comparisons. Validation passes 43226 targeted Python checks, 352 distinct native tests and 69 Node scenarios. A separate 360-case match-absorption probe retains 48 differences. Full expectation 1252852 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_unwind_provenance.json.",
     "Additional current-binary follow-ups remain failing: 1872 filter-guard cases retain 284 differences including 72 unsupported constant-false predicates; 220 TTL definition cases reproduce 108 extra error-context prefixes from the older 6591954 full run, which closed after 684 passing groups. These failed groups are excluded from passing totals.",
     "TTL command validation now preserves the complete diagnostic without an extra specification prefix, resolving 108 differences in the existing 220 definition cases. Validation passes 2572 targeted Python checks, 352 distinct native tests, and 69 Node scenarios. Full expectation 1252852 is unchanged and is not a full-suite pass. See tests/mongodb/ttl_context_provenance.json.",
-    "Lookup filter absorption and constant query predicates pass 2696 new comparisons, resolving 652 retained differences against 8ae0927a9 and 96 against 4f6b1cfe3. Validation passes 45922 targeted Python checks, 352 native tests and 69 Node scenarios. The cursor-envelope comparator correction is independently audited; result BSON ordering and types remain checked. Full expectation 1255548 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_match_provenance.json."
+    "Lookup filter absorption and constant query predicates pass 2696 new comparisons, resolving 652 retained differences against 8ae0927a9 and 96 against 4f6b1cfe3. Validation passes 45922 targeted Python checks, 352 native tests and 69 Node scenarios. The cursor-envelope comparator correction is independently audited; result BSON ordering and types remain checked. Full expectation 1255548 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_match_provenance.json.",
+    "Sort-by-count and outer document sources pass 986 new comparisons and 21736 targeted Python checks, 352 native tests and 69 Node scenarios. Foreign groups now select classic execution and covered expression/path errors retain exact messages. The failed first candidate and 918 retained baseline differences across two binary versions are recorded in tests/mongodb/sort_by_count_provenance.json. Full expectation 1256534 includes 24 safety checks and is not a full-suite pass."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5269,10 +5280,16 @@
         "tests/mongodb/lookup_cache_scope_cases.py",
         "tests/mongodb/lookup_cache_observations_provenance.json",
         "tests/mongodb/lookup_cache_dependencies_cases.py",
-        "tests/mongodb/lookup_dependencies_provenance.json"
+        "tests/mongodb/lookup_dependencies_provenance.json",
+        "tests/mongodb/sort_by_count_cases.py",
+        "tests/mongodb/sort_by_count_context_cases.py",
+        "tests/mongodb/documents_source_cases.py",
+        "tests/mongodb/group_context_execution_cases.py",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ],
       "gaps": [
-        "Implemented only as the first foreign source in $lookup without from. Outer collectionless aggregation, complete operand/type/error validation, full stage-expansion/optimizer/error-order auditing and resource accounting remain incomplete."
+        "Outer collectionless and foreign lookup sources have initial support. Full operand/raw-BSON validation, generic options, stage-expansion and optimizer/error-order auditing, resource accounting, cursor lifetime, cancellation and distributed behavior remain incomplete."
       ]
     },
     "$facet": {
@@ -5323,7 +5340,13 @@
         "tests/mongodb/group_n_driver.mjs",
         "crates/mako-mongodb/src/aggregate_group_quantile.rs",
         "tests/mongodb/group_quantile_cases.py",
-        "tests/mongodb/group_quantile_driver.mjs"
+        "tests/mongodb/group_quantile_driver.mjs",
+        "tests/mongodb/sort_by_count_cases.py",
+        "tests/mongodb/sort_by_count_context_cases.py",
+        "tests/mongodb/documents_source_cases.py",
+        "tests/mongodb/group_context_execution_cases.py",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ]
     },
     "$indexStats": {
@@ -5475,7 +5498,9 @@
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/aggregate.rs",
-        "tests/mongodb/aggregate_source_cases.py"
+        "tests/mongodb/aggregate_source_cases.py",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ]
     },
     "$querySettings": {
@@ -5602,12 +5627,28 @@
         "tests/mongodb/point_plan_cases.py",
         "tests/mongodb/identifier_range_cases.py",
         "tests/mongodb/lookup_cache_prefix_cases.py",
-        "tests/mongodb/lookup_prefix_observations_provenance.json"
+        "tests/mongodb/lookup_prefix_observations_provenance.json",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ]
     },
     "$sortByCount": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortbycount/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortbycount/",
+      "evidence": [
+        "tests/mongodb/sort_by_count_cases.py",
+        "tests/mongodb/sort_by_count_context_cases.py",
+        "tests/mongodb/documents_source_cases.py",
+        "tests/mongodb/group_context_execution_cases.py",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_group.rs"
+      ],
+      "gaps": [
+        "Full operand/raw-BSON and validation/error-order auditing, complete expression support and optimizer behavior remain open.",
+        "Full resource, cancellation, cursor lifetime and source-option auditing, nonbinary collation and distributed execution remain incomplete."
+      ]
     },
     "$unionWith": {
       "status": "pending",
@@ -5643,7 +5684,9 @@
         "crates/mako-mongodb/src/aggregate_unwind.rs",
         "crates/mako-mongodb/src/aggregate.rs",
         "tests/mongodb/aggregate_unwind_cases.py",
-        "tests/mongodb/driver.mjs"
+        "tests/mongodb/driver.mjs",
+        "tests/mongodb/field_path_hint_cases.py",
+        "tests/mongodb/sort_by_count_provenance.json"
       ]
     },
     "$vectorSearch": {

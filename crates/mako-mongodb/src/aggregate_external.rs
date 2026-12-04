@@ -18,6 +18,22 @@ impl Pipeline {
         Ok((rows.documents(), more))
     }
 
+    pub fn page_document_source(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        limit: usize,
+        input_pending: &mut bool,
+    ) -> Result<(Vec<Document>, bool)> {
+        let (rows, more) = self.page_external_mode(
+            limit,
+            || Ok(std::mem::take(input_pending).then(|| Value::object(Vec::new()))),
+            Some((tx, database)),
+            false,
+        )?;
+        Ok((rows.documents(), more))
+    }
+
     pub(super) fn page_external_values(
         &mut self,
         next: impl FnMut() -> Result<Option<Value>>,

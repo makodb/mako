@@ -71,7 +71,11 @@ fn square_root(value: &Bson, classic: bool) -> Result<Bson> {
         } else {
             (7157710, "Location7157710")
         };
-        Error::new(code, name, "$sqrt requires a nonnegative argument")
+        Error::new(
+            code,
+            name,
+            "$sqrt's argument must be greater than or equal to 0",
+        )
     };
     let Bson::Decimal128(value) = value else {
         let value = super::as_double(value).expect("validated numeric operand");

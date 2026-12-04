@@ -135,7 +135,7 @@ impl Lookup {
             return Ok(Foreign::rows(Value::array(Vec::new())));
         }
         let database = self.database.as_deref().unwrap_or(database);
-        let mut context = self.context.clone();
+        let mut context = self.context.for_lookup_pipeline();
         for (name, expression) in &self.bindings {
             context.bind_lookup(name, expression.evaluate(input, None)?);
         }
