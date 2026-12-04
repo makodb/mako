@@ -3,6 +3,12 @@ use super::{Expression, Query};
 use crate::expression::Dependencies;
 
 impl Query {
+    pub fn references_bound(&mut self, names: &[bson::FieldName]) -> bool {
+        let mut found = false;
+        self.visit_computations(&mut |expression| found |= expression.references_bound(names));
+        found
+    }
+
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
         self.root.dependencies(dependencies);
     }

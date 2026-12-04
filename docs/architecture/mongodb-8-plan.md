@@ -6358,3 +6358,53 @@ safety checks and 69 Node scenarios. This is not a full-suite pass. Older frozen
 runs remain attributed to their own commits. Inventory counts remain 39 partial
 and 121 pending commands, 16 partial and 31 pending aggregation stages; complete
 and inventory_audited remain false.
+
+
+## Lookup dependencies and document-source prefix caches
+
+Split match clauses now retain their own variable dependencies during stage
+movement. The matcher inspects bound references before expression folding;
+lexically shadowed locals retain separate slot IDs. Independent clauses can
+cross a projection, unwind or lookup without making an uncorrelated prefix
+appear correlated. Matches can move before a lookup when their dependencies
+do not intersect its output path, including partial movement of mixed filters.
+
+Constant foreign `$documents` sources now participate in prefix caching.
+Replay uses retained prefix values and skips source evaluation and producer
+reads. A source operand that reads the lookup's own bindings disables prefix
+caching. Let bindings still evaluate for every outer row. Cache replay checks
+interruption even when a correlated filter folds away and leaves only a count;
+a deterministic native test verifies that an expired operation consumes no
+cached rows and does not increment the count.
+
+All 96 new dependency comparisons now match MongoDB, resolving the 19 differences
+captured against the preceding checkpoint. The first candidate resolved those
+cases but exposed four differences for a document-source pipeline whose filter
+could move before its nested lookup. Adding that movement resolves all four.
+The failed baseline and first candidate retain their source snapshots and full
+request/reply captures. Returned BSON/order, cursor namespace/liveness and
+decoded error objects are compared without normalizing foreign arrays.
+
+Validation passes 40,913 targeted Python checks, 326 distinct native tests,
+formatting, strict Clippy/build and 69 Node scenarios. The 382-check focused run
+and three repeated native checks are excluded from distinct totals. Evidence
+is recorded in `tests/mongodb/lookup_dependencies_provenance.json`.
+
+A separate 64-case reference resource matrix shows that eligible basic joins
+accept local key arrays of 17 through 80 MiB, while classic and pipeline forms
+reject their BSON construction with code 10334. The 15/16 MiB cases pass all
+captured forms. The current binary retains 36 differences in classic/pipeline
+size rejection and expression diagnostics. This exploratory group is excluded
+from passing and registered totals. These cases require distinguishing basic
+joins from classic execution. Basic join plans, query-prefix buffering and
+collection/index dependencies remain incomplete. Another 34 reference cases
+distinguish stage eligibility, including grouped inputs and lookup/unwind
+coalescing. Exact boundary/depth/diagnostic handling,
+lookup/unwind coalescing and the broader optimizer and compatibility audits
+remain incomplete.
+
+The registered full-suite expectation is 1,250,828 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
+remain attributed to their own commits. Inventory counts remain 39 partial and
+121 pending commands, 16 partial and 31 pending aggregation stages. Completion
+and inventory audit remain false.

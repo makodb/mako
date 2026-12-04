@@ -143,7 +143,7 @@ fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()
 
 /// Move independent matches and cardinality stages before transforms. Parsing
 /// has already visited every operand; expression folding happens afterward.
-fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>) {
+fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &[bson::FieldName]) {
     debug_assert_eq!(stages.len(), correlated.len());
     let mut index = 0;
     while index + 1 < stages.len() {
@@ -270,7 +270,10 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>) {
             continue;
         }
         if (matches!(&stages[index], Stage::Transform(transform) if transform.permits_match_movement())
-            || matches!(&stages[index], Stage::Count { .. } | Stage::Unwind(_)))
+            || matches!(
+                &stages[index],
+                Stage::Count { .. } | Stage::Unwind(_) | Stage::Lookup(_)
+            ))
             && matches!(&stages[index + 1], Stage::Match(_))
         {
             let Stage::Match(query) = stages.remove(index + 1) else {
@@ -283,6 +286,7 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>) {
                 &|path| match &stages[index] {
                     Stage::Transform(transform) => transform.input_path(path),
                     Stage::Unwind(unwind) => unwind.input_path(path),
+                    Stage::Lookup(lookup) => lookup.preserves_path(path).then(|| path.to_vec()),
                     // Count replaces every input field; only clauses with no field
                     // dependencies can cross its grouping operation.
                     Stage::Count { .. } => None,
@@ -290,13 +294,17 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>) {
                 },
                 renames,
             );
-            if let Some(after) = after {
+            if let Some(mut after) = after {
+                let reads_binding = query_correlated
+                    && (binding_names.is_empty() || after.references_bound(binding_names));
                 stages.insert(index + 1, Stage::Match(after));
-                correlated.insert(index + 1, query_correlated);
+                correlated.insert(index + 1, reads_binding);
             }
-            if let Some(before) = before {
+            if let Some(mut before) = before {
+                let reads_binding = query_correlated
+                    && (binding_names.is_empty() || before.references_bound(binding_names));
                 stages.insert(index, Stage::Match(before));
-                correlated.insert(index, query_correlated);
+                correlated.insert(index, reads_binding);
                 index = index.saturating_sub(1);
                 continue;
             }
@@ -488,11 +496,25 @@ impl Pipeline {
     }
 
     fn parse_documents(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
+        Self::parse_documents_cached(values, context, allow_disk, None, &[])
+    }
+
+    fn parse_documents_cached(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        cache: Option<(Vec<bool>, source::LookupInputCache)>,
+        binding_names: &[bson::FieldName],
+    ) -> Result<Self> {
         let mut stages = Self::parse_stages(values, context, allow_disk, false)?;
         stages.insert(0, Stage::Transform(Box::new(Transform::DocumentsRoot)));
+        let cache = cache.map(|(mut correlated, cache)| {
+            correlated.insert(0, false);
+            (correlated, cache)
+        });
         // $documents expands to a source queue, array projection, unwind and
         // root replacement. The first three are supplied by the producer.
-        Self::from_stages(stages, &Hint::None, false, 3)
+        Self::from_stages_cached(stages, &Hint::None, false, 3, cache, binding_names)
     }
 
     fn parse_lookup(
@@ -501,9 +523,17 @@ impl Pipeline {
         allow_disk: bool,
         correlated: Vec<bool>,
         cache: source::LookupInputCache,
+        binding_names: &[bson::FieldName],
     ) -> Result<Self> {
         let stages = Self::parse_stages(values, context, allow_disk, true)?;
-        Self::from_stages_cached(stages, &Hint::None, true, 0, Some((correlated, cache)))
+        Self::from_stages_cached(
+            stages,
+            &Hint::None,
+            true,
+            0,
+            Some((correlated, cache)),
+            binding_names,
+        )
     }
 
     fn from_stages(
@@ -512,7 +542,7 @@ impl Pipeline {
         collection_source: bool,
         source_stages: usize,
     ) -> Result<Self> {
-        Self::from_stages_cached(stages, hint, collection_source, source_stages, None)
+        Self::from_stages_cached(stages, hint, collection_source, source_stages, None, &[])
     }
 
     fn from_stages_cached(
@@ -521,13 +551,14 @@ impl Pipeline {
         collection_source: bool,
         source_stages: usize,
         cache: Option<(Vec<bool>, source::LookupInputCache)>,
+        binding_names: &[bson::FieldName],
     ) -> Result<Self> {
         validate_expanded_length(&stages, source_stages)?;
         let mut lookup_input_cache = None;
         if let Some((mut correlated, mut cache)) = cache {
             // Place the cache after stage movement but before expression
             // folding removes references, empty matches or zero skips.
-            reorder(&mut stages, &mut correlated);
+            reorder(&mut stages, &mut correlated, binding_names);
             cache.start();
             let split = correlated
                 .iter()
@@ -545,7 +576,7 @@ impl Pipeline {
         } else {
             stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
             let mut correlated = vec![false; stages.len()];
-            reorder(&mut stages, &mut correlated);
+            reorder(&mut stages, &mut correlated, &[]);
         }
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         let mut elided_query_classic = false;
@@ -563,7 +594,7 @@ impl Pipeline {
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         let mut correlated = vec![false; stages.len()];
-        reorder(&mut stages, &mut correlated);
+        reorder(&mut stages, &mut correlated, &[]);
         for stage in &mut stages {
             if let Stage::Match(query) = stage {
                 query.optimize().map_err(optimization_error)?;
@@ -858,11 +889,13 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::Sort(sort) if index >= self.source_end => sort.next()?,
-                Stage::LookupCache => self
-                    .lookup_input_cache
-                    .as_mut()
-                    .filter(|cache| cache.ready())
-                    .and_then(source::LookupInputCache::next),
+                Stage::LookupCache => {
+                    crate::session_cache::check_interrupt()?;
+                    self.lookup_input_cache
+                        .as_mut()
+                        .filter(|cache| cache.ready())
+                        .and_then(source::LookupInputCache::next)
+                }
                 _ => None,
             };
             if let Some(value) = next {
@@ -1267,6 +1300,72 @@ impl Pipeline {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn expired_foreign_cache_replay_does_not_consume_rows() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let registry = crate::operation::Registry::new("test:1".into());
+        let client = registry.connect(1, None).unwrap();
+        let mut context = Context::default();
+        context.bind_lookup(
+            &"x".into(),
+            Some(Value::from_bson(Bson::Boolean(false)).unwrap()),
+        );
+        let first = Value::from_document(doc! {"_id":1}).unwrap();
+        let mut cache = source::LookupInputCache::default();
+        cache.start();
+        cache.record(&first);
+        cache.record(&Value::from_document(doc! {"_id":2}).unwrap());
+        cache.complete();
+        let mut pipeline = Pipeline::parse_lookup(
+            &[
+                doc! {"$sort":{"_id":1}}.into(),
+                doc! {"$limit":2}.into(),
+                doc! {"$match":{"$expr":{"$cond":[true,true,"$$x"]}}}.into(),
+                doc! {"$count":"n"}.into(),
+            ],
+            &context,
+            true,
+            vec![false, false, true, false],
+            cache,
+            &["x".into()],
+        )
+        .unwrap();
+        // The correlated filter folds away, leaving only a count after the
+        // cache. No expression or matcher remains to check interruption.
+        assert!(matches!(
+            pipeline.stages.as_slice(),
+            [Stage::LookupCache, Stage::Count { .. }]
+        ));
+        store
+            .transaction(&mut worker, |tx| {
+                let _scope = client.begin(&doc! {"aggregate":"rows","$db":"test"})?;
+                crate::operation::set_deadline(Some(std::time::Instant::now()));
+                assert_eq!(
+                    pipeline
+                        .page_values(tx, "test", "rows", None)
+                        .err()
+                        .unwrap()
+                        .code,
+                    50
+                );
+                assert_eq!(
+                    pipeline
+                        .lookup_input_cache
+                        .as_mut()
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .identity(),
+                    first.identity()
+                );
+                assert!(matches!(pipeline.stages[1], Stage::Count { count: 0, .. }));
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn count_results_promote_at_integer_boundaries_and_finish_once() {

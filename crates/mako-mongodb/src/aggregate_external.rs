@@ -126,6 +126,7 @@ mod tests {
                     false,
                     0,
                     Some((correlated.clone(), cache)),
+                    &[],
                 )
                 .unwrap();
                 let mut reads = 0;

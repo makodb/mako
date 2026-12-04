@@ -22,6 +22,7 @@ pub(super) struct Lookup {
     context: Context,
     allow_disk: bool,
     cacheable: bool,
+    prefix_cache: bool,
     cached: Option<Value>,
     correlated: Vec<bool>,
     input_cache: Option<super::source::LookupInputCache>,
@@ -272,6 +273,7 @@ impl Lookup {
         )?;
         let cacheable =
             local.is_none() && !documents_correlated && !correlated.iter().any(|value| *value);
+        let prefix_cache = local.is_none() && !documents_correlated && !cacheable;
         Ok(Self {
             database,
             collection: collection.unwrap_or_default(),
@@ -284,6 +286,7 @@ impl Lookup {
             context: context.without_local_tracking(),
             allow_disk,
             cacheable,
+            prefix_cache,
             cached: None,
             correlated,
             input_cache: None,
@@ -351,7 +354,12 @@ impl Lookup {
             };
             stages.insert(0, Bson::Document(doc! {"$match":query}));
         }
-        let documents = if let Some(source) = &self.documents {
+        let replaying = self.prefix_cache
+            && self
+                .input_cache
+                .as_ref()
+                .is_some_and(super::source::LookupInputCache::ready);
+        let documents = if let Some(source) = self.documents.as_ref().filter(|_| !replaying) {
             let value =
                 Expression::parse(source, &context)?.evaluate(&Value::object(Vec::new()), None)?;
             match value.as_ref().map(Value::data) {
@@ -368,15 +376,30 @@ impl Lookup {
             None
         };
         let mut document_index = 0;
+        let binding_names: Vec<_> = self.bindings.iter().map(|(name, _)| name.clone()).collect();
         let mut pipeline = if self.documents.is_some() {
-            Pipeline::parse_documents(&stages, &context, self.allow_disk)?
-        } else if self.local.is_none() && self.correlated.iter().any(|value| *value) {
+            if self.prefix_cache {
+                Pipeline::parse_documents_cached(
+                    &stages,
+                    &context,
+                    self.allow_disk,
+                    Some((
+                        self.correlated.clone(),
+                        self.input_cache.take().unwrap_or_default(),
+                    )),
+                    &binding_names,
+                )?
+            } else {
+                Pipeline::parse_documents(&stages, &context, self.allow_disk)?
+            }
+        } else if self.prefix_cache {
             Pipeline::parse_lookup(
                 &stages,
                 &context,
                 self.allow_disk,
                 self.correlated.clone(),
                 self.input_cache.take().unwrap_or_default(),
+                &binding_names,
             )?
         } else {
             Pipeline::parse(&stages, &context, self.allow_disk, &Hint::None)?

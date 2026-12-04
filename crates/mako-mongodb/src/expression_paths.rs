@@ -20,6 +20,18 @@ impl Dependencies {
 }
 
 impl Expression {
+    /// Lookup bindings retain their names until folding. Lexically shadowed
+    /// variables use local slot IDs and do not count as these bound references.
+    pub fn references_bound(&mut self, names: &[bson::FieldName]) -> bool {
+        let mut found = false;
+        self.visit(&mut |expression| {
+            if let Self::BoundVariable(_, reference) = expression {
+                found |= names.contains(&reference.name);
+            }
+        });
+        found
+    }
+
     /// Collection-query construction reparses optimized expressions. Constant
     /// operands survive, but the array operators' private lookup caches do not.
     pub fn clear_query_caches(&mut self) {
