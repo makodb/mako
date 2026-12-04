@@ -485,6 +485,26 @@ lands. The separate depth-edge probe retains 59 differences in 2,520 observation
 Runtime API integration and the other compatibility/recovery gates remain open.
 Mainline fetch 30 confirms `ad12db5ee` is already included.
 
+An isolated CTE/source-expansion checkout now retains lexical CTE definitions
+without planning their expressions merely to make names visible. Actual FROM
+uses plan each definition in its captured scope. Cycle checks use definition IDs
+so an inner WITH can shadow an active outer definition. A separate expansion
+pass checks source names, stars, USING, index hints and CTE column counts in
+window subqueries. Stored views still resolve their own expressions eagerly.
+
+Tree `fee11cc71769c1e9ed15868a04d180602d4a3451` passes 81 new SQL cases,
+391 existing CTE cases, 54 depth/stack tests, 35 metadata tests, 63 callback tests
+and two PostgreSQL controls. Its full frontend corpus passes 24,403 cases with
+873 existing skips. Further boundary comparisons expose nine failures in twelve
+cases, including clause order and discarded frame offsets. The follow-up passes
+all 93 new SQL cases and all 391 existing CTE cases. Broader qualification of
+that follow-up is running; these results do not qualify the new source natively.
+A 93-case C fixture now records every result column and diagnostic. Its run on
+the earlier tree reproduces the nine boundary differences. The next step is to
+complete the follow-up's C comparisons and source checks, then run the new
+fixture and existing regressions on both Mako engines. The original qualified
+frontend and provider remain unchanged. Mainline fetch 31 is already included.
+
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
 Instruction and value limits remain incomplete. The independent stack guard

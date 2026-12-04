@@ -697,6 +697,36 @@ lands. The separate depth-edge probe retains 59 differences in 2,520 observation
 Runtime API integration and the other compatibility/recovery gates remain open.
 Mainline fetch 30 confirms `ad12db5ee` is already included.
 
+## CTE scope and source expansion
+
+The follow-up uses `/build/turso-cte-expansion-draft`, separate from the
+native-qualified `/build/turso-limits-draft`. CTE references now retain their
+lexical defining scope without building execution plans for visibility alone.
+Planning a FROM reference resolves its body. Definition IDs distinguish a real
+cycle from a nested WITH that reuses the same name.
+
+Source expansion retains column shapes without binding ordinary expressions.
+It checks table and index names, table-call syntax, stars, USING clauses, explicit
+CTE column counts and recursive source structure. Stored views reuse the existing
+eager planner. Named-window source expansion precedes expression binding.
+
+The first reviewed tree, `fee11cc71769c1e9ed15868a04d180602d4a3451`, passes all
+81 new SQL cases and 391 existing CTE cases. It also passes the 54 depth/stack,
+35 metadata and 63 callback tests, both PostgreSQL controls and the full frontend
+corpus of 24,403 cases with 873 existing skips. The next twelve boundary cases
+pass three and fail nine, so this tree is not the final candidate.
+
+The correction follows SQLite's clause and expression traversal order and
+excludes discarded frame offsets from CTE cycle counting. A dialect policy
+retains PostgreSQL's frame sources, confirmed against PostgreSQL 16.15. Raw
+frame expressions remain available for parameter registration and parse-time
+limit checks. All 93 new SQL cases and 391 existing CTE cases now pass. Broader
+qualification is running on tree `02f4bc1f240f495226091debf0cb1bda9a321a19`.
+The new C fixture records all columns, rows and diagnostics for those 93 cases;
+its baseline reproduces the nine remaining differences on the earlier tree.
+Provider registration and native qualification remain pending. Neither the
+runtime draft nor this follow-up has been integrated into the root patch series.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1021,3 +1051,14 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-mainline-29.json` | Mainline already included; no merge required |
 | `sql-window-named-native-result-01.json`, `sql-window-codegen-prototype-06-native.json` | Both engines pass 48 selected checks and 26,794 observations; source identities verified |
 | `sql-unused-named-window-scope-01.json`, `sql-unused-named-window-scope-sql-before-01.json` | Scope, recursion, frame and precedence probes: seven pass, ten fail before the next correction |
+| `sql-cte-expansion-checkout-02.json`, `sql-cte-expansion-registration-02.json` | Independent checkout and initial 58 regression cases |
+| `sql-cte-definition-visibility-after-01.json`, `sql-cte-cycle-identity-edit-02.json`, `sql-cte-definition-visibility-after-02.json` | Nested-name cycle regression fails before ID-based tracking; all 391 existing CTE cases then pass |
+| `sql-source-expansion-after-02.json`, `sql-source-expansion-after-03.json` | View and traversal corrections; 81 new SQL cases pass |
+| `sql-source-expansion-review-01.json`, `sql-source-expansion-qualification-01.json` | First source tree, broad depth/metadata/callback/PostgreSQL qualification and C build |
+| `sql-source-expansion-full-corpus-01.json` | 24,403 passing frontend cases; 873 existing skips |
+| `sql-source-expansion-boundaries-01.json`, `sql-source-expansion-boundaries-sql-before-01.json` | Twelve added boundary cases expose nine failures |
+| `sql-pg-frame-sources-01.json` | PostgreSQL 16.15 retains frame subqueries and rejects the recursive references; private server stopped |
+| `sql-source-expansion-boundaries-edit-02.json`, `sql-source-expansion-after-04.json` | Clause order and dialect frame-source correction; 93 new SQL cases and 391 existing CTE cases pass |
+| `sql-source-expansion-c-registration-01.json`, `sql-source-expansion-c-before-01.json` | Public C fixture with 93 cases reproduces the nine boundary differences |
+| `sql-source-expansion-review-02.json` | Current source tree and passing diff check; broader and native gates pending |
+| `sql-limits-mainline-31.json` | Mainline already included; no merge required |
