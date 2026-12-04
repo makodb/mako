@@ -25,12 +25,15 @@ core and SQL regression suites passed with Mako's toolchain. See the
 The latest runtime-limit draft passes 1,954 focused C observations, 324 selected
 Rust tests and 24,428 frontend SQL tests with 873 existing skips. PostgreSQL
 compilation and strict C binding lint pass. The committed metadata, binding and
-hook corrections are being qualified together on Mako with 291 selected cases
-per engine. That run is continuing after disk-full failures; the original
-histories remain preserved. The preceding value/literal/rollback checkpoint
+hook corrections pass 291 selected native checks and 29,743 C observations per
+engine, with strict owned lint. The original disk-full and participant-timeout
+histories remain preserved and unresolved. The preceding value/literal/rollback checkpoint
 passes 284 checks and 29,148 observations on each engine. A separate callback
 error draft passes 421 selected Rust tests and fixes scalar, aggregate and
-window error propagation. Callback buffer lifetime is still open. These runtime
+window error propagation. The ownership prototype now retains callback buffers
+in VM registers. All 216 aggregate/window histories match, while 48 of 1,296
+scalar histories still differ in text conversion or ordered compound queries.
+Broader ownership regression checks are running. These runtime
 drafts remain separate from the integrated 89-patch frontend. Full compatibility
 is incomplete.
 

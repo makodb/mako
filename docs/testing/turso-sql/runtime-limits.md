@@ -990,9 +990,10 @@ The binding commit is `dde7621fe56cd32a44fd04b499a2b24c7da20213`, tree
 archived. Adding the binding paragraph to frontend documentation after
 qualification leaves all production and fixture bytes unchanged. The new
 provider has 70 suites, 414 modes and 415 registered native fixture tests.
-Its combined metadata/binding run selects 291 checks per engine and is in
-progress. The prepared metadata-only native run is superseded without being
-executed.
+Its combined metadata/binding continuation passes 291 selected native checks,
+290 C fixture modes and 29,743 observations per engine. Strict owned lint also
+passes. The audit verifies source, native archive, executable and log hashes.
+The prepared metadata-only native run is superseded without being executed.
 
 A separate 78-observation callback-result probe exposes 30 differences.
 `sqlite3_result_error_toobig` has the wrong code, later result setters discard
@@ -1020,8 +1021,9 @@ and one has a saved Commit with participant completion still pending. The
 four histories have file inventories and hashes. Removing obsolete generated
 Rust compiler caches preserves all sources, captured libraries and executables,
 native C++ storage archives, logs and failed histories. Native continuation 02
-verifies the original inputs and reuses the passing checks. A successful retry
-will not explain the earlier commit-completion timeout.
+verifies the original inputs and reuses the passing checks. All 590 continuation
+result rows pass, including fresh executions of the four failed cases. Those
+passes do not explain the earlier commit-completion timeout.
 
 The [SQLite result API contract](https://www.sqlite.org/c3ref/result_blob.html)
 ties destructor calls to result lifetime. A 648-history probe covers text,
@@ -1052,7 +1054,32 @@ are archived. A source comparison proves production bytes unchanged after
 qualification; only frontend documentation and the corrected fixture changed.
 The ownership draft preserves its previous source in a stash and now builds on
 this checkpoint. Native callback-result qualification remains pending.
-Mainline fetch 40 confirms the remote mainline is already included.
+Mainline fetch 42 confirms the remote mainline is already included.
+
+The ownership prototype now transfers accepted buffers from callback contexts
+to VM result registers. Scalar replacement receives the previous output owner;
+aggregate final and window value callbacks transfer theirs after returning.
+Value copies own independent bytes. Register cleanup releases outputs and
+unfinished aggregates before commit and during reset or abort. Row access,
+affinity, subtype and register consumers accept the new representation.
+
+The first prototype build exposed seven missing exhaustive matches. A later
+build passed but row access panicked because it only accepted ordinary value
+registers. Both failures are retained. After updating row access, all 216 valid
+aggregate/window histories and all 78 result-length observations match SQLite.
+Sharing unordered compound result registers fixes replacement timing across
+UNION ALL arms. Reusing sorted payload slots retires the last unsorted result
+when the sorter replaces it. Deduplicated sort keys keep their separate lifetime.
+
+The expanded scalar fixture has 1,296 histories and agrees between release and
+debug SQLite. Before the sorter correction, 192 differ; afterward, 48 differ.
+Twelve concern text termination during length(), and 36 concern ordered compound
+queries. The complete focused run executes 3,664 observations, retaining those
+48 differences and one preexisting BLOB concatenation type difference. The
+1,954 older controls and 56 callback-error histories still match. The separate
+C controls pass all 32 checks, with 128 observations and 12 basic assertions.
+Broader Rust, PostgreSQL and SQL qualification is running. The ownership draft
+is uncommitted and has not been qualified on native Mako storage.
 
 ## Source and records
 
