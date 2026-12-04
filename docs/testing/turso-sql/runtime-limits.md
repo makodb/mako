@@ -720,12 +720,46 @@ The correction follows SQLite's clause and expression traversal order and
 excludes discarded frame offsets from CTE cycle counting. A dialect policy
 retains PostgreSQL's frame sources, confirmed against PostgreSQL 16.15. Raw
 frame expressions remain available for parameter registration and parse-time
-limit checks. All 93 new SQL cases and 391 existing CTE cases now pass. Broader
-qualification is running on tree `02f4bc1f240f495226091debf0cb1bda9a321a19`.
-The new C fixture records all columns, rows and diagnostics for those 93 cases;
-its baseline reproduces the nine remaining differences on the earlier tree.
-Provider registration and native qualification remain pending. Neither the
-runtime draft nor this follow-up has been integrated into the root patch series.
+limit checks. All 93 new SQL cases and 391 existing CTE cases pass. The full
+frontend suite passes 24,415 cases with 873 existing skips. Broader checks pass
+54 depth/stack tests, 35 metadata tests, 63 callback tests and three PostgreSQL
+controls. Those runs used tree `02f4bc1f240f495226091debf0cb1bda9a321a19`.
+
+A private helper rename fixes the only introduced core Clippy diagnostic.
+The retained original file, exact name substitutions and rustfmt output reproduce
+tree `079d03524c2c4adfbed2bf83f8a5cfe6a337d8e2`. Its rebuilt C library matches
+all 20,770 selected observations, including the 93 new source cases. Core Clippy
+has 104 baseline diagnostics, with none introduced and one removed. The strict
+core command still fails; it is not a strict lint pass.
+
+The independent provider registers 300 fixture modes and the manifest check.
+The first native attempt runs out of disk space while building a Mako sharding
+archive, before executing tests. Removing regenerable compiler archives permits
+an unchanged retry. That retry is running 55 selected checks on each engine;
+RocksDB has passed all seven new source-expansion groups. Final native
+qualification remains pending. The original qualified frontend and provider
+remain unchanged. Neither runtime draft has entered the root patch series.
+Mainline fetch 32 confirms `ad12db5ee` is already included.
+
+## Value and record length work
+
+The next implementation uses `/build/turso-value-limits-draft` while native
+source-expansion tests retain their frozen source. A 34-case C probe has 29
+initial differences. Giving each result a short alias removes result-name
+limits from the measurement and leaves 25 differences. The first attempt to
+compile that follow-up hits the same disk exhaustion before running queries;
+the unchanged retry supplies the baseline.
+
+The draft now checks connection limits for text literals, scalar results,
+concatenation, blob allocation, encoded records and fetched column values.
+Blob functions and record construction reject oversized allocations before
+reserving their buffers. Other allocation paths still need earlier checks.
+The first implementation reduces the alias-isolated probe to 13 differences;
+record and column enforcement reduces it to seven. All 34 observations finish.
+The remaining cases cover printf, hex, quote, group_concat and blob literals.
+Unit checks for record overlap and opcode dispatch are pending. Binding and
+callback ownership, metadata, reset behavior, wider SQL tests and native
+qualification remain open for this draft.
 
 ## Source and records
 
@@ -1060,5 +1094,15 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-pg-frame-sources-01.json` | PostgreSQL 16.15 retains frame subqueries and rejects the recursive references; private server stopped |
 | `sql-source-expansion-boundaries-edit-02.json`, `sql-source-expansion-after-04.json` | Clause order and dialect frame-source correction; 93 new SQL cases and 391 existing CTE cases pass |
 | `sql-source-expansion-c-registration-01.json`, `sql-source-expansion-c-before-01.json` | Public C fixture with 93 cases reproduces the nine boundary differences |
-| `sql-source-expansion-review-02.json` | Current source tree and passing diff check; broader and native gates pending |
+| `sql-source-expansion-review-02.json` | Pre-lint source tree and passing diff check |
 | `sql-limits-mainline-31.json` | Mainline already included; no merge required |
+| `sql-source-expansion-qualification-02.json`, `sql-source-expansion-full-corpus-02.json` | Broader checks and 24,415 frontend SQL cases pass before the private helper rename |
+| `sql-source-expansion-lint-edit-01.json`, `sql-source-expansion-review-03.json` | Exact rename and formatting proof; final source tree |
+| `sql-source-expansion-qualification-04.json`, `sql-source-expansion-c-comparison-01.json` | Final C library builds and all 20,770 observations match SQLite |
+| `sql-limits-core-clippy-audit-25.json`, `sql-limits-core-clippy-audit-26.json` | One introduced naming diagnostic, then none; strict core lint remains failing |
+| `sql-source-expansion-native-result-01.json`, `sql-source-expansion-native-progress-02.json` | ENOSPC before tests, followed by the unchanged native retry in progress |
+| `sql-runtime-limits-cache-cleanup-16.json`, `sql-runtime-limits-cache-cleanup-17.json`, `sql-runtime-limits-cache-cleanup-18.json` | Compiler-cache removals preserve source, native inputs and executable evidence |
+| `sql-value-lengths-before-01.json`, `sql-value-lengths-before-03.json` | 34-case length probes; short aliases isolate value handling from result names |
+| `sql-value-limits-checkout-01.json`, `sql-value-limits-edit-01.json`, `sql-value-records-edit-01.json` | Independent value-limit source and initial enforcement changes |
+| `sql-value-limits-after-01.json`, `sql-value-limits-after-02.json` | 34 cases complete; differences decrease from 25 to 13, then seven |
+| `sql-limits-mainline-32.json` | Mainline already included; no merge required |

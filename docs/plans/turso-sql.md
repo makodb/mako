@@ -497,13 +497,26 @@ Tree `fee11cc71769c1e9ed15868a04d180602d4a3451` passes 81 new SQL cases,
 and two PostgreSQL controls. Its full frontend corpus passes 24,403 cases with
 873 existing skips. Further boundary comparisons expose nine failures in twelve
 cases, including clause order and discarded frame offsets. The follow-up passes
-all 93 new SQL cases and all 391 existing CTE cases. Broader qualification of
-that follow-up is running; these results do not qualify the new source natively.
-A 93-case C fixture now records every result column and diagnostic. Its run on
-the earlier tree reproduces the nine boundary differences. The next step is to
-complete the follow-up's C comparisons and source checks, then run the new
-fixture and existing regressions on both Mako engines. The original qualified
-frontend and provider remain unchanged. Mainline fetch 31 is already included.
+all 93 new SQL cases and all 391 existing CTE cases. Its full frontend suite
+passes 24,415 cases with 873 existing skips; broader depth, metadata, callback
+and three PostgreSQL controls pass. A private helper rename removes the only
+introduced core lint diagnostic. The exact rename and formatting proof links
+those checks to final tree `079d03524c2c4adfbed2bf83f8a5cfe6a337d8e2`, whose
+rebuilt C library matches all 20,770 selected observations. Core lint still has
+104 baseline diagnostics and does not pass strictly.
+
+Native qualification first stops at disk exhaustion during compilation, before
+any tests. An unchanged retry after compiler-cache cleanup is running 55 checks
+per engine. RocksDB passes all seven new source-expansion groups; the complete
+native result is pending. The original qualified source and provider remain
+unchanged. Mainline fetch 32 confirms the latest mainline commit is included.
+
+Value-length work now uses an independent checkout. Its 34-case C baseline has
+25 differences after short aliases separate value limits from result-name
+limits. New checks for literals, scalar results, concatenation, blob allocation,
+record construction and fetched columns reduce the differences to seven.
+Printf, hex, quote, group_concat and blob literals remain. Broader API lifecycle
+and native checks are still required before qualifying the length category.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
