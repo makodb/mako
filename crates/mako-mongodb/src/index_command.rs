@@ -184,16 +184,7 @@ impl Create {
         }
         let mut specs = Vec::new();
         for spec in indexes {
-            specs.push(crate::index_spec::normalize(spec).map_err(|error| {
-                if error.code != 67 {
-                    return error;
-                }
-                let mut context = b"Error in specification ".to_vec();
-                if let Err(error) = crate::bson_diagnostic::document(&mut context, spec) {
-                    return error;
-                }
-                error.with_context_bytes(&context)
-            })?);
+            specs.push(crate::index_spec::normalize_command(spec)?);
         }
         Ok(Self { collection, specs })
     }

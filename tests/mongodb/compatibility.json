@@ -636,7 +636,8 @@
         "tests/mongodb/record_order_cases.py",
         "tests/mongodb/record_sequence_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/ttl_context_provenance.json"
       ]
     },
     "createRole": {
@@ -5144,7 +5145,8 @@
     "Foreign lookup snapshots, selected index plans and foreign dependencies resolve 227 parent-binary differences in 756 new comparisons. Validation passes 42097 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 36-case resource followup retains 16 differences. Full expectation 1252012 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_foreign_provenance.json.",
     "Lookup resource accounting, classic string diagnostics and output/cursor limits resolve 64 parent-binary differences in 152 new comparisons. Validation passes 42538 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 128-case lookup/unwind probe retains 52 differences. Full expectation 1252164 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_limits_provenance.json.",
     "Streaming lookup/unwind and retained foreign read views resolve 77 parent-binary differences in 688 new comparisons. Validation passes 43226 targeted Python checks, 352 distinct native tests and 69 Node scenarios. A separate 360-case match-absorption probe retains 48 differences. Full expectation 1252852 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_unwind_provenance.json.",
-    "Additional current-binary follow-ups remain failing: 1872 filter-guard cases retain 284 differences including 72 unsupported constant-false predicates; 220 TTL definition cases reproduce 108 extra error-context prefixes from the older 6591954 full run, which closed after 684 passing groups. These failed groups are excluded from passing totals."
+    "Additional current-binary follow-ups remain failing: 1872 filter-guard cases retain 284 differences including 72 unsupported constant-false predicates; 220 TTL definition cases reproduce 108 extra error-context prefixes from the older 6591954 full run, which closed after 684 passing groups. These failed groups are excluded from passing totals.",
+    "TTL command validation now preserves the complete diagnostic without an extra specification prefix, resolving 108 differences in the existing 220 definition cases. Validation passes 2572 targeted Python checks, 352 distinct native tests, and 69 Node scenarios. Full expectation 1252852 is unchanged and is not a full-suite pass. See tests/mongodb/ttl_context_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

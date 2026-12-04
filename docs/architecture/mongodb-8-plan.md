@@ -6666,3 +6666,26 @@ The registered full-suite expectation is 1,252,852 Python checks including 24
 safety checks and 69 Node scenarios, not a full-suite pass. Inventory counts
 remain 39 partial and 121 pending commands, 16 partial and 31 pending aggregation
 stages. Completion and inventory audit remain false.
+
+
+## TTL definition error context
+
+Index creation now attaches specification context only to early index-definition
+validation. TTL duration and compound-index checks retain their own complete
+diagnostics. Catalog normalization shares the same validation and keeps its
+existing field order. The native TTL fixtures exercise command normalization.
+
+This fixes all 108 error-message differences in the existing 220 TTL definition
+cases. They were reproduced against the preceding checkpoint after the older
+6591954 full-suite run stopped in that group after 684 passing groups. Validation
+passes 2,572 targeted Python checks across TTL definitions, conflicts, expiration,
+catalogs, index creation and index drops; 352 distinct native tests; formatting,
+strict Clippy/build; and 69 Node scenarios. Two repeated native fixture tests are
+excluded from the distinct total. See `tests/mongodb/ttl_context_provenance.json`.
+
+No new Python cases are registered. The full expectation remains 1,252,852 Python
+checks including 24 safety checks and 69 Node scenarios, not a full-suite pass.
+The separate lookup-filter and constant-predicate probes remain failing and
+excluded from passing totals. Inventory counts remain 39 partial and 121 pending
+commands, 16 partial and 31 pending aggregation stages; completion and inventory
+audit remain false.

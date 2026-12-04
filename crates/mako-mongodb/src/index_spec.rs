@@ -114,6 +114,51 @@ fn key_pattern(pattern: &Document) -> Result<()> {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
+    finish_ttl(input, normalize_base(input)?)
+}
+
+pub(crate) fn normalize_command(input: &Document) -> Result<Document> {
+    let output = normalize_base(input).map_err(|error| {
+        if error.code != 67 {
+            return error;
+        }
+        let mut context = b"Error in specification ".to_vec();
+        if let Err(error) = crate::bson_diagnostic::document(&mut context, input) {
+            return error;
+        }
+        error.with_context_bytes(&context)
+    })?;
+    // TTL checks follow ordinary specification validation and carry their own
+    // complete diagnostic, without the earlier specification context.
+    finish_ttl(input, output)
+}
+
+fn finish_ttl(input: &Document, mut output: Document) -> Result<Document> {
+    if let Some(value) = input.get("expireAfterSeconds") {
+        let seconds = expiration(value).map_err(|error| {
+            let mut message = b". Index spec: ".to_vec();
+            // The original definition is the diagnostic, including numeric type
+            // and field order, before its duration is normalized for the catalog.
+            match crate::bson_diagnostic::document(&mut message, input) {
+                Ok(()) => {
+                    message.extend_from_slice(b" :: caused by :: ");
+                    message.extend_from_slice(&error.message);
+                    Error::from_bytes(67, "CannotCreateIndex", message)
+                }
+                Err(error) => error,
+            }
+        })?;
+        if output.get_document("key").unwrap().len() != 1 {
+            let mut message = b"TTL indexes are single-field indexes, compound indexes do not support TTL. Index spec: ".to_vec();
+            crate::bson_diagnostic::document(&mut message, input)?;
+            return Err(Error::from_bytes(67, "CannotCreateIndex", message));
+        }
+        output.insert("expireAfterSeconds", seconds);
+    }
+    Ok(output)
+}
+
+fn normalize_base(input: &Document) -> Result<Document> {
     const FIELDS: &[&str] = &[
         "key",
         "name",
@@ -278,35 +323,8 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
     if name.is_empty() || name.contains('\0') {
         return Err(cannot_create("index name cannot be empty or contain NUL"));
     }
-    if let Some(value) = input.get("expireAfterSeconds") {
-        let seconds = expiration(value).map_err(|error| {
-            let mut message = b". Index spec: ".to_vec();
-            // The original definition is the diagnostic, including numeric type
-            // and field order, before its duration is normalized for the catalog.
-            match crate::bson_diagnostic::document(&mut message, input) {
-                Ok(()) => {
-                    message.extend_from_slice(b" :: caused by :: ");
-                    message.extend_from_slice(&error.message);
-                    Error::from_bytes(67, "CannotCreateIndex", message)
-                }
-                Err(error) => error,
-            }
-        })?;
-        if pattern.len() != 1 {
-            let mut message = b"TTL indexes are single-field indexes, compound indexes do not support TTL. Index spec: ".to_vec();
-            crate::bson_diagnostic::document(&mut message, input)?;
-            return Err(Error::from_bytes(67, "CannotCreateIndex", message));
-        }
-        options.insert("expireAfterSeconds", seconds);
-    }
     let mut output = doc! {"v": version, "key": pattern.clone(), "name": name};
-    for field in [
-        "background",
-        "unique",
-        "hidden",
-        "sparse",
-        "expireAfterSeconds",
-    ] {
+    for field in ["background", "unique", "hidden", "sparse"] {
         if let Some(value) = options.remove(field) {
             output.insert(field, value);
         }
@@ -334,7 +352,7 @@ mod tests {
         {
             let columns: Vec<_> = line.split('\t').collect();
             let input = crate::codec::decode(&unhex(columns[1])).unwrap();
-            let actual = match normalize(&input) {
+            let actual = match normalize_command(&input) {
                 Ok(spec) => doc! {"spec": spec},
                 Err(error) => error.response(),
             };
