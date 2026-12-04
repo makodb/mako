@@ -13,6 +13,21 @@ pub(super) fn parse(value: &Bson) -> Result<Expression> {
 
 fn validate(value: &Bson) -> Result<()> {
     match value {
+        Bson::RawLegacy(value) => {
+            match value.as_ref() {
+                bson::RawLegacy::BinaryOld(_) => return Err(Error::new(
+                    9,
+                    "FailedToParse",
+                    "BinData subtype ByteArrayDeprecated (2) requires a valid inner length prefix",
+                )),
+                bson::RawLegacy::JavaScriptCodeWithScope { scope, .. } => {
+                    for value in scope.values() {
+                        validate(value)?;
+                    }
+                }
+                _ => (),
+            }
+        }
         Bson::Binary(value) => {
             let subtype = u8::from(value.subtype);
             if subtype == 7 {
@@ -29,8 +44,8 @@ fn validate(value: &Bson) -> Result<()> {
                     "binary UUID and MD5 literals require exactly 16 bytes",
                 ));
             }
-            // The BSON decoder already checks the deprecated subtype's inner
-            // length prefix before exposing its content as a Binary value.
+            // Canonical old binary is a Binary value. Noncanonical payloads
+            // use RawLegacy and are rejected above for expression constants.
         }
         Bson::Array(values) => {
             for value in values {

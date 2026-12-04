@@ -156,13 +156,13 @@ impl PullMatcher {
                     )
                 });
                 if value_operator {
-                    PullKind::Value(parse_condition(value, 0, ParseMode::Restricted)?)
+                    PullKind::Value(parse_condition(value, 0, ParseMode::Restricted, "")?)
                 } else {
                     PullKind::Object(parse_expression(document, 0, ParseMode::Restricted)?)
                 }
             }
-            Bson::RegularExpression(_) => {
-                PullKind::Value(parse_condition(value, 0, ParseMode::Restricted)?)
+            value if crate::legacy_value::is_regex(value) => {
+                PullKind::Value(parse_condition(value, 0, ParseMode::Restricted, "")?)
             }
             value => PullKind::Literal(value.clone()),
         };
@@ -184,7 +184,8 @@ impl PullMatcher {
 impl ElementMatcher {
     pub fn parse(document: &Document) -> Result<Self> {
         let expression = bson::doc! { "$elemMatch": document.clone() };
-        let Condition::And(mut conditions) = parse_operators(&expression, 0, ParseMode::Nested)?
+        let Condition::And(mut conditions) =
+            parse_operators(&expression, 0, ParseMode::Nested, "")?
         else {
             unreachable!()
         };
@@ -546,7 +547,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                 if matches!(name.as_str(), "$ref" | "$id" | "$db") {
                     Condition::Compare(Comparison::Eq, value.clone())
                 } else {
-                    parse_condition(value, depth + 1, mode)?
+                    parse_condition(value, depth + 1, mode, name)?
                 },
             ));
         }
@@ -568,32 +569,36 @@ fn is_expression(document: &Document) -> bool {
             .is_some_and(|key| key.starts_with('$'))
 }
 
-fn parse_condition(value: &Bson, depth: usize, mode: ParseMode) -> Result<Condition> {
+fn parse_condition(value: &Bson, depth: usize, mode: ParseMode, path: &str) -> Result<Condition> {
     depth_limit(depth)?;
     if let Bson::Document(document) = value {
         if is_expression(document) {
-            return parse_operators(document, depth, mode);
+            return parse_operators(document, depth, mode, path);
         }
     }
-    if let Bson::RegularExpression(regex) = value {
-        return Ok(Condition::Regex(Box::new(Regex::new(
-            &regex.pattern,
-            &regex.options,
+    if crate::legacy_value::is_regex(value) {
+        return Ok(Condition::Regex(Box::new(Regex::parse(
+            &bson::doc! {"$regex":value.clone()},
         )?)));
     }
     Ok(Condition::Compare(Comparison::Eq, value.clone()))
 }
 
-fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result<Condition> {
+fn parse_operators(
+    document: &Document,
+    depth: usize,
+    mode: ParseMode,
+    path: &str,
+) -> Result<Condition> {
     depth_limit(depth)?;
     let mut conditions = Vec::new();
     for (operator, value) in document {
-        if matches!(value, Bson::RegularExpression(_))
+        if crate::legacy_value::is_regex(value)
             && matches!(operator.as_str(), "$lt" | "$lte" | "$gt" | "$gte" | "$ne")
         {
-            return Err(Error::bad_value(
-                "regular expression is not allowed with this comparison operator",
-            ));
+            return Err(Error::bad_value(format!(
+                "Can't have RegEx as arg to non-equality predicate over field '{path}'."
+            )));
         }
         let condition = match operator.as_str() {
             "$eq" => Condition::Compare(Comparison::Eq, value.clone()),
@@ -628,14 +633,14 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
                             && item.as_document().unwrap().len() == 1
                             && item.as_document().unwrap().contains_key("$elemMatch")
                         {
-                            items.push(parse_condition(item, depth + 1, mode)?);
+                            items.push(parse_condition(item, depth + 1, mode, path)?);
                         } else {
                             return Err(Error::bad_value(
                                 "cannot nest query operators in this array",
                             ));
                         }
                     } else {
-                        items.push(parse_condition(item, depth + 1, mode)?);
+                        items.push(parse_condition(item, depth + 1, mode, path)?);
                     }
                 }
                 if operator == "$all" {
@@ -669,11 +674,12 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
                 }
             }
             "$not" => {
-                if let Bson::RegularExpression(_) = value {
+                if crate::legacy_value::is_regex(value) {
                     conditions.push(Condition::Not(Box::new(parse_condition(
                         value,
                         depth + 1,
                         mode,
+                        path,
                     )?)));
                     continue;
                 }
@@ -681,7 +687,7 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
                     .as_document()
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| Error::bad_value("$not needs a nonempty operator object"))?;
-                Condition::Not(Box::new(parse_operators(operators, depth + 1, mode)?))
+                Condition::Not(Box::new(parse_operators(operators, depth + 1, mode, path)?))
             }
             "$size" => {
                 let number = numeric_integer(value)?
@@ -702,7 +708,12 @@ fn parse_operators(document: &Document, depth: usize, mode: ParseMode) -> Result
                         .next()
                         .is_some_and(|name| matches!(name.as_str(), "$and" | "$or" | "$nor"))
                 {
-                    Condition::ElemValue(Box::new(parse_operators(expression, depth + 1, mode)?))
+                    Condition::ElemValue(Box::new(parse_operators(
+                        expression,
+                        depth + 1,
+                        mode,
+                        "",
+                    )?))
                 } else {
                     Condition::ElemObject(Box::new(parse_expression(
                         expression,
@@ -1046,7 +1057,7 @@ impl Condition {
 
     fn can_join_membership(&self) -> bool {
         matches!(self, Self::Regex(_))
-            || matches!(self, Self::Compare(Comparison::Eq, value) if !matches!(value, Bson::RegularExpression(_)))
+            || matches!(self, Self::Compare(Comparison::Eq, value) if !crate::legacy_value::is_regex(value))
     }
 
     fn position_order(&self) -> u8 {

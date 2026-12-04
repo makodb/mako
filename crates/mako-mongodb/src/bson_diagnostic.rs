@@ -155,6 +155,7 @@ fn shared_at(
             output.push(b']');
         }
         Data::Scalar(value) if compact => match value {
+            Bson::RawLegacy(value) => legacy(output, value, true)?,
             Bson::Double(value) => {
                 if value.is_nan() && value.is_sign_negative() {
                     output.push(b'-');
@@ -221,6 +222,7 @@ fn element(output: &mut Vec<u8>, value: &Bson, depth: usize) -> Result<()> {
         return Ok(());
     }
     match value {
+        Bson::RawLegacy(value) => legacy(output, value, false)?,
         Bson::Double(number) => output.extend_from_slice(double(*number).as_bytes()),
         Bson::Int32(number) => output.extend_from_slice(number.to_string().as_bytes()),
         Bson::Int64(number) => output.extend_from_slice(number.to_string().as_bytes()),
@@ -311,6 +313,87 @@ fn element(output: &mut Vec<u8>, value: &Bson, depth: usize) -> Result<()> {
         Bson::Null => output.extend_from_slice(b"null"),
         Bson::MinKey => output.extend_from_slice(b"MinKey"),
         Bson::MaxKey => output.extend_from_slice(b"MaxKey"),
+    }
+    Ok(())
+}
+
+fn legacy(output: &mut Vec<u8>, value: &bson::RawLegacy, compact: bool) -> Result<()> {
+    use bson::RawLegacy;
+    match value {
+        RawLegacy::Symbol(bytes) => {
+            output.extend_from_slice(if compact { b"Symbol(\"" } else { b"\"" });
+            if compact {
+                output.extend_from_slice(bytes);
+            } else {
+                abbreviated(output, bytes, 159, 150);
+            }
+            output.extend_from_slice(if compact { b"\")" } else { b"\"" });
+        }
+        RawLegacy::JavaScriptCode(bytes) => {
+            if compact {
+                output.extend_from_slice(b"Code(\"");
+                output.extend_from_slice(bytes);
+                output.extend_from_slice(b"\")");
+            } else {
+                abbreviated(output, bytes, 79, 70);
+            }
+        }
+        RawLegacy::RegularExpression { pattern, options } => {
+            output.push(b'/');
+            output.extend_from_slice(pattern);
+            output.push(b'/');
+            output.extend_from_slice(options);
+        }
+        RawLegacy::JavaScriptCodeWithScope { code, scope } => {
+            output.extend_from_slice(if compact {
+                b"CodeWScope(\""
+            } else {
+                b"CodeWScope( "
+            });
+            output.extend_from_slice(if compact {
+                code
+            } else {
+                code.split(|byte| *byte == 0).next().unwrap()
+            });
+            output.extend_from_slice(if compact { b"\", " } else { b", " });
+            object(output, scope, 0)?;
+            output.push(b')');
+        }
+        RawLegacy::DbPointer { namespace, id } => {
+            output.extend_from_slice(if compact { b"DBRef(\"" } else { b"DBRef('" });
+            output.extend_from_slice(if compact {
+                namespace
+            } else {
+                namespace.split(|byte| *byte == 0).next().unwrap()
+            });
+            output.extend_from_slice(if compact { b"\", " } else { b"'," });
+            output.extend_from_slice(id.to_hex().as_bytes());
+            output.push(b')');
+        }
+        RawLegacy::BinaryOld(bytes) => {
+            output.extend_from_slice(if compact {
+                b"BinData(2, \""
+            } else {
+                b"BinData(2, "
+            });
+            let value = if compact {
+                bytes.as_slice()
+            } else {
+                bytes.get(4..).unwrap_or_default()
+            };
+            hex(
+                output,
+                &value[..if !compact && value.len() > 80 {
+                    70
+                } else {
+                    value.len()
+                }],
+            );
+            if !compact && value.len() > 80 {
+                output.extend_from_slice(b"...");
+            }
+            output.extend_from_slice(if compact { b"\")" } else { b")" });
+        }
     }
     Ok(())
 }

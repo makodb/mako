@@ -490,6 +490,7 @@ impl TryFrom<Bson> for RawBson {
             Bson::Double(d) => RawBson::Double(d),
             Bson::String(s) => RawBson::String(s),
             Bson::RawString(_) => return Err(Error::malformed("raw BSON strings require the server codec")),
+            Bson::RawLegacy(_) => return Err(Error::malformed("raw legacy BSON values require the server codec")),
             Bson::Document(doc) => RawBson::Document((&doc).try_into()?),
             Bson::Array(arr) => RawBson::Array(
                 arr.into_iter()

@@ -1,6 +1,9 @@
-//! BSON string payloads preserve bytes while names and legacy text stay UTF-8.
+//! BSON values preserve payload bytes independently of UTF-8 validity.
 use bson::{raw::RawBsonRef, spec::ElementType, Bson, Document, RawDocument};
 type Result<T> = std::result::Result<T, String>;
+
+#[path = "codec_legacy.rs"]
+mod legacy;
 
 const REPLY_DEPTH: usize = 203;
 fn error(value: impl std::fmt::Display) -> String {
@@ -36,6 +39,8 @@ fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(String, Bson)>> {
                 return Err("invalid BSON string length or terminator".into());
             }
             Bson::from_string_bytes(body[4..body.len() - 1].to_vec())
+        } else if let Some(value) = legacy::decode(element.element_type(), body, depth)? {
+            value
         } else {
             match element.value().map_err(error)? {
                 RawBsonRef::RegularExpression(regex) => Bson::RegularExpression(bson::Regex {
@@ -182,6 +187,7 @@ fn write_value(value: &Bson, out: &mut Vec<u8>, depth: usize, limit: usize) -> R
             string(value.as_bytes(), out)?
         }
         Bson::RawString(value) => string(value, out)?,
+        Bson::RawLegacy(value) => legacy::write(value, out, depth, limit)?,
         Bson::Document(doc) => write_document(doc, out, depth + 1, limit)?,
         Bson::Array(values) => write_array(values, out, depth + 1, limit)?,
         Bson::JavaScriptCodeWithScope(code) => {

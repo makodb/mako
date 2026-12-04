@@ -84,6 +84,14 @@ impl Function {
                 let length = match value.scalar() {
                     Some(Bson::String(value)) => value.len(),
                     Some(Bson::RawString(value)) => value.len(),
+                    Some(Bson::RawLegacy(value))
+                        if matches!(value.as_ref(), bson::RawLegacy::BinaryOld(_)) =>
+                    {
+                        let bson::RawLegacy::BinaryOld(bytes) = value.as_ref() else {
+                            unreachable!()
+                        };
+                        bytes.len()
+                    }
                     // The reference exposes the old binary subtype's embedded
                     // four-byte length as part of its binary content.
                     Some(Bson::Binary(value)) => {
@@ -91,9 +99,13 @@ impl Function {
                             + usize::from(value.subtype == BinarySubtype::BinaryOld) * 4
                     }
                     _ => {
-                        return Err(error(
+                        return Err(Error::new(
                             51276,
-                            "$binarySize requires a string or binary value",
+                            "Location51276",
+                            format!(
+                                "$binarySize requires a string or BinData argument, found: {}",
+                                super::inspection::type_name(Some(&value))
+                            ),
                         ))
                     }
                 };

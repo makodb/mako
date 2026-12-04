@@ -117,6 +117,9 @@ fn native_order(
     let (Some(a), Some(b)) = (left, right) else {
         return compare(left, right, equal).map(Some);
     };
+    if let (Data::Scalar(left), Data::Scalar(right)) = (a.data(), b.data()) {
+        return crate::compare::compare(left, right).map(Some);
+    }
     if rank(left) != rank(right)
         || a.identity() == b.identity()
         || matches!((a.data(), b.data()), (Data::Scalar(_), Data::Scalar(_)))
@@ -189,7 +192,7 @@ fn compare(
         return Ok(Ordering::Equal);
     }
     if let (Data::Scalar(left), Data::Scalar(right)) = (left.data(), right.data()) {
-        return crate::compare::compare(left, right);
+        return crate::compare::classic(left, right);
     }
     let pair = (left.identity(), right.identity());
     if equal.contains(&pair) {

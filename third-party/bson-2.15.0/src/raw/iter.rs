@@ -168,6 +168,11 @@ impl<'a> RawElement<'a> {
         self.kind
     }
 
+    /// The encoded payload, with the bounds checked by the raw iterator.
+    pub fn value_bytes(&self) -> &'a [u8] {
+        self.slice()
+    }
+
     pub fn value(&self) -> Result<RawBsonRef<'a>> {
         Ok(match self.kind {
             ElementType::Null => RawBsonRef::Null,
@@ -409,9 +414,10 @@ impl<'a> Iterator for RawIter<'a> {
                 ElementType::Array => self.next_document_len(offset)?,
                 ElementType::Binary => self.get_next_length_at(offset)? + 4 + 1,
                 ElementType::RegularExpression => {
-                    let pattern = self.doc.read_cstring_at(offset)?;
-                    let options = self.doc.read_cstring_at(offset + pattern.len() + 1)?;
-                    pattern.len() + 1 + options.len() + 1
+                    let tail = self.doc.as_bytes().get(offset..).ok_or_else(|| Error::malformed("truncated regex"))?;
+                    let pattern = tail.iter().position(|byte| *byte == 0).ok_or_else(|| Error::malformed("unterminated regex"))?;
+                    let options = tail[pattern + 1..].iter().position(|byte| *byte == 0).ok_or_else(|| Error::malformed("unterminated regex options"))?;
+                    pattern + 1 + options + 1
                 }
                 ElementType::DbPointer => read_len(&self.doc.as_bytes()[offset..])? + 12,
                 ElementType::Symbol => read_len(&self.doc.as_bytes()[offset..])?,

@@ -35,6 +35,7 @@ mod index_drop;
 #[cfg(test)]
 mod index_multikey;
 mod index_read;
+mod key_upgrade;
 mod record_sequence;
 mod sessions;
 #[cfg(test)]
@@ -85,6 +86,7 @@ impl Store {
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
         });
         store.prepare_record_sequence()?;
+        store.upgrade_ordered_keys()?;
         store.prepare_identifier_indexes()?;
         store.prepare_secondary_indexes()?;
         Ok(store)

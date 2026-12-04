@@ -5594,3 +5594,44 @@ statuses stay at 36 partial and 124 pending; completion and inventory-audit flag
 remain false. Raw field names, legacy value representation, duplicate fields,
 dotted sequence/body collisions, other commands' comment limits and the complete
 protocol audit remain open alongside the earlier feature stages.
+
+
+### Legacy BSON values and persistent index format 2
+
+The codec now preserves accepted legacy byte payloads without inventing UTF-8
+strings or changing BSON types. The six pending structural cases are resolved;
+all 390 structural histories now pass. Storage, updates, matching, sorting,
+expression comparisons/type/size and indexed access cover raw JavaScript,
+symbols, regexes, CodeWScope, DBPointer and noncanonical old binary. Regex tests
+cover invalid UTF-8, option precedence and both aggregation execution modes,
+including exact error bytes and preparation/execution phases.
+
+Index keys now retain subtype 2's entire outer payload. A startup migration
+updates old cached prefixes in four-entry transactions, preserves links and
+ordinals, and durably resumes interrupted work. The native interruption/rollback
+test verifies unchanged records and index contents after reopen. An actual old
+binary seeds nested identifiers, compound and multikey indexes, and large keys;
+the final binary passes 748 read/write/reopen comparisons after a 244-comparison
+old binary baseline. The index change is a forward migration.
+
+Validation passes 276 Rust tests, strict Clippy/build, 4,020 new legacy-value
+comparisons, 3,150 wire/compression/protocol checks, 10,204 session checks and all
+68 Node scenarios. The three Python groups are disjoint and total 17,374 checks.
+The 992 upgrade comparisons are separate. The runtime also repeats 390 structural
+and 14 protocol checks; those repeats are excluded from the distinct total.
+
+Failed attempts retain their original source and captures. These include the
+initial strict client-decoder gaps, reply-wrapper field-order comparison, native
+compile and fixture-count mistakes, and regex engine error diagnostics. One
+focused native runner selected zero tests; it establishes only Clippy/build,
+and the final full native run supplies the 276-test pass. Artifact hashes and
+executable/source bindings are in
+`tests/mongodb/legacy_bson_observations_provenance.json`.
+
+Full-suite expectations become 1,225,370 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. Earlier
+frozen full runs keep their own source and tool copies. Command statuses remain
+36 partial and 124 pending, with completion and inventory-audit flags false.
+Raw field names, duplicates, dotted sequence collisions, other commands' comment
+limits and broader legacy operator semantics remain pending, along with security,
+replication, distributed execution and the other feature stages.

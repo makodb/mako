@@ -13,7 +13,7 @@ use sto_rocksdb::Transaction;
 type Id = [u8; 12];
 const NIL: Id = [0; 12];
 const PREFIX: usize = 8192;
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 pub(crate) const NODE_KIND: u8 = 5;
 pub(crate) const ENTRY_KIND: u8 = 6;
 pub(crate) const MULTIKEY_KIND: u8 = 10;
@@ -57,6 +57,77 @@ pub(crate) fn prefix(kind: u8, namespace: &Id) -> Vec<u8> {
 }
 
 impl<'borrow, 'worker> Tree<'borrow, 'worker> {
+    /// Version 2 retains old-binary inner lengths in ordered keys. Version 1
+    /// accepted only canonical old binary, so this adds a constant prefix for
+    /// each equal-size/type group and preserves the order of every old entry.
+    /// Refreshing cached prefixes therefore preserves tree links and ordinals.
+    /// Startup finishes this resumable migration before exposing any reader.
+    pub(crate) fn upgrade_keys_batch(&mut self) -> Result<bool> {
+        if self.read_only {
+            return Err(invalid());
+        }
+        let root_key = self.key(NODE_KIND, None);
+        let Some(mut root) = self.get(&root_key)? else {
+            return Ok(true);
+        };
+        if root.len() < 14 || root[1] > 1 {
+            return Err(invalid());
+        }
+        if root[0] == VERSION {
+            return Ok(true);
+        }
+        if root[0] != 1 {
+            return Err(invalid());
+        }
+        let mut marker = root_key.clone();
+        // Nodes have exactly 12 bytes after the namespace. This longer suffix
+        // cannot overlap a node and is covered by ordinary namespace cleanup.
+        marker.extend_from_slice(b"ordered-key-upgrade");
+        let prefix = self.key(ENTRY_KIND, None);
+        let mut upper = self.key(ENTRY_KIND + 1, None);
+        upper.truncate(1);
+        let mut start = if let Some(after) = self.get(&marker)? {
+            if after.len() != prefix.len() + 12 || !after.starts_with(&prefix) {
+                return Err(invalid());
+            }
+            let mut start = after;
+            start.push(0);
+            start
+        } else {
+            prefix.clone()
+        };
+        let mut last = None;
+        for _ in 0..4 {
+            let next = self
+                .transaction
+                .scan(self.table, &start, Some(&upper), 1)?
+                .pop();
+            let Some((key, _)) = next.filter(|(key, _)| key.starts_with(&prefix)) else {
+                root[0] = VERSION;
+                self.transaction.put(self.table, &root_key, &root)?;
+                self.transaction.delete(self.table, &marker)?;
+                return Ok(true);
+            };
+            let id = key
+                .get(prefix.len()..)
+                .ok_or_else(invalid)?
+                .try_into()
+                .map_err(|_| invalid())?;
+            let mut entry = self.entry(id)?;
+            let document = self.document(&entry)?;
+            let encoded = self.ordered_entry_key(&entry, &document)?;
+            entry.prefix = encoded[..encoded.len().min(PREFIX)].to_vec();
+            entry.complete = encoded.len() <= PREFIX;
+            self.save_entry(id, &entry)?;
+            start = key.clone();
+            start.push(0);
+            last = Some(key);
+        }
+        self.transaction
+            .put(self.table, &marker, &last.ok_or_else(invalid)?)?;
+        Ok(false)
+    }
+
     pub fn new(
         transaction: &'borrow mut Transaction<'worker>,
         table: u64,

@@ -63,6 +63,30 @@ fn payload(value: &Bson, output: &mut Vec<u8>) -> Result<()> {
             string(value.as_bytes(), output);
         }
         Bson::RawString(value) => string(value, output),
+        Bson::RawLegacy(value) => match value.as_ref() {
+            bson::RawLegacy::Symbol(value) | bson::RawLegacy::JavaScriptCode(value) => {
+                string(value, output)
+            }
+            bson::RawLegacy::RegularExpression { pattern, options } => {
+                string(pattern, output);
+                string(options, output);
+            }
+            bson::RawLegacy::JavaScriptCodeWithScope { code, scope } => {
+                string(code, output);
+                document(scope, output)?;
+            }
+            bson::RawLegacy::DbPointer { namespace, id } => {
+                output.extend(((namespace.len() + 1) as u32).to_be_bytes());
+                output.extend(namespace);
+                output.push(0);
+                output.extend(id.bytes());
+            }
+            bson::RawLegacy::BinaryOld(bytes) => {
+                output.extend((bytes.len() as u32).to_be_bytes());
+                output.push(2);
+                output.extend(bytes);
+            }
+        },
         Bson::Document(value) => document(value, output)?,
         Bson::Array(values) => {
             for value in values {
@@ -75,6 +99,9 @@ fn payload(value: &Bson, output: &mut Vec<u8>) -> Result<()> {
             let length = value.bytes.len() + if subtype == 2 { 4 } else { 0 };
             output.extend((length as u32).to_be_bytes());
             output.push(subtype);
+            if subtype == 2 {
+                output.extend((value.bytes.len() as u32).to_le_bytes());
+            }
             output.extend(&value.bytes);
         }
         Bson::ObjectId(value) => output.extend(value.bytes()),
@@ -233,6 +260,28 @@ mod tests {
             pattern: "a".into(),
             options: "i".into(),
         }));
+        for bytes in [vec![], vec![0], vec![255], vec![0; 4], vec![255; 8]] {
+            use bson::RawLegacy;
+            for value in [
+                RawLegacy::BinaryOld(bytes.clone()),
+                RawLegacy::Symbol(bytes.clone()),
+                RawLegacy::JavaScriptCode(bytes.clone()),
+                RawLegacy::JavaScriptCodeWithScope {
+                    code: bytes.clone(),
+                    scope: doc! {"v": 1},
+                },
+                RawLegacy::DbPointer {
+                    namespace: bytes.clone(),
+                    id: bson::oid::ObjectId::from_bytes([0; 12]),
+                },
+                RawLegacy::RegularExpression {
+                    pattern: bytes.clone(),
+                    options: vec![255],
+                },
+            ] {
+                values.push(Bson::RawLegacy(Box::new(value)));
+            }
+        }
         let nested = values
             .iter()
             .take(32)

@@ -660,10 +660,36 @@ fn validate_element(
     preserve_duplicates: bool,
     ordered_documents: &[&bson::RawDocument],
 ) -> io::Result<bool> {
-    // Raw iteration validates lengths and terminators without interpreting
-    // string payload bytes as UTF-8. Names and other text keep their checks.
-    if element.element_type() == bson::spec::ElementType::String {
+    // The structural validator has already checked these scalar payloads.
+    // The client BSON model cannot decode all server-accepted legacy bytes.
+    use bson::spec::ElementType;
+    if matches!(
+        element.element_type(),
+        ElementType::String
+            | ElementType::JavaScriptCode
+            | ElementType::Symbol
+            | ElementType::RegularExpression
+            | ElementType::Binary
+            | ElementType::DbPointer
+    ) {
         return Ok(true);
+    }
+    if element.element_type() == ElementType::JavaScriptCodeWithScope {
+        let bytes = element.value_bytes();
+        let header = bytes
+            .get(4..8)
+            .ok_or_else(|| invalid("truncated code scope"))?;
+        let size = u32::from_le_bytes(header.try_into().unwrap()) as usize;
+        let scope = bytes
+            .get(8 + size..)
+            .ok_or_else(|| invalid("invalid code scope size"))?;
+        return validate_document(
+            bson::RawDocument::from_bytes(scope).map_err(|error| invalid(error.to_string()))?,
+            depth + 2,
+            preserve_duplicates,
+            ordered_documents,
+            false,
+        );
     }
     validate_value(
         element

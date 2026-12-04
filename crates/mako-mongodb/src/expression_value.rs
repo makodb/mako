@@ -126,7 +126,9 @@ impl Value {
                 let budget = match &value {
                     // Value + scoped-code storage is 80 bytes; BSON's length
                     // headers and terminator contribute nine bytes instead.
-                    Bson::JavaScriptCodeWithScope(_) => bytes.saturating_add(71),
+                    value if crate::legacy_value::scope(value).is_some() => {
+                        bytes.saturating_add(71)
+                    }
                     _ => memory,
                 };
                 Ok(Self(Arc::new(Inner {
@@ -490,6 +492,18 @@ fn scalar_memory(value: &Bson, bytes: usize) -> usize {
         }
         Bson::Decimal128(_) => 48,
         Bson::JavaScriptCodeWithScope(_) | Bson::DbPointer(_) => 80 + bytes,
+        Bson::RawLegacy(value) => match value.as_ref() {
+            bson::RawLegacy::Symbol(value) | bson::RawLegacy::JavaScriptCode(value) => {
+                string(value.len())
+            }
+            bson::RawLegacy::RegularExpression { pattern, options } => {
+                string(pattern.len() + options.len() + 1)
+            }
+            bson::RawLegacy::BinaryOld(value) => 40 + value.len(),
+            bson::RawLegacy::JavaScriptCodeWithScope { .. } | bson::RawLegacy::DbPointer { .. } => {
+                80 + bytes
+            }
+        },
         _ => 16,
     }
 }
@@ -500,8 +514,14 @@ fn bson_depth(value: &Bson) -> usize {
     match value {
         Bson::Document(document) => 1 + document.values().map(bson_depth).max().unwrap_or(0),
         Bson::Array(values) => 1 + values.iter().map(bson_depth).max().unwrap_or(0),
-        Bson::JavaScriptCodeWithScope(value) => {
-            1 + value.scope.values().map(bson_depth).max().unwrap_or(0)
+        value if crate::legacy_value::scope(value).is_some() => {
+            1 + crate::legacy_value::scope(value)
+                .unwrap()
+                .1
+                .values()
+                .map(bson_depth)
+                .max()
+                .unwrap_or(0)
         }
         _ => 0,
     }
@@ -635,6 +655,7 @@ mod tests {
             "regex": Bson::RegularExpression(Regex { pattern: "x".into(), options: "miim".into() }),
             "old_binary": Bson::Binary(Binary { subtype: BinarySubtype::BinaryOld, bytes: vec![0, 1, 2] }),
             "scope": Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope { code: "x".into(), scope: doc! { "a": [1, { "x": 2 }] } }),
+            "raw_scope": Bson::RawLegacy(Box::new(bson::RawLegacy::JavaScriptCodeWithScope { code: vec![255], scope: doc! { "a": [1, { "x": 2 }] } })),
         };
         let value = Value::from_document(document.clone()).unwrap();
         let bytes = crate::codec::encode(&document).unwrap();

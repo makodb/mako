@@ -214,6 +214,16 @@ fn encode_value(id: &Bson, depth: usize) -> Result<Vec<u8>> {
             Ok(key)
         }
         Bson::Symbol(value) => bson_key(Bson::String(value.clone())),
+        Bson::RawLegacy(value) => match value.as_ref() {
+            bson::RawLegacy::Symbol(value) => bson_key(Bson::from_string_bytes(value.clone())),
+            bson::RawLegacy::JavaScriptCodeWithScope { code, scope } => {
+                let mut key = vec![0, 0, 0, 0, 4];
+                component(&mut key, code)?;
+                component(&mut key, &encode_document(scope, depth + 1)?)?;
+                Ok(key)
+            }
+            _ => bson_key(id.clone()),
+        },
         _ => bson_key(id.clone()),
     }
 }
@@ -236,10 +246,12 @@ fn component(key: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn validate_id(id: &Bson) -> Result<()> {
-    if matches!(
-        id,
-        Bson::Array(_) | Bson::RegularExpression(_) | Bson::Undefined
-    ) {
+    if crate::legacy_value::is_regex(id)
+        || matches!(
+            id,
+            Bson::Array(_) | Bson::RegularExpression(_) | Bson::Undefined
+        )
+    {
         return Err(Error::new(
             53,
             "InvalidIdField",

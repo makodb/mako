@@ -63,6 +63,7 @@ impl Serialize for Bson {
             Bson::Double(v) => serializer.serialize_f64(*v),
             Bson::String(v) => serializer.serialize_str(v),
             Bson::RawString(_) => Err(ser::Error::custom("raw BSON strings require the server codec")),
+            Bson::RawLegacy(_) => Err(ser::Error::custom("raw legacy BSON values require the server codec")),
             Bson::Array(v) => v.serialize(serializer),
             Bson::Document(v) => v.serialize(serializer),
             Bson::Boolean(v) => serializer.serialize_bool(*v),

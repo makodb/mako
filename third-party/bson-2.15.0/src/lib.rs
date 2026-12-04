@@ -288,6 +288,7 @@
 pub use self::{
     binary::Binary,
     bson::{Array, Bson, DbPointer, Document, JavaScriptCodeWithScope, Regex, Timestamp},
+    legacy::RawLegacy,
     datetime::DateTime,
     de::{
         from_bson,
@@ -334,6 +335,7 @@ mod macros;
 mod base64;
 pub mod binary;
 mod bson;
+mod legacy;
 pub mod datetime;
 pub mod de;
 pub mod decimal128;

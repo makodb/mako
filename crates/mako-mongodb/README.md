@@ -1262,12 +1262,46 @@ This increment adds 750 passing wire comparisons and resolves 91 previously
 recorded corruption cases. The 606-case corpus checks transport failures and
 compressed/plain equivalence wherever decompression succeeds. The remaining
 28 malformed-name cases are retained in
-`compression_parser_gaps.json`. Six additional accepted legacy-value cases in
-`wire_bson_pending.json` remain unsupported by the owned BSON representation:
-non-UTF-8 JavaScript, symbols and regex text, and noncanonical old binary values.
-They are exercised but excluded from passing comparison counts.
+`compression_parser_gaps.json`. The six accepted legacy-value cases formerly listed in
+`wire_bson_pending.json` now pass. The list is empty, and the native structural
+fixture includes all 390 captured histories.
 
 Evidence is indexed in `tests/mongodb/wire_bson_observations_provenance.json`.
 Raw field names, duplicate-field behavior, dotted document-sequence collisions,
 other commands' comment limits and the broader protocol audit remain unfinished.
 These checks do not establish complete BSON or MongoDB compatibility.
+
+
+## Legacy BSON payloads and index upgrades
+
+The server codec preserves non-UTF-8 JavaScript, symbols, regex patterns and
+options, CodeWScope code and DBPointer namespaces. It also retains old binary
+subtype 2 payloads with missing or inconsistent inner lengths. These values keep
+their original BSON types and bytes through storage and replies. The vendored
+BSON type exposes them as `RawLegacy`; its generic Serde serializers reject
+them, so server paths use the byte-preserving codec.
+
+Matching, comparison, indexing, expression type/size checks and regex validation
+have captured reference coverage. Classic DBPointer comparison uses namespace
+length and ObjectId, while BSON predicates and native expression comparison also
+compare namespace bytes. Raw regex validation preserves error bytes and the
+distinct classic/native error phases. Expression limits account for raw values
+and nested JavaScript scopes.
+
+Index format 2 includes old binary's complete payload. Startup upgrades format 1
+identifier and secondary entries in bounded transactions before serving clients.
+It preserves record data, tree links and multikey ordinals, and resumes from a
+durable marker after interruption. Older adapter binaries cannot open format 2
+indexes. The migration has rollback/interruption coverage and an actual old-to-new
+binary test covering nested identifiers, compound/multikey indexes and large keys.
+
+This increment registers 4,020 legacy-value comparisons and resolves the six
+excluded structural cases. Validation passes 276 Rust tests, strict Clippy/build,
+17,374 distinct targeted Python checks, 992 upgrade comparisons and all 68 Node
+scenarios. Of the upgrade comparisons, 244 establish the old binary baseline and
+748 exercise the final binary. Evidence is indexed in
+`tests/mongodb/legacy_bson_observations_provenance.json`.
+
+Raw field names, duplicate fields, broader legacy-value operator behavior and the
+remaining protocol audit are unfinished. The 28 malformed-name cases remain
+explicit. This is partial MongoDB compatibility.

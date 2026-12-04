@@ -6,24 +6,25 @@ use bson::{Bson, Document};
 use std::cmp::Ordering;
 
 pub(crate) fn rank(value: &Bson) -> i32 {
-    match value {
-        Bson::MinKey => -1,
-        Bson::Undefined => 0,
-        Bson::Null => 5,
-        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => 10,
-        Bson::String(_) | Bson::RawString(_) | Bson::Symbol(_) => 15,
-        Bson::Document(_) => 20,
-        Bson::Array(_) => 25,
-        Bson::Binary(_) => 30,
-        Bson::ObjectId(_) => 35,
-        Bson::Boolean(_) => 40,
-        Bson::DateTime(_) => 45,
-        Bson::Timestamp(_) => 47,
-        Bson::RegularExpression(_) => 50,
-        Bson::DbPointer(_) => 55,
-        Bson::JavaScriptCode(_) => 60,
-        Bson::JavaScriptCodeWithScope(_) => 65,
-        Bson::MaxKey => 127,
+    use bson::spec::ElementType::*;
+    match value.element_type() {
+        MinKey => -1,
+        Undefined => 0,
+        Null => 5,
+        Int32 | Int64 | Double | Decimal128 => 10,
+        String | Symbol => 15,
+        EmbeddedDocument => 20,
+        Array => 25,
+        Binary => 30,
+        ObjectId => 35,
+        Boolean => 40,
+        DateTime => 45,
+        Timestamp => 47,
+        RegularExpression => 50,
+        DbPointer => 55,
+        JavaScriptCode => 60,
+        JavaScriptCodeWithScope => 65,
+        MaxKey => 127,
     }
 }
 
@@ -44,13 +45,40 @@ pub(crate) fn compare(left: &Bson, right: &Bson) -> Result<Ordering> {
         return compare_numbers(left, right);
     }
     if rank(left) == 15 {
-        fn bytes(value: &Bson) -> &[u8] {
-            match value {
-                Bson::Symbol(text) => text.as_bytes(),
-                value => value.as_string_bytes().expect("string comparison rank"),
+        return Ok(crate::legacy_value::text(left)
+            .unwrap()
+            .cmp(crate::legacy_value::text(right).unwrap()));
+    }
+    if matches!(left, Bson::RawLegacy(_)) || matches!(right, Bson::RawLegacy(_)) {
+        return Ok(match rank(left) {
+            30 => {
+                let l = crate::codec::encode(&bson::doc! {"": left.clone()})?;
+                let r = crate::codec::encode(&bson::doc! {"": right.clone()})?;
+                l.len().cmp(&r.len()).then_with(|| l[10..].cmp(&r[10..]))
             }
-        }
-        return Ok(bytes(left).cmp(bytes(right)));
+            50 => crate::legacy_value::regex(left)
+                .unwrap()
+                .cmp(&crate::legacy_value::regex(right).unwrap()),
+            55 => {
+                let l = crate::codec::encode(&bson::doc! {"": left.clone()})?;
+                let r = crate::codec::encode(&bson::doc! {"": right.clone()})?;
+                l.len().cmp(&r.len()).then_with(|| l[10..].cmp(&r[10..]))
+            }
+            60 => crate::legacy_value::text(left)
+                .unwrap()
+                .cmp(crate::legacy_value::text(right).unwrap()),
+            65 => {
+                let (lc, ls) = crate::legacy_value::scope(left).unwrap();
+                let (rc, rs) = crate::legacy_value::scope(right).unwrap();
+                let order = lc.cmp(rc);
+                if order == Ordering::Equal {
+                    compare_documents(ls, rs)?
+                } else {
+                    order
+                }
+            }
+            _ => unreachable!("raw legacy comparison rank"),
+        });
     }
     Ok(match (left, right) {
         (Bson::Document(l), Bson::Document(r)) => compare_documents(l, r)?,
@@ -114,4 +142,46 @@ fn compare_documents(left: &Document, right: &Document) -> Result<Ordering> {
         }
     }
     Ok(left.len().cmp(&right.len()))
+}
+
+/// The classic Value comparator has a historical DBPointer distinction: equal
+/// namespace lengths are followed by ObjectId comparison, ignoring namespace
+/// contents. BSON predicates and index keys still compare the namespace bytes.
+pub(crate) fn classic(left: &Bson, right: &Bson) -> Result<Ordering> {
+    if rank(left) != rank(right) {
+        return compare(left, right);
+    }
+    if rank(left) == 55 {
+        let l = crate::codec::encode(&bson::doc! {"":left.clone()})?;
+        let r = crate::codec::encode(&bson::doc! {"":right.clone()})?;
+        return Ok(l
+            .len()
+            .cmp(&r.len())
+            .then_with(|| l[l.len() - 13..l.len() - 1].cmp(&r[r.len() - 13..r.len() - 1])));
+    }
+    match (left, right) {
+        (Bson::Document(left), Bson::Document(right)) => {
+            for ((lk, lv), (rk, rv)) in left.iter().zip(right) {
+                let order = rank(lv).cmp(&rank(rv)).then_with(|| lk.cmp(rk));
+                if order != Ordering::Equal {
+                    return Ok(order);
+                }
+                let order = classic(lv, rv)?;
+                if order != Ordering::Equal {
+                    return Ok(order);
+                }
+            }
+            Ok(left.len().cmp(&right.len()))
+        }
+        (Bson::Array(left), Bson::Array(right)) => {
+            for (left, right) in left.iter().zip(right) {
+                let order = classic(left, right)?;
+                if order != Ordering::Equal {
+                    return Ok(order);
+                }
+            }
+            Ok(left.len().cmp(&right.len()))
+        }
+        _ => compare(left, right),
+    }
 }

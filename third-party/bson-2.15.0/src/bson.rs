@@ -48,6 +48,8 @@ pub enum Bson {
     String(String),
     /// String bytes retained for MongoDB server compatibility, including invalid UTF-8.
     RawString(Vec<u8>),
+    /// Byte-preserving legacy values for MongoDB server compatibility.
+    RawLegacy(Box<crate::RawLegacy>),
     /// Array
     Array(Array),
     /// Embedded document
@@ -108,6 +110,7 @@ impl Hash for Bson {
             }
             Bson::String(x) => x.hash(state),
             Bson::RawString(x) => x.hash(state),
+            Bson::RawLegacy(x) => x.hash(state),
             Bson::Array(x) => x.hash(state),
             Bson::Document(x) => x.hash(state),
             Bson::Boolean(x) => x.hash(state),
@@ -137,6 +140,7 @@ impl Display for Bson {
             Bson::Double(f) => write!(fmt, "{}", f),
             Bson::String(ref s) => write!(fmt, "\"{}\"", s),
             Bson::RawString(ref bytes) => write!(fmt, "RawString({})", hex::encode(bytes)),
+            Bson::RawLegacy(ref value) => write!(fmt, "RawLegacy({value:?})"),
             Bson::Array(ref vec) => {
                 fmt.write_str("[")?;
 
@@ -214,6 +218,7 @@ impl Debug for Bson {
             Bson::Double(f) => fmt.debug_tuple("Double").field(&f).finish(),
             Bson::String(ref s) => fmt.debug_tuple("String").field(s).finish(),
             Bson::RawString(ref bytes) => fmt.debug_tuple("RawString").field(bytes).finish(),
+            Bson::RawLegacy(ref value) => fmt.debug_tuple("RawLegacy").field(value).finish(),
             Bson::Array(ref vec) => {
                 write!(fmt, "Array(")?;
                 Debug::fmt(vec, fmt)?;
@@ -513,6 +518,7 @@ impl Bson {
             Bson::String(v) => json!(v),
             // Diagnostic extension only; standard Extended JSON requires UTF-8.
             Bson::RawString(bytes) => json!({"$makoRawString": {"hex": hex::encode(bytes)}}),
+            Bson::RawLegacy(value) => json!({"$makoRawLegacy": format!("{value:?}")}),
             Bson::Array(v) => Value::Array(v.into_iter().map(Bson::into_relaxed_extjson).collect()),
             Bson::Document(v) => Value::Object(
                 v.into_iter()
@@ -628,6 +634,7 @@ impl Bson {
         match *self {
             Bson::Double(..) => ElementType::Double,
             Bson::String(..) | Bson::RawString(..) => ElementType::String,
+            Bson::RawLegacy(ref value) => value.element_type(),
             Bson::Array(..) => ElementType::Array,
             Bson::Document(..) => ElementType::EmbeddedDocument,
             Bson::Boolean(..) => ElementType::Boolean,

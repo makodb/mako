@@ -1,6 +1,6 @@
 //! Find sort keys and bounded external sorting. Temporary runs are anonymous
 //! files; errors and cursor destruction release them through ordinary ownership.
-use crate::compare::compare;
+use crate::compare::classic as compare;
 use crate::error::{Error, Result};
 use crate::expression::field_path;
 use crate::key::{numeric_i32, numeric_integer};

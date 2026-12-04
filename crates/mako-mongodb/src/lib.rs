@@ -39,6 +39,7 @@ mod index_scan;
 mod index_spec;
 mod insert;
 mod key;
+mod legacy_value;
 mod merge_slots;
 mod n_accumulator;
 mod n_selection;

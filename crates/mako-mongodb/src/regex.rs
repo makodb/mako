@@ -62,6 +62,7 @@ impl Regex {
     }
 
     pub fn new(pattern: &str, options: &str) -> Result<Self> {
+        validate_options(options.as_bytes())?;
         let mut builder = RegexBuilder::new();
         builder.utf(true);
         for option in options.chars() {
@@ -79,7 +80,7 @@ impl Regex {
                     builder.extended(true);
                 }
                 'u' => {}
-                _ => return Err(Error::new(51108, "Location51108", "invalid regex option")),
+                _ => unreachable!("validated ASCII regex options"),
             }
         }
         if pattern.contains('\0') {
@@ -87,13 +88,7 @@ impl Regex {
                 "regular expression cannot contain an embedded null byte",
             ));
         }
-        let compiled = builder.build(pattern).map_err(|error| {
-            Error::new(
-                51091,
-                "Location51091",
-                format!("regular expression is invalid: {error}"),
-            )
-        })?;
+        let compiled = builder.build(pattern).map_err(compile_error)?;
         Ok(Self {
             compiled,
             options: options.to_owned(),
@@ -108,8 +103,10 @@ impl Regex {
                 "$regex" => match value {
                     Bson::String(value) => pattern = value.as_bytes(),
                     Bson::RawString(value) => pattern = value,
-                    Bson::RegularExpression(value) => {
-                        if !value.options.is_empty() {
+                    value if crate::legacy_value::is_regex(value) => {
+                        let (regex_pattern, regex_options) =
+                            crate::legacy_value::regex(value).unwrap();
+                        if !regex_options.is_empty() {
                             if !options.is_empty() {
                                 return Err(Error::new(
                                     51074,
@@ -117,9 +114,9 @@ impl Regex {
                                     "options set in both $regex and $options",
                                 ));
                             }
-                            options = value.options.as_bytes();
+                            options = regex_options;
                         }
-                        pattern = value.pattern.as_bytes();
+                        pattern = regex_pattern;
                     }
                     _ => return Err(Error::bad_value("$regex has to be a string")),
                 },
@@ -141,21 +138,13 @@ impl Regex {
         }
         // Option validation precedes pattern compilation, including malformed
         // string bytes. Keep parser type errors ahead of both checks.
-        if options.iter().any(|byte| !b"imsxu".contains(byte)) {
-            return Err(Error::new(51108, "Location51108", "invalid regex option"));
-        }
+        validate_options(options)?;
         if pattern.contains(&0) {
             return Err(Error::bad_value(
                 "regular expression cannot contain an embedded null byte",
             ));
         }
-        let pattern = std::str::from_utf8(pattern).map_err(|_| {
-            Error::new(
-                51091,
-                "Location51091",
-                "regular expression is not valid UTF-8",
-            )
-        })?;
+        let pattern = std::str::from_utf8(pattern).map_err(|_| invalid_utf8(pattern))?;
         Self::new(
             pattern,
             std::str::from_utf8(options).expect("validated ASCII options"),
@@ -163,9 +152,20 @@ impl Regex {
     }
 
     pub fn matches(&self, value: &Bson) -> Result<bool> {
+        if let Some((pattern, options)) = crate::legacy_value::regex(value) {
+            return Ok(
+                pattern == self.compiled.as_str().as_bytes() && options == self.options.as_bytes()
+            );
+        }
         let text = match value {
             Bson::String(text) | Bson::Symbol(text) => text.as_bytes(),
             Bson::RawString(text) => text,
+            Bson::RawLegacy(value) if matches!(value.as_ref(), bson::RawLegacy::Symbol(_)) => {
+                let bson::RawLegacy::Symbol(text) = value.as_ref() else {
+                    unreachable!()
+                };
+                text
+            }
             Bson::RegularExpression(value) => {
                 return Ok(value.pattern == self.compiled.as_str() && value.options == self.options);
             }
@@ -189,6 +189,65 @@ impl Regex {
         }
         Ok(true)
     }
+}
+
+fn validate_options(options: &[u8]) -> Result<()> {
+    if let Some(byte) = options.iter().find(|byte| !b"imsxu".contains(byte)) {
+        let mut message = b" invalid flag in regex options: ".to_vec();
+        message.push(*byte);
+        return Err(Error::from_bytes(51108, "Location51108", message));
+    }
+    Ok(())
+}
+
+fn compile_error(error: pcre2::Error) -> Error {
+    Error::new(
+        51091,
+        "Location51091",
+        format!("Regular expression is invalid: {}", compile_message(error)),
+    )
+}
+
+pub(crate) fn compile_message(error: pcre2::Error) -> String {
+    let text = error.to_string();
+    let message = text
+        .strip_prefix("PCRE2: error matching: ")
+        .or_else(|| text.strip_prefix("PCRE2: error compiling pattern: "))
+        .or_else(|| {
+            text.strip_prefix("PCRE2: error compiling pattern at offset ")
+                .and_then(|tail| tail.split_once(": ").map(|(_, text)| text))
+        })
+        .unwrap_or(&text);
+    message.to_owned()
+}
+
+fn invalid_utf8(pattern: &[u8]) -> Error {
+    Error::new(
+        51091,
+        "Location51091",
+        format!(
+            "Regular expression is invalid: {}",
+            invalid_utf8_message(pattern)
+        ),
+    )
+}
+
+pub(crate) fn invalid_utf8_message(pattern: &[u8]) -> String {
+    // Compilation and matching use PCRE2's same UTF-8 validator. Matching an
+    // empty UTF pattern obtains its precise error through the safe byte API;
+    // no invalid Rust string or unchecked native call is constructed.
+    static VALIDATOR: std::sync::OnceLock<Compiled> = std::sync::OnceLock::new();
+    let validator = VALIDATOR.get_or_init(|| {
+        RegexBuilder::new()
+            .utf(true)
+            .build("")
+            .expect("empty UTF pattern")
+    });
+    validator
+        .is_match(pattern)
+        .err()
+        .map(compile_message)
+        .unwrap_or_else(|| "invalid UTF-8".into())
 }
 
 /// The 8.0 prefix analysis operates on bytes, including optional trailing UTF-8

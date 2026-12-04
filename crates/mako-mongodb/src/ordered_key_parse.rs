@@ -132,12 +132,8 @@ impl Reader<'_> {
             },
             32 => {
                 let length = self.length()?;
-                let subtype = self.byte()?;
-                self.skip(if subtype == 2 {
-                    length.checked_sub(4).ok_or_else(invalid)?
-                } else {
-                    length
-                })
+                self.byte()?;
+                self.skip(length)
             }
             37 => self.skip(12),
             42 => {

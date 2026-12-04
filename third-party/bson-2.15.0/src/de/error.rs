@@ -144,6 +144,7 @@ impl Bson {
             Bson::RegularExpression(_) => Unexpected::Other("regex"),
             Bson::String(s) => Unexpected::Str(s.as_str()),
             Bson::RawString(_) => Unexpected::Other("raw BSON string"),
+            Bson::RawLegacy(_) => Unexpected::Other("raw legacy BSON value"),
             Bson::Symbol(_) => Unexpected::Other("symbol"),
             Bson::Timestamp(_) => Unexpected::Other("timestamp"),
             Bson::DateTime(_) => Unexpected::Other("datetime"),

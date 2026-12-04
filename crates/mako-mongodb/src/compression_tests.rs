@@ -68,7 +68,7 @@ fn captured_compressed_and_legacy_exchanges_preserve_connection_behavior() {
 #[test]
 fn structural_bson_errors_preserve_diagnostics_and_connection_behavior() {
     let rows = include_str!("../tests/fixtures/wire_bson.tsv");
-    assert_eq!(rows.lines().count(), 384);
+    assert_eq!(rows.lines().count(), 390);
     assert_histories(rows);
 }
 

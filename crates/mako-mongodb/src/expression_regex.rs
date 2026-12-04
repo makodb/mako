@@ -65,7 +65,7 @@ impl Function {
                 .map(constant)
                 .unwrap_or(Some(Value::null()));
             if let Some(options) = options {
-                self.constant = Some(classic_pattern(&pattern, &options)?);
+                self.constant = Some(classic_pattern(self.name, &pattern, &options)?);
             }
         }
         Ok(self)
@@ -74,9 +74,12 @@ impl Function {
     pub fn validate_native(&self) -> Result<()> {
         if self.constant.is_some() && self.options.is_some() {
             if let Some(pattern) = constant(&self.pattern) {
-                if matches!(pattern.scalar(), Some(Bson::RegularExpression(value)) if !value.options.is_empty())
+                if pattern
+                    .scalar()
+                    .and_then(crate::legacy_value::regex)
+                    .is_some_and(|(_, options)| !options.is_empty())
                 {
-                    return Err(error(5073406));
+                    return Err(named_error(self.name, 5073406).before_execution());
                 }
             }
         }
@@ -166,7 +169,7 @@ impl Function {
         let compiled = if let Some(compiled) = &self.constant {
             compiled.as_ref()
         } else if self.classic {
-            dynamic = classic_pattern(&pattern, &options.unwrap())?;
+            dynamic = classic_pattern(self.name, &pattern, &options.unwrap())?;
             dynamic.as_ref()
         } else {
             if super::strings::known_null(&self.pattern)
@@ -184,7 +187,7 @@ impl Function {
             if pattern.is_missing() {
                 return Ok(Value::missing());
             }
-            dynamic = native_pattern(&pattern, options.as_ref().map(|v| v.as_ref()))?;
+            dynamic = native_pattern(self.name, &pattern, options.as_ref().map(|v| v.as_ref()))?;
             dynamic.as_ref()
         };
         if input.is_nullish() {
@@ -287,54 +290,53 @@ fn constant(value: &Expression) -> Option<Value> {
     }
 }
 
-fn classic_pattern(pattern: &Value, options: &Value) -> Result<Option<Regex>> {
+fn classic_pattern(name: &str, pattern: &Value, options: &Value) -> Result<Option<Regex>> {
     if !pattern.is_nullish()
-        && !matches!(
-            pattern.scalar(),
-            Some(Bson::String(_) | Bson::RawString(_) | Bson::RegularExpression(_))
-        )
+        && !pattern.scalar().is_some_and(|value| {
+            value.as_string_bytes().is_some() || crate::legacy_value::is_regex(value)
+        })
     {
-        return Err(error(51105));
+        return Err(classic_error(name, 51105));
     }
     if !options.is_nullish() && options.scalar().and_then(Bson::as_string_bytes).is_none() {
-        return Err(error(51106));
+        return Err(classic_error(name, 51106));
     }
     let mut flags = options
         .scalar()
         .and_then(Bson::as_string_bytes)
         .unwrap_or(b"");
-    let text = match pattern.scalar() {
-        Some(Bson::RegularExpression(value)) => {
-            if !value.options.is_empty() {
+    let text = match pattern.scalar().and_then(crate::legacy_value::regex) {
+        Some((pattern, options_bytes)) => {
+            if !options_bytes.is_empty() {
                 if !options.is_nullish() {
-                    return Err(error(51107));
+                    return Err(classic_error(name, 51107));
                 }
-                flags = value.options.as_bytes();
+                flags = options_bytes;
             }
-            Some(value.pattern.as_bytes())
+            Some(pattern)
         }
-        Some(value) => value.as_string_bytes(),
-        None => None,
+        None => pattern.scalar().and_then(Bson::as_string_bytes),
     };
     if text.is_some_and(|v| v.contains(&0)) {
-        return Err(error(51109));
+        return Err(classic_error(name, 51109));
     }
     if flags.contains(&0) {
-        return Err(error(51110));
+        return Err(classic_error(name, 51110));
     }
-    text.map(|v| compile(v, flags, 51111)).transpose()
+    text.map(|v| compile(name, v, flags, 51111)).transpose()
 }
 
-fn native_pattern(pattern: &Value, options: Option<Option<&Value>>) -> Result<Option<Regex>> {
+fn native_pattern(
+    name: &str,
+    pattern: &Value,
+    options: Option<Option<&Value>>,
+) -> Result<Option<Regex>> {
     // Native lowering can inline validation into the non-null branch while
     // retaining the outer options binding. Its evaluation is handled above.
     if matches!(pattern.scalar(), Some(Bson::Null)) {
         return Ok(None);
     }
-    let literal = match pattern.scalar() {
-        Some(Bson::RegularExpression(v)) => Some(v),
-        _ => None,
-    };
+    let literal = pattern.scalar().and_then(crate::legacy_value::regex);
     let text = if let Some(options) = options {
         let flags = match options {
             Some(value) if matches!(value.scalar(), Some(Bson::Null)) => b"".as_slice(),
@@ -342,16 +344,16 @@ fn native_pattern(pattern: &Value, options: Option<Option<&Value>>) -> Result<Op
                 .scalar()
                 .and_then(Bson::as_string_bytes)
                 .ok_or_else(|| error(5126603))?,
-            None => return Err(error(5073403)),
+            None => return Err(named_error(name, 5073403)),
         };
         if flags.contains(&0) {
             return Err(error(5126604));
         }
-        if !flags.is_empty() && literal.is_some_and(|v| !v.options.is_empty()) {
-            return Err(error(5126605));
+        if !flags.is_empty() && literal.is_some_and(|(_, options)| !options.is_empty()) {
+            return Err(named_error(name, 5126605));
         }
         let flags = if flags.is_empty() {
-            literal.map(|v| v.options.as_bytes()).unwrap_or(flags)
+            literal.map(|(_, options)| options).unwrap_or(flags)
         } else {
             flags
         };
@@ -361,17 +363,17 @@ fn native_pattern(pattern: &Value, options: Option<Option<&Value>>) -> Result<Op
         let text = pattern
             .scalar()
             .and_then(Bson::as_string_bytes)
-            .ok_or_else(|| error(5073403))?;
+            .ok_or_else(|| named_error(name, 5073403))?;
         if text.contains(&0) {
-            return Err(error(5073403));
+            return Err(named_error(name, 5073403));
         }
-        return compile(text, flags, 5073402).map(Some);
+        return compile(name, text, flags, 5073402).map(Some);
     } else {
         if matches!(pattern.scalar(), Some(Bson::Null)) {
             return Ok(None);
         }
         match literal {
-            Some(value) => value.pattern.as_bytes(),
+            Some((pattern, _)) => pattern,
             None => pattern
                 .scalar()
                 .and_then(Bson::as_string_bytes)
@@ -382,14 +384,15 @@ fn native_pattern(pattern: &Value, options: Option<Option<&Value>>) -> Result<Op
         return Err(error(5126602));
     }
     compile(
+        name,
         text,
-        literal.map(|v| v.options.as_bytes()).unwrap_or(b""),
+        literal.map(|(_, options)| options).unwrap_or(b""),
         5073402,
     )
     .map(Some)
 }
 
-fn compile(pattern: &[u8], flags: &[u8], code: i32) -> Result<Regex> {
+fn compile(name: &str, pattern: &[u8], flags: &[u8], code: i32) -> Result<Regex> {
     let mut builder = RegexBuilder::new();
     builder.utf(true);
     for byte in flags {
@@ -407,11 +410,56 @@ fn compile(pattern: &[u8], flags: &[u8], code: i32) -> Result<Regex> {
                 builder.extended(true);
             }
             b'u' => {}
-            _ => return Err(error(51108)),
+            _ => {
+                let context = if code == 51111 { name } else { "" };
+                let mut message = format!("{context} invalid flag in regex options: ").into_bytes();
+                message.push(*byte);
+                return Err(Error::from_bytes(51108, "Location51108", message));
+            }
         }
     }
-    let pattern = std::str::from_utf8(pattern).map_err(|_| error(code))?;
-    builder.build(pattern).map_err(|_| error(code))
+    let failure = |message| {
+        if code == 51111 {
+            Error::new(
+                code,
+                "Location51111",
+                format!("Invalid Regex in {name}: {message}"),
+            )
+        } else {
+            Error::new(code, "Location5073402", format!("Invalid Regex: {message}"))
+        }
+    };
+    let pattern = std::str::from_utf8(pattern)
+        .map_err(|_| failure(crate::regex::invalid_utf8_message(pattern)))?;
+    builder
+        .build(pattern)
+        .map_err(|error| failure(crate::regex::compile_message(error)))
+}
+
+fn classic_error(name: &str, code: i32) -> Error {
+    let suffix = match code {
+        51105 => " needs 'regex' to be of type string or regex",
+        51106 => " needs 'options' to be of type string",
+        51107 => ": found regex option(s) specified in both 'regex' and 'option' fields",
+        51109 => ": regular expression cannot contain an embedded null byte",
+        51110 => ": regular expression options cannot contain an embedded null byte",
+        _ => unreachable!("classic pattern validation"),
+    };
+    let mut error = error(code);
+    error.message = format!("{name}{suffix}").into_bytes();
+    error
+}
+
+fn named_error(name: &str, code: i32) -> Error {
+    let message = match code {
+        5073403 => "error occurred while executing the regular expression",
+        5073406 => "found regex options specified in both 'regex' and 'options' fields",
+        5126605 => "regex options cannot be specified in both BSON RegEx and 'options' field",
+        _ => unreachable!("named native regex error"),
+    };
+    let mut error = error(code);
+    error.message = format!("{name}: {message}").into_bytes();
+    error
 }
 
 fn point_width(byte: u8) -> usize {

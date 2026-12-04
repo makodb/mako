@@ -664,6 +664,7 @@ impl Deserializer {
             Bson::Double(v) => visitor.visit_f64(v),
             Bson::String(v) => visitor.visit_string(v),
             Bson::RawString(_) => Err(Error::custom("raw BSON strings require the server codec")),
+            Bson::RawLegacy(_) => Err(Error::custom("raw legacy BSON values require the server codec")),
             Bson::Array(v) => {
                 let len = v.len();
                 visitor.visit_seq(SeqDeserializer {

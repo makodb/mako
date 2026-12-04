@@ -1,0 +1,1265 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "7ec5a64a4f2947462af51ed5f9deac22baaf38de",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-legacy-bson-v7",
+  "candidate_sha256": "cc7572ddcafea5812937d356bb1e823e2d105eaadaf6375f40e7a1b4333722f7",
+  "validation": {
+    "rust_tests": 276,
+    "fmt_clippy_build": "passed",
+    "new_registered_legacy_python": 4020,
+    "resolved_registered_structural_python": 6,
+    "new_registered_python": 4026,
+    "runtime": {
+      "exit": 0,
+      "checks": 4424,
+      "results": {
+        "protocol_cases": 14,
+        "legacy_bson_storage": 45,
+        "legacy_bson_queries": 105,
+        "legacy_bson_expressions": 69,
+        "legacy_bson_regexes": 816,
+        "legacy_bson_indexes": 65,
+        "legacy_bson_regex_expressions": 2920,
+        "wire_bson_structure": 390
+      }
+    },
+    "regressions": {
+      "exit": 0,
+      "checks": 3151,
+      "results": {
+        "protocol_cases": 14,
+        "compression_captured_frames": 383,
+        "compression_negotiation": 876,
+        "compression_pymongo": 4,
+        "compression_malformed_transport": 578,
+        "compression_limits": 9,
+        "compression_operations": 24,
+        "compression_large_batches": 3,
+        "wire_depth_cases": 244,
+        "wire_depth_envelopes": 99,
+        "read_preference_wire": 80,
+        "read_concern_wire": 80,
+        "wire_bson_structure": 390,
+        "wire_bson_envelopes": 228,
+        "wire_bson_limits": 54,
+        "wire_bson_comments": 84,
+        "compression_node": 1
+      }
+    },
+    "distinct_targeted_python": 17374,
+    "session_python": 10204,
+    "runtime_overlap_excluded": 404,
+    "upgrade": {
+      "exit": 0,
+      "checks": 992,
+      "results": {
+        "old": 244,
+        "upgrade": 244,
+        "writes": 16,
+        "after_writes": 244,
+        "reopen": 244
+      }
+    },
+    "upgrade_old_binary_baseline": 244,
+    "upgrade_final_binary": 748,
+    "node_scenarios": 68,
+    "pending_corruption_gaps": 28,
+    "pending_structural_gaps": 0
+  },
+  "source_binding": {
+    "native_manifest": "legacy-bson-native-v7-inputs.json",
+    "runtime_manifest": "legacy-bson-runtime-v5-inputs.json",
+    "regressions_manifest": "legacy-bson-regressions-v1-inputs.json",
+    "upgrade_manifest": "legacy-bson-upgrade-v3-inputs.json",
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "tests/mongodb/compatibility.json",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/legacy_bson_observations_provenance.json"
+    ]
+  },
+  "failed_attempts": {
+    "native_check_v1": "Missing RawLegacy exhaustiveness arm, fixed before the first build.",
+    "native_v1": "Three focused tests only, not a full native pass.",
+    "native_v3": "Missing qualified ObjectId in added key-order coverage.",
+    "native_v4": "Obsolete 384-fixture assertion after expanding to 390.",
+    "native_v6": "A mismatched focused filter selected zero tests. Clippy/build passed; native_v7 supplies full test validation.",
+    "runtime_v1": "Initial comparison included protocol wrapper field order; retained raw responses were reanalyzed with a frozen wrapper-only normalizer. Remaining semantic differences were fixed in v2.",
+    "runtime_v2": "Legacy storage/query/comparison/index groups passed. Regex aggregation still had 196 differences, and the now-empty six-case pending assertion failed.",
+    "runtime_v3": "Original legacy groups and all 390 structural cases passed; the expanded regex expression matrix exposed 555 native-engine message/phase differences."
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1225370,
+    "node_scenarios": 68
+  },
+  "limitations": "36 partial and 124 pending commands. 28 malformed-name cases remain. Broader legacy operator behavior, raw field names, duplicate fields, dotted sequence collisions, comment limits, security, replication and distributed execution remain incomplete.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "finalize_legacy_bson_docs_v1.py": {
+      "sha256": "31969d821ee96fd1649e26a9519d667e3a663be78035e80a9afa7c793f21a102",
+      "bytes": 11896
+    },
+    "freeze_legacy_bson_final_source_v1.py": {
+      "sha256": "d58a178d3eaf973a541bd6e7e74070961614b61d42cb413496f2c9dba21c9c9b",
+      "bytes": 1844
+    },
+    "inspect_legacy_bson_regex_expression_reference_v1.py": {
+      "sha256": "8745ab7f240356de72ee0e4d83b4b3940f64d05d4c0c1f4f9a90eaaed82e4d20",
+      "bytes": 796
+    },
+    "inspect_legacy_bson_regex_expression_reference_v2.py": {
+      "sha256": "6e4624e7023aebf35841675fc97b6d2513279b477add9da4afa03950329100c4",
+      "bytes": 796
+    },
+    "inspect_legacy_bson_runtime_v1.py": {
+      "sha256": "db2fc1e990fa5a31e8c1815064f46fefb6de86d71dcf865662e07965277a49c0",
+      "bytes": 1489
+    },
+    "inspect_legacy_bson_runtime_v2.py": {
+      "sha256": "bb2bd771c0ca31c67044c4fe50b9fdaabf52b9f0e86326f4b8049633ce0cf173",
+      "bytes": 1670
+    },
+    "inspect_legacy_bson_runtime_v3.py": {
+      "sha256": "8cc0b90e9d0ce1f2a48df6185e9273042bdd32986683a34bc26738b973ed2f4f",
+      "bytes": 1702
+    },
+    "instrument_full_legacy_bson_v1.py": {
+      "sha256": "04dd7bfd0748924c024df7331c89f6b5a1fd8c5e12fe46a427d2283e6f30c2fa",
+      "bytes": 8613
+    },
+    "launch_legacy_bson_node_all_v1.py": {
+      "sha256": "e9dbf5eb2e2430372baa2fe286e473477cb7e1b518be166727ca13bfe9d7665f",
+      "bytes": 304
+    },
+    "legacy-bson-check-v1-inputs.json": {
+      "sha256": "9ad27b9333fe3afe924107d6158692b8c3071b35685e6f42b4123debcbd87e5e",
+      "bytes": 54008
+    },
+    "legacy-bson-check-v1-launch.log": {
+      "sha256": "335bc1f4b68b70cbf21624385888acff21a2a299b936bb60eed1e3e5b4121ff3",
+      "bytes": 176
+    },
+    "legacy-bson-check-v1-result.json": {
+      "sha256": "7459ec20e2550de3fd74d88bffb4510c61ea0464c9e404023b57aec62939fa8b",
+      "bytes": 282
+    },
+    "legacy-bson-check-v1-source.zip": {
+      "sha256": "98274044eba69150c795b33c499542c422dff8428c17c3d7a0fbdda832470a61",
+      "bytes": 2667962
+    },
+    "legacy-bson-check-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "legacy-bson-check-v1.log": {
+      "sha256": "3473f5e9711c68871a45adba0b4d2abd43cc6070b1931378c9e13250bf968ecf",
+      "bytes": 6231
+    },
+    "legacy-bson-closed-binaries-v1.json": {
+      "sha256": "055ae7765545f2f61b76e2a491527700349212c5587df676b6e4ba087ac8d42c",
+      "bytes": 999
+    },
+    "legacy-bson-extended-reference-v1-inputs.json": {
+      "sha256": "bf60d8333ab4f06d927972c4717578074973fed38e8bb28249e3f712c12e653b",
+      "bytes": 46134
+    },
+    "legacy-bson-extended-reference-v1-launch.log": {
+      "sha256": "7a32354a93a835cfc6c4bbeedbcba4a39a3c5c18074617f224ae566026d24638",
+      "bytes": 108
+    },
+    "legacy-bson-extended-reference-v1-legacy_bson_indexes-observations.json": {
+      "sha256": "4575195917b8145838e1cb9fbff3603983ee192d72b21044286a1e96bc06d18d",
+      "bytes": 123123
+    },
+    "legacy-bson-extended-reference-v1-legacy_bson_regexes-observations.json": {
+      "sha256": "3204ccbb7b7332d8407ff0c1e21ed6b80897d2a683134969acc2775b74a17b40",
+      "bytes": 1561493
+    },
+    "legacy-bson-extended-reference-v1-mongod.log": {
+      "sha256": "75cc9e7aa523ed12267a7f3c584d97676882b18a3e1057c105adc7256e1c7cef",
+      "bytes": 869482
+    },
+    "legacy-bson-extended-reference-v1-result.json": {
+      "sha256": "71e6c7faa7c7068bb0291342b9b688c8714bff3fb1c95af7530b8a903d88cc20",
+      "bytes": 108
+    },
+    "legacy-bson-extended-reference-v1-source.zip": {
+      "sha256": "b618b95bf08ac87635b6bc20dca018229e219549015017d7ed92760b35efea59",
+      "bytes": 977027
+    },
+    "legacy-bson-extended-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-matrix-reference-v1-inputs.json": {
+      "sha256": "340d9c08d5374d70c80d8fb73024bf96d6da85ddeb5d8084e4cfcd0e492ef68b",
+      "bytes": 46134
+    },
+    "legacy-bson-matrix-reference-v1-launch.log": {
+      "sha256": "079216246c2ce75aec0a3b150615fcd0122877780cdf2f2b026b8556ac7749ca",
+      "bytes": 163
+    },
+    "legacy-bson-matrix-reference-v1-legacy_bson_expressions-observations.json": {
+      "sha256": "9d14f8be8f21726803660f4e2cf84a1b56be5ddf62c633b5540261dd2f29aeac",
+      "bytes": 188207
+    },
+    "legacy-bson-matrix-reference-v1-legacy_bson_queries-observations.json": {
+      "sha256": "dbc64b6d272053249de97f04a56e97521fd60689fd623820a0d38c9ee39093e0",
+      "bytes": 200723
+    },
+    "legacy-bson-matrix-reference-v1-legacy_bson_storage-observations.json": {
+      "sha256": "ef279afa9a30737eb7906613a249a45ce8910a00095a873c9a37d3cfda04c35f",
+      "bytes": 64679
+    },
+    "legacy-bson-matrix-reference-v1-mongod.log": {
+      "sha256": "0a4352f1babc1d21008ce3456fc3f599e483cf2214927f993fcb1060583eb28c",
+      "bytes": 293022
+    },
+    "legacy-bson-matrix-reference-v1-result.json": {
+      "sha256": "be34dccd880cfa27152af56a7ba6462a87ca562ba7a87e623e2f05a6369ff055",
+      "bytes": 139
+    },
+    "legacy-bson-matrix-reference-v1-source.zip": {
+      "sha256": "4cac17b7aaba7cd9c4f5d063507ff7a32acc5ffc77f52b74fed04bbb788491a9",
+      "bytes": 975671
+    },
+    "legacy-bson-matrix-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-native-v1-inputs.json": {
+      "sha256": "fb37c2ccfa65cdf583b7a21a5d6a4ac8d934584eb8baaf168dd46aca98650897",
+      "bytes": 54008
+    },
+    "legacy-bson-native-v1-launch.log": {
+      "sha256": "9779afbd6571ffd6c8653eb02f0576eb4b4a46d005b4c127514cad8452732547",
+      "bytes": 694
+    },
+    "legacy-bson-native-v1-result.json": {
+      "sha256": "83a81f0dd9d12e132783e8204b88bfd979db413fec785f6d90b65ec6e18676fe",
+      "bytes": 1088
+    },
+    "legacy-bson-native-v1-source.zip": {
+      "sha256": "d0352060bde8e21d52b6858a77745169df707ca54d61d0dd2688e3be1f462ea0",
+      "bytes": 2668018
+    },
+    "legacy-bson-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-native-v1.log": {
+      "sha256": "44425d4b336e219ebbe4b077c2729a78e800a832502d0535ba1d9cd03784eaf6",
+      "bytes": 14924
+    },
+    "legacy-bson-native-v2-inputs.json": {
+      "sha256": "e87747dba4a3f8719985d61569f0bed438a159c5b053a2c9960f864473b1aed1",
+      "bytes": 54128
+    },
+    "legacy-bson-native-v2-launch.log": {
+      "sha256": "18a3e67f0219c798b5fbb1647d3267b3f071c34608454326f9a9b6a1f84841bf",
+      "bytes": 680
+    },
+    "legacy-bson-native-v2-result.json": {
+      "sha256": "e47b2cdd9ad55b1d377eccfae189fb12200b5e472e7461e260f20fa61c34f3ac",
+      "bytes": 1066
+    },
+    "legacy-bson-native-v2-source.zip": {
+      "sha256": "ad55e2bc1002e8f64551458f0beac273b2e86aa89603bc88dc8f7916dda4225f",
+      "bytes": 2671803
+    },
+    "legacy-bson-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-native-v2.log": {
+      "sha256": "cfed428cd32282408f148b2e33954957de3d1cfbda82527f841152c6d6362bb4",
+      "bytes": 40934
+    },
+    "legacy-bson-native-v3-inputs.json": {
+      "sha256": "c3bb2f4f5e663d57bf56719c27d24fae7c05c66b4beb4175a61c7299efc80fd0",
+      "bytes": 54128
+    },
+    "legacy-bson-native-v3-launch.log": {
+      "sha256": "da8ab347dfbcb3fc56c60814ffc9abcb130446069a2b311312ba8e29318c6aa4",
+      "bytes": 209
+    },
+    "legacy-bson-native-v3-result.json": {
+      "sha256": "104d890aeb8bdd14c23c857c061ac6c83f4dd521aba411137c190f42ad44556e",
+      "bytes": 331
+    },
+    "legacy-bson-native-v3-source.zip": {
+      "sha256": "1dd1e6907d8d0d094c16f4bf274628cf0f9c868c8e6267ce384d518da551d1d4",
+      "bytes": 2672381
+    },
+    "legacy-bson-native-v3.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "legacy-bson-native-v3.log": {
+      "sha256": "baa29215d65a0f083acc205c74b5e6f8fc91c95a7d098a510fc2b97f091e9d14",
+      "bytes": 5231
+    },
+    "legacy-bson-native-v4-inputs.json": {
+      "sha256": "a369a4aee39ba67fe4fae7290bddc2f9aab94004af8bc4f7c689c342d1fe95e9",
+      "bytes": 54128
+    },
+    "legacy-bson-native-v4-launch.log": {
+      "sha256": "da8ab347dfbcb3fc56c60814ffc9abcb130446069a2b311312ba8e29318c6aa4",
+      "bytes": 209
+    },
+    "legacy-bson-native-v4-result.json": {
+      "sha256": "104d890aeb8bdd14c23c857c061ac6c83f4dd521aba411137c190f42ad44556e",
+      "bytes": 331
+    },
+    "legacy-bson-native-v4-source.zip": {
+      "sha256": "e849e35c310c9154d8dcb2e9fda1b3c22e158bd8780a4fd8db8db734533ae845",
+      "bytes": 2672381
+    },
+    "legacy-bson-native-v4.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "legacy-bson-native-v4.log": {
+      "sha256": "7fac322aa16b237ba140dd3a5c4c370b10069a686a42f677d4c8870b8e1324eb",
+      "bytes": 29144
+    },
+    "legacy-bson-native-v5-inputs.json": {
+      "sha256": "448d1a600d29057d772ea56f8cd62080d782c0f81027c9813949b8d22a85159d",
+      "bytes": 54128
+    },
+    "legacy-bson-native-v5-launch.log": {
+      "sha256": "2b9b8ac82f297f9854c2672524aa42eae08a899d9ded34f4dabd09ee0c51e656",
+      "bytes": 714
+    },
+    "legacy-bson-native-v5-result.json": {
+      "sha256": "f45ba11be934af12a73dd85cf284c268d78be561a83972b8f40ee223bedd7f6f",
+      "bytes": 1116
+    },
+    "legacy-bson-native-v5-source.zip": {
+      "sha256": "74fc873274fc2c9585288e42f319068cb82d8231cfbe81a15621ab6c34ea7b9e",
+      "bytes": 2672537
+    },
+    "legacy-bson-native-v5.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-native-v5.log": {
+      "sha256": "737920e0a07062026c80de1383ab5bda509a6efe4c0ca815cd1b2a2f840ab6f6",
+      "bytes": 41387
+    },
+    "legacy-bson-native-v6-inputs.json": {
+      "sha256": "3c2978b1f5be02ff6f5eaa8f891fe6f99147f2f9c1f7995d81872b1f25d7ba00",
+      "bytes": 54128
+    },
+    "legacy-bson-native-v6-launch.log": {
+      "sha256": "7bd12dce99d155901ecb6bf0c5941b252dc8801c30b0449654248bd6bca63493",
+      "bytes": 701
+    },
+    "legacy-bson-native-v6-result.json": {
+      "sha256": "913dc5cdfbebe2f66b6746fff00dad7d10dc828852a734b02931b55bcad1a7d4",
+      "bytes": 1095
+    },
+    "legacy-bson-native-v6-source.zip": {
+      "sha256": "4e7b976b1aefb57610ff431a1dd85fa8a803221b1a2bf6667f263628837ca5d4",
+      "bytes": 2672683
+    },
+    "legacy-bson-native-v6.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-native-v6.log": {
+      "sha256": "0181dfb41d68aef44a6dc01264e14867d0abb51776dbeb3d085a0aa1e713352a",
+      "bytes": 14551
+    },
+    "legacy-bson-native-v7-inputs.json": {
+      "sha256": "4f5e36405f56ec1491e7a7b07663ed4f2974363e80600629de65b024b423cf99",
+      "bytes": 54128
+    },
+    "legacy-bson-native-v7-launch.log": {
+      "sha256": "54e2ce33b9e598d7863e81b3c01ccd15e6c7146060102cfca250f41f9d191b9c",
+      "bytes": 714
+    },
+    "legacy-bson-native-v7-result.json": {
+      "sha256": "ad959c347f31b15a7aeb68e8f22429a41e188968cf9ed3c40e358f64727b4472",
+      "bytes": 1116
+    },
+    "legacy-bson-native-v7-source.zip": {
+      "sha256": "1ebc7cc7a656b2628255190b3b7f1f203770ccd1222d5a9b25c247565aa48d88",
+      "bytes": 2672691
+    },
+    "legacy-bson-native-v7.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-native-v7.log": {
+      "sha256": "fba20584aa3a2f01380c99b6dcb3eb83d92e0ae7d1ac9ffbe1f867924aa68bba",
+      "bytes": 41387
+    },
+    "legacy-bson-next-work-v1.json": {
+      "sha256": "e69615e7c4cbe407ac97d8807965a4551e63e116dd27bff99d9c983633f5f5ee",
+      "bytes": 1899
+    },
+    "legacy-bson-node-all-v1-frozen.zip": {
+      "sha256": "1c12549aaa5144000010c35134ff4383300e49b6a5a1a4a0b68297e4fdeb6c1c",
+      "bytes": 978782
+    },
+    "legacy-bson-node-all-v1-launch.log": {
+      "sha256": "50c3b37ff2954b84a383ef50e6325cd6ed1e1ecbba2a0087491df46d4a16b8ab",
+      "bytes": 4627
+    },
+    "legacy-bson-node-all-v1-native-binding.json": {
+      "sha256": "c7973c20fc676384ce0c38639693af11d51a3f7159cc1e10926980663a7a10cb",
+      "bytes": 56318
+    },
+    "legacy-bson-node-all-v1_inputs.json": {
+      "sha256": "46fc773b568e910d76aa7890115268da546f9f94fe146c8a166de3352782d26a",
+      "bytes": 47144
+    },
+    "legacy-bson-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-node-all-v1_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "legacy-bson-normalizer-v1.py": {
+      "sha256": "ad6a673d9c1998b429f706872e8c84dbe82d0fb4203015068134e22cc0f15962",
+      "bytes": 8362
+    },
+    "legacy-bson-primary-sources-v1.json": {
+      "sha256": "9e94ad2bd6d711ecc9dfac529bfb43ea37c0b2d796d76b5e861ef7b3fa112432",
+      "bytes": 1328
+    },
+    "legacy-bson-reference-v1-inputs.json": {
+      "sha256": "eae46ea93cb03b85aeafa5aaeca7d09b8e7be60811ee4153d5b6c4b5a83c6d01",
+      "bytes": 46891
+    },
+    "legacy-bson-reference-v1-launch.log": {
+      "sha256": "d0446e1cd05106fd6c875e191a17edb3a11b19cd292db541be57c2d0948ad57d",
+      "bytes": 4529
+    },
+    "legacy-bson-reference-v1-mongod.log": {
+      "sha256": "ca60bd2714a8637a8e5e82952507edab11af344a4ca52fe2cc04a7b35e87ef28",
+      "bytes": 108241
+    },
+    "legacy-bson-reference-v1-observations.json": {
+      "sha256": "71ca446c5c4ff5ecec5a161f6ee7a5584041108bd21de90a30a0a9727d55b835",
+      "bytes": 76883
+    },
+    "legacy-bson-reference-v1-result.json": {
+      "sha256": "9f8903c4cff5ae8c6651053a0092ccea24618b7a5f60dd75848c695899b81d38",
+      "bytes": 82
+    },
+    "legacy-bson-reference-v1-source.zip": {
+      "sha256": "5bf6fe09f53abbda4cadf0bda2071177597ed05300fbd0d1b42113d24558c7b0",
+      "bytes": 973872
+    },
+    "legacy-bson-reference-v1-verification.json": {
+      "sha256": "fa0cfc9d96bc85d6e2708c86631cb08ed0bc8e9b743c05a31fda9d401ec0ec83",
+      "bytes": 386
+    },
+    "legacy-bson-reference-v1-verification.log": {
+      "sha256": "757cf975fde89ead741fe8291bbcdfd1cf5cfa8dbbbd04ca16274ee89dd13013",
+      "bytes": 368
+    },
+    "legacy-bson-regex-expression-reference-v1-inputs.json": {
+      "sha256": "1f70a972cb9c3de9f945f498bf45777194a18f5272aa571a61f54b42a3f539d2",
+      "bytes": 46244
+    },
+    "legacy-bson-regex-expression-reference-v1-launch.log": {
+      "sha256": "27204d231e167954270ba646a866c31d7b00bb12ac3020393f287ab92957c289",
+      "bytes": 83
+    },
+    "legacy-bson-regex-expression-reference-v1-legacy_bson_regex_expressions-observations.json": {
+      "sha256": "9df486ef4658462bdd2222cceb0d2976501e38c9d4cff8e87b3d093c6ffaa710",
+      "bytes": 7200026
+    },
+    "legacy-bson-regex-expression-reference-v1-mongod.log": {
+      "sha256": "1e3fa26df45953f6566c2b219761a889ac0b7cce844e85ef2b40adea8da23d57",
+      "bytes": 3724578
+    },
+    "legacy-bson-regex-expression-reference-v1-result.json": {
+      "sha256": "58ce86433a283cbfeaed71fbb1d1712b5238b04769e35d377e955af27765de48",
+      "bytes": 93
+    },
+    "legacy-bson-regex-expression-reference-v1-source.zip": {
+      "sha256": "337d9841134a4944250f02ce43d124f8be5c9be342a9774ed35594809f8de969",
+      "bytes": 978679
+    },
+    "legacy-bson-regex-expression-reference-v1-summary.log": {
+      "sha256": "240d81d8d16c65393e6de298e47864b2b1f563117a5468cd9b431e21eaaf6fc0",
+      "bytes": 2578
+    },
+    "legacy-bson-regex-expression-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-regex-expression-reference-v2-inputs.json": {
+      "sha256": "e3a23b0801c1d458a3942085ef705119b249e376ffea7f37a89b2f2e4e5383cc",
+      "bytes": 46244
+    },
+    "legacy-bson-regex-expression-reference-v2-launch.log": {
+      "sha256": "f6f60030dba8b0ed01e7e4f886058dc9a87919adefe752655498cd28f9f94bf2",
+      "bytes": 83
+    },
+    "legacy-bson-regex-expression-reference-v2-legacy_bson_regex_expressions-observations.json": {
+      "sha256": "9502eadcf721ad0deb1b5b3e7e94ea082cee5006ae895652452af364382e892f",
+      "bytes": 7060949
+    },
+    "legacy-bson-regex-expression-reference-v2-mongod.log": {
+      "sha256": "5efed9111a6dce24a2c8d900e7bc3b1e8113d794b3df694e1bc013b98176d30b",
+      "bytes": 5063378
+    },
+    "legacy-bson-regex-expression-reference-v2-result.json": {
+      "sha256": "77590119e127617bb8305d5cb4bccf71faa04ce1574c4790526f1915d1f15787",
+      "bytes": 93
+    },
+    "legacy-bson-regex-expression-reference-v2-source.zip": {
+      "sha256": "9fa1d3d6ce5e4e55e6d3449be6d1ee12b2822df2db82511832638850ff15f9ef",
+      "bytes": 978696
+    },
+    "legacy-bson-regex-expression-reference-v2-summary.log": {
+      "sha256": "bc9ea9dd6e605122684736d13c6ed4ece6e83ce02824b34727d062a6138685bd",
+      "bytes": 4196
+    },
+    "legacy-bson-regex-expression-reference-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-regressions-v1-compression_captured_frames-observations.json": {
+      "sha256": "ae92e250af8ca4ab291a5df494e4a3aa8559ffc55b269297410576ee970a9085",
+      "bytes": 910864
+    },
+    "legacy-bson-regressions-v1-compression_large_batches-observations.json": {
+      "sha256": "c75788e83bbddc67720b14f59cc0686480adb4b0b2d4320f1ebe2621d32f238c",
+      "bytes": 14494914
+    },
+    "legacy-bson-regressions-v1-compression_limits-observations.json": {
+      "sha256": "7d3be34766673ba6856c24d489cd6c9d7675aa394267f60bbbe69de1bb8f4840",
+      "bytes": 27599928
+    },
+    "legacy-bson-regressions-v1-compression_malformed_transport-observations.json": {
+      "sha256": "f5cc188f2943e19dc19be6b18a0d04fe69410968cf621f537983769dc7eb9bb1",
+      "bytes": 1005780
+    },
+    "legacy-bson-regressions-v1-compression_negotiation-observations.json": {
+      "sha256": "c4786410195036f1972087668561d2f37d1f52d2e79bb7cbc5dd5d1291effb51",
+      "bytes": 7584028
+    },
+    "legacy-bson-regressions-v1-compression_node-observations.json": {
+      "sha256": "42c95b9ab57cf629beecf06ad48e585a2e843ff4a5cd27dccb7e604fc8ead0ce",
+      "bytes": 116652
+    },
+    "legacy-bson-regressions-v1-compression_operations-observations.json": {
+      "sha256": "0782a67fcc122fb2ae1a0bfa5839336e3f9fb7abd80dbf421ab5a7f9810f02f0",
+      "bytes": 7007354
+    },
+    "legacy-bson-regressions-v1-compression_pymongo-observations.json": {
+      "sha256": "4468d11ec7a67390d9ac70ecdfc9fc9a24ab2c2a2f9300dddb1106a51b6ef557",
+      "bytes": 3350134
+    },
+    "legacy-bson-regressions-v1-inputs.json": {
+      "sha256": "47533b55f298a416fa2c11c01b6cd48ec96fb7aad47779ea2ce99f2a37b760aa",
+      "bytes": 103498
+    },
+    "legacy-bson-regressions-v1-launch.log": {
+      "sha256": "80a98a13eac5e6e4f0a548363f79826ebe8d5d1a6f617d7604998f8d72e3ad84",
+      "bytes": 958
+    },
+    "legacy-bson-regressions-v1-mako.log": {
+      "sha256": "5efd040814b94847c14d3837f7fc1458ff1d59e74d84d3bcb45be46c149e72da",
+      "bytes": 38015
+    },
+    "legacy-bson-regressions-v1-read_concern_wire-observations.json": {
+      "sha256": "2739434dabc1705f41e6e5769a207663a1e90b774113de640c31beae2e2275f4",
+      "bytes": 92628
+    },
+    "legacy-bson-regressions-v1-read_preference_wire-observations.json": {
+      "sha256": "ac601419063342b0b3ec7e90b1f22fc67331c74de46e707c857f50c9ff8a497d",
+      "bytes": 97954
+    },
+    "legacy-bson-regressions-v1-reference.log": {
+      "sha256": "3c194ce3709cff6c6a18c5a354c0169f53f849b438fdb97f15809d002f0c351b",
+      "bytes": 3528508
+    },
+    "legacy-bson-regressions-v1-result.json": {
+      "sha256": "848b901bae4d5e759c0e9735a7fa44e25444f5c459f689c3814774cb121a2e8e",
+      "bytes": 599
+    },
+    "legacy-bson-regressions-v1-results.json": {
+      "sha256": "ee2a3c67ec5e2e5aecbe1a870af9e0a1c9c0cf52fd7545a8b7f28a0fb78aeb99",
+      "bytes": 490
+    },
+    "legacy-bson-regressions-v1-source.zip": {
+      "sha256": "99e4968051f58b396a203d8018a1331f4b55bb372dbb05334874ca8de61832f2",
+      "bytes": 990866
+    },
+    "legacy-bson-regressions-v1-wire_bson_comments-observations.json": {
+      "sha256": "30ed1cf96eef43464d5f88abbd0403eba1a671809be6822fecf218f323bebd6c",
+      "bytes": 446780
+    },
+    "legacy-bson-regressions-v1-wire_bson_envelopes-observations.json": {
+      "sha256": "9423deef2b9b65e6c5f3dacd6944529b207cd11fb357bca9824b543b1a4e784b",
+      "bytes": 1455110
+    },
+    "legacy-bson-regressions-v1-wire_bson_limits-observations.json": {
+      "sha256": "e55ee6f95b08b004b89789d3e9b1aa6dc12d6a3703171167941273d585ccd876",
+      "bytes": 58129834
+    },
+    "legacy-bson-regressions-v1-wire_bson_structure-observations.json": {
+      "sha256": "30c4e0302b7f8262446d9c0be428cbcbd6b08250b167132faf7528bb4250078a",
+      "bytes": 1157566
+    },
+    "legacy-bson-regressions-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-runtime-v1-inputs.json": {
+      "sha256": "c33d78257d8acc9feac19426244f81f5fcdaae7b5eec36b3067231e5a849630b",
+      "bytes": 103234
+    },
+    "legacy-bson-runtime-v1-inspection.log": {
+      "sha256": "5fec971dcba7fc72aad38382791876d8dfcc48e60e86bf4d0eb0d515f26be0d7",
+      "bytes": 13394
+    },
+    "legacy-bson-runtime-v1-launch.log": {
+      "sha256": "cee492958cd9877e5d478a15f488dde82b06268a882a7ca67afdb66486dcc7c2",
+      "bytes": 27861
+    },
+    "legacy-bson-runtime-v1-legacy_bson_expressions-failure.txt": {
+      "sha256": "33f09323e28f94ca76de60fa9258912d93cf920bff1e8830ff19c973c92abdfb",
+      "bytes": 11053
+    },
+    "legacy-bson-runtime-v1-legacy_bson_expressions-observations.json": {
+      "sha256": "a60342f9c408dd9bf158b47495bc622401e00d58551b8695721867e95122903d",
+      "bytes": 340086
+    },
+    "legacy-bson-runtime-v1-legacy_bson_queries-failure.txt": {
+      "sha256": "0b0b8ad495911bd6bb6b0386fec4360bc6ced6f7780dfa02de9d855f3155b211",
+      "bytes": 9009
+    },
+    "legacy-bson-runtime-v1-legacy_bson_queries-observations.json": {
+      "sha256": "5f5413792d70db687f8affc70139a9d1a3994f7f98b64a09246a5f97e0435132",
+      "bytes": 345708
+    },
+    "legacy-bson-runtime-v1-legacy_bson_storage-failure.txt": {
+      "sha256": "d442c1a8b48e5b2b21c7e43418293a94be3d435213837daf4b43bebe301b9ca0",
+      "bytes": 7644
+    },
+    "legacy-bson-runtime-v1-legacy_bson_storage-observations.json": {
+      "sha256": "6d7096b6dda4022d5a48dfc599adbc9c9a2b9ccfb3546912156b9c5e19feca57",
+      "bytes": 105720
+    },
+    "legacy-bson-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-runtime-v1-normalized-differences.json": {
+      "sha256": "12d53508a74f05b143e6dca03ace65431a236b13d6c02b08b120200449122648",
+      "bytes": 86639
+    },
+    "legacy-bson-runtime-v1-reference.log": {
+      "sha256": "db3ef817f48fc2091302137a5ec9fc47dfd2bbfcbe5749dd0d8f57120c14a750",
+      "bytes": 304302
+    },
+    "legacy-bson-runtime-v1-result.json": {
+      "sha256": "1c4ded7c3a8c187eb435c790347a99f198633167bbfb516779371471c55a88d8",
+      "bytes": 180
+    },
+    "legacy-bson-runtime-v1-results.json": {
+      "sha256": "9b757067a137b5aae151163bc2af7258fbe973007071a2b41672e73f1cc3835b",
+      "bytes": 124
+    },
+    "legacy-bson-runtime-v1-source.zip": {
+      "sha256": "be8d12b8468af359325770ff5e7094f20431585ac54f9801fde211c33753811a",
+      "bytes": 987755
+    },
+    "legacy-bson-runtime-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "legacy-bson-runtime-v2-inputs.json": {
+      "sha256": "5027fcccf58671b71935597abbc8563fe1c2181a0eea707b6bfb9fe7b585508b",
+      "bytes": 103332
+    },
+    "legacy-bson-runtime-v2-inspection.log": {
+      "sha256": "64ea0d08eab26f4592eb4ba77e69ec5af4459343250825607b3437b8d07f2e1f",
+      "bytes": 7023
+    },
+    "legacy-bson-runtime-v2-launch.log": {
+      "sha256": "bddf7d456187e38d4c9dd601b843cfee89cfee86d9c8b1457fe6ee18bc872cbf",
+      "bytes": 13304
+    },
+    "legacy-bson-runtime-v2-legacy_bson_expressions-observations.json": {
+      "sha256": "ef49a01b1168dc5f565a4b4b121bbd6f424f5859e7005e399707b0e8e00eedbb",
+      "bytes": 334344
+    },
+    "legacy-bson-runtime-v2-legacy_bson_indexes-observations.json": {
+      "sha256": "fe7ebe008768eb370b88cef13213a649c584a3073b0870e75aa4f65e45a592b5",
+      "bytes": 211448
+    },
+    "legacy-bson-runtime-v2-legacy_bson_queries-observations.json": {
+      "sha256": "7f78e0722be7de3020e38692d580210d6d54e16ab12891db94a7395140bd712a",
+      "bytes": 346140
+    },
+    "legacy-bson-runtime-v2-legacy_bson_regexes-failure.txt": {
+      "sha256": "4817a6ab1da6dc052ee0f2409e5122bf6d7eea39a7a0cda6288953a7ca286d2c",
+      "bytes": 12582
+    },
+    "legacy-bson-runtime-v2-legacy_bson_regexes-observations.json": {
+      "sha256": "041e77384d7ef08304abecb715afb64b5bee03f949a584edef5cd07d0f9052fd",
+      "bytes": 2652588
+    },
+    "legacy-bson-runtime-v2-legacy_bson_storage-observations.json": {
+      "sha256": "6d7096b6dda4022d5a48dfc599adbc9c9a2b9ccfb3546912156b9c5e19feca57",
+      "bytes": 105720
+    },
+    "legacy-bson-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-runtime-v2-normalized-differences.json": {
+      "sha256": "a948d382dfe40abbd815156de6b5429eaf360c93c019e44079eba8d0aca7ab13",
+      "bytes": 199478
+    },
+    "legacy-bson-runtime-v2-reference.log": {
+      "sha256": "545da438b71dce5382b0367982aa7b8fd56617502a867a6a349f99dc4da5b786",
+      "bytes": 1495031
+    },
+    "legacy-bson-runtime-v2-result.json": {
+      "sha256": "13145558cc4fa7a956f4c57b0d5c0767e741ce901226e19e53f95efa07adb8c0",
+      "bytes": 273
+    },
+    "legacy-bson-runtime-v2-results.json": {
+      "sha256": "11fa3e80be6e1f6ee36c9c13b2eae1bb8f73e9b10ffda56a228f1a67bb593ca5",
+      "bytes": 210
+    },
+    "legacy-bson-runtime-v2-source.zip": {
+      "sha256": "c8ebbcf0e378af76d01041b8b7c5122f38345855b89a91cdb3245ae82bb87014",
+      "bytes": 989111
+    },
+    "legacy-bson-runtime-v2-wire_bson_structure-failure.txt": {
+      "sha256": "b804a7abc4e6cbe794925dbdaa056206e8134e29e68b8289edabb1a6f9839732",
+      "bytes": 427
+    },
+    "legacy-bson-runtime-v2-wire_bson_structure-observations.json": {
+      "sha256": "2168b26d06447d1b0e4f11a32aa65c51b0e3c7c09d1695ec7cc67a4d24ed3459",
+      "bytes": 1157558
+    },
+    "legacy-bson-runtime-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "legacy-bson-runtime-v3-inputs.json": {
+      "sha256": "11521179962ae6ee7c37c4da35a955c6445b2965f42acabea84574af3988be20",
+      "bytes": 103498
+    },
+    "legacy-bson-runtime-v3-inspection.log": {
+      "sha256": "062815a6d51b77d61e77f47bc255d6625d3cfbccd94cc1d4b7a66a1e1c3d5ce7",
+      "bytes": 5794
+    },
+    "legacy-bson-runtime-v3-launch.log": {
+      "sha256": "4b6c836047a81a2364788ee9f28ae158691649c1afd21bf89e46438262eb718f",
+      "bytes": 13808
+    },
+    "legacy-bson-runtime-v3-legacy_bson_expressions-observations.json": {
+      "sha256": "ef49a01b1168dc5f565a4b4b121bbd6f424f5859e7005e399707b0e8e00eedbb",
+      "bytes": 334344
+    },
+    "legacy-bson-runtime-v3-legacy_bson_indexes-observations.json": {
+      "sha256": "fe7ebe008768eb370b88cef13213a649c584a3073b0870e75aa4f65e45a592b5",
+      "bytes": 211448
+    },
+    "legacy-bson-runtime-v3-legacy_bson_queries-observations.json": {
+      "sha256": "8d1b6febb074012c3945d8c7e53ee74fbb50156f3d46aeb6875360156d2f5b12",
+      "bytes": 346140
+    },
+    "legacy-bson-runtime-v3-legacy_bson_regex_expressions-failure.txt": {
+      "sha256": "09c6566655db4c44198bf963e6efc017c82863d92d6cf47c2d5b93a9056b1564",
+      "bytes": 13446
+    },
+    "legacy-bson-runtime-v3-legacy_bson_regex_expressions-observations.json": {
+      "sha256": "23a386a6bb3a4d0d116865b648181d54784365ba88db0c28f5aaeb65d79f8829",
+      "bytes": 12354584
+    },
+    "legacy-bson-runtime-v3-legacy_bson_regexes-observations.json": {
+      "sha256": "d6cd689c57a404e060cb792ab3ba737c6b7bd1971615c1e931229ff583f8ccfc",
+      "bytes": 2682468
+    },
+    "legacy-bson-runtime-v3-legacy_bson_storage-observations.json": {
+      "sha256": "6d7096b6dda4022d5a48dfc599adbc9c9a2b9ccfb3546912156b9c5e19feca57",
+      "bytes": 105720
+    },
+    "legacy-bson-runtime-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-runtime-v3-normalized-differences.json": {
+      "sha256": "5c690457348de5c08961a68bf1b8d50b364dba58802d06b35cd71ac6e684be72",
+      "bytes": 592809
+    },
+    "legacy-bson-runtime-v3-reference.log": {
+      "sha256": "46477043501decf69ba6202256210b44569a482b1d3b501cae2e557ecc145001",
+      "bytes": 6523038
+    },
+    "legacy-bson-runtime-v3-result.json": {
+      "sha256": "994cd42800cdb5709e4392d42991d0257d5b45bd8a175433131b4a3a09f49a72",
+      "bytes": 315
+    },
+    "legacy-bson-runtime-v3-results.json": {
+      "sha256": "aa9bc4467116b5e41cde2daf6a5d8e0104733a1c628a3327b0a88c1d69d371ea",
+      "bytes": 249
+    },
+    "legacy-bson-runtime-v3-source.zip": {
+      "sha256": "226d5cca2d10b370bb0193430fcdc7c57252ca7292fa89471dd0ca34ab67cf34",
+      "bytes": 990780
+    },
+    "legacy-bson-runtime-v3-wire_bson_structure-observations.json": {
+      "sha256": "d50b2d8afa58bd9a1861a8d1ba6f61565782e1cbb6066fe10506ee5460adea02",
+      "bytes": 1157556
+    },
+    "legacy-bson-runtime-v3.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "legacy-bson-runtime-v5-inputs.json": {
+      "sha256": "47533b55f298a416fa2c11c01b6cd48ec96fb7aad47779ea2ce99f2a37b760aa",
+      "bytes": 103498
+    },
+    "legacy-bson-runtime-v5-launch.log": {
+      "sha256": "3b3f793d5c962ed77f1b8056035198a9d1e0a0689a91d85713e2f87f33dc9b2d",
+      "bytes": 362
+    },
+    "legacy-bson-runtime-v5-legacy_bson_expressions-observations.json": {
+      "sha256": "7d5eafd9ae6bd5dc12aced647c2016fa95809aaba1b9a348100366e576a5a056",
+      "bytes": 334344
+    },
+    "legacy-bson-runtime-v5-legacy_bson_indexes-observations.json": {
+      "sha256": "920820a93de35f2c83c70c8e5a426088c012a8e5b2408e6cd67fd9bab21e0d52",
+      "bytes": 211448
+    },
+    "legacy-bson-runtime-v5-legacy_bson_queries-observations.json": {
+      "sha256": "25e62f940bbbb21e6087303ce6f36e65d9f3b41649aefe26dac62f65e482ac70",
+      "bytes": 346140
+    },
+    "legacy-bson-runtime-v5-legacy_bson_regex_expressions-observations.json": {
+      "sha256": "b1143f5d948cbca06b8cce641e29241582a04b208a220f2a68010a9e8ba4dc8a",
+      "bytes": 12407480
+    },
+    "legacy-bson-runtime-v5-legacy_bson_regexes-observations.json": {
+      "sha256": "ca985da3e24c06908fcd988140c2ff442d56388161533618854f8ae0c673446d",
+      "bytes": 2682468
+    },
+    "legacy-bson-runtime-v5-legacy_bson_storage-observations.json": {
+      "sha256": "7a6af765acd2d4165c383c169e0e662a18cdb29264a10fb3ce63a7536327b0ca",
+      "bytes": 105720
+    },
+    "legacy-bson-runtime-v5-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-runtime-v5-reference.log": {
+      "sha256": "79c98f1d01ef3710a0143f441b492484ba0508580cce1595d9cf3cbdcbae0836",
+      "bytes": 6520327
+    },
+    "legacy-bson-runtime-v5-result.json": {
+      "sha256": "67c2d6816b8f10a2724fcfd18c0ac05a8c6d5c621f6f99b8d30d29e1ba1973ca",
+      "bytes": 315
+    },
+    "legacy-bson-runtime-v5-results.json": {
+      "sha256": "c0266a4cd703c240243af0cd56cf896488e043ba73ee0624ea3890a34f348a58",
+      "bytes": 249
+    },
+    "legacy-bson-runtime-v5-source.zip": {
+      "sha256": "99e4968051f58b396a203d8018a1331f4b55bb372dbb05334874ca8de61832f2",
+      "bytes": 990866
+    },
+    "legacy-bson-runtime-v5-wire_bson_structure-observations.json": {
+      "sha256": "602eb91603aa0198e6eabf117f816506a648bf77ef987ee5d473729cd86ee8e9",
+      "bytes": 1157552
+    },
+    "legacy-bson-runtime-v5.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-sessions-v1-frozen.zip": {
+      "sha256": "2a5242661661470027406e3061b2b0478d30b3900c9a320b5228f41c41f13123",
+      "bytes": 2369859
+    },
+    "legacy-bson-sessions-v1-inputs.json": {
+      "sha256": "7ae5214923e1c00fdf61c661739036ef0852a8a5888601c9fc669d913c4bf7ed",
+      "bytes": 56247
+    },
+    "legacy-bson-sessions-v1-launch.log": {
+      "sha256": "0e00b80cbe610256d38bcb98a84ac3bc54f50bd437f96347893628e9abe19ef6",
+      "bytes": 2229
+    },
+    "legacy-bson-sessions-v1-logs/session-background-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-sessions-v1-logs/session-background-reference.log": {
+      "sha256": "42e8f0549d0af2276d5453d067d04e7aa69c8138c29b5da0529e4450ca215a77",
+      "bytes": 71330
+    },
+    "legacy-bson-sessions-v1-logs/session-capacity-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-sessions-v1-logs/session-capacity-reference.log": {
+      "sha256": "b65c737b1458cbc763cf3c407a42f1c643b39940d93e8e48ad99f19fe40285e6",
+      "bytes": 54901
+    },
+    "legacy-bson-sessions-v1-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-sessions-v1-logs/session-manual-reference.log": {
+      "sha256": "3c150c2ce0d874f5d71a024e75dc3f640245bcaf709117a31e824ac6dcde151e",
+      "bytes": 9416350
+    },
+    "legacy-bson-sessions-v1-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-sessions-v1-logs/session-startup-reference.log": {
+      "sha256": "0efa522a8bcbfb7b511a7589536bde087348bf840199456281f3e370eb492106",
+      "bytes": 45159
+    },
+    "legacy-bson-sessions-v1-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-sessions-v1-logs/session-timeout0-reference.log": {
+      "sha256": "88b00e5ae63e3276c09c4fd18c5c5fb4f481b1466b64f080beb792b1f9277604",
+      "bytes": 45124
+    },
+    "legacy-bson-sessions-v1-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-sessions-v1-logs/session-timeout2-reference.log": {
+      "sha256": "39c0f6d2d7188183f71fe48b220afd2cda20c6d572f47e6d49474ddc1975e53e",
+      "bytes": 45124
+    },
+    "legacy-bson-sessions-v1-native-binding.json": {
+      "sha256": "c7973c20fc676384ce0c38639693af11d51a3f7159cc1e10926980663a7a10cb",
+      "bytes": 56318
+    },
+    "legacy-bson-sessions-v1-observations.json": {
+      "sha256": "0a1ee127c58158db6706446862f934e2eb042a893dd7abbee7f4b4b4cc8dcf93",
+      "bytes": 18802491
+    },
+    "legacy-bson-sessions-v1-result.json": {
+      "sha256": "e119987c955b551f4ba1c57df7914488e0030675c952cc40f6906232c2ea5ff4",
+      "bytes": 34
+    },
+    "legacy-bson-sessions-v1-source.zip": {
+      "sha256": "2a5242661661470027406e3061b2b0478d30b3900c9a320b5228f41c41f13123",
+      "bytes": 2369859
+    },
+    "legacy-bson-source-v1-bsonelement.cpp": {
+      "sha256": "63a49d175776303f0792789e66c29d6186f79fd372ed84c5be2b276bbf064e98",
+      "bytes": 31919
+    },
+    "legacy-bson-source-v1-expression.cpp": {
+      "sha256": "533007d1f2cb4625b87760a640f1d30d8479ede0907e2aba05ca1eff53904999",
+      "bytes": 376612
+    },
+    "legacy-bson-source-v1-sbe_stage_builder_expression.cpp": {
+      "sha256": "a1308204eb8a8f384a1cd6ef18f419aa875be273e34edb3f6376a4a2065abbb8",
+      "bytes": 223665
+    },
+    "legacy-bson-source-v1-src_mongo_db_exec_document_value_value.cpp": {
+      "sha256": "1cfca26e398b4c465934ce5bd96243249d6de7b2964176afcf8b1d06139011aa",
+      "bytes": 48282
+    },
+    "legacy-bson-source-v1-src_mongo_db_exec_sbe_values_value.cpp": {
+      "sha256": "342f0f68e70ca24aa77ccd56bd917dc2dbb36e68ab5b081a1330b61af2b81352",
+      "bytes": 44634
+    },
+    "legacy-bson-upgrade-v2-after_writes-mako.json": {
+      "sha256": "7057d4e426846691976a1d989de8b45c45a377e3cf8ce0ebda3d64160524c937",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v2-after_writes-reference.json": {
+      "sha256": "595da15d02d58feaadea3deb4f4f3c8fe324110531e8b6fa1d9a60ee38cf91d8",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v2-baseline-reference.json": {
+      "sha256": "13956ccb48264b5821882eb2fe949f71965cc1df1f9123e427c1a08862a51b91",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v2-inputs.json": {
+      "sha256": "4a108080e580c509c75e8ac4bf0349f677be9839141cf722a9e80ee0babf9e1e",
+      "bytes": 103499
+    },
+    "legacy-bson-upgrade-v2-launch.log": {
+      "sha256": "a71537c675ff31e7f2541470aef44b1a48a3002b7386a4ef730377432f13ae5e",
+      "bytes": 58
+    },
+    "legacy-bson-upgrade-v2-old-mako.json": {
+      "sha256": "6e24849c84164faad0203be43824860490c4fe50efe685223aa559488ae978ee",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v2-old.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-upgrade-v2-reference.log": {
+      "sha256": "5497f425920027bad5bd0fc3f67b6ca408a281538567433e49c02c8183007c7d",
+      "bytes": 544256
+    },
+    "legacy-bson-upgrade-v2-reopen-mako.json": {
+      "sha256": "bf03e91709dd67ef0e998970c436d2bd0dd5af99c207bd93c3da0deed61087e7",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v2-reopen.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-upgrade-v2-result.json": {
+      "sha256": "feb56bea12a03faa5096d0ed396c1c56d7d51e44124886654ac137bd25cb8e96",
+      "bytes": 150
+    },
+    "legacy-bson-upgrade-v2-source.zip": {
+      "sha256": "a965fb94a3f635a0275e635f52097e371a6c8fbb2010f8da319ef4d8055f0724",
+      "bytes": 978696
+    },
+    "legacy-bson-upgrade-v2-upgrade-mako.json": {
+      "sha256": "d6c38e8e6e43c57b8170ec44658eb07e2e2b27ed85eefc38d87444511765ce8e",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v2-upgrade.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-upgrade-v2-writes-mako.json": {
+      "sha256": "2d4448a52238c822106def72f5eee733e36e1695fb5911da2734cae4d5119a85",
+      "bytes": 54253
+    },
+    "legacy-bson-upgrade-v2-writes-reference.json": {
+      "sha256": "ac20a83fdf174f21bd6bc72dcd83f50614dd7f34359947967570cb5b018e955c",
+      "bytes": 54253
+    },
+    "legacy-bson-upgrade-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-upgrade-v3-after_writes-mako.json": {
+      "sha256": "7057d4e426846691976a1d989de8b45c45a377e3cf8ce0ebda3d64160524c937",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v3-after_writes-reference.json": {
+      "sha256": "b645000ccf3989f07aca46661abe3942f5c042879e07d5e4ea79c63d051c4494",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v3-baseline-reference.json": {
+      "sha256": "e9305dc7236e79027ac4364254d372c36fe2866a1ee375f04cdabdb2d2834026",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v3-inputs.json": {
+      "sha256": "4772062836ce93ecf0a95e9b2cfead54e887e1f369b5880ef83743dbc098d68e",
+      "bytes": 103499
+    },
+    "legacy-bson-upgrade-v3-launch.log": {
+      "sha256": "a71537c675ff31e7f2541470aef44b1a48a3002b7386a4ef730377432f13ae5e",
+      "bytes": 58
+    },
+    "legacy-bson-upgrade-v3-old-mako.json": {
+      "sha256": "6e24849c84164faad0203be43824860490c4fe50efe685223aa559488ae978ee",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v3-old.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-upgrade-v3-reference.log": {
+      "sha256": "824ada0c2f4d1392c834ce19e2e5e5b36dc2900c93cbe6abf92168291bdfc1e4",
+      "bytes": 544993
+    },
+    "legacy-bson-upgrade-v3-reopen-mako.json": {
+      "sha256": "bf03e91709dd67ef0e998970c436d2bd0dd5af99c207bd93c3da0deed61087e7",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v3-reopen.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-upgrade-v3-result.json": {
+      "sha256": "feb56bea12a03faa5096d0ed396c1c56d7d51e44124886654ac137bd25cb8e96",
+      "bytes": 150
+    },
+    "legacy-bson-upgrade-v3-source.zip": {
+      "sha256": "1c12549aaa5144000010c35134ff4383300e49b6a5a1a4a0b68297e4fdeb6c1c",
+      "bytes": 978782
+    },
+    "legacy-bson-upgrade-v3-upgrade-mako.json": {
+      "sha256": "d6c38e8e6e43c57b8170ec44658eb07e2e2b27ed85eefc38d87444511765ce8e",
+      "bytes": 8084557
+    },
+    "legacy-bson-upgrade-v3-upgrade.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "legacy-bson-upgrade-v3-writes-mako.json": {
+      "sha256": "2d4448a52238c822106def72f5eee733e36e1695fb5911da2734cae4d5119a85",
+      "bytes": 54253
+    },
+    "legacy-bson-upgrade-v3-writes-reference.json": {
+      "sha256": "2c8ed9e901bbc4e73b7180bc64c51f530440535084131ffe698338fca0c9ad90",
+      "bytes": 54253
+    },
+    "legacy-bson-upgrade-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "legacy-bson-wire-fixtures-v1.json": {
+      "sha256": "a013f091ffb3474db34eb498644ac0ca6e3c17a48dad98a3ddfa184324f0d041",
+      "bytes": 2855
+    },
+    "mako-mongodb-legacy-bson-v1": {
+      "sha256": "3d9cc0f00dcd71c63b42700b4ebb1af72ed58400ff7e957a162ebd017c5beb9f",
+      "bytes": 79814400
+    },
+    "mako-mongodb-legacy-bson-v2": {
+      "sha256": "e07db51dec17e7756e3bf0a6a6a3fbcf7949a428ddedf2cd81b99d40838333c8",
+      "bytes": 79987824
+    },
+    "mako-mongodb-legacy-bson-v5": {
+      "sha256": "75a6eb2612bac69a641fea9aba001044d6a15a45c47d8f448a4c1b4353a3d4b5",
+      "bytes": 80016856
+    },
+    "mako-mongodb-legacy-bson-v6": {
+      "sha256": "d0d230fc765d1866f36d5c838bf539308f47e813404515a9cb972d3c46081d7c",
+      "bytes": 80028552
+    },
+    "mako-mongodb-legacy-bson-v7": {
+      "sha256": "cc7572ddcafea5812937d356bb1e823e2d105eaadaf6375f40e7a1b4333722f7",
+      "bytes": 80019568
+    },
+    "mako-mongodb-wire-bson-v5": {
+      "sha256": "b46ea9a02ea78a6267929565f5062cefd9fcc4bba5b02360d5650340988ddfe3",
+      "bytes": 79655528
+    },
+    "probe_legacy_bson_extended_reference_v1.py": {
+      "sha256": "3bc4311838c4208ea4a59a9bb091b4d8a5c7cbe6cb9d0ceb45f58687de133e5b",
+      "bytes": 1887
+    },
+    "probe_legacy_bson_matrix_reference_v1.py": {
+      "sha256": "67beee699955d3cadfb8ca53c3630bcf76ec799008b70fbf98177473671d9f39",
+      "bytes": 1927
+    },
+    "probe_legacy_bson_reference_v1.py": {
+      "sha256": "12816adfe3c4a5372ca28fd5856c14ef35e06392fc56ac8df3e9e75734949c16",
+      "bytes": 4546
+    },
+    "probe_legacy_bson_regex_expression_reference_v1.py": {
+      "sha256": "57a417fca9211d452d316a0e090a688ec196cce17d3a2e8722eb36f43f350316",
+      "bytes": 1867
+    },
+    "probe_legacy_bson_regex_expression_reference_v2.py": {
+      "sha256": "cfb3a49da4f8ada21ded9986cc5518631187a3e9cb573b6529ea9852c5103f8d",
+      "bytes": 1867
+    },
+    "record_legacy_bson_commit_v1.py": {
+      "sha256": "ac9b759f8c4416b662a0e8c4fa7464a46191f7441335f76126d33f1d11d80180",
+      "bytes": 1429
+    },
+    "run_full_legacy_bson_v1.py": {
+      "sha256": "fdb5299a79b785d323544b2bd74718165d1b29934af1539d01f670143aa56e4a",
+      "bytes": 4029
+    },
+    "run_legacy_bson_check_v1.py": {
+      "sha256": "a22c29d78916e0acf234ecbb3ee01b6aef76b64c386f7752c11f8a43bae169aa",
+      "bytes": 1839
+    },
+    "run_legacy_bson_native_v1.py": {
+      "sha256": "fafa3b13bbfa7ab2efe6d5010ab59d41094185888beac853ae52f404d62278f4",
+      "bytes": 2403
+    },
+    "run_legacy_bson_native_v2.py": {
+      "sha256": "7df4c70fef7d2c8a55082f0f225cadb1417d11ba50bb6932039a64221e1ccf94",
+      "bytes": 2390
+    },
+    "run_legacy_bson_native_v3.py": {
+      "sha256": "5d655665a6bbd9b668e53ff33e061713be2afa18388669bbb9446c1fd2711788",
+      "bytes": 2422
+    },
+    "run_legacy_bson_native_v4.py": {
+      "sha256": "8d596c26f63c35e595c5109a8bc6d486f81038aaba84f72254db249e6f37239a",
+      "bytes": 2422
+    },
+    "run_legacy_bson_native_v5.py": {
+      "sha256": "e38534b019363e43f1aa67e6487ff25bd83dabf4fc1384b9819975e7756056d8",
+      "bytes": 2422
+    },
+    "run_legacy_bson_native_v6.py": {
+      "sha256": "b080e1d4bded51f5c1e5a0d7ea0e74bd2532a91e5fa0ec9c9f75e62a74b834c9",
+      "bytes": 2410
+    },
+    "run_legacy_bson_native_v7.py": {
+      "sha256": "ddbfd77bf31595613275e4584de7b11074cd04fb2c416c6e6e795450934eacd9",
+      "bytes": 2422
+    },
+    "run_legacy_bson_node_all_v1.py": {
+      "sha256": "aae11488820dde007cb6776e0cfbff21213470b8ef1fa08f5d567d07859a9c09",
+      "bytes": 2987
+    },
+    "run_legacy_bson_regressions_v1.py": {
+      "sha256": "7e0cedbc7f2660085d886f9f2cf201986c9b646f2dc0ec7173162f63f4e4f4f4",
+      "bytes": 5168
+    },
+    "run_legacy_bson_runtime_v1.py": {
+      "sha256": "6e1fb0f5949349902bc865d5c039b30cd47f082bb966d22073c736e8f046c918",
+      "bytes": 3902
+    },
+    "run_legacy_bson_runtime_v2.py": {
+      "sha256": "1dd12f308514be0fac77d8cfeabcc02d2269da89426de129536ed2bc7e71c93f",
+      "bytes": 3999
+    },
+    "run_legacy_bson_runtime_v3.py": {
+      "sha256": "c0edef538a202a8d4a0f5ba0a98868dffde950eafb7dc836ec3aec3b29492748",
+      "bytes": 4031
+    },
+    "run_legacy_bson_runtime_v4.py": {
+      "sha256": "5929a648a8a23547f23fa97559cfbd083578b2eaff92f78809bc59d82de56f20",
+      "bytes": 4031
+    },
+    "run_legacy_bson_runtime_v5.py": {
+      "sha256": "9d23fdc63f8b2cfa8e94f2323a82afb190b622bda6fe4200dcf19554f44a7945",
+      "bytes": 4031
+    },
+    "run_legacy_bson_sessions_v1.py": {
+      "sha256": "517b68f9f73bc66c92173ebcb483f3d70a8cd290a67714a4ce4de73c26116771",
+      "bytes": 4246
+    },
+    "run_legacy_bson_upgrade_v1.py": {
+      "sha256": "0bff53dc65afe96d41b5951b22092c7913a72de5971f4fe5e81da09615e38a2c",
+      "bytes": 4000
+    },
+    "run_legacy_bson_upgrade_v2.py": {
+      "sha256": "5daafafe694614a9a7472f21e0f1253f6be4c83e8d0e029c93643cde3e969d60",
+      "bytes": 4000
+    },
+    "run_legacy_bson_upgrade_v3.py": {
+      "sha256": "674bdb8b83849be23901462e6ffd488253712bee4e35c4a1c79b6839f18ccd28",
+      "bytes": 4000
+    },
+    "update_legacy_bson_wire_fixtures_v1.py": {
+      "sha256": "2211cd62beb9593bb77c2772066eb3899046f90e0651de30246ae44a0d264edb",
+      "bytes": 1350
+    },
+    "verify_full_legacy_bson_v1.py": {
+      "sha256": "5b55dbafffc0fc6bef4a20894e50475b67b4d2a1d628cf9f9b957f0e94b8174d",
+      "bytes": 2205
+    },
+    "verify_legacy_bson_reference_v1.py": {
+      "sha256": "5744cbc30abcd2917f5235f794191954b03190db9e8e5a8e943cfd4b39ca5f17",
+      "bytes": 1940
+    }
+  }
+}
