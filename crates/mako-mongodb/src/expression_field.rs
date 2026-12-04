@@ -12,7 +12,7 @@ pub(crate) struct Function {
     pub field: Box<Expression>,
     pub input: Box<Expression>,
     pub value: Option<Box<Expression>>,
-    name: Option<String>,
+    name: Option<bson::FieldName>,
 }
 
 impl Function {
@@ -29,13 +29,14 @@ impl Function {
             {
                 for (name, operand) in document {
                     match name.as_str() {
-                        "field" => {
+                        Some("field") => {
                             field = Some(Expression::parse(operand, context)?);
-                            field_reference =
-                                matches!(operand, Bson::String(v) if v.starts_with('$'));
+                            field_reference = operand
+                                .as_string_bytes()
+                                .is_some_and(|v| v.starts_with(b"$"));
                         }
-                        "input" => input = Some(Expression::parse(operand, context)?),
-                        "value" if !get && !unset => {
+                        Some("input") => input = Some(Expression::parse(operand, context)?),
+                        Some("value") if !get && !unset => {
                             value = Some(Expression::parse(operand, context)?)
                         }
                         _ => {
@@ -75,13 +76,13 @@ impl Function {
             let Expression::Constant(value) = &field else {
                 return Err(error(4161106, "field must be a constant string expression"));
             };
-            let Some(Bson::String(name)) = value.scalar() else {
+            let Some(name) = value.scalar().and_then(Bson::as_string_bytes) else {
                 return Err(error(4161107, "field must be a string"));
             };
-            if name.contains('\0') {
+            if name.contains(&0) {
                 return Err(error(9534700, "field cannot contain a null byte"));
             }
-            Some(name.clone())
+            Some(bson::FieldName::from(name))
         };
         Ok(Self {
             field: Box::new(field),
@@ -103,7 +104,11 @@ impl Function {
             return Ok(Some(input.with_literal_field(name, value)));
         }
         let field = self.field.eval(root, None)?;
-        let Some(Bson::String(name)) = field.as_ref().and_then(Value::scalar) else {
+        let Some(name) = field
+            .as_ref()
+            .and_then(Value::scalar)
+            .and_then(Bson::as_string_bytes)
+        else {
             return Err(error(3041704, "field must evaluate to a string"));
         };
         let Some(input) = self.input.eval(root, None)? else {

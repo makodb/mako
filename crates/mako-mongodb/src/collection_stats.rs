@@ -61,7 +61,7 @@ impl Request {
                 ],
             )?;
             match key.as_str() {
-                "scale" if !matches!(value, Bson::Null | Bson::Undefined) => {
+                Some("scale") if !matches!(value, Bson::Null | Bson::Undefined) => {
                     let number = crate::key::numeric_i64(value)?.ok_or_else(|| {
                         wrong_types("collStats.scale", value, "int, decimal, long, double")
                     })?;
@@ -70,7 +70,7 @@ impl Request {
                         return Err(Error::bad_value(format!("BSON field 'scale' value must be >= 1, actual value '{scale}'")));
                     }
                 }
-                "verbose" | "numericOnly" | "waitForLock" => {
+                Some("verbose") | Some("numericOnly") | Some("waitForLock") => {
                     let flag = value.as_bool().ok_or_else(|| Error::new(
                         14, "TypeMismatch", format!("Field '{key}' should be a boolean value, but found: {}", bson_type_name(value))
                     ))?;
@@ -78,7 +78,7 @@ impl Request {
                     // verbose/numericOnly select storage-engine custom statistics.
                     // Mako currently exposes only the common numeric counters.
                 }
-                "validationLevel" => match value {
+                Some("validationLevel") => match value {
                     Bson::Null | Bson::Undefined => (),
                     Bson::String(level) if matches!(level.as_str(), "off" | "moderate" | "strict") => (),
                     Bson::String(level) => return Err(Error::bad_value(format!("Enumeration value '{level}' for field 'collStats.validationLevel' is not a valid value."))),

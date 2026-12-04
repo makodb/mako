@@ -2,6 +2,7 @@
 //! compounding is decided. Competing assignments are separate trial candidates.
 use super::{secondary::Scope, Condition, Expression, Query};
 use crate::{error::Result, index_bounds::Bounds, secondary_scan::Index};
+use bson::FieldPath;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -27,7 +28,7 @@ impl Assignment {
 }
 
 struct Collector<'a> {
-    names: Vec<&'a str>,
+    names: Vec<&'a bson::FieldName>,
     paths: &'a [BTreeSet<usize>],
     sparse: bool,
     leaves: Vec<Leaf>,
@@ -57,7 +58,7 @@ impl Query {
         };
         let key = index.spec.get_document("key").expect("normalized index");
         let mut collector = Collector {
-            names: key.keys().map(String::as_str).collect(),
+            names: key.keys().collect(),
             paths,
             sparse: index.spec.get_bool("sparse").unwrap_or(false),
             leaves: Vec::new(),
@@ -147,13 +148,13 @@ impl Query {
 }
 
 impl Collector<'_> {
-    fn assignable(&self, leaf: &Leaf, used: &mut BTreeMap<String, Option<Scope>>) -> bool {
+    fn assignable(&self, leaf: &Leaf, used: &mut BTreeMap<bson::FieldName, Option<Scope>>) -> bool {
         for offset in &self.paths[leaf.field] {
             let prefix = self.names[leaf.field]
                 .split('.')
                 .take(offset + 1)
                 .collect::<Vec<_>>()
-                .join(".");
+                .join_names(".");
             if let Some(previous) = used.get(&prefix) {
                 if previous.is_none() || previous != &leaf.scope {
                     return false;
@@ -177,10 +178,11 @@ impl Collector<'_> {
     fn expression(
         &mut self,
         value: &Expression,
-        prefix: &str,
+        prefix: impl AsRef<[u8]>,
         scope: &Option<Scope>,
         location: &mut Vec<usize>,
     ) -> Result<bool> {
+        let prefix = prefix.as_ref();
         match value {
             Expression::And(children) => {
                 let mut ordered: Vec<_> = children.iter().enumerate().collect();
@@ -197,9 +199,9 @@ impl Collector<'_> {
             }
             Expression::Field(parts, condition) => {
                 let path = if prefix.is_empty() {
-                    parts.join(".")
+                    parts.join_names(".")
                 } else {
-                    format!("{prefix}.{}", parts.join("."))
+                    bson::FieldName::from([prefix, b".", parts.join_names(".").as_bytes()].concat())
                 };
                 location.push(0);
                 let result = self.condition(condition, &path, parts.len(), scope, location);
@@ -214,11 +216,12 @@ impl Collector<'_> {
     fn condition(
         &mut self,
         value: &Condition,
-        path: &str,
+        path: impl AsRef<[u8]>,
         length: usize,
         scope: &Option<Scope>,
         location: &mut Vec<usize>,
     ) -> Result<bool> {
+        let path = path.as_ref();
         match value {
             Condition::And(children) => {
                 let mut ordered: Vec<_> = children.iter().enumerate().collect();
@@ -243,7 +246,7 @@ impl Collector<'_> {
                 return result;
             }
             _ => {
-                let Some(field) = self.names.iter().position(|name| *name == path) else {
+                let Some(field) = self.names.iter().position(|name| name.as_bytes() == path) else {
                     return Ok(true);
                 };
                 let multikey = self.paths[field]
@@ -322,13 +325,15 @@ pub(super) fn condition_order(value: &Condition) -> u8 {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Shape(u8, String, Vec<Shape>);
+pub(super) struct Shape(u8, bson::FieldName, Vec<Shape>);
 
 // Canonical comparison includes the sorted child shapes after operator and
 // path. Literal operands do not order otherwise equal match-expression nodes.
 pub(super) fn expression_order(value: &Expression) -> Shape {
     let operator = match value {
-        Expression::Field(path, condition) => return condition_shape(condition, &path.join(".")),
+        Expression::Field(path, condition) => {
+            return condition_shape(condition, path.join_names("."))
+        }
         Expression::And(_) => 0,
         Expression::Or(_) => 1,
         Expression::Nor(_) => 19,
@@ -348,10 +353,11 @@ pub(super) fn expression_order(value: &Expression) -> Shape {
         _ => Vec::new(),
     };
     children.sort();
-    Shape(operator, String::new(), children)
+    Shape(operator, bson::FieldName::default(), children)
 }
 
-pub(super) fn condition_shape(value: &Condition, path: &str) -> Shape {
+pub(super) fn condition_shape(value: &Condition, path: impl AsRef<[u8]>) -> Shape {
+    let path = path.as_ref();
     let mut children = match value {
         Condition::And(children) => children
             .iter()
@@ -372,9 +378,9 @@ pub(super) fn condition_shape(value: &Condition, path: &str) -> Shape {
     Shape(
         condition_order(value),
         if matches!(value, Condition::And(_) | Condition::Not(_)) {
-            String::new()
+            bson::FieldName::default()
         } else {
-            path.to_owned()
+            bson::FieldName::from(path)
         },
         children,
     )

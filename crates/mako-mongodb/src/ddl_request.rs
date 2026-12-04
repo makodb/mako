@@ -6,14 +6,22 @@ use crate::{
 };
 use bson::{Bson, Document};
 
-pub(crate) fn field(name: &str, key: &str, allowed: &[&str]) -> Result<()> {
+pub(crate) fn unknown(path: &str, key: impl AsRef<[u8]>) -> Error {
+    let key = key.as_ref();
+    let mut message = format!("BSON field '{path}").into_bytes();
+    if !key.is_empty() {
+        message.push(b'.');
+        message.extend_from_slice(key);
+    }
+    message.extend_from_slice(b"' is an unknown field.");
+    Error::from_bytes(40415, "IDLUnknownField", message)
+}
+
+pub(crate) fn field(name: &str, key: impl AsRef<[u8]>, allowed: &[&str]) -> Result<()> {
+    let key = key.as_ref();
     command::validate_field_name(key, allowed).map_err(|error| {
         if error.code == 40415 {
-            Error::new(
-                40415,
-                "IDLUnknownField",
-                format!("BSON field '{name}.{key}' is an unknown field."),
-            )
+            unknown(name, key)
         } else {
             error
         }
@@ -144,12 +152,12 @@ impl<'a> Rename<'a> {
                 &["renameCollection", "to", "dropTarget", "writeConcern"],
             )?;
             match key.as_str() {
-                "to" => match value {
+                Some("to") => match value {
                     Bson::Null | Bson::Undefined => (),
                     Bson::String(name) => target = Some(name.as_str()),
                     value => return Err(wrong_type("renameCollection.to", value, "string")),
                 },
-                "dropTarget" => match value {
+                Some("dropTarget") => match value {
                     Bson::Boolean(flag) => drop_target = *flag,
                     Bson::Binary(_) => {
                         return Err(Error::unsupported(

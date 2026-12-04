@@ -14,7 +14,7 @@ pub(crate) struct Layout {
     used: usize,
     fields: usize,
     buckets: usize,
-    names: Vec<String>,
+    names: Vec<bson::FieldName>,
 }
 
 impl Layout {
@@ -30,8 +30,9 @@ impl Layout {
         }
     }
 
-    pub fn insert(&mut self, name: &str) {
-        self.names.push(name.to_owned());
+    pub fn insert(&mut self, name: impl AsRef<[u8]>) {
+        let name = name.as_ref();
+        self.names.push(bson::FieldName::from(name));
         self.used = self
             .used
             .saturating_add((26 + name.len()).next_multiple_of(8));
@@ -68,7 +69,7 @@ pub(super) enum Budget {
     },
     Edited {
         backing: usize,
-        order: Vec<String>,
+        order: Vec<bson::FieldName>,
         layout: Mutex<Layout>,
     },
 }
@@ -157,8 +158,8 @@ impl Budget {
                         names
                             .iter()
                             .map(|v| {
-                                v.as_str()
-                                    .map(str::to_owned)
+                                v.as_string_bytes()
+                                    .map(bson::FieldName::from)
                                     .ok_or_else(|| invalid("invalid layout field"))
                             })
                             .collect()
@@ -194,8 +195,8 @@ impl Budget {
                     .map_err(invalid)?
                     .iter()
                     .map(|v| {
-                        v.as_str()
-                            .map(str::to_owned)
+                        v.as_string_bytes()
+                            .map(bson::FieldName::from)
                             .ok_or_else(|| invalid("invalid field order"))
                     })
                     .collect::<Result<_>>()?,
@@ -241,7 +242,8 @@ impl Budget {
         }
     }
 
-    pub fn cache(&self, position: usize, name: &str) -> bool {
+    pub fn cache(&self, position: usize, name: impl AsRef<[u8]>) -> bool {
+        let name = name.as_ref();
         if let Self::Edited { layout, .. } = self {
             let mut layout = layout.lock().unwrap();
             if !layout.names.iter().any(|n| n == name) {
@@ -264,7 +266,12 @@ impl Budget {
 
     /// Copy the mutable document's backing BSON and cache, retaining slots for
     /// deleted fields. A subsequent assignment can restore their old position.
-    pub(super) fn edit(&self, value: &Value, name: &str) -> (Self, Vec<String>) {
+    pub(super) fn edit(
+        &self,
+        value: &Value,
+        name: impl AsRef<[u8]>,
+    ) -> (Self, Vec<bson::FieldName>) {
+        let name = name.as_ref();
         let visible = || {
             value
                 .fields()
@@ -299,7 +306,7 @@ impl Budget {
             layout.insert(name);
         }
         if !order.iter().any(|n| n == name) {
-            order.push(name.to_owned());
+            order.push(bson::FieldName::from(name));
         }
         (
             Self::Edited {

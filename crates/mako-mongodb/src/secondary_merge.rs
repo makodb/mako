@@ -11,6 +11,7 @@ use crate::{
     sort::Sort,
     storage::{DocumentTransaction, RecordRef},
 };
+use bson::FieldPath;
 
 use std::{cmp::Ordering, ops::Range};
 
@@ -61,7 +62,7 @@ impl Merge {
         }
         let mut reverse = None;
         for ((path, ascending), field) in sort.fields.iter().zip(&plan.components[prefix..]) {
-            if path.join(".") != field.name {
+            if path.join_names(".") != field.name {
                 return None;
             }
             let backwards = *ascending == field.descending;

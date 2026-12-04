@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 #[derive(Clone)]
 enum Pattern {
     Value(bool),
-    Fields(Vec<(String, bool)>),
+    Fields(Vec<(bson::FieldName, bool)>),
 }
 
 #[derive(Clone)]
@@ -31,8 +31,8 @@ impl Function {
         let mut pattern = None;
         for (name, value) in fields {
             match name.as_str() {
-                "input" => input = Some(Expression::parse(value, context)?),
-                "sortBy" => pattern = Some(Pattern::parse(value)?),
+                Some("input") => input = Some(Expression::parse(value, context)?),
+                Some("sortBy") => pattern = Some(Pattern::parse(value)?),
                 _ => return Err(error(2942501, "unknown $sortArray argument")),
             }
         }
@@ -137,7 +137,7 @@ impl Pattern {
             for (name, value) in fields {
                 let ascending = direction(value)
                     .ok_or_else(|| error(2942505, "sort direction must be 1 or -1"))?;
-                if name.split('.').any(str::is_empty) {
+                if name.split('.').any(|part| part.is_empty()) {
                     return Err(error(2942505, "sort field must not have empty components"));
                 }
                 pattern.push((name.clone(), ascending));
@@ -178,18 +178,17 @@ fn directed(order: Ordering, ascending: bool) -> Ordering {
     }
 }
 
-fn field<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+fn field(value: &Value, path: impl AsRef<[u8]>) -> Option<&Value> {
+    let path = path.as_ref();
     if let Some(value) = value.get(path) {
         return Some(value);
     }
-    let (part, rest) = path
-        .split_once('.')
-        .map_or((path, None), |(a, b)| (a, Some(b)));
+    let (part, rest) = split_path(path).map_or((path, None), |(a, b)| (a, Some(b)));
     let child = match value.data() {
         Data::Object { .. } => value.get(part)?,
         Data::Array(values) => {
-            let index = part.parse::<usize>().ok()?;
-            if part != index.to_string() {
+            let index = std::str::from_utf8(part).ok()?.parse::<usize>().ok()?;
+            if part != index.to_string().as_bytes() {
                 return None;
             }
             values.get(index)?
@@ -214,6 +213,11 @@ fn error(code: i32, message: &str) -> Error {
         _ => unreachable!(),
     };
     Error::new(code, name, message)
+}
+
+fn split_path(path: &[u8]) -> Option<(&[u8], &[u8])> {
+    let index = path.iter().position(|byte| *byte == b'.')?;
+    Some((&path[..index], &path[index + 1..]))
 }
 
 #[cfg(test)]

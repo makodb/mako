@@ -16,8 +16,8 @@ use std::{
 pub(crate) struct Context {
     now: bson::DateTime,
     cluster_time: Option<bson::Timestamp>,
-    variables: HashMap<String, Option<Value>>,
-    locals: HashMap<String, usize>,
+    variables: HashMap<bson::FieldName, Option<Value>>,
+    locals: HashMap<bson::FieldName, usize>,
     next_local: Arc<AtomicUsize>,
     binding: bool,
     query: bool,
@@ -70,7 +70,7 @@ impl Context {
         for (name, value) in variables {
             if matches!(
                 name.as_str(),
-                "NOW" | "CLUSTER_TIME" | "USER_ROLES" | "JS_SCOPE"
+                Some("NOW") | Some("CLUSTER_TIME") | Some("USER_ROLES") | Some("JS_SCOPE")
             ) {
                 return Err(Error::new(
                     4738901,
@@ -100,7 +100,7 @@ impl Context {
 
     pub(crate) fn bind_constants(mut self, constants: &Document) -> Result<Self> {
         for (name, value) in constants {
-            let mut characters = name.chars();
+            let mut characters = name.bytes();
             let Some(first) = characters.next() else {
                 return Err(Error::new(
                     9,
@@ -109,35 +109,36 @@ impl Context {
                 ));
             };
             if first.is_ascii() && !first.is_ascii_alphabetic() {
-                return Err(Error::new(
-                    9,
-                    "FailedToParse",
-                    format!("'{name}' starts with an invalid character for a user variable name"),
+                return Err(name_error(
+                    name.as_bytes(),
+                    b"' starts with an invalid character for a user variable name",
                 ));
             }
             if let Some(character) =
-                characters.find(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && *ch != '_')
+                characters.find(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && *ch != b'_')
             {
-                return Err(Error::new(
-                    9,
-                    "FailedToParse",
-                    format!(
-                        "'{name}' contains an invalid character for a variable name: '{character}'"
-                    ),
+                return Err(name_error(
+                    name.as_bytes(),
+                    &[
+                        b"' contains an invalid character for a variable name: '".as_slice(),
+                        &[character],
+                        b"'",
+                    ]
+                    .concat(),
                 ));
             }
             if matches!(
                 name.as_str(),
-                "ROOT"
-                    | "REMOVE"
-                    | "NOW"
-                    | "CLUSTER_TIME"
-                    | "USER_ROLES"
-                    | "JS_SCOPE"
-                    | "SEARCH_META"
-                    | "DESCEND"
-                    | "PRUNE"
-                    | "KEEP"
+                Some("ROOT")
+                    | Some("REMOVE")
+                    | Some("NOW")
+                    | Some("CLUSTER_TIME")
+                    | Some("USER_ROLES")
+                    | Some("JS_SCOPE")
+                    | Some("SEARCH_META")
+                    | Some("DESCEND")
+                    | Some("PRUNE")
+                    | Some("KEEP")
             ) {
                 return Err(Error::new(
                     17275,
@@ -151,21 +152,27 @@ impl Context {
         Ok(self)
     }
 
-    pub(super) fn define_local(&mut self, name: &str) -> Result<usize> {
+    pub(super) fn define_local(&mut self, name: impl AsRef<[u8]>) -> Result<usize> {
+        let name = name.as_ref();
         validate_name(name)?;
         let id = self.next_local.fetch_add(1, Ordering::Relaxed);
-        self.locals.insert(name.to_owned(), id);
+        self.locals.insert(name.into(), id);
         Ok(id)
     }
 
-    pub(super) fn parse_reference(&self, value: &str) -> Result<Expression> {
-        let (name, path) = if let Some(variable) = value.strip_prefix("$$") {
-            let (name, path) = variable.split_once('.').unwrap_or((variable, ""));
+    pub(super) fn parse_reference(&self, value: impl AsRef<[u8]>) -> Result<Expression> {
+        let value = value.as_ref();
+        let (name, path) = if let Some(variable) = value.strip_prefix(b"$$") {
+            let (name, path) = variable
+                .iter()
+                .position(|byte| *byte == b'.')
+                .map(|index| (&variable[..index], &variable[index + 1..]))
+                .unwrap_or((variable, b""));
             if name.is_empty()
-                || !name.chars().enumerate().all(|(index, ch)| {
+                || !name.iter().copied().enumerate().all(|(index, ch)| {
                     !ch.is_ascii()
                         || ch.is_ascii_alphabetic()
-                        || (index > 0 && (ch.is_ascii_digit() || ch == '_'))
+                        || (index > 0 && (ch.is_ascii_digit() || ch == b'_'))
                 })
             {
                 return Err(Error::new(
@@ -174,8 +181,12 @@ impl Context {
                     "invalid expression variable name",
                 ));
             }
-            if variable.ends_with('.') {
-                return Err(Error::new(40353, "Location40353", "field path ends in '.'"));
+            if variable.ends_with(b".") {
+                return Err(Error::new(
+                    40353,
+                    "Location40353",
+                    "FieldPath must not end with a '.'.",
+                ));
             }
             (name, path)
         } else {
@@ -184,10 +195,10 @@ impl Context {
                 return Err(Error::new(
                     16872,
                     "Location16872",
-                    "'$' is not a field path",
+                    "'$' by itself is not a valid FieldPath",
                 ));
             }
-            ("CURRENT", path)
+            (b"CURRENT".as_slice(), path)
         };
         let parts = if path.is_empty() {
             Vec::new()
@@ -195,7 +206,7 @@ impl Context {
             expression_path(path)?
         };
         let reference = super::Reference {
-            name: name.to_owned(),
+            name: name.into(),
             parts,
         };
         if let Some(id) = self.locals.get(name) {
@@ -205,35 +216,35 @@ impl Context {
             return Ok(bound(value.as_ref(), reference));
         }
         match name {
-            "ROOT" | "CURRENT" => Ok(Expression::Field(reference)),
-            "REMOVE" => Ok(bound(None, reference)),
-            "NOW" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            "CLUSTER_TIME" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            "USER_ROLES" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            "JS_SCOPE" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            "SEARCH_META" if self.binding => Ok(Expression::Remove),
-            "SEARCH_META" if self.query => Ok(Expression::MissingSearchMetadata(reference)),
-            "NOW" => Ok(bound(
+            b"ROOT" | b"CURRENT" => Ok(Expression::Field(reference)),
+            b"REMOVE" => Ok(bound(None, reference)),
+            b"NOW" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            b"CLUSTER_TIME" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            b"USER_ROLES" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            b"JS_SCOPE" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            b"SEARCH_META" if self.binding => Ok(Expression::Remove),
+            b"SEARCH_META" if self.query => Ok(Expression::MissingSearchMetadata(reference)),
+            b"NOW" => Ok(bound(
                 Some(&Value::from_bson(Bson::DateTime(self.now))?),
                 reference,
             )),
-            "USER_ROLES" => Ok(bound(Some(&Value::array(Vec::new())), reference)),
-            "CLUSTER_TIME" => match self.cluster_time {
+            b"USER_ROLES" => Ok(bound(Some(&Value::array(Vec::new())), reference)),
+            b"CLUSTER_TIME" => match self.cluster_time {
                 Some(time) => Ok(bound(
                     Some(&Value::from_bson(Bson::Timestamp(time))?),
                     reference,
                 )),
                 None => Ok(Expression::UnavailableBuiltin(reference)),
             },
-            "SEARCH_META" => Err(Error::new(
+            b"SEARCH_META" => Err(Error::new(
                 6347902,
                 "Location6347902",
                 "search metadata is unavailable",
             )),
-            _ => Err(Error::new(
+            _ => Err(Error::from_bytes(
                 17276,
                 "Location17276",
-                format!("Use of undefined variable: {name}"),
+                [b"Use of undefined variable: ".as_slice(), name].concat(),
             )),
         }
     }
@@ -243,7 +254,10 @@ fn bound(value: Option<&Value>, reference: super::Reference) -> Expression {
     Expression::BoundVariable(variable_path(value, &reference), reference)
 }
 
-pub(super) fn local_variable_path(value: Option<&Value>, path: &[String]) -> Option<Value> {
+pub(super) fn local_variable_path(
+    value: Option<&Value>,
+    path: &[bson::FieldName],
+) -> Option<Value> {
     if !path.is_empty() {
         match value.map(Value::data) {
             Some(Data::Object { .. }) => value.unwrap().enable_cursor_cache(),
@@ -260,7 +274,7 @@ pub(super) fn local_variable_path(value: Option<&Value>, path: &[String]) -> Opt
     variable_path(value, path)
 }
 
-pub(super) fn variable_path(value: Option<&Value>, path: &[String]) -> Option<Value> {
+pub(super) fn variable_path(value: Option<&Value>, path: &[bson::FieldName]) -> Option<Value> {
     value.and_then(|value| {
         if path.is_empty() {
             Some(value.clone())
@@ -277,11 +291,12 @@ pub(super) fn variable_path(value: Option<&Value>, path: &[String]) -> Option<Va
     })
 }
 
-fn validate_name(name: &str) -> Result<()> {
-    if name == "CURRENT" {
+fn validate_name(name: impl AsRef<[u8]>) -> Result<()> {
+    let name = name.as_ref();
+    if name == b"CURRENT" {
         return Ok(());
     }
-    let mut characters = name.chars();
+    let mut characters = name.iter().copied();
     let Some(first) = characters.next() else {
         return Err(Error::new(
             9,
@@ -290,20 +305,27 @@ fn validate_name(name: &str) -> Result<()> {
         ));
     };
     if first.is_ascii() && !first.is_ascii_lowercase() {
-        return Err(Error::new(
-            9,
-            "FailedToParse",
-            format!("'{name}' starts with an invalid character for a user variable name"),
+        return Err(name_error(
+            name,
+            b"' starts with an invalid character for a user variable name",
         ));
     }
     if let Some(character) =
-        characters.find(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && *ch != '_')
+        characters.find(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric() && *ch != b'_')
     {
-        return Err(Error::new(
-            9,
-            "FailedToParse",
-            format!("'{name}' contains an invalid character for a variable name: '{character}'"),
+        return Err(name_error(
+            name,
+            &[
+                b"' contains an invalid character for a variable name: '".as_slice(),
+                &[character],
+                b"'",
+            ]
+            .concat(),
         ));
     }
     Ok(())
+}
+
+fn name_error(name: &[u8], suffix: &[u8]) -> Error {
+    Error::from_bytes(9, "FailedToParse", [b"'".as_slice(), name, suffix].concat())
 }

@@ -44,7 +44,7 @@ impl Request {
                 ],
             )?;
             match key.as_str() {
-                "scale" => {
+                Some("scale") => {
                     let value = match value {
                         Bson::Null | Bson::Undefined => continue,
                         Bson::Decimal128(_) => {
@@ -56,7 +56,7 @@ impl Request {
                         wrong_types("dbStats.scale", &value, "int, decimal, long, double")
                     })?;
                 }
-                "freeStorage" => {
+                Some("freeStorage") => {
                     free_storage = crate::write_concern::safe_bool(
                         "dbStats.freeStorage",
                         value,

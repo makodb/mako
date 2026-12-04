@@ -154,31 +154,35 @@ impl Registry {
                         elapsed.as_micros().min(i64::MAX as u128) as i64,
                     );
                     let command = operation.command.as_ref();
-                    let name = command.keys().next().map(String::as_str).unwrap_or("");
+                    let name = command.keys().next().and_then(bson::FieldName::as_str);
                     let database = command.get_str("$db").unwrap_or("");
-                    let collection = if name == "getMore" {
+                    let collection = if name == Some("getMore") {
                         command.get_str("collection").ok()
                     } else {
-                        command.get_str(name).ok()
+                        command
+                            .keys()
+                            .next()
+                            .and_then(|name| command.get_str(name).ok())
                     };
-                    let namespace =
-                        if name == "currentOp" || (name == "aggregate" && collection.is_none()) {
-                            format!("{database}.$cmd.aggregate")
-                        } else if name == "getMore"
-                            && collection.is_some_and(|name| name.starts_with("$cmd."))
-                        {
-                            format!("{database}.$cmd")
-                        } else if let Some(collection) = collection {
-                            format!("{database}.{collection}")
-                        } else {
-                            format!("{database}.$cmd")
-                        };
+                    let namespace = if name == Some("currentOp")
+                        || (name == Some("aggregate") && collection.is_none())
+                    {
+                        format!("{database}.$cmd.aggregate")
+                    } else if name == Some("getMore")
+                        && collection.is_some_and(|name| name.starts_with("$cmd."))
+                    {
+                        format!("{database}.$cmd")
+                    } else if let Some(collection) = collection {
+                        format!("{database}.{collection}")
+                    } else {
+                        format!("{database}.$cmd")
+                    };
                     let kind = match name {
-                        "find" => "query",
-                        "getMore" => "getmore",
-                        "insert" => "insert",
-                        "update" => "update",
-                        "delete" => "remove",
+                        Some("find") => "query",
+                        Some("getMore") => "getmore",
+                        Some("insert") => "insert",
+                        Some("update") => "update",
+                        Some("delete") => "remove",
                         _ => "command",
                     };
                     let phase = operation.phase.lock().map_err(|_| poisoned())?.clone();
@@ -199,7 +203,7 @@ impl Registry {
                     );
                     if matches!(
                         name,
-                        "find" | "aggregate" | "currentOp" | "distinct" | "getMore"
+                        Some("find" | "aggregate" | "currentOp" | "distinct" | "getMore")
                     ) {
                         row.insert("queryFramework", "mako");
                     }

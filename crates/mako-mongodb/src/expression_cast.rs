@@ -69,11 +69,11 @@ impl Function {
             (None, None, None, None, None);
         for (name, value) in fields {
             let slot = match name.as_str() {
-                "input" => &mut input,
-                "to" => &mut target,
-                "format" => &mut format,
-                "onError" => &mut on_error,
-                "onNull" => &mut on_null,
+                Some("input") => &mut input,
+                Some("to") => &mut target,
+                Some("format") => &mut format,
+                Some("onError") => &mut on_error,
+                Some("onNull") => &mut on_null,
                 _ => return Err(error(9)),
             };
             *slot = Some(Expression::parse(value, context)?);

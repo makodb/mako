@@ -22,9 +22,9 @@ impl Function {
         let mut replacement = None;
         for (name, value) in fields {
             match name.as_str() {
-                "input" => input = Some(Expression::parse(value, context)?),
-                "find" => find = Some(Expression::parse(value, context)?),
-                "replacement" => replacement = Some(Expression::parse(value, context)?),
+                Some("input") => input = Some(Expression::parse(value, context)?),
+                Some("find") => find = Some(Expression::parse(value, context)?),
+                Some("replacement") => replacement = Some(Expression::parse(value, context)?),
                 _ => return Err(error(51750)),
             }
         }

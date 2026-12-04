@@ -8,7 +8,7 @@ fn cannot_create(message: impl Into<String>) -> Error {
     Error::new(67, "CannotCreateIndex", message)
 }
 
-fn wrong_type(field: &str, kind: &str) -> Error {
+fn wrong_type(field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized), kind: &str) -> Error {
     Error::new(14, "TypeMismatch", format!("index {field} must be {kind}"))
 }
 
@@ -29,7 +29,7 @@ fn number_double(value: &Bson) -> f64 {
     }
 }
 
-fn flag(value: &Bson, field: &str) -> Result<bool> {
+fn flag(value: &Bson, field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized)) -> Result<bool> {
     match value {
         Bson::Boolean(value) => Ok(*value),
         value if numeric(value) => {
@@ -98,11 +98,15 @@ fn key_pattern(pattern: &Document) -> Result<()> {
             return Err(cannot_create("invalid index field name"));
         }
         for (offset, part) in name.split('.').enumerate() {
-            if part.is_empty()
-                || (part.starts_with('$')
-                    && !(offset != 0 && matches!(part, "$db" | "$id" | "$ref")))
+            if part.is_empty() {
+                return Err(cannot_create("Index keys cannot be an empty field."));
+            }
+            if part.starts_with('$')
+                && !(offset != 0 && matches!(part.as_str(), Some("$db" | "$id" | "$ref")))
             {
-                return Err(cannot_create("invalid index field path"));
+                return Err(cannot_create(
+                    "Index key contains an illegal field name: field name starts with '$'.",
+                ));
             }
         }
     }
@@ -141,7 +145,7 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
         "dropDups",
     ];
     for field in input.keys() {
-        if !FIELDS.contains(&field.as_str()) {
+        if !field.as_str().is_some_and(|field| FIELDS.contains(&field)) {
             return Err(Error::new(
                 197,
                 "InvalidIndexSpecificationOption",
@@ -155,7 +159,7 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
     let mut options = Document::new();
     for (field, value) in input {
         match field.as_str() {
-            "key" => {
+            Some("key") => {
                 let value = value
                     .as_document()
                     .ok_or_else(|| wrong_type(field, "an object"))?;
@@ -163,14 +167,14 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
                 pattern = Some(value);
                 options.insert(field, value.clone());
             }
-            "name" => {
+            Some("name") => {
                 let value = value
                     .as_str()
                     .ok_or_else(|| wrong_type(field, "a string"))?;
                 name = Some(value);
                 options.insert(field, value);
             }
-            "v" => {
+            Some("v") => {
                 if !numeric(value) {
                     return Err(wrong_type(field, "numeric"));
                 }
@@ -188,13 +192,13 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
                 }
                 version = integer;
             }
-            "unique" | "sparse" | "background" => {
+            Some("unique") | Some("sparse") | Some("background") => {
                 let value = flag(value, field)?;
                 if field != "unique" || value {
                     options.insert(field, value);
                 }
             }
-            "hidden" => {
+            Some("hidden") => {
                 let value = value
                     .as_bool()
                     .ok_or_else(|| wrong_type(field, "a boolean"))?;
@@ -202,10 +206,10 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
                     options.insert(field, value);
                 }
             }
-            "ns" | "_id" => (),
+            Some("ns") | Some("_id") => (),
             // TTL validation follows ordinary index and _id-index validation.
-            "expireAfterSeconds" => (),
-            "collation" => {
+            Some("expireAfterSeconds") => (),
+            Some("collation") => {
                 let value = value
                     .as_document()
                     .ok_or_else(|| wrong_type(field, "an object"))?;
@@ -235,7 +239,9 @@ pub(crate) fn normalize(input: &Document) -> Result<Document> {
     let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
     if pattern.len() == 1 && pattern.contains_key("_id") {
         for field in input.keys() {
-            if !["key", "name", "v", "ns", "_id", "collation"].contains(&field.as_str()) {
+            if !field.as_str().is_some_and(|field| {
+                ["key", "name", "v", "ns", "_id", "collation"].contains(&field)
+            }) {
                 if field == "expireAfterSeconds" {
                     let mut spec = input.clone();
                     spec.insert(

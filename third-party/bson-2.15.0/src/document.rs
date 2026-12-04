@@ -11,6 +11,7 @@ use std::{
 };
 
 use ahash::RandomState;
+use crate::FieldName;
 use indexmap::IndexMap;
 
 use crate::{
@@ -61,7 +62,7 @@ impl error::Error for ValueAccessError {}
 #[derive(Clone, PartialEq)]
 #[cfg_attr(feature = "hashable", derive(Eq))]
 pub struct Document {
-    inner: IndexMap<String, Bson, RandomState>,
+    inner: IndexMap<FieldName, Bson, RandomState>,
 }
 
 impl Default for Document {
@@ -153,33 +154,33 @@ impl Index<&str> for Document {
 
 /// An iterator over Document entries.
 pub struct IntoIter {
-    inner: indexmap::map::IntoIter<String, Bson>,
+    inner: indexmap::map::IntoIter<FieldName, Bson>,
 }
 
 /// An owning iterator over Document entries.
 pub struct Iter<'a> {
-    inner: indexmap::map::Iter<'a, String, Bson>,
+    inner: indexmap::map::Iter<'a, FieldName, Bson>,
 }
 
 /// An iterator over an Document's keys.
 pub struct Keys<'a> {
-    inner: indexmap::map::Keys<'a, String, Bson>,
+    inner: indexmap::map::Keys<'a, FieldName, Bson>,
 }
 
 /// An iterator over an Document's values.
 pub struct Values<'a> {
-    inner: indexmap::map::Values<'a, String, Bson>,
+    inner: indexmap::map::Values<'a, FieldName, Bson>,
 }
 
 /// An iterator over a [`Document`]'s keys and mutable values.
 pub struct IterMut<'a> {
-    inner: indexmap::map::IterMut<'a, String, Bson>,
+    inner: indexmap::map::IterMut<'a, FieldName, Bson>,
 }
 
 impl<'a> Iterator for Keys<'a> {
-    type Item = &'a String;
+    type Item = &'a FieldName;
 
-    fn next(&mut self) -> Option<&'a String> {
+    fn next(&mut self) -> Option<&'a FieldName> {
         self.inner.next()
     }
 }
@@ -193,7 +194,7 @@ impl<'a> Iterator for Values<'a> {
 }
 
 impl IntoIterator for Document {
-    type Item = (String, Bson);
+    type Item = (FieldName, Bson);
     type IntoIter = IntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -204,7 +205,7 @@ impl IntoIterator for Document {
 }
 
 impl<'a> IntoIterator for &'a Document {
-    type Item = (&'a String, &'a Bson);
+    type Item = (&'a FieldName, &'a Bson);
     type IntoIter = Iter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -214,8 +215,8 @@ impl<'a> IntoIterator for &'a Document {
     }
 }
 
-impl FromIterator<(String, Bson)> for Document {
-    fn from_iter<T: IntoIterator<Item = (String, Bson)>>(iter: T) -> Self {
+impl<K: Into<FieldName>> FromIterator<(K, Bson)> for Document {
+    fn from_iter<T: IntoIterator<Item = (K, Bson)>>(iter: T) -> Self {
         let mut doc = Document::new();
         for (k, v) in iter {
             doc.insert(k, v);
@@ -225,25 +226,25 @@ impl FromIterator<(String, Bson)> for Document {
 }
 
 impl Iterator for IntoIter {
-    type Item = (String, Bson);
+    type Item = (FieldName, Bson);
 
-    fn next(&mut self) -> Option<(String, Bson)> {
+    fn next(&mut self) -> Option<(FieldName, Bson)> {
         self.inner.next()
     }
 }
 
 impl<'a> Iterator for Iter<'a> {
-    type Item = (&'a String, &'a Bson);
+    type Item = (&'a FieldName, &'a Bson);
 
-    fn next(&mut self) -> Option<(&'a String, &'a Bson)> {
+    fn next(&mut self) -> Option<(&'a FieldName, &'a Bson)> {
         self.inner.next()
     }
 }
 
 impl<'a> Iterator for IterMut<'a> {
-    type Item = (&'a String, &'a mut Bson);
+    type Item = (&'a FieldName, &'a mut Bson);
 
-    fn next(&mut self) -> Option<(&'a String, &'a mut Bson)> {
+    fn next(&mut self) -> Option<(&'a FieldName, &'a mut Bson)> {
         self.inner.next()
     }
 }
@@ -274,18 +275,18 @@ impl Document {
     }
 
     /// Returns a reference to the Bson corresponding to the key.
-    pub fn get(&self, key: impl AsRef<str>) -> Option<&Bson> {
+    pub fn get(&self, key: impl AsRef<[u8]>) -> Option<&Bson> {
         self.inner.get(key.as_ref())
     }
 
     /// Gets a mutable reference to the Bson corresponding to the key
-    pub fn get_mut(&mut self, key: impl AsRef<str>) -> Option<&mut Bson> {
+    pub fn get_mut(&mut self, key: impl AsRef<[u8]>) -> Option<&mut Bson> {
         self.inner.get_mut(key.as_ref())
     }
 
     /// Get a floating point value for this key if it exists and has
     /// the correct type.
-    pub fn get_f64(&self, key: impl AsRef<str>) -> ValueAccessResult<f64> {
+    pub fn get_f64(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<f64> {
         match self.get(key) {
             Some(&Bson::Double(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -295,7 +296,7 @@ impl Document {
 
     /// Get a mutable reference to a floating point value for this key if it exists and has
     /// the correct type.
-    pub fn get_f64_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut f64> {
+    pub fn get_f64_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut f64> {
         match self.get_mut(key) {
             Some(&mut Bson::Double(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -304,7 +305,7 @@ impl Document {
     }
 
     /// Get a reference to a Decimal128 value for key, if it exists.
-    pub fn get_decimal128(&self, key: impl AsRef<str>) -> ValueAccessResult<&Decimal128> {
+    pub fn get_decimal128(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<&Decimal128> {
         match self.get(key) {
             Some(Bson::Decimal128(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -315,7 +316,7 @@ impl Document {
     /// Get a mutable reference to a Decimal128 value for key, if it exists.
     pub fn get_decimal128_mut(
         &mut self,
-        key: impl AsRef<str>,
+        key: impl AsRef<[u8]>,
     ) -> ValueAccessResult<&mut Decimal128> {
         match self.get_mut(key) {
             Some(&mut Bson::Decimal128(ref mut v)) => Ok(v),
@@ -325,7 +326,7 @@ impl Document {
     }
 
     /// Get a string slice this key if it exists and has the correct type.
-    pub fn get_str(&self, key: impl AsRef<str>) -> ValueAccessResult<&str> {
+    pub fn get_str(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<&str> {
         match self.get(key) {
             Some(Bson::String(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -334,7 +335,7 @@ impl Document {
     }
 
     /// Get a mutable string slice this key if it exists and has the correct type.
-    pub fn get_str_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut str> {
+    pub fn get_str_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut str> {
         match self.get_mut(key) {
             Some(&mut Bson::String(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -344,7 +345,7 @@ impl Document {
 
     /// Get a reference to an array for this key if it exists and has
     /// the correct type.
-    pub fn get_array(&self, key: impl AsRef<str>) -> ValueAccessResult<&Array> {
+    pub fn get_array(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<&Array> {
         match self.get(key) {
             Some(Bson::Array(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -354,7 +355,7 @@ impl Document {
 
     /// Get a mutable reference to an array for this key if it exists and has
     /// the correct type.
-    pub fn get_array_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut Array> {
+    pub fn get_array_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut Array> {
         match self.get_mut(key) {
             Some(&mut Bson::Array(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -364,7 +365,7 @@ impl Document {
 
     /// Get a reference to a document for this key if it exists and has
     /// the correct type.
-    pub fn get_document(&self, key: impl AsRef<str>) -> ValueAccessResult<&Document> {
+    pub fn get_document(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<&Document> {
         match self.get(key) {
             Some(Bson::Document(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -374,7 +375,7 @@ impl Document {
 
     /// Get a mutable reference to a document for this key if it exists and has
     /// the correct type.
-    pub fn get_document_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut Document> {
+    pub fn get_document_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut Document> {
         match self.get_mut(key) {
             Some(&mut Bson::Document(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -383,7 +384,7 @@ impl Document {
     }
 
     /// Get a bool value for this key if it exists and has the correct type.
-    pub fn get_bool(&self, key: impl AsRef<str>) -> ValueAccessResult<bool> {
+    pub fn get_bool(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<bool> {
         match self.get(key) {
             Some(&Bson::Boolean(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -392,7 +393,7 @@ impl Document {
     }
 
     /// Get a mutable reference to a bool value for this key if it exists and has the correct type.
-    pub fn get_bool_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut bool> {
+    pub fn get_bool_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut bool> {
         match self.get_mut(key) {
             Some(&mut Bson::Boolean(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -401,12 +402,12 @@ impl Document {
     }
 
     /// Returns wether this key has a null value
-    pub fn is_null(&self, key: impl AsRef<str>) -> bool {
+    pub fn is_null(&self, key: impl AsRef<[u8]>) -> bool {
         self.get(key) == Some(&Bson::Null)
     }
 
     /// Get an i32 value for this key if it exists and has the correct type.
-    pub fn get_i32(&self, key: impl AsRef<str>) -> ValueAccessResult<i32> {
+    pub fn get_i32(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<i32> {
         match self.get(key) {
             Some(&Bson::Int32(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -415,7 +416,7 @@ impl Document {
     }
 
     /// Get a mutable reference to an i32 value for this key if it exists and has the correct type.
-    pub fn get_i32_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut i32> {
+    pub fn get_i32_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut i32> {
         match self.get_mut(key) {
             Some(&mut Bson::Int32(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -424,7 +425,7 @@ impl Document {
     }
 
     /// Get an i64 value for this key if it exists and has the correct type.
-    pub fn get_i64(&self, key: impl AsRef<str>) -> ValueAccessResult<i64> {
+    pub fn get_i64(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<i64> {
         match self.get(key) {
             Some(&Bson::Int64(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -433,7 +434,7 @@ impl Document {
     }
 
     /// Get a mutable reference to an i64 value for this key if it exists and has the correct type.
-    pub fn get_i64_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut i64> {
+    pub fn get_i64_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut i64> {
         match self.get_mut(key) {
             Some(&mut Bson::Int64(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -442,7 +443,7 @@ impl Document {
     }
 
     /// Get a time stamp value for this key if it exists and has the correct type.
-    pub fn get_timestamp(&self, key: impl AsRef<str>) -> ValueAccessResult<Timestamp> {
+    pub fn get_timestamp(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<Timestamp> {
         match self.get(key) {
             Some(&Bson::Timestamp(timestamp)) => Ok(timestamp),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -452,7 +453,7 @@ impl Document {
 
     /// Get a mutable reference to a time stamp value for this key if it exists and has the correct
     /// type.
-    pub fn get_timestamp_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut Timestamp> {
+    pub fn get_timestamp_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut Timestamp> {
         match self.get_mut(key) {
             Some(&mut Bson::Timestamp(ref mut timestamp)) => Ok(timestamp),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -462,7 +463,7 @@ impl Document {
 
     /// Get a reference to a generic binary value for this key if it exists and has the correct
     /// type.
-    pub fn get_binary_generic(&self, key: impl AsRef<str>) -> ValueAccessResult<&Vec<u8>> {
+    pub fn get_binary_generic(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<&Vec<u8>> {
         match self.get(key) {
             Some(&Bson::Binary(Binary {
                 subtype: BinarySubtype::Generic,
@@ -477,7 +478,7 @@ impl Document {
     /// type.
     pub fn get_binary_generic_mut(
         &mut self,
-        key: impl AsRef<str>,
+        key: impl AsRef<[u8]>,
     ) -> ValueAccessResult<&mut Vec<u8>> {
         match self.get_mut(key) {
             Some(&mut Bson::Binary(Binary {
@@ -490,7 +491,7 @@ impl Document {
     }
 
     /// Get an object id value for this key if it exists and has the correct type.
-    pub fn get_object_id(&self, key: impl AsRef<str>) -> ValueAccessResult<ObjectId> {
+    pub fn get_object_id(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<ObjectId> {
         match self.get(key) {
             Some(&Bson::ObjectId(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -500,7 +501,7 @@ impl Document {
 
     /// Get a mutable reference to an object id value for this key if it exists and has the correct
     /// type.
-    pub fn get_object_id_mut(&mut self, key: impl AsRef<str>) -> ValueAccessResult<&mut ObjectId> {
+    pub fn get_object_id_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut ObjectId> {
         match self.get_mut(key) {
             Some(&mut Bson::ObjectId(ref mut v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -509,7 +510,7 @@ impl Document {
     }
 
     /// Get a reference to a UTC datetime value for this key if it exists and has the correct type.
-    pub fn get_datetime(&self, key: impl AsRef<str>) -> ValueAccessResult<&crate::DateTime> {
+    pub fn get_datetime(&self, key: impl AsRef<[u8]>) -> ValueAccessResult<&crate::DateTime> {
         match self.get(key) {
             Some(Bson::DateTime(v)) => Ok(v),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -521,7 +522,7 @@ impl Document {
     /// correct type.
     pub fn get_datetime_mut(
         &mut self,
-        key: impl AsRef<str>,
+        key: impl AsRef<[u8]>,
     ) -> ValueAccessResult<&mut crate::DateTime> {
         match self.get_mut(key) {
             Some(&mut Bson::DateTime(ref mut v)) => Ok(v),
@@ -531,7 +532,7 @@ impl Document {
     }
 
     /// Returns true if the map contains a value for the specified key.
-    pub fn contains_key(&self, key: impl AsRef<str>) -> bool {
+    pub fn contains_key(&self, key: impl AsRef<[u8]>) -> bool {
         self.inner.contains_key(key.as_ref())
     }
 
@@ -562,18 +563,18 @@ impl Document {
     /// Sets the value of the entry with the OccupiedEntry's key,
     /// and returns the entry's old value. Accepts any type that
     /// can be converted into Bson.
-    pub fn insert<KT: Into<String>, BT: Into<Bson>>(&mut self, key: KT, val: BT) -> Option<Bson> {
+    pub fn insert<KT: Into<FieldName>, BT: Into<Bson>>(&mut self, key: KT, val: BT) -> Option<Bson> {
         self.inner.insert(key.into(), val.into())
     }
 
     /// Takes the value of the entry out of the document, and returns it.
     /// Computes in **O(n)** time (average).
-    pub fn remove(&mut self, key: impl AsRef<str>) -> Option<Bson> {
+    pub fn remove(&mut self, key: impl AsRef<[u8]>) -> Option<Bson> {
         self.inner.shift_remove(key.as_ref())
     }
 
-    pub fn entry(&mut self, k: String) -> Entry {
-        match self.inner.entry(k) {
+    pub fn entry(&mut self, k: impl Into<FieldName>) -> Entry {
+        match self.inner.entry(k.into()) {
             indexmap::map::Entry::Occupied(o) => Entry::Occupied(OccupiedEntry { inner: o }),
             indexmap::map::Entry::Vacant(v) => Entry::Vacant(VacantEntry { inner: v }),
         }
@@ -663,14 +664,14 @@ pub enum Entry<'a> {
 
 impl<'a> Entry<'a> {
     /// Returns a reference to this entry's key.
-    pub fn key(&self) -> &str {
+    pub fn key(&self) -> &FieldName {
         match self {
             Self::Vacant(v) => v.key(),
             Self::Occupied(o) => o.key(),
         }
     }
 
-    fn into_indexmap_entry(self) -> indexmap::map::Entry<'a, String, Bson> {
+    fn into_indexmap_entry(self) -> indexmap::map::Entry<'a, FieldName, Bson> {
         match self {
             Self::Occupied(o) => indexmap::map::Entry::Occupied(o.inner),
             Self::Vacant(v) => indexmap::map::Entry::Vacant(v.inner),
@@ -693,31 +694,31 @@ impl<'a> Entry<'a> {
 
 /// A view into a vacant entry in a [Document]. It is part of the [Entry] enum.
 pub struct VacantEntry<'a> {
-    inner: indexmap::map::VacantEntry<'a, String, Bson>,
+    inner: indexmap::map::VacantEntry<'a, FieldName, Bson>,
 }
 
 impl VacantEntry<'_> {
     /// Gets a reference to the key that would be used when inserting a value through the
     /// [VacantEntry].
-    fn key(&self) -> &str {
+    fn key(&self) -> &FieldName {
         self.inner.key()
     }
 }
 
 /// A view into an occupied entry in a [Document]. It is part of the [Entry] enum.
 pub struct OccupiedEntry<'a> {
-    inner: indexmap::map::OccupiedEntry<'a, String, Bson>,
+    inner: indexmap::map::OccupiedEntry<'a, FieldName, Bson>,
 }
 
 impl OccupiedEntry<'_> {
     /// Gets a reference to the key in the entry.
-    pub fn key(&self) -> &str {
+    pub fn key(&self) -> &FieldName {
         self.inner.key()
     }
 }
 
-impl Extend<(String, Bson)> for Document {
-    fn extend<T: IntoIterator<Item = (String, Bson)>>(&mut self, iter: T) {
+impl<K: Into<FieldName>> Extend<(K, Bson)> for Document {
+    fn extend<T: IntoIterator<Item = (K, Bson)>>(&mut self, iter: T) {
         for (k, v) in iter {
             self.insert(k, v);
         }

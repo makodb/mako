@@ -331,7 +331,7 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                         command
                             .iter()
                             .next()
-                            .map(|(key, value)| (key.as_str(), value)),
+                            .map(|(key, value)| (key.as_bytes(), value)),
                     ));
                 }
             }
@@ -346,11 +346,15 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                     error.message = message;
                 }
             } else if !matches!(
-                command.keys().next().map(String::as_str),
+                command.keys().next().and_then(bson::FieldName::as_str),
                 Some("hello" | "isMaster" | "ismaster")
             ) {
-                let name = command.keys().next().map(String::as_str).unwrap_or("");
-                command_error = Some(Error::new(352, "UnsupportedOpQueryCommand", format!("Unsupported OP_QUERY command: {name}. The client driver may require an upgrade. For more details see https://dochub.mongodb.org/core/legacy-opcode-removal")));
+                let name = command
+                    .keys()
+                    .next()
+                    .map(bson::FieldName::as_bytes)
+                    .unwrap_or(b"");
+                command_error = Some(Error::from_bytes(352, "UnsupportedOpQueryCommand", [b"Unsupported OP_QUERY command: ".as_slice(), name, b". The client driver may require an upgrade. For more details see https://dochub.mongodb.org/core/legacy-opcode-removal"].concat()));
             }
             Ok(Request {
                 id,
@@ -547,15 +551,15 @@ impl<'a> Input<'a> {
                     .next()
                     .transpose()
                     .map_err(|error| invalid(error.to_string()))?
-                    .map(|field| field.key()),
+                    .map(|field| field.key_bytes()),
                 Some(
-                    "commitTransaction"
-                        | "abortTransaction"
-                        | "buildInfo"
-                        | "buildinfo"
-                        | "connectionStatus"
-                        | "currentOp"
-                        | "killOp"
+                    b"commitTransaction"
+                        | b"abortTransaction"
+                        | b"buildInfo"
+                        | b"buildinfo"
+                        | b"connectionStatus"
+                        | b"currentOp"
+                        | b"killOp"
                 )
             );
         let ordered_documents = if ordered.is_some()
@@ -564,7 +568,7 @@ impl<'a> Input<'a> {
                 .next()
                 .transpose()
                 .map_err(|error| invalid(error.to_string()))?
-                .is_some_and(|field| field.key() == "aggregate")
+                .is_some_and(|field| field.key_bytes() == b"aggregate")
         {
             crate::operation_source::raw_options(raw).map_err(|error| invalid(error.to_string()))?
         } else {
@@ -579,15 +583,15 @@ impl<'a> Input<'a> {
                 .map_err(|error| invalid(error.to_string()))?
                 .is_some_and(|field| {
                     matches!(
-                        field.key(),
-                        "find" | "aggregate" | "count" | "distinct" | "getMore"
+                        field.key_bytes(),
+                        b"find" | b"aggregate" | b"count" | b"distinct" | b"getMore"
                     )
                 });
         let mut ordered_metadata = false;
         if collection_read {
             for field in raw.iter_elements() {
                 let field = field.map_err(|error| invalid(error.to_string()))?;
-                if matches!(field.key(), "readConcern" | "$readPreference") {
+                if matches!(field.key_bytes(), b"readConcern" | b"$readPreference") {
                     ordered_metadata = true;
                     if field.element_type() == bson::spec::ElementType::EmbeddedDocument {
                         let document = field
@@ -641,9 +645,9 @@ fn validate_document(
     for element in document.iter_elements() {
         let element = element.map_err(|error| invalid(error.to_string()))?;
         if !preserve_duplicates
-            && !fields.insert(element.key())
+            && !fields.insert(element.key_bytes())
             && !(read_metadata_duplicates
-                && matches!(element.key(), "readConcern" | "$readPreference"))
+                && matches!(element.key_bytes(), b"readConcern" | b"$readPreference"))
         {
             return Err(invalid("duplicate BSON field"));
         }

@@ -36,49 +36,47 @@ fn execute_ordered(fields: &Fields<'_>, name: &str) -> Result<Document> {
         }
         let key = field.name.as_str();
         let value = field.value.as_ref();
-        if crate::request_metadata::FIELDS.contains(&key) {
+        if key.is_some_and(|key| crate::request_metadata::FIELDS.contains(&key)) {
             continue;
         }
-        let path = format!("{name}.{key}");
-        if key != "recoveryToken" && !(key == "commitTimestamp" && name == "commitTransaction") {
-            return Err(Error::new(
-                40415,
-                "IDLUnknownField",
-                format!("BSON field '{path}' is an unknown field."),
-            ));
+        let path = format!("{name}.{}", field.name);
+        if key != Some("recoveryToken")
+            && !(key == Some("commitTimestamp") && name == "commitTransaction")
+        {
+            return Err(crate::ddl_request::unknown(name, &field.name));
         }
         if field.is_null() {
             continue;
         }
-        if key == "commitTimestamp" && !matches!(value, Bson::Timestamp(_)) {
+        if key == Some("commitTimestamp") && !matches!(value, Bson::Timestamp(_)) {
             return Err(wrong_type(&path, value, "timestamp"));
         }
-        if key == "recoveryToken" && !matches!(value, Bson::Document(_)) {
+        if key == Some("recoveryToken") && !matches!(value, Bson::Document(_)) {
             return Err(wrong_type(&path, value, "object"));
         }
         field.check_duplicate(&mut seen, name)?;
         match key {
-            "commitTimestamp" if !matches!(value, Bson::Timestamp(_)) => {
+            Some("commitTimestamp") if !matches!(value, Bson::Timestamp(_)) => {
                 return Err(wrong_type(&path, value, "timestamp"))
             }
-            "recoveryToken" => {
+            Some("recoveryToken") => {
                 let token = field.document(&path)?;
                 let mut seen = std::collections::HashSet::new();
                 for field in &token.0 {
                     let key = field.name.as_str();
                     let value = field.value.as_ref();
-                    if key != "recoveryShardId" {
-                        return Err(Error::new(
-                            40415,
-                            "IDLUnknownField",
-                            format!("BSON field '{path}.{key}' is an unknown field."),
-                        ));
+                    if key != Some("recoveryShardId") {
+                        return Err(crate::ddl_request::unknown(&path, &field.name));
                     }
                     if field.is_null() {
                         continue;
                     }
                     if !matches!(value, Bson::String(_) | Bson::RawString(_)) {
-                        return Err(wrong_type(&format!("{path}.{key}"), value, "string"));
+                        return Err(wrong_type(
+                            &format!("{path}.{}", field.name),
+                            value,
+                            "string",
+                        ));
                     }
                     field.check_duplicate(&mut seen, &path)?;
                 }
@@ -142,7 +140,12 @@ mod tests {
         {
             let (request, expected) = line.split_once('\t').unwrap();
             let request = crate::codec::decode(&unhex(request)).unwrap();
-            let name = request.keys().next().unwrap();
+            let name = request
+                .keys()
+                .next()
+                .unwrap()
+                .as_str()
+                .expect("fixture command name");
             let actual = execute(&request, name).unwrap_or_else(|error| error.response());
             let expected = crate::codec::decode(&unhex(expected)).unwrap();
             if crate::codec::encode(&actual).unwrap() != crate::codec::encode(&expected).unwrap() {
@@ -175,7 +178,12 @@ mod tests {
             let (command, expected) = line.split_once('\t').unwrap();
             let bytes = unhex(command);
             let document = crate::codec::decode(&bytes).unwrap();
-            let name = document.keys().next().unwrap();
+            let name = document
+                .keys()
+                .next()
+                .unwrap()
+                .as_str()
+                .expect("fixture command name");
             let actual = execute_raw(&bytes, name).unwrap_or_else(|error| error.response());
             if crate::codec::encode(&actual).unwrap() != unhex(expected) {
                 differences.push(format!(

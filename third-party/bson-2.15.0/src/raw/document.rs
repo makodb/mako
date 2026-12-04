@@ -174,7 +174,7 @@ impl RawDocument {
     pub fn get(&self, key: impl AsRef<str>) -> Result<Option<RawBsonRef<'_>>> {
         for elem in RawIter::new(self) {
             let elem = elem?;
-            if key.as_ref() == elem.key() {
+            if key.as_ref().as_bytes() == elem.key_bytes() {
                 return Ok(Some(elem.try_into()?));
             }
         }

@@ -5,6 +5,7 @@ use crate::{
     expression_value::Value,
     query::{PlanContext, ProjectionSpec, Query},
 };
+use bson::FieldPath;
 use bson::{doc, Bson, Document};
 
 impl Pipeline {
@@ -20,7 +21,10 @@ impl Pipeline {
                 sort.fields
                     .iter()
                     .map(|(path, ascending)| {
-                        (path.join("."), Bson::Int32(if *ascending { 1 } else { -1 }))
+                        (
+                            path.join_names("."),
+                            Bson::Int32(if *ascending { 1 } else { -1 }),
+                        )
                     })
                     .collect::<Document>()
             });
@@ -57,7 +61,7 @@ impl Pipeline {
                 let mut spec: Document = dependencies
                     .paths
                     .into_iter()
-                    .map(|path| (path.join("."), Bson::Int32(1)))
+                    .map(|path| (path.join_names("."), Bson::Int32(1)))
                     .collect();
                 if !spec.contains_key("_id") {
                     spec.insert("_id", 0);

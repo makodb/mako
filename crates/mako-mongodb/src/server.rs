@@ -186,7 +186,11 @@ fn connection(
         };
         if response.get_f64("ok") == Ok(1.0)
             && matches!(
-                request.command.keys().next().map(String::as_str),
+                request
+                    .command
+                    .keys()
+                    .next()
+                    .and_then(bson::FieldName::as_str),
                 Some("hello" | "isMaster" | "ismaster")
             )
         {

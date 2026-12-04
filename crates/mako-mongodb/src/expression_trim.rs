@@ -32,8 +32,8 @@ impl Function {
         let mut chars = None;
         for (name, value) in fields {
             match name.as_str() {
-                "input" => input = Some(Expression::parse(value, context)?),
-                "chars" => chars = Some(Expression::parse(value, context)?),
+                Some("input") => input = Some(Expression::parse(value, context)?),
+                Some("chars") => chars = Some(Expression::parse(value, context)?),
                 _ => return Err(error(50694)),
             }
         }

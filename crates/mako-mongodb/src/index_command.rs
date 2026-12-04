@@ -108,8 +108,8 @@ impl Create {
                 ],
             )?;
             match (field.as_str(), value) {
-                ("indexes", Bson::Null | Bson::Undefined) => (),
-                ("indexes", Bson::Array(values)) => {
+                (Some("indexes"), Bson::Null | Bson::Undefined) => (),
+                (Some("indexes"), Bson::Array(values)) => {
                     let mut specs = Vec::new();
                     for value in values {
                         if matches!(value, Bson::Null | Bson::Undefined) {
@@ -122,9 +122,11 @@ impl Create {
                     }
                     indexes = Some(specs);
                 }
-                ("indexes", _) => return Err(wrong_type("createIndexes.indexes", value, "array")),
+                (Some("indexes"), _) => {
+                    return Err(wrong_type("createIndexes.indexes", value, "array"))
+                }
                 (
-                    "commitQuorum",
+                    Some("commitQuorum"),
                     Bson::Null
                     | Bson::Undefined
                     | Bson::String(_)
@@ -133,7 +135,7 @@ impl Create {
                     | Bson::Double(_)
                     | Bson::Decimal128(_),
                 ) => (),
-                ("commitQuorum", _) => {
+                (Some("commitQuorum"), _) => {
                     return Err(wrong_types(
                         "createIndexes.commitQuorum",
                         value,
@@ -141,15 +143,15 @@ impl Create {
                     ))
                 }
                 (
-                    "ignoreUnknownIndexOptions",
+                    Some("ignoreUnknownIndexOptions"),
                     Bson::Boolean(false) | Bson::Null | Bson::Undefined,
                 ) => (),
-                ("ignoreUnknownIndexOptions", Bson::Boolean(true)) => {
+                (Some("ignoreUnknownIndexOptions"), Bson::Boolean(true)) => {
                     return Err(Error::unsupported(
                         "ignoring index specification options is not implemented",
                     ))
                 }
-                ("ignoreUnknownIndexOptions", _) => {
+                (Some("ignoreUnknownIndexOptions"), _) => {
                     return Err(Error::new(
                         14,
                         "TypeMismatch",
@@ -182,7 +184,16 @@ impl Create {
         }
         let mut specs = Vec::new();
         for spec in indexes {
-            specs.push(crate::index_spec::normalize(spec)?);
+            specs.push(crate::index_spec::normalize(spec).map_err(|error| {
+                if error.code != 67 {
+                    return error;
+                }
+                let mut context = b"Error in specification ".to_vec();
+                if let Err(error) = crate::bson_diagnostic::document(&mut context, spec) {
+                    return error;
+                }
+                error.with_context_bytes(&context)
+            })?);
         }
         Ok(Self { collection, specs })
     }

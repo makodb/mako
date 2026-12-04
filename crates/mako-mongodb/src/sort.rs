@@ -16,7 +16,7 @@ const UNDEFINED: Bson = Bson::Undefined;
 
 #[derive(Clone)]
 pub(crate) struct Sort {
-    pub(crate) fields: Vec<(Vec<String>, bool)>,
+    pub(crate) fields: Vec<(Vec<bson::FieldName>, bool)>,
     /// A natural sort selects the collection scan direction instead of a sorter.
     pub natural_reverse: Option<bool>,
 }
@@ -37,7 +37,7 @@ pub(crate) fn natural_direction(document: &Document) -> Result<Option<bool>> {
 #[derive(Clone, Copy)]
 struct Part<'a> {
     value: &'a Bson,
-    path: &'a [String],
+    path: &'a [bson::FieldName],
     done: bool,
     indexed_array: bool,
 }
@@ -289,7 +289,7 @@ impl Sort {
     }
 }
 
-fn array_position(path: &[String], array: &[Bson]) -> Option<usize> {
+fn array_position(path: &[bson::FieldName], array: &[Bson]) -> Option<usize> {
     let head = path.first()?;
     let index: usize = head.parse().ok()?;
     (index < array.len() && index.to_string() == *head).then_some(index)

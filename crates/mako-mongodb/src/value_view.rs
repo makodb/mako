@@ -37,14 +37,15 @@ impl<'a> From<&'a Value> for DocumentView<'a> {
 }
 
 impl<'a> DocumentView<'a> {
-    pub fn get(self, name: &str) -> Option<ValueView<'a>> {
+    pub fn get(self, name: impl AsRef<[u8]>) -> Option<ValueView<'a>> {
+        let name = name.as_ref();
         match self {
             Self::Bson(document) => document.get(name).map(ValueView::Bson),
             Self::Shared(document) => document.get(name).map(ValueView::Shared),
-            Self::Indexed(values) => name
-                .parse::<usize>()
+            Self::Indexed(values) => std::str::from_utf8(name)
                 .ok()
-                .filter(|index| index.to_string() == name)
+                .and_then(|name| name.parse::<usize>().ok())
+                .filter(|index| index.to_string().as_bytes() == name)
                 .and_then(|index| values.get(index)),
         }
     }
@@ -57,7 +58,7 @@ impl<'a> DocumentView<'a> {
                 values
                     .iter()
                     .enumerate()
-                    .map(|(index, value)| Ok((index.to_string(), value.to_value()?)))
+                    .map(|(index, value)| Ok((index.to_string().into(), value.to_value()?)))
                     .collect::<Result<_>>()?,
             )),
         }

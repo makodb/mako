@@ -7,7 +7,7 @@ use std::sync::{Arc, MutexGuard};
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Key {
     predicate: Vec<u8>,
-    fields: Vec<String>,
+    fields: Vec<bson::FieldName>,
     reverse: Option<bool>,
     pub api_strict: bool,
 }
@@ -15,7 +15,7 @@ pub(crate) struct Key {
 impl Key {
     pub fn new(
         query: &Query,
-        fields: Vec<String>,
+        fields: Vec<bson::FieldName>,
         reverse: Option<bool>,
         api_strict: bool,
     ) -> Result<Self> {

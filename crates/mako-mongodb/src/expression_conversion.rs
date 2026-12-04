@@ -90,7 +90,7 @@ impl Function {
             // Copying a BSON-backed value retains its BSON representation in
             // the newer executor; only the new pair and outer array are native.
             output.push(Value::object(vec![
-                ("k".into(), Value::from_bson(Bson::String(name.clone()))?),
+                ("k".into(), Value::from_bson(Bson::from(name.clone()))?),
                 ("v".into(), value.clone()),
             ]));
         }
@@ -124,7 +124,7 @@ impl Function {
             }
         };
         let mut positions = HashMap::new();
-        let mut fields: Vec<(String, Value)> = Vec::new();
+        let mut fields: Vec<(bson::FieldName, Value)> = Vec::new();
         for value in values {
             let (key, value) = if array_format {
                 self.array_pair(value)?
@@ -133,16 +133,16 @@ impl Function {
             };
             // Replacing a duplicate key retains its original field position.
             if let Some(index) = positions.get(key).copied() {
-                fields[index] = (key.to_owned(), value.clone());
+                fields[index] = (bson::FieldName::from(key), value.clone());
             } else {
                 positions.insert(key.to_owned(), fields.len());
-                fields.push((key.to_owned(), value.clone()));
+                fields.push((bson::FieldName::from(key), value.clone()));
             }
         }
         Ok(Value::object(fields))
     }
 
-    fn array_pair<'a>(&self, input: &'a Value) -> Result<(&'a str, &'a Value)> {
+    fn array_pair<'a>(&self, input: &'a Value) -> Result<(&'a [u8], &'a Value)> {
         let Data::Array(values) = input.data() else {
             return Err(error(
                 if self.classic { 40396 } else { 5153202 },
@@ -171,7 +171,7 @@ impl Function {
         Ok((key, value))
     }
 
-    fn object_pair<'a>(&self, input: &'a Value) -> Result<(&'a str, &'a Value)> {
+    fn object_pair<'a>(&self, input: &'a Value) -> Result<(&'a [u8], &'a Value)> {
         let Data::Object { fields, .. } = input.data() else {
             return Err(error(
                 if self.classic { 40391 } else { 5153208 },
@@ -210,15 +210,15 @@ impl Function {
     }
 }
 
-fn string(value: &Value, code: i32) -> Result<&str> {
-    match value.scalar() {
-        Some(Bson::String(value)) => Ok(value),
+fn string(value: &Value, code: i32) -> Result<&[u8]> {
+    match value.scalar().and_then(Bson::as_string_bytes) {
+        Some(value) => Ok(value),
         _ => Err(error(code, "object key must be a string")),
     }
 }
 
-fn check_key(key: &str, code: i32) -> Result<()> {
-    if key.contains('\0') {
+fn check_key(key: &[u8], code: i32) -> Result<()> {
+    if key.contains(&0) {
         return Err(error(code, "object key contains a null byte"));
     }
     Ok(())

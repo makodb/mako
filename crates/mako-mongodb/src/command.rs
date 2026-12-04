@@ -82,6 +82,21 @@ impl std::fmt::Display for ApiParameters {
     }
 }
 
+pub(crate) fn command_name(command: &Document) -> Result<&str> {
+    match command.keys().next() {
+        None => Ok(""),
+        Some(name) => name.as_str().ok_or_else(|| unknown_command(name)),
+    }
+}
+
+fn unknown_command(name: &bson::FieldName) -> Error {
+    Error::from_bytes(
+        59,
+        "CommandNotFound",
+        [b"no such command: '".as_slice(), name.as_bytes(), b"'"].concat(),
+    )
+}
+
 pub fn execute(command: &Document, connection_id: i64) -> Document {
     execute_with_raw(command, None, false, connection_id)
 }
@@ -96,7 +111,10 @@ pub(crate) fn execute_with_raw(
         Ok(scope) => scope,
         Err(error) => return error.response(),
     };
-    let name = command.keys().next().map(String::as_str).unwrap_or("");
+    let name = match command_name(command) {
+        Ok(name) => name,
+        Err(error) => return error.response(),
+    };
     if crate::operation_command::handles(name) {
         return crate::operation_command::execute(
             command,
@@ -119,12 +137,11 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
         .keys()
         .next()
         .ok_or_else(|| Error::bad_value("empty command"))?;
-    if !matches!(name.as_str(), "hello" | "isMaster" | "ismaster" | "ping") {
-        return Err(Error::new(
-            59,
-            "CommandNotFound",
-            format!("no such command: '{name}'"),
-        ));
+    if !matches!(
+        name.as_str(),
+        Some("hello") | Some("isMaster") | Some("ismaster") | Some("ping")
+    ) {
+        return Err(unknown_command(name));
     }
     let request =
         crate::request_metadata::parse(&crate::request_fields::Fields::borrowed(command))?;
@@ -142,10 +159,12 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             )?;
         }
     }
-    request.session.validate(name)?;
+    request
+        .session
+        .validate(name.as_str().expect("known handshake command"))?;
     crate::request_metadata::validate_database(&request.database)?;
     match name.as_str() {
-        "hello" | "isMaster" | "ismaster" => {
+        Some("hello") | Some("isMaster") | Some("ismaster") => {
             let compressors = crate::compression::requested(command)?;
             crate::request_metadata::comment_size(command)?;
             if command.get_bool("loadBalanced").unwrap_or(false) {
@@ -179,15 +198,11 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             }
             Ok(response)
         }
-        "ping" => {
+        Some("ping") => {
             crate::request_metadata::comment_size(command)?;
             Ok(doc! { "ok": 1.0 })
         }
-        _ => Err(Error::new(
-            59,
-            "CommandNotFound",
-            format!("no such command: '{name}'"),
-        )),
+        _ => Err(unknown_command(name)),
     }
 }
 
@@ -198,7 +213,7 @@ pub fn validate_fields(command: &Document, allowed: &[&str]) -> Result<()> {
     validate_generic_fields(command)
 }
 
-pub(crate) fn validate_field_name(key: &str, allowed: &[&str]) -> Result<()> {
+pub(crate) fn validate_field_name(key: impl AsRef<[u8]>, allowed: &[&str]) -> Result<()> {
     const GENERIC: &[&str] = &[
         "$db",
         "$readPreference",
@@ -207,13 +222,17 @@ pub(crate) fn validate_field_name(key: &str, allowed: &[&str]) -> Result<()> {
         "apiDeprecationErrors",
         "comment",
     ];
-    if !allowed.contains(&key) && !GENERIC.contains(&key) && !crate::session::FIELDS.contains(&key)
+    let key = key.as_ref();
+    if !allowed
+        .iter()
+        .chain(GENERIC)
+        .chain(crate::session::FIELDS)
+        .any(|name| name.as_bytes() == key)
     {
-        return Err(Error::new(
-            40415,
-            "IDLUnknownField",
-            format!("unsupported field '{key}'"),
-        ));
+        let mut message = b"unsupported field '".to_vec();
+        message.extend_from_slice(key);
+        message.push(b'\'');
+        return Err(Error::from_bytes(40415, "IDLUnknownField", message));
     }
     Ok(())
 }
@@ -309,10 +328,12 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
         return Err(Error::new(323, "APIStrictError", "Provided apiStrict:true, but the command distinct is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api."));
     }
     if command.get_bool("apiStrict") == Ok(true)
-        && command
-            .keys()
-            .next()
-            .is_some_and(|name| matches!(name.as_str(), "renameCollection" | "planCacheClear"))
+        && command.keys().next().is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                Some("renameCollection") | Some("planCacheClear")
+            )
+        })
     {
         return Err(Error::new(
             323,

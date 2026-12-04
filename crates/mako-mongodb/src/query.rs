@@ -76,7 +76,7 @@ pub(crate) struct ArrayFilter {
 }
 
 impl ArrayFilter {
-    pub fn parse_all(values: &[Bson]) -> Result<BTreeMap<String, Self>> {
+    pub fn parse_all(values: &[Bson]) -> Result<BTreeMap<bson::FieldName, Self>> {
         let mut filters = BTreeMap::new();
         for value in values {
             if matches!(value, Bson::Null) {
@@ -129,30 +129,30 @@ impl PullMatcher {
                 let value_operator = document.keys().next().is_some_and(|name| {
                     matches!(
                         name.as_str(),
-                        "$eq"
-                            | "$ne"
-                            | "$lt"
-                            | "$lte"
-                            | "$gt"
-                            | "$gte"
-                            | "$in"
-                            | "$nin"
-                            | "$all"
-                            | "$exists"
-                            | "$type"
-                            | "$mod"
-                            | "$size"
-                            | "$elemMatch"
-                            | "$regex"
-                            | "$options"
-                            | "$bitsAllSet"
-                            | "$bitsAllClear"
-                            | "$bitsAnySet"
-                            | "$bitsAnyClear"
-                            | "$geoWithin"
-                            | "$geoIntersects"
-                            | "$near"
-                            | "$nearSphere"
+                        Some("$eq")
+                            | Some("$ne")
+                            | Some("$lt")
+                            | Some("$lte")
+                            | Some("$gt")
+                            | Some("$gte")
+                            | Some("$in")
+                            | Some("$nin")
+                            | Some("$all")
+                            | Some("$exists")
+                            | Some("$type")
+                            | Some("$mod")
+                            | Some("$size")
+                            | Some("$elemMatch")
+                            | Some("$regex")
+                            | Some("$options")
+                            | Some("$bitsAllSet")
+                            | Some("$bitsAllClear")
+                            | Some("$bitsAnySet")
+                            | Some("$bitsAnyClear")
+                            | Some("$geoWithin")
+                            | Some("$geoIntersects")
+                            | Some("$near")
+                            | Some("$nearSphere")
                     )
                 });
                 if value_operator {
@@ -209,7 +209,7 @@ enum Expression {
     And(Vec<Expression>),
     Or(Vec<Expression>),
     Nor(Vec<Expression>),
-    Field(Arc<[String]>, Condition),
+    Field(Arc<[bson::FieldName]>, Condition),
     Computed(Computation),
     Always(bool),
 }
@@ -397,7 +397,7 @@ impl Query {
         Ok(position)
     }
 
-    pub fn equalities(&self) -> Vec<(&[String], &Bson)> {
+    pub fn equalities(&self) -> Vec<(&[bson::FieldName], &Bson)> {
         let mut result = Vec::new();
         self.root.equalities(&mut result);
         result
@@ -466,9 +466,11 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
     depth_limit(depth)?;
     let mut expressions = Vec::new();
     for (name, value) in document {
-        if name.starts_with('$') && !matches!(name.as_str(), "$ref" | "$id" | "$db") {
+        if name.starts_with('$')
+            && !matches!(name.as_str(), Some("$ref") | Some("$id") | Some("$db"))
+        {
             match name.as_str() {
-                "$and" | "$or" | "$nor" => {
+                Some("$and") | Some("$or") | Some("$nor") => {
                     let clauses = value
                         .as_array()
                         .filter(|values| !values.is_empty())
@@ -495,20 +497,20 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                         })
                         .collect::<Result<Vec<_>>>()?;
                     expressions.push(match name.as_str() {
-                        "$and" => Expression::And(children),
-                        "$or" => Expression::Or(children),
+                        Some("$and") => Expression::And(children),
+                        Some("$or") => Expression::Or(children),
                         _ => Expression::Nor(children),
                     });
                 }
-                "$comment" => (),
-                "$expr" if matches!(mode, ParseMode::Restricted | ParseMode::Upsert) => {
+                Some("$comment") => (),
+                Some("$expr") if matches!(mode, ParseMode::Restricted | ParseMode::Upsert) => {
                     return Err(Error::new(
                         224,
                         "QueryFeatureNotAllowed",
                         "$expr is not allowed in this match context",
                     ))
                 }
-                "$expr" => {
+                Some("$expr") => {
                     let (ParseMode::Query(context) | ParseMode::Catalog(context)) = mode else {
                         return Err(Error::bad_value(
                             "$expr is only allowed at the query's top level",
@@ -516,35 +518,33 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     };
                     expressions.push(Expression::Computed(Computation::parse(value, context)?));
                 }
-                "$where" | "$text" if matches!(mode, ParseMode::Restricted) => {
+                Some("$where") | Some("$text") if matches!(mode, ParseMode::Restricted) => {
                     return Err(Error::bad_value(
                         "special query operator is not allowed in this match context",
                     ))
                 }
-                "$where" | "$text"
+                Some("$where") | Some("$text")
                     if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested) =>
                 {
                     return Err(Error::bad_value(format!(
                         "{name} is not allowed in this context"
                     )))
                 }
-                "$where" | "$text" | "$jsonSchema" => {
+                Some("$where") | Some("$text") | Some("$jsonSchema") => {
                     return Err(Error::unsupported(format!(
                         "query operator {name} is not implemented"
                     )))
                 }
                 _ => {
-                    return Err(Error::bad_value(format!(
-                        "unknown top level operator: {name}. If you have a field name that starts with a '$' symbol, consider using $getField or $setField."
-                    )))
+                    return Err(Error::from_bytes(2, "BadValue", [b"unknown top level operator: ".as_slice(), name.as_bytes(), b". If you have a field name that starts with a '$' symbol, consider using $getField or $setField."].concat()))
                 }
             }
         } else {
-            let path: Vec<_> = name.split('.').map(str::to_owned).collect();
+            let path: Vec<_> = name.split('.').collect();
             depth_limit(path.len())?;
             expressions.push(Expression::Field(
                 path.into(),
-                if matches!(name.as_str(), "$ref" | "$id" | "$db") {
+                if matches!(name.as_str(), Some("$ref") | Some("$id") | Some("$db")) {
                     Condition::Compare(Comparison::Eq, value.clone())
                 } else {
                     parse_condition(value, depth + 1, mode, name)?
@@ -569,7 +569,13 @@ fn is_expression(document: &Document) -> bool {
             .is_some_and(|key| key.starts_with('$'))
 }
 
-fn parse_condition(value: &Bson, depth: usize, mode: ParseMode, path: &str) -> Result<Condition> {
+fn parse_condition(
+    value: &Bson,
+    depth: usize,
+    mode: ParseMode,
+    path: impl AsRef<[u8]>,
+) -> Result<Condition> {
+    let path = path.as_ref();
     depth_limit(depth)?;
     if let Bson::Document(document) = value {
         if is_expression(document) {
@@ -588,26 +594,39 @@ fn parse_operators(
     document: &Document,
     depth: usize,
     mode: ParseMode,
-    path: &str,
+    path: impl AsRef<[u8]>,
 ) -> Result<Condition> {
+    let path = path.as_ref();
     depth_limit(depth)?;
     let mut conditions = Vec::new();
     for (operator, value) in document {
         if crate::legacy_value::is_regex(value)
-            && matches!(operator.as_str(), "$lt" | "$lte" | "$gt" | "$gte" | "$ne")
+            && matches!(
+                operator.as_str(),
+                Some("$lt") | Some("$lte") | Some("$gt") | Some("$gte") | Some("$ne")
+            )
         {
-            return Err(Error::bad_value(format!(
-                "Can't have RegEx as arg to non-equality predicate over field '{path}'."
-            )));
+            return Err(Error::from_bytes(
+                2,
+                "BadValue",
+                [
+                    b"Can't have RegEx as arg to non-equality predicate over field '".as_slice(),
+                    path,
+                    b"'.",
+                ]
+                .concat(),
+            ));
         }
         let condition = match operator.as_str() {
-            "$eq" => Condition::Compare(Comparison::Eq, value.clone()),
-            "$lt" => Condition::Compare(Comparison::Lt, value.clone()),
-            "$lte" => Condition::Compare(Comparison::Lte, value.clone()),
-            "$gt" => Condition::Compare(Comparison::Gt, value.clone()),
-            "$gte" => Condition::Compare(Comparison::Gte, value.clone()),
-            "$ne" => Condition::Not(Box::new(Condition::Compare(Comparison::Eq, value.clone()))),
-            "$in" | "$nin" | "$all" => {
+            Some("$eq") => Condition::Compare(Comparison::Eq, value.clone()),
+            Some("$lt") => Condition::Compare(Comparison::Lt, value.clone()),
+            Some("$lte") => Condition::Compare(Comparison::Lte, value.clone()),
+            Some("$gt") => Condition::Compare(Comparison::Gt, value.clone()),
+            Some("$gte") => Condition::Compare(Comparison::Gte, value.clone()),
+            Some("$ne") => {
+                Condition::Not(Box::new(Condition::Compare(Comparison::Eq, value.clone())))
+            }
+            Some("$in") | Some("$nin") | Some("$all") => {
                 let values = value
                     .as_array()
                     .ok_or_else(|| Error::bad_value(format!("{operator} needs an array")))?;
@@ -658,7 +677,7 @@ fn parse_operators(
                     }
                 }
             }
-            "$exists" => {
+            Some("$exists") => {
                 let truthy = match value {
                     Bson::Boolean(value) => *value,
                     Bson::Null | Bson::Undefined => false,
@@ -673,7 +692,7 @@ fn parse_operators(
                     Condition::Not(Box::new(Condition::Exists))
                 }
             }
-            "$not" => {
+            Some("$not") => {
                 if crate::legacy_value::is_regex(value) {
                     conditions.push(Condition::Not(Box::new(parse_condition(
                         value,
@@ -689,7 +708,7 @@ fn parse_operators(
                     .ok_or_else(|| Error::bad_value("$not needs a nonempty operator object"))?;
                 Condition::Not(Box::new(parse_operators(operators, depth + 1, mode, path)?))
             }
-            "$size" => {
+            Some("$size") => {
                 let number = numeric_integer(value)?
                     .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
                     .ok_or_else(|| Error::bad_value("$size needs a nonnegative 32-bit integer"))?;
@@ -698,15 +717,14 @@ fn parse_operators(
                         .map_err(|_| Error::bad_value("$size needs a nonnegative integer"))?,
                 )
             }
-            "$elemMatch" => {
+            Some("$elemMatch") => {
                 let expression = value
                     .as_document()
                     .ok_or_else(|| Error::bad_value("$elemMatch needs an object"))?;
                 if is_expression(expression)
-                    && !expression
-                        .keys()
-                        .next()
-                        .is_some_and(|name| matches!(name.as_str(), "$and" | "$or" | "$nor"))
+                    && !expression.keys().next().is_some_and(|name| {
+                        matches!(name.as_str(), Some("$and") | Some("$or") | Some("$nor"))
+                    })
                 {
                     Condition::ElemValue(Box::new(parse_operators(
                         expression,
@@ -722,24 +740,34 @@ fn parse_operators(
                     )?))
                 }
             }
-            "$type" => Condition::Types(Types::parse(value)?),
-            "$mod" => Condition::Modulo(Modulo::parse(value)?),
-            "$bitsAllSet" | "$bitsAllClear" | "$bitsAnySet" | "$bitsAnyClear" => {
-                Condition::Bits(Bits::parse(operator, value)?)
-            }
-            "$regex" => Condition::Regex(Box::new(Regex::parse(document)?)),
-            "$options" => {
+            Some("$type") => Condition::Types(Types::parse(value)?),
+            Some("$mod") => Condition::Modulo(Modulo::parse(value)?),
+            Some("$bitsAllSet")
+            | Some("$bitsAllClear")
+            | Some("$bitsAnySet")
+            | Some("$bitsAnyClear") => Condition::Bits(Bits::parse(
+                operator.as_str().expect("recognized bit operator"),
+                value,
+            )?),
+            Some("$regex") => Condition::Regex(Box::new(Regex::parse(document)?)),
+            Some("$options") => {
                 if !document.contains_key("$regex") {
                     return Err(Error::bad_value("$options needs a $regex"));
                 }
                 continue;
             }
-            "$geoWithin" | "$geoIntersects" | "$near" | "$nearSphere" => {
+            Some("$geoWithin") | Some("$geoIntersects") | Some("$near") | Some("$nearSphere") => {
                 return Err(Error::unsupported(format!(
                     "query operator {operator} is not implemented"
                 )))
             }
-            _ => return Err(Error::bad_value(format!("unknown operator: {operator}"))),
+            _ => {
+                return Err(Error::from_bytes(
+                    2,
+                    "BadValue",
+                    [b"unknown operator: ".as_slice(), operator.as_bytes()].concat(),
+                ))
+            }
         };
         conditions.push(condition);
     }
@@ -809,7 +837,7 @@ impl Expression {
         })
     }
 
-    fn filter_identifier<'a>(&'a self, name: &mut Option<&'a str>) -> Result<()> {
+    fn filter_identifier<'a>(&'a self, name: &mut Option<&'a bson::FieldName>) -> Result<()> {
         match self {
             Self::And(children) | Self::Or(children) | Self::Nor(children) => {
                 for child in children {
@@ -817,7 +845,7 @@ impl Expression {
                 }
             }
             Self::Field(path, _) => {
-                if name.is_some_and(|name| name != path[0]) {
+                if name.is_some_and(|name| name != &path[0]) {
                     return Err(Error::new(
                         9,
                         "FailedToParse",
@@ -858,7 +886,7 @@ impl Expression {
         }
     }
 
-    fn equalities<'a>(&'a self, output: &mut Vec<(&'a [String], &'a Bson)>) {
+    fn equalities<'a>(&'a self, output: &mut Vec<(&'a [bson::FieldName], &'a Bson)>) {
         match self {
             Self::And(children) => {
                 for child in children {
@@ -1013,14 +1041,14 @@ impl Expression {
     }
 }
 
-fn path_bytes(path: &[String]) -> impl Iterator<Item = u8> + '_ {
+fn path_bytes(path: &[bson::FieldName]) -> impl Iterator<Item = u8> + '_ {
     path.iter()
         .enumerate()
         .flat_map(|(index, part)| (index != 0).then_some(b'.').into_iter().chain(part.bytes()))
 }
 
 impl Condition {
-    fn matches_relative(&self, value: ValueView<'_>, path: &[String]) -> Result<bool> {
+    fn matches_relative(&self, value: ValueView<'_>, path: &[bson::FieldName]) -> Result<bool> {
         if path.is_empty() {
             return self.matches_value(value);
         }
@@ -1107,7 +1135,7 @@ impl Condition {
         }
         Ok(self.matches_single(value)?.then_some(None))
     }
-    fn matches_path(&self, document: DocumentView<'_>, path: &[String]) -> Result<bool> {
+    fn matches_path(&self, document: DocumentView<'_>, path: &[bson::FieldName]) -> Result<bool> {
         match self {
             Self::And(conditions) => {
                 for condition in conditions {
@@ -1247,7 +1275,7 @@ fn compare_predicate(
 
 fn visit_document(
     document: DocumentView<'_>,
-    path: &[String],
+    path: &[bson::FieldName],
     position: Option<usize>,
     visitor: &mut impl FnMut(Option<ValueView<'_>>, bool, Option<usize>) -> Result<bool>,
 ) -> Result<bool> {
@@ -1263,7 +1291,7 @@ fn visit_document(
 
 fn visit_value(
     value: ValueView<'_>,
-    path: &[String],
+    path: &[bson::FieldName],
     outer: Option<usize>,
     visitor: &mut impl FnMut(Option<ValueView<'_>>, bool, Option<usize>) -> Result<bool>,
 ) -> Result<bool> {

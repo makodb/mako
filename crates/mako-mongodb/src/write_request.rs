@@ -39,7 +39,7 @@ impl<'a> Request<'a> {
         for (field, value) in command {
             let path = format!("{kind}.{field}");
             match field.as_str() {
-                field if field == batch => {
+                field if field == Some(batch) => {
                     if matches!(value, Bson::Null | Bson::Undefined) {
                         continue;
                     }
@@ -63,17 +63,17 @@ impl<'a> Request<'a> {
                         }
                     }
                 }
-                "let" if kind != "insert" => {
+                Some("let") if kind != "insert" => {
                     request.variables = write_statement::object(&path, Some(value))?;
                 }
-                "ordered" => {
+                Some("ordered") => {
                     if !matches!(value, Bson::Null | Bson::Undefined) {
                         request.ordered = value
                             .as_bool()
                             .ok_or_else(|| write_statement::wrong(&path, value, "bool"))?;
                     }
                 }
-                "bypassDocumentValidation" => {
+                Some("bypassDocumentValidation") => {
                     crate::write_concern::safe_bool(
                         &path,
                         value,
@@ -82,7 +82,7 @@ impl<'a> Request<'a> {
                     // Collection creation currently rejects validators, so the
                     // validation step is empty with either bypass setting.
                 }
-                "bypassEmptyTsReplacement" => {
+                Some("bypassEmptyTsReplacement") => {
                     if request.strict {
                         return Err(Error::new(
                             323,
@@ -94,10 +94,10 @@ impl<'a> Request<'a> {
                         "Field 'bypassEmptyTsReplacement' should be a boolean value, but found: {}", command::bson_type_name(value)
                     )))?;
                 }
-                "writeConcern" => (),
+                Some("writeConcern") => (),
                 // These are recognized generic request fields. Their pending
                 // implementations must not mask an invalid transaction.
-                "readConcern" | "maxTimeMS" | "help" => {
+                Some("readConcern") | Some("maxTimeMS") | Some("help") => {
                     unsupported.get_or_insert_with(|| {
                         Error::new(
                             40415,
@@ -106,7 +106,10 @@ impl<'a> Request<'a> {
                         )
                     });
                 }
-                field if command::validate_field_name(field, &[kind]).is_ok() => (),
+                field
+                    if field.is_some_and(|field| {
+                        command::validate_field_name(field, &[kind]).is_ok()
+                    }) => {}
                 _ => {
                     return Err(Error::new(
                         40415,

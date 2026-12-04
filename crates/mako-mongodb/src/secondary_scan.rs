@@ -14,6 +14,7 @@ use crate::{
     storage::DocumentTransaction,
 };
 use bson::Document;
+use bson::FieldPath;
 
 pub(crate) struct Index {
     pub id: [u8; 12],
@@ -314,7 +315,7 @@ pub(crate) fn index_order(
     let mut reverse = None;
     let mut position = 0;
     for (path, ascending) in &sort.fields {
-        let name = path.join(".");
+        let name = path.join_names(".");
         // A scalar equality field is constant in the output documents. A
         // multikey point can be skipped in the index prefix, but is not a
         // constant document sort key (the array may contain other values).

@@ -175,10 +175,12 @@ impl Push {
         };
         if let Bson::Document(document) = value {
             if let Some(each) = document.get("$each") {
-                if document
-                    .keys()
-                    .any(|key| !matches!(key.as_str(), "$each" | "$position" | "$slice" | "$sort"))
-                {
+                if document.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        Some("$each") | Some("$position") | Some("$slice") | Some("$sort")
+                    )
+                }) {
                     return Err(Error::bad_value("unknown $push modifier"));
                 }
                 push.values = each
@@ -239,7 +241,7 @@ fn integer_modifier(value: &Bson) -> Result<i64> {
 
 enum ArraySort {
     Value(bool),
-    Fields(Vec<(String, bool)>),
+    Fields(Vec<(bson::FieldName, bool)>),
 }
 
 impl ArraySort {
@@ -251,7 +253,7 @@ impl ArraySort {
             let mut fields = Vec::new();
             for (path, value) in document {
                 let ascending = sort_direction(value)?;
-                if path.split('.').any(str::is_empty) {
+                if path.split('.').any(|part| part.is_empty()) {
                     return Err(Error::bad_value("array sort path has an empty component"));
                 }
                 fields.push((path.clone(), ascending));
@@ -314,30 +316,32 @@ fn directed(left: &Bson, right: &Bson, ascending: bool) -> Result<Ordering> {
     Ok(if ascending { order } else { order.reverse() })
 }
 
-fn sort_key<'a>(value: &'a Bson, path: &str) -> &'a Bson {
+fn sort_key(value: &Bson, path: impl AsRef<[u8]>) -> &Bson {
+    let path = path.as_ref();
     match value {
         Bson::Document(document) => sort_field(document, path).unwrap_or(&Bson::Null),
         _ => &Bson::Null,
     }
 }
 
-fn sort_field<'a>(document: &'a Document, path: &str) -> Option<&'a Bson> {
+fn sort_field(document: &Document, path: impl AsRef<[u8]>) -> Option<&Bson> {
+    let path = path.as_ref();
     if let Some(value) = document.get(path) {
         return Some(value);
     }
-    let (first, rest) = path.split_once('.')?;
+    let (first, rest) = split_path(path)?;
     sort_child(document.get(first)?, rest)
 }
 
-fn sort_child<'a>(value: &'a Bson, path: &str) -> Option<&'a Bson> {
+fn sort_child(value: &Bson, path: impl AsRef<[u8]>) -> Option<&Bson> {
+    let path = path.as_ref();
     match value {
         Bson::Document(document) => sort_field(document, path),
         Bson::Array(values) => {
-            let (part, rest) = path
-                .split_once('.')
-                .map_or((path, None), |(part, rest)| (part, Some(rest)));
-            let index = part.parse::<usize>().ok()?;
-            if part != index.to_string() {
+            let (part, rest) =
+                split_path(path).map_or((path, None), |(part, rest)| (part, Some(rest)));
+            let index = std::str::from_utf8(part).ok()?.parse::<usize>().ok()?;
+            if part != index.to_string().as_bytes() {
                 return None;
             }
             let value = values.get(index)?;
@@ -345,4 +349,9 @@ fn sort_child<'a>(value: &'a Bson, path: &str) -> Option<&'a Bson> {
         }
         _ => None,
     }
+}
+
+fn split_path(path: &[u8]) -> Option<(&[u8], &[u8])> {
+    let index = path.iter().position(|byte| *byte == b'.')?;
+    Some((&path[..index], &path[index + 1..]))
 }

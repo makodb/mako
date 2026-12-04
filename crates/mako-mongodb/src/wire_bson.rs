@@ -250,7 +250,7 @@ fn escape(output: &mut Vec<u8>, input: &[u8]) {
     }
 }
 
-pub(crate) fn oversized(size: usize, maximum: usize, first: Option<(&str, &bson::Bson)>) -> Error {
+pub(crate) fn oversized(size: usize, maximum: usize, first: Option<(&[u8], &bson::Bson)>) -> Error {
     let mut message = format!(
         "BSONObj size: {size} (0x{size:X}) is invalid. Size must be between 0 and {maximum}({}MB)",
         maximum / (1024 * 1024)
@@ -258,7 +258,7 @@ pub(crate) fn oversized(size: usize, maximum: usize, first: Option<(&str, &bson:
     .into_bytes();
     if let Some((name, value)) = first {
         message.extend_from_slice(b" First element: ");
-        message.extend_from_slice(name.as_bytes());
+        message.extend_from_slice(name);
         message.extend_from_slice(b": ");
         let _ = crate::bson_diagnostic::value(&mut message, value);
     }
@@ -269,7 +269,7 @@ pub(crate) fn oversized_bytes(bytes: &[u8], maximum: usize) -> Error {
     let first = (|| {
         let raw = bson::RawDocument::from_bytes(bytes).ok()?;
         let element = raw.iter_elements().next()?.ok()?;
-        let length = 2 + element.key().len() + element.len();
+        let length = 2 + element.key_bytes().len() + element.len();
         let mut encoded = ((length + 5) as i32).to_le_bytes().to_vec();
         encoded.extend_from_slice(bytes.get(4..4 + length)?);
         encoded.push(0);
@@ -278,8 +278,10 @@ pub(crate) fn oversized_bytes(bytes: &[u8], maximum: usize) -> Error {
     oversized(
         bytes.len(),
         maximum,
-        first
-            .as_ref()
-            .and_then(|doc| doc.iter().next().map(|(key, value)| (key.as_str(), value))),
+        first.as_ref().and_then(|doc| {
+            doc.iter()
+                .next()
+                .map(|(key, value)| (key.as_bytes(), value))
+        }),
     )
 }

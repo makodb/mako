@@ -25,9 +25,9 @@ pub(super) fn parse(
     let (mut initializer, mut output, mut sort) = (None, None, None);
     for (name, value) in fields {
         match name.as_str() {
-            "n" if !scalar => initializer = Some(Expression::parse(value, context)?),
-            "output" => output = Some(value),
-            "sortBy" => {
+            Some("n") if !scalar => initializer = Some(Expression::parse(value, context)?),
+            Some("output") => output = Some(value),
+            Some("sortBy") => {
                 sort = Some(match value {
                     Bson::Document(document) => document.clone(),
                     Bson::Array(values) => values

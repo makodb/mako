@@ -25,7 +25,7 @@ impl Function {
         };
         for (name, value) in fields {
             match name.as_str() {
-                "inputs" | "defaults" => {
+                Some("inputs") | Some("defaults") => {
                     let inputs = name == "inputs";
                     let values = value.as_array().ok_or_else(|| {
                         error(
@@ -42,7 +42,7 @@ impl Function {
                         output.push(Expression::parse(value, context)?);
                     }
                 }
-                "useLongestLength" => {
+                Some("useLongestLength") => {
                     function.longest = value
                         .as_bool()
                         .ok_or_else(|| error(34463, "$zip useLongestLength must be boolean"))?

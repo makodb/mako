@@ -8,8 +8,8 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone)]
 pub(super) enum Node {
     Leaf(Option<usize>),
-    Object(BTreeMap<String, Arc<Node>>),
-    Array(BTreeMap<String, Arc<Node>>),
+    Object(BTreeMap<bson::FieldName, Arc<Node>>),
+    Array(BTreeMap<bson::FieldName, Arc<Node>>),
 }
 
 impl Node {
@@ -17,7 +17,7 @@ impl Node {
         Self::Object(BTreeMap::new())
     }
 
-    pub fn insert(&mut self, path: &[String], mutation: Option<usize>) -> Result<()> {
+    pub fn insert(&mut self, path: &[bson::FieldName], mutation: Option<usize>) -> Result<()> {
         let array = matches!(self, Self::Array(_));
         let children = match self {
             Self::Object(children) | Self::Array(children) => children,
@@ -66,7 +66,11 @@ impl Node {
         }))
     }
 
-    pub fn apply(&self, path: &mut Vec<String>, execution: &mut Execution<'_>) -> Result<()> {
+    pub fn apply(
+        &self,
+        path: &mut Vec<bson::FieldName>,
+        execution: &mut Execution<'_>,
+    ) -> Result<()> {
         match self {
             Self::Leaf(Some(index)) => {
                 let mutations = execution.mutations;
@@ -121,7 +125,7 @@ impl Node {
                 // array length and the number of matching filter combinations.
                 for value in values {
                     for identifier in children.keys() {
-                        let identifier = &identifier[2..identifier.len() - 1];
+                        let identifier = &identifier.as_bytes()[2..identifier.len() - 1];
                         if !identifier.is_empty() {
                             execution.filters[identifier].matches(value)?;
                         }
@@ -130,7 +134,7 @@ impl Node {
                 for (index, value) in values.iter().enumerate() {
                     let mut selected = None;
                     for (identifier, child) in children {
-                        let identifier = &identifier[2..identifier.len() - 1];
+                        let identifier = &identifier.as_bytes()[2..identifier.len() - 1];
                         if identifier.is_empty() || execution.filters[identifier].matches(value)? {
                             selected = Some(match selected {
                                 None => child.clone(),
@@ -139,7 +143,7 @@ impl Node {
                         }
                     }
                     if let Some(child) = selected {
-                        path.push(index.to_string());
+                        path.push(index.to_string().into());
                         child.apply(path, execution)?;
                         path.pop();
                     }
@@ -150,7 +154,7 @@ impl Node {
     }
 }
 
-fn lookup<'a>(document: &'a Document, path: &[String]) -> Option<&'a Bson> {
+fn lookup<'a>(document: &'a Document, path: &[bson::FieldName]) -> Option<&'a Bson> {
     let mut value = document.get(&path[0])?;
     for part in &path[1..] {
         value = match value {

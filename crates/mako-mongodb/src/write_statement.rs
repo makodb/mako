@@ -43,10 +43,10 @@ impl<'a> Statement<'a> {
         for (field, value) in document {
             let path = format!("{prefix}.{field}");
             match field.as_str() {
-                "q" | "collation" => {
+                Some("q") | Some("collation") => {
                     object(&path, Some(value))?;
                 }
-                "sort" | "c" if update => {
+                Some("sort") | Some("c") if update => {
                     object(&path, Some(value))?;
                     if field == "sort" && strict {
                         return Err(Error::new(
@@ -56,12 +56,12 @@ impl<'a> Statement<'a> {
                         ));
                     }
                 }
-                "hint" => {
+                Some("hint") => {
                     Hint::parse(Some(value)).map_err(|_| {
                         Error::new(9, "FailedToParse", "Hint must be a string or an object")
                     })?;
                 }
-                "multi" | "upsert" if update => {
+                Some("multi") | Some("upsert") if update => {
                     let flag = if absent(value) {
                         false
                     } else {
@@ -73,7 +73,7 @@ impl<'a> Statement<'a> {
                         upsert = flag;
                     }
                 }
-                "u" if update => match value {
+                Some("u") if update => match value {
                     Bson::Document(_) => (),
                     Bson::Array(stages) => {
                         if stages
@@ -95,7 +95,7 @@ impl<'a> Statement<'a> {
                         ))
                     }
                 },
-                "arrayFilters" if update => {
+                Some("arrayFilters") if update => {
                     if absent(value) {
                         continue;
                     }
@@ -106,7 +106,7 @@ impl<'a> Statement<'a> {
                         object(&format!("{path}.{index}"), Some(filter))?;
                     }
                 }
-                "limit" if !update => {
+                Some("limit") if !update => {
                     // This custom BSON parser uses numberDouble(), which reads
                     // nonnumeric BSON as zero, including explicit null.
                     let limit = crate::arithmetic::as_double(value).unwrap_or(0.0);

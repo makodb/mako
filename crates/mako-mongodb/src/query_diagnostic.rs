@@ -3,6 +3,7 @@
 use super::*;
 use crate::bson_diagnostic as bson_text;
 use crate::expression_value::Data;
+use bson::FieldPath;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) enum ProjectionSpec<'a> {
@@ -87,14 +88,19 @@ impl Query {
 
 struct Node {
     kind: u8,
-    path: Option<String>,
+    path: Option<bson::FieldName>,
     text: Vec<u8>,
     children: Vec<Node>,
     identity: Option<Vec<u8>>,
 }
 
 impl Node {
-    fn leaf(kind: u8, path: Option<String>, text: Vec<u8>, identity: Option<Vec<u8>>) -> Self {
+    fn leaf(
+        kind: u8,
+        path: Option<bson::FieldName>,
+        text: Vec<u8>,
+        identity: Option<Vec<u8>>,
+    ) -> Self {
         Self {
             kind,
             path,
@@ -157,7 +163,11 @@ impl Node {
         let complete = flat.iter().all(|child| {
             if let Some(bytes) = &child.identity {
                 identity.push(child.kind);
-                let path = child.path.as_deref().unwrap_or("").as_bytes();
+                let path = child
+                    .path
+                    .as_ref()
+                    .map(bson::FieldName::as_bytes)
+                    .unwrap_or(b"");
                 identity.extend_from_slice(&(path.len() as u64).to_le_bytes());
                 identity.extend_from_slice(path);
                 identity.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
@@ -214,7 +224,7 @@ fn expression(value: &Expression) -> Result<Node> {
                 if let Expression::Field(path, predicate) = child {
                     if predicate.can_join_membership() {
                         groups
-                            .entry(path.join("."))
+                            .entry(path.join_names("."))
                             .or_default()
                             .push(predicate.clone());
                         continue;
@@ -242,7 +252,7 @@ fn expression(value: &Expression) -> Result<Node> {
                 children.iter().map(expression).collect::<Result<_>>()?,
             )
         }
-        Expression::Field(path, value) => condition(&path.join("."), value)?,
+        Expression::Field(path, value) => condition(path.join_names("."), value)?,
         Expression::Always(true) => Node::logical(0, Vec::new()),
         Expression::Always(false) => never(),
         Expression::Computed(value) => {
@@ -262,7 +272,8 @@ fn never() -> Node {
     Node::leaf(41, None, b"$alwaysFalse: 1".to_vec(), Some(vec![41]))
 }
 
-fn condition(path: &str, value: &Condition) -> Result<Node> {
+fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
+    let path = path.as_ref();
     let mut text = Vec::new();
     match value {
         Condition::And(children) => {
@@ -377,7 +388,7 @@ fn rewritten_comparison(value: &Value) -> Result<Option<Node>> {
     let Data::Array(parts) = operands.data() else {
         return Ok(None);
     };
-    if matches!(operator.as_str(), "$and" | "$or") {
+    if matches!(operator.as_str(), Some("$and") | Some("$or")) {
         let mut children = Vec::new();
         for part in parts {
             match rewritten_comparison(part)? {
@@ -393,9 +404,15 @@ fn rewritten_comparison(value: &Value) -> Result<Option<Node>> {
     let [left, right] = parts.as_slice() else {
         return Ok(None);
     };
-    let (field, constant, reverse) = if left.scalar().is_some_and(|value| matches!(value, Bson::String(name) if name.starts_with('$') && !name.starts_with("$$"))) {
+    let (field, constant, reverse) = if left
+        .scalar()
+        .and_then(Bson::as_string_bytes)
+        .is_some_and(|name| name.starts_with(b"$") && !name.starts_with(b"$$"))
+    {
         (left, right.get("$const"), false)
-    } else { (right, left.get("$const"), true) };
+    } else {
+        (right, left.get("$const"), true)
+    };
     let Some(constant) = constant else {
         return Ok(None);
     };
@@ -405,21 +422,21 @@ fn rewritten_comparison(value: &Value) -> Result<Option<Node>> {
     ) {
         return Ok(None);
     }
-    let Some(Bson::String(field)) = field.scalar() else {
+    let Some(field) = field.scalar().and_then(Bson::as_string_bytes) else {
         return Ok(None);
     };
     let Some(path) = field
-        .strip_prefix('$')
-        .filter(|path| !path.starts_with('$') && !path.is_empty())
+        .strip_prefix(b"$")
+        .filter(|path| !path.starts_with(b"$") && !path.is_empty())
     else {
         return Ok(None);
     };
     let name = match (operator.as_str(), reverse) {
-        ("$eq", _) => "Eq",
-        ("$gt", false) | ("$lt", true) => "Gt",
-        ("$gte", false) | ("$lte", true) => "Gte",
-        ("$lt", false) | ("$gt", true) => "Lt",
-        ("$lte", false) | ("$gte", true) => "Lte",
+        (Some("$eq"), _) => "Eq",
+        (Some("$gt"), false) | (Some("$lt"), true) => "Gt",
+        (Some("$gte"), false) | (Some("$lte"), true) => "Gte",
+        (Some("$lt"), false) | (Some("$gt"), true) => "Lt",
+        (Some("$lte"), false) | (Some("$gte"), true) => "Lte",
         _ => return Ok(None),
     };
     let mut text = format!("$_internalExpr{name} ").into_bytes();

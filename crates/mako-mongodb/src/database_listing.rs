@@ -36,7 +36,7 @@ impl Request {
                 ],
             )?;
             match key.as_str() {
-                "nameOnly" => {
+                Some("nameOnly") => {
                     name_only = crate::write_concern::safe_bool(
                         "listDatabases.nameOnly",
                         value,
@@ -44,7 +44,7 @@ impl Request {
                     )?
                     .unwrap_or(false)
                 }
-                "authorizedDatabases" => {
+                Some("authorizedDatabases") => {
                     if !matches!(value, Bson::Null | Bson::Undefined | Bson::Boolean(_)) {
                         return Err(wrong_type(
                             "listDatabases.authorizedDatabases",
@@ -53,7 +53,7 @@ impl Request {
                         ));
                     }
                 }
-                "filter" => match value {
+                Some("filter") => match value {
                     Bson::Null | Bson::Undefined => (),
                     Bson::Document(value) => predicate = Some(value),
                     value => return Err(wrong_type("listDatabases.filter", value, "object")),

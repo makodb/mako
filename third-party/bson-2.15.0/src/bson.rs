@@ -520,11 +520,7 @@ impl Bson {
             Bson::RawString(bytes) => json!({"$makoRawString": {"hex": hex::encode(bytes)}}),
             Bson::RawLegacy(value) => json!({"$makoRawLegacy": format!("{value:?}")}),
             Bson::Array(v) => Value::Array(v.into_iter().map(Bson::into_relaxed_extjson).collect()),
-            Bson::Document(v) => Value::Object(
-                v.into_iter()
-                    .map(|(k, v)| (k, v.into_relaxed_extjson()))
-                    .collect(),
-            ),
+            Bson::Document(v) => document_extjson(v, Bson::into_relaxed_extjson),
             Bson::Boolean(v) => json!(v),
             Bson::Null => Value::Null,
             Bson::RegularExpression(Regex { pattern, options }) => {
@@ -615,11 +611,7 @@ impl Bson {
             Bson::Array(arr) => {
                 Value::Array(arr.into_iter().map(Bson::into_canonical_extjson).collect())
             }
-            Bson::Document(arr) => Value::Object(
-                arr.into_iter()
-                    .map(|(k, v)| (k, v.into_canonical_extjson()))
-                    .collect(),
-            ),
+            Bson::Document(arr) => document_extjson(arr, Bson::into_canonical_extjson),
             Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope { code, scope }) => json!({
                 "$code": code,
                 "$scope": Bson::Document(scope).into_canonical_extjson(),
@@ -775,7 +767,9 @@ impl Bson {
             return Bson::Document(doc);
         }
 
-        let mut keys: Vec<_> = doc.keys().map(|s| s.as_str()).collect();
+        let Some(mut keys): Option<Vec<_>> = doc.keys().map(|s| s.as_str()).collect() else {
+            return Bson::Document(doc);
+        };
         keys.sort_unstable();
 
         match keys.as_slice() {
@@ -1216,4 +1210,17 @@ impl Display for JavaScriptCodeWithScope {
 pub struct DbPointer {
     pub(crate) namespace: String,
     pub(crate) id: oid::ObjectId,
+}
+
+// Diagnostic extension: JSON cannot encode non-UTF-8 object keys. Keep their
+// byte identity in explicit entries instead of inventing replacement names.
+fn document_extjson(document: Document, convert: fn(Bson) -> serde_json::Value) -> serde_json::Value {
+    if document.keys().any(|key| key.as_str().is_none()) {
+        let entries: Vec<_> = document.into_iter().map(|(key,value)|
+            json!({"nameHex": hex::encode(key.as_bytes()), "value": convert(value)})).collect();
+        json!({"$makoRawDocument": entries})
+    } else {
+        serde_json::Value::Object(document.into_iter().map(|(key,value)|
+            (key.into_string().expect("checked UTF-8 field name"),convert(value))).collect())
+    }
 }

@@ -2545,6 +2545,85 @@ mod tests {
     }
 
     #[test]
+    fn raw_field_names_and_secondary_catalog_survive_reopen_and_updates() {
+        let directory = tempfile::tempdir().unwrap();
+        let names: [bson::FieldName; 3] = [vec![0xff].into(), vec![0x80].into(), "\u{fffd}".into()];
+        let specs: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| doc! {"key": {name.clone(): 1}, "name": format!("raw_{i}")})
+            .collect();
+        let mut documents = [doc! {"_id": 0}, doc! {"_id": 1}];
+        for (i, name) in names.iter().enumerate() {
+            documents[0].insert(name.clone(), [3, 1, 2][i]);
+            documents[1].insert(name.clone(), [1, 2, 3][i]);
+        }
+        for pass in 0..3 {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    if pass == 0 {
+                        for document in &documents {
+                            tx.insert("raw_names", "rows", document)?;
+                        }
+                        for spec in &specs {
+                            install_secondary(tx, "raw_names", "rows", spec.clone())?;
+                        }
+                    }
+                    let metadata = tx.metadata("raw_names", "rows", false)?.unwrap();
+                    assert_eq!(metadata.indexes.len(), specs.len());
+                    for (index, spec) in metadata.indexes.iter().zip(&specs) {
+                        assert_eq!(index.spec.get_document("key"), spec.get_document("key"));
+                    }
+                    for document in &documents {
+                        let stored = tx
+                            .get("raw_names", "rows", document.get("_id").unwrap())?
+                            .unwrap();
+                        assert_eq!(
+                            crate::codec::encode(&stored)?,
+                            crate::codec::encode(document)?
+                        );
+                    }
+                    for (i, spec) in specs.iter().enumerate() {
+                        let mut expected = documents.to_vec();
+                        expected.sort_by_key(|row| row.get_i32(&names[i]).unwrap());
+                        assert_eq!(
+                            secondary_documents(
+                                tx,
+                                "raw_names",
+                                "rows",
+                                spec.get_str("name").unwrap(),
+                                false,
+                            )?,
+                            expected
+                        );
+                    }
+                    if pass == 1 {
+                        let update = Update::parse(
+                            &doc! {"$set": {names[0].clone(): 0}}.into(),
+                            false,
+                            &[],
+                        )?;
+                        tx.update_next(
+                            "raw_names",
+                            "rows",
+                            None,
+                            &Query::parse(&doc! {"_id": 0})?,
+                            &update,
+                            false,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            if pass == 1 {
+                documents[0].insert(names[0].clone(), 0);
+            }
+        }
+    }
+
+    #[test]
     fn secondary_unique_indexes_serialize_competing_writers() {
         use std::sync::Barrier;
         let directory = tempfile::tempdir().unwrap();

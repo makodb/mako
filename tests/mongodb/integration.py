@@ -93,6 +93,7 @@ from compression_runtime_cases import compression_limits, compression_operations
 from wire_bson_cases import wire_bson_structure, wire_bson_envelopes, wire_bson_limits, wire_bson_comments
 from legacy_bson_cases import (legacy_bson_storage, legacy_bson_queries, legacy_bson_expressions,
                                legacy_bson_regexes, legacy_bson_indexes, legacy_bson_regex_expressions)
+from raw_field_name_cases import raw_field_names, raw_field_name_identity, raw_field_name_paths
 from read_deadline_cases import read_deadline_validation
 from read_deadline_runtime_cases import read_deadline_execution, read_deadline_batches, read_deadline_continuations, read_deadline_database_listing
 from bulk_multi_hint_cases import bulk_multi_hints
@@ -780,6 +781,9 @@ def main():
                                          + legacy_bson_regexes(addresses, client)
                                          + legacy_bson_indexes(addresses, client)
                                          + legacy_bson_regex_expressions(addresses, client))
+                    raw_field_name_count = (raw_field_names(addresses, client)
+                                            + raw_field_name_identity(addresses, client)
+                                            + raw_field_name_paths(addresses, client))
                     complex_identifiers = complex_identifier_cases(addresses)
                     large_identifiers = large_identifier_cases(addresses)
                     catalog_scenarios = catalog_cases(addresses, client)
@@ -1474,6 +1478,7 @@ def main():
                               "python_compression_cases": compression_count,
                               "python_wire_bson_cases": wire_bson_count,
                               "python_legacy_bson_cases": legacy_bson_count,
+                              "python_raw_field_name_cases": raw_field_name_count,
                               "python_query_constant_false_cases": constant_false,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,

@@ -69,8 +69,8 @@ pub(crate) enum Data {
     Scalar(Bson),
     Array(Vec<Value>),
     Object {
-        fields: Vec<(String, Value)>,
-        index: BTreeMap<String, usize>,
+        fields: Vec<(bson::FieldName, Value)>,
+        index: BTreeMap<bson::FieldName, usize>,
     },
 }
 
@@ -160,7 +160,7 @@ impl Value {
         ))
     }
 
-    pub fn object(fields: Vec<(String, Value)>) -> Self {
+    pub fn object(fields: Vec<(bson::FieldName, Value)>) -> Self {
         let mut layout = Layout::default();
         for (name, _) in &fields {
             layout.insert(name);
@@ -168,16 +168,17 @@ impl Value {
         Self::object_with_layout(fields, layout)
     }
 
-    pub fn object_with_layout(fields: Vec<(String, Value)>, layout: Layout) -> Self {
+    pub fn object_with_layout(fields: Vec<(bson::FieldName, Value)>, layout: Layout) -> Self {
         Self::build_object(fields, Budget::Object(layout))
     }
 
-    pub fn with_literal_field(&self, name: &str, value: Option<Self>) -> Self {
+    pub fn with_literal_field(&self, name: impl AsRef<[u8]>, value: Option<Self>) -> Self {
+        let name = name.as_ref();
         let (budget, order) = self.0.budget.edit(self, name);
         let mut fields: BTreeMap<_, _> = self.fields().unwrap().iter().cloned().collect();
         match value.filter(|value| !value.is_missing()) {
             Some(value) => {
-                fields.insert(name.to_owned(), value);
+                fields.insert(bson::FieldName::from(name), value);
             }
             None => {
                 fields.remove(name);
@@ -191,7 +192,7 @@ impl Value {
         Self::build_object(fields, budget)
     }
 
-    fn build_object(mut fields: Vec<(String, Value)>, budget: Budget) -> Self {
+    fn build_object(mut fields: Vec<(bson::FieldName, Value)>, budget: Budget) -> Self {
         fields.retain(|(_, value)| !value.is_missing());
         let mut bytes = 5usize;
         let mut depth = 1;
@@ -347,7 +348,8 @@ impl Value {
         }
     }
 
-    pub fn cache_field(&self, name: &str) {
+    pub fn cache_field(&self, name: impl AsRef<[u8]>) {
+        let name = name.as_ref();
         if let Data::Object { index, fields } = self.data() {
             if let Some(position) = index.get(name) {
                 if self.0.budget.cache(*position, name) {
@@ -410,14 +412,15 @@ impl Value {
         Arc::as_ptr(&self.0) as usize
     }
 
-    pub fn get(&self, name: &str) -> Option<&Self> {
+    pub fn get(&self, name: impl AsRef<[u8]>) -> Option<&Self> {
+        let name = name.as_ref();
         let Data::Object { fields, index } = self.data() else {
             return None;
         };
         Some(&fields[*index.get(name)?].1)
     }
 
-    pub fn fields(&self) -> Option<&[(String, Self)]> {
+    pub fn fields(&self) -> Option<&[(bson::FieldName, Self)]> {
         match self.data() {
             Data::Object { fields, .. } => Some(fields),
             _ => None,

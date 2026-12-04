@@ -24,8 +24,8 @@ pub(crate) fn parse(
     let (mut initializer, mut input) = (None, None);
     for (name, value) in fields {
         match name.as_str() {
-            "n" => initializer = Some(Expression::parse(value, context)?),
-            "input" => input = Some(Expression::parse(value, context)?),
+            Some("n") => initializer = Some(Expression::parse(value, context)?),
+            Some("input") => input = Some(Expression::parse(value, context)?),
             _ => return Err(error(5787901, "unknown N accumulator argument")),
         }
     }

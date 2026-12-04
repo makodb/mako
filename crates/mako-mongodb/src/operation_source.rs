@@ -54,7 +54,7 @@ impl Options {
         };
         for field in &fields.0 {
             let (name, value) = (&field.name, field.value.as_ref());
-            if matches!(name.as_str(), "allUsers" | "localOps")
+            if matches!(name.as_str(), Some("allUsers") | Some("localOps"))
                 && !matches!(value, Bson::Boolean(_))
             {
                 return Err(Error::new(14,"TypeMismatch",format!("The '{name}' parameter of the $currentOp stage must be a boolean value, but found: {}",crate::command::bson_type_name(value))));
@@ -95,7 +95,8 @@ impl Options {
                 "truncateOps",
                 "targetAllNodes",
             ]
-            .contains(&name.as_str())
+            .iter()
+            .any(|allowed| name.as_bytes() == allowed.as_bytes())
             {
                 return Err(Error::new(
                     40415,

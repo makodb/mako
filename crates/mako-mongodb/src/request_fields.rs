@@ -4,11 +4,11 @@ use crate::{
     ddl_request::wrong_type,
     error::{Error, Result},
 };
-use bson::{Bson, Document, RawDocument};
+use bson::{Bson, Document, FieldName, RawDocument};
 use std::{borrow::Cow, collections::HashSet};
 
 pub(crate) struct Field<'a> {
-    pub name: String,
+    pub name: FieldName,
     pub value: Cow<'a, Bson>,
     raw: Option<&'a RawDocument>,
 }
@@ -68,13 +68,16 @@ impl Field<'_> {
         }
     }
 
-    pub fn check_duplicate<'a>(&'a self, seen: &mut HashSet<&'a str>, prefix: &str) -> Result<()> {
+    pub fn check_duplicate<'a>(
+        &'a self,
+        seen: &mut HashSet<&'a FieldName>,
+        prefix: &str,
+    ) -> Result<()> {
         if !seen.insert(&self.name) {
-            return Err(Error::new(
-                40413,
-                "IDLDuplicateField",
-                format!("BSON field '{prefix}.{}' is a duplicate field", self.name),
-            ));
+            let mut message = format!("BSON field '{prefix}.").into_bytes();
+            message.extend_from_slice(self.name.as_bytes());
+            message.extend_from_slice(b"' is a duplicate field");
+            return Err(Error::from_bytes(40413, "IDLDuplicateField", message));
         }
         Ok(())
     }

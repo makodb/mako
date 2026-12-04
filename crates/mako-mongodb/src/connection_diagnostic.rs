@@ -53,15 +53,11 @@ pub(crate) fn execute(
         let mut seen = std::collections::HashSet::new();
         for field in fields.0.iter().skip(1) {
             let key = field.name.as_str();
-            if request_metadata::FIELDS.contains(&key) {
+            if key.is_some_and(|key| request_metadata::FIELDS.contains(&key)) {
                 continue;
             }
-            if key != "showPrivileges" {
-                return Err(Error::new(
-                    40415,
-                    "IDLUnknownField",
-                    format!("BSON field '{name}.{key}' is an unknown field."),
-                ));
+            if key != Some("showPrivileges") {
+                return Err(crate::ddl_request::unknown(name, &field.name));
             }
             if field.is_null() {
                 continue;
@@ -147,7 +143,10 @@ mod tests {
     fn normalize(mut reply: Document) -> Document {
         if reply.contains_key("versionArray") {
             for key in reply.keys().cloned().collect::<Vec<_>>() {
-                if !matches!(key.as_str(), "bits" | "maxBsonObjectSize" | "ok") {
+                if !matches!(
+                    key.as_str(),
+                    Some("bits") | Some("maxBsonObjectSize") | Some("ok")
+                ) {
                     reply.insert(key, "<implementation-specific>");
                 }
             }
@@ -165,7 +164,12 @@ mod tests {
             let (command, expected) = line.split_once('\t').unwrap();
             let bytes = unhex(command);
             let command = crate::codec::decode(&bytes).unwrap();
-            let name = command.keys().next().unwrap();
+            let name = command
+                .keys()
+                .next()
+                .unwrap()
+                .as_str()
+                .expect("fixture command name");
             let actual = execute(&command, Some(&bytes), false, name)
                 .unwrap_or_else(|error| error.response());
             let expected = crate::codec::decode(&unhex(expected)).unwrap();

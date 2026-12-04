@@ -9,11 +9,15 @@ mod raw;
 #[path = "codec_raw_tests.rs"]
 mod raw_tests;
 
+#[cfg(test)]
+#[path = "raw_field_name_tests.rs"]
+mod field_name_tests;
+
 pub(crate) fn decode(bytes: &[u8]) -> Result<Document> {
     raw::decode(bytes).map_err(Error::bad_value)
 }
 
-pub(crate) fn decode_fields(bytes: &[u8]) -> Result<Vec<(String, Bson)>> {
+pub(crate) fn decode_fields(bytes: &[u8]) -> Result<Vec<(bson::FieldName, Bson)>> {
     raw::decode_fields(bytes).map_err(Error::bad_value)
 }
 

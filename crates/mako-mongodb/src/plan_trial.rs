@@ -39,7 +39,7 @@ pub(crate) enum Output {
 }
 
 impl Output {
-    pub fn cache_fields(&self) -> Vec<String> {
+    pub fn cache_fields(&self) -> Vec<bson::FieldName> {
         match self {
             Self::Find { projection, .. } => projection.cache_fields(),
             Self::Pipeline { empty: true, .. } => Vec::new(),

@@ -37,14 +37,14 @@ impl Request {
                 ],
             )?;
             match field.as_str() {
-                "cursor" => match value {
+                Some("cursor") => match value {
                     Bson::Null | Bson::Undefined => (),
                     Bson::Document(options) => {
                         batch_size = crate::document::cursor_batch_size(options, usize::MAX)?;
                     }
                     _ => return Err(type_error(field, "object")),
                 },
-                "includeBuildUUIDs" | "includeIndexBuildInfo" => {
+                Some("includeBuildUUIDs") | Some("includeIndexBuildInfo") => {
                     if let Some(flag) = optional_bool(field, value)? {
                         if command.get_bool("apiStrict") == Ok(true) {
                             return Err(Error::new(
@@ -125,7 +125,10 @@ impl Request {
     }
 }
 
-fn optional_bool(field: &str, value: &Bson) -> Result<Option<bool>> {
+fn optional_bool(
+    field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized),
+    value: &Bson,
+) -> Result<Option<bool>> {
     Ok(match value {
         Bson::Null | Bson::Undefined => None,
         Bson::Boolean(flag) => Some(*flag),
@@ -152,7 +155,7 @@ pub(crate) fn local_read_concern(command: &Document, name: &str) -> Result<()> {
     };
     for (field, value) in concern {
         match field.as_str() {
-            "level" => match value {
+            Some("level") => match value {
                 Bson::Null | Bson::Undefined => (),
                 Bson::String(level) if level == "local" => (),
                 Bson::String(level)
@@ -170,7 +173,7 @@ pub(crate) fn local_read_concern(command: &Document, name: &str) -> Result<()> {
                 Bson::String(_) => return Err(Error::bad_value("unknown readConcern level")),
                 _ => return Err(type_error("readConcern.level", "string")),
             },
-            "afterClusterTime" | "atClusterTime" | "afterOpTime" => {
+            Some("afterClusterTime") | Some("atClusterTime") | Some("afterOpTime") => {
                 return Err(Error::unsupported("causal readConcern is not implemented"));
             }
             _ => {
@@ -185,6 +188,6 @@ pub(crate) fn local_read_concern(command: &Document, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn type_error(field: &str, kind: &str) -> Error {
+fn type_error(field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized), kind: &str) -> Error {
     Error::new(14, "TypeMismatch", format!("{field} must be a {kind}"))
 }

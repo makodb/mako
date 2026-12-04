@@ -6,6 +6,7 @@ use crate::expression::{field_path, slice, Context, Expression};
 use crate::expression_value::Value;
 use crate::key::numeric_i32;
 use crate::query::{ElementMatcher, Query};
+use bson::FieldPath;
 use bson::{Bson, Document};
 use std::cmp::Ordering;
 
@@ -28,12 +29,12 @@ mod find;
 pub(crate) struct Projection {
     root: Node,
     include: bool,
-    positional: Option<Vec<String>>,
+    positional: Option<Vec<bson::FieldName>>,
 }
 
 #[derive(Clone, Default)]
 struct Node {
-    children: Vec<(String, Node)>,
+    children: Vec<(bson::FieldName, Node)>,
     action: Option<Action>,
 }
 
@@ -54,12 +55,12 @@ struct Parser {
     id: Option<bool>,
     slices: bool,
     elements: bool,
-    positional: Option<Vec<String>>,
+    positional: Option<Vec<bson::FieldName>>,
 }
 
 #[derive(Clone, Copy)]
 struct Selection<'a> {
-    path: &'a [String],
+    path: &'a [bson::FieldName],
     index: Option<usize>,
 }
 
@@ -122,7 +123,7 @@ impl Projection {
     /// The reference can move a simple field projection before sorting when
     /// that projection preserves every sort field. Dotted and computed
     /// projections need a wider planner audit before applying this shortcut.
-    pub fn preserves_sort_path(&self, path: &[String]) -> bool {
+    pub fn preserves_sort_path(&self, path: &[bson::FieldName]) -> bool {
         if self.positional.is_some()
             || self
                 .root
@@ -152,7 +153,7 @@ impl Projection {
         self.positional.is_some()
     }
 
-    pub fn cache_fields(&self) -> Vec<String> {
+    pub fn cache_fields(&self) -> Vec<bson::FieldName> {
         fn requires_document(node: &Node) -> bool {
             matches!(node.action, Some(Action::Slice { .. } | Action::Element(_)))
                 || node
@@ -171,7 +172,7 @@ impl Projection {
             dependencies
                 .paths
                 .into_iter()
-                .map(|path| path.join("."))
+                .map(|path| path.join_names("."))
                 .collect()
         }
     }
@@ -188,7 +189,7 @@ impl Projection {
 }
 
 impl Parser {
-    fn parse(&mut self, document: &Document, parent: &[String]) -> Result<()> {
+    fn parse(&mut self, document: &Document, parent: &[bson::FieldName]) -> Result<()> {
         for (name, value) in document {
             let positional = name.ends_with(".$");
             if positional || name.contains(".$.") {
@@ -239,9 +240,9 @@ impl Parser {
             }
             let mut path = parent.to_vec();
             path.extend(field_path(if positional {
-                &name[..name.len() - 2]
+                &name.as_bytes()[..name.len() - 2]
             } else {
-                name
+                name.as_bytes()
             })?);
             if path.len() > 200 {
                 return Err(Error::new(
@@ -340,7 +341,9 @@ impl Parser {
                                 .and_then(|document| document.keys().next())
                                 .is_some_and(|name| {
                                     name.starts_with('$')
-                                        && !crate::aggregation_names::expression(name)
+                                        && !name
+                                            .as_str()
+                                            .is_some_and(crate::aggregation_names::expression)
                                 })
                         {
                             projection_error!(
@@ -418,14 +421,15 @@ impl Node {
         Ok(())
     }
 
-    fn child(&self, name: &str) -> Option<&Self> {
+    fn child(&self, name: impl AsRef<[u8]>) -> Option<&Self> {
+        let name = name.as_ref();
         self.children
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value)
     }
 
-    fn insert(&mut self, path: &[String], action: Action) -> Result<()> {
+    fn insert(&mut self, path: &[bson::FieldName], action: Action) -> Result<()> {
         if self.action.is_some() {
             return Err(projection_error!(
                 31249,

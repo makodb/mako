@@ -2,6 +2,7 @@
 //! Separate clauses with equal paths do not identify the same array element.
 use super::{Condition, Expression, Query};
 use crate::{error::Result, index_bounds::Bounds};
+use bson::FieldPath;
 use std::collections::BTreeSet;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -102,7 +103,7 @@ impl Query {
                         plan.components
                             .iter()
                             .enumerate()
-                            .find(|(_, field)| field.name == path.join(".")),
+                            .find(|(_, field)| field.name == path.join_names(".")),
                         super::bounds::secondary_condition(condition, false)?,
                     ) {
                         let multikey = index
@@ -147,7 +148,7 @@ impl Query {
                     let field = plan
                         .components
                         .iter()
-                        .find(|field| field.name == path.join("."));
+                        .find(|field| field.name == path.join_names("."));
                     if let (Some(field), Some(bounds)) =
                         (field, super::bounds::secondary_condition(condition, false)?)
                     {
@@ -203,7 +204,7 @@ impl Query {
 }
 
 struct Context<'a> {
-    field: &'a str,
+    field: &'a bson::FieldName,
     arrays: Option<&'a BTreeSet<usize>>,
     sparse: bool,
 }
@@ -212,16 +213,17 @@ impl Context<'_> {
     fn expression(
         &self,
         value: &Expression,
-        prefix: &str,
+        prefix: impl AsRef<[u8]>,
         scope: &Option<Scope>,
         location: &mut Vec<usize>,
     ) -> Result<FieldBounds> {
+        let prefix = prefix.as_ref();
         match value {
             Expression::Field(parts, condition) => {
                 let path = if prefix.is_empty() {
-                    parts.join(".")
+                    parts.join_names(".")
                 } else {
-                    format!("{prefix}.{}", parts.join("."))
+                    bson::FieldName::from([prefix, b".", parts.join_names(".").as_bytes()].concat())
                 };
                 location.push(0);
                 let result = self.condition(condition, &path, parts.len(), scope, location);
@@ -252,11 +254,12 @@ impl Context<'_> {
     fn condition(
         &self,
         value: &Condition,
-        path: &str,
+        path: impl AsRef<[u8]>,
         length: usize,
         scope: &Option<Scope>,
         location: &mut Vec<usize>,
     ) -> Result<FieldBounds> {
+        let path = path.as_ref();
         match value {
             Condition::And(children) => {
                 let mut results = Vec::with_capacity(children.len());
@@ -277,7 +280,7 @@ impl Context<'_> {
                 location.pop();
                 result
             }
-            _ if path != self.field => Ok(FieldBounds::default()),
+            _ if path != self.field.as_bytes() => Ok(FieldBounds::default()),
             Condition::ElemValue(child) => Ok(FieldBounds {
                 bounds: if self.sparse {
                     super::bounds::secondary_index_condition(value, false, true)?

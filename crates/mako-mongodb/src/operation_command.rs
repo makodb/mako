@@ -115,8 +115,13 @@ pub(crate) fn execute(
         .iter()
         .skip(1)
         .filter(|field| {
-            !matches!(field.name.as_str(), "$all" | "$ownOps" | "$truncateOps")
-                && !request_metadata::FIELDS.contains(&field.name.as_str())
+            !matches!(
+                field.name.as_str(),
+                Some("$all") | Some("$ownOps") | Some("$truncateOps")
+            ) && !field
+                .name
+                .as_str()
+                .is_some_and(|field| request_metadata::FIELDS.contains(&field))
         })
         .collect();
     let mut filter = Document::new();
@@ -193,7 +198,12 @@ mod tests {
             let bytes = unhex(request);
             let command = crate::codec::decode(&bytes).unwrap();
             let _scope = crate::operation::Scope::ensure(&command, 1).unwrap();
-            let name = command.keys().next().unwrap();
+            let name = command
+                .keys()
+                .next()
+                .unwrap()
+                .as_str()
+                .expect("fixture command name");
             let actual = execute(&command, Some(&bytes), false, name, false)
                 .unwrap_or_else(|error| error.response());
             if crate::codec::encode(&actual).unwrap() != unhex(expected) {

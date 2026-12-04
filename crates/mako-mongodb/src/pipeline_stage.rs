@@ -53,7 +53,7 @@ impl Transform {
         matches!(self, Self::Project(projection) if projection.renames_fields())
     }
 
-    pub fn input_path(&self, path: &[String]) -> Option<Vec<String>> {
+    pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         match self {
             Self::Project(projection) => projection.input_path(path),
             Self::Replace(_) => None,
@@ -64,7 +64,14 @@ impl Transform {
         matches!(self, Self::Project(_))
     }
 
-    pub fn parse(name: &str, operand: &Bson, context: &Context) -> Result<Option<Self>> {
+    pub fn parse(
+        name: &bson::FieldName,
+        operand: &Bson,
+        context: &Context,
+    ) -> Result<Option<Self>> {
+        let Some(name) = name.as_str() else {
+            return Ok(None);
+        };
         Ok(Some(match name {
             "$set" | "$addFields" | "$project" => {
                 let document = operand.as_document().ok_or_else(|| {
@@ -81,7 +88,9 @@ impl Transform {
             }
             "$unset" => {
                 let paths = match operand {
-                    Bson::String(path) => vec![path.as_str()],
+                    value if value.as_string_bytes().is_some() => {
+                        vec![value.as_string_bytes().unwrap()]
+                    }
                     Bson::Array(paths) => {
                         if paths.is_empty() {
                             return Err(Error::new(
@@ -93,7 +102,7 @@ impl Transform {
                         paths
                             .iter()
                             .map(|value| {
-                                value.as_str().ok_or_else(|| {
+                                value.as_string_bytes().ok_or_else(|| {
                                     Error::new(
                                         31120,
                                         "Location31120",
@@ -164,7 +173,7 @@ pub(crate) fn validate_envelope(values: &[Bson]) -> Result<()> {
             ));
         }
         let name = stage.keys().next().unwrap();
-        if !crate::aggregation_names::stage(name) {
+        if !name.as_str().is_some_and(crate::aggregation_names::stage) {
             return Err(Error::new(
                 40324,
                 "Location40324",

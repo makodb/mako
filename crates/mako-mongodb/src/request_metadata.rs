@@ -45,56 +45,59 @@ pub(crate) fn parse(fields: &Fields<'_>) -> Result<Request> {
     for field in &fields.0 {
         let key = field.name.as_str();
         let value = field.value.as_ref();
-        if !FIELDS.contains(&key) || key == "stmtId" {
-            command.insert(key, value.clone());
+        if !key.is_some_and(|key| FIELDS.contains(&key)) || key == Some("stmtId") {
+            command.insert(&field.name, value.clone());
             continue;
         }
         if field.is_null()
             && !matches!(
                 key,
-                "comment" | "maxTimeMS" | "writeConcern" | "$readPreference"
+                Some("comment")
+                    | Some("maxTimeMS")
+                    | Some("writeConcern")
+                    | Some("$readPreference")
             )
         {
             continue;
         }
-        let path = format!("request.{key}");
+        let path = format!("request.{}", field.name);
         // IDL checks an element's BSON type before its duplicate bit, then
         // deserializes nested structures and validates the resulting value.
         match key {
-            "$db" => {
+            Some("$db") => {
                 value
                     .as_string_bytes()
                     .ok_or_else(|| wrong_type(&path, value, "string"))?;
             }
-            "clientOperationKey" => {
+            Some("clientOperationKey") => {
                 crate::session::binary(&path, value, BinarySubtype::Uuid)?;
             }
-            "$clusterTime" | "lsid" | "readConcern" => {
+            Some("$clusterTime") | Some("lsid") | Some("readConcern") => {
                 if !matches!(value, Bson::Document(_)) {
                     return Err(wrong_type(&path, value, "object"));
                 }
             }
-            _ => session.parse_field(key, value, true)?,
+            _ => session.parse_field(key.expect("recognized metadata field"), value, true)?,
         }
         field.check_duplicate(&mut seen, "request")?;
         match key {
-            "$db" => {
+            Some("$db") => {
                 let bytes = value
                     .as_string_bytes()
                     .ok_or_else(|| wrong_type(&path, value, "string"))?;
                 database_name(bytes)?;
                 database = Some(bytes.to_vec());
             }
-            "clientOperationKey" => {
+            Some("clientOperationKey") => {
                 crate::session::uuid(&path, value)?;
             }
-            "$clusterTime" => {
+            Some("$clusterTime") => {
                 cluster_time(&field.document(&path)?, &path)?;
             }
-            "lsid" => session.id = Some(Id::parse_ordered(&field.document(&path)?, &path)?),
+            Some("lsid") => session.id = Some(Id::parse_ordered(&field.document(&path)?, &path)?),
             _ => (),
         }
-        command.insert(key, value.clone());
+        command.insert(&field.name, value.clone());
     }
     Ok(Request {
         session,
@@ -135,15 +138,15 @@ fn cluster_time(fields: &Fields<'_>, path: &str) -> Result<()> {
     let mut timestamp = false;
     for field in &fields.0 {
         let key = field.name.as_str();
-        if field.is_null() && matches!(key, "clusterTime" | "signature") {
+        if field.is_null() && matches!(key, Some("clusterTime") | Some("signature")) {
             continue;
         }
-        let field_path = format!("{path}.{key}");
+        let field_path = format!("{path}.{}", field.name);
         match key {
-            "clusterTime" if !matches!(*field.value, Bson::Timestamp(_)) => {
+            Some("clusterTime") if !matches!(*field.value, Bson::Timestamp(_)) => {
                 return Err(wrong_type(&field_path, &field.value, "timestamp"))
             }
-            "signature" if !matches!(*field.value, Bson::Document(_)) => {
+            Some("signature") if !matches!(*field.value, Bson::Document(_)) => {
                 return Err(wrong_type(&field_path, &field.value, "object"))
             }
             _ => (),
@@ -151,13 +154,13 @@ fn cluster_time(fields: &Fields<'_>, path: &str) -> Result<()> {
         field.check_duplicate(&mut seen, path)?;
         let path = field_path;
         match key {
-            "clusterTime" => {
+            Some("clusterTime") => {
                 if !matches!(*field.value, Bson::Timestamp(_)) {
                     return Err(wrong_type(&path, &field.value, "timestamp"));
                 }
                 timestamp = true;
             }
-            "signature" => signature(&field.document(&path)?, &path)?,
+            Some("signature") => signature(&field.document(&path)?, &path)?,
             _ => (),
         }
     }
@@ -172,15 +175,15 @@ fn signature(fields: &Fields<'_>, path: &str) -> Result<()> {
     let (mut hash, mut key_id) = (false, false);
     for field in &fields.0 {
         let key = field.name.as_str();
-        if field.is_null() && matches!(key, "hash" | "keyId") {
+        if field.is_null() && matches!(key, Some("hash") | Some("keyId")) {
             continue;
         }
-        let field_path = format!("{path}.{key}");
+        let field_path = format!("{path}.{}", field.name);
         match key {
-            "hash" => {
+            Some("hash") => {
                 crate::session::binary(&field_path, &field.value, BinarySubtype::Generic)?;
             }
-            "keyId"
+            Some("keyId")
                 if !matches!(
                     *field.value,
                     Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
@@ -197,11 +200,11 @@ fn signature(fields: &Fields<'_>, path: &str) -> Result<()> {
         field.check_duplicate(&mut seen, path)?;
         let path = field_path;
         match key {
-            "hash" => {
+            Some("hash") => {
                 crate::session::binary(&path, &field.value, BinarySubtype::Generic)?;
                 hash = true;
             }
-            "keyId" => {
+            Some("keyId") => {
                 if !matches!(
                     *field.value,
                     Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
@@ -298,7 +301,7 @@ pub(crate) fn comment_size(command: &Document) -> Result<()> {
         return Err(crate::wire_bson::oversized(
             size,
             maximum,
-            Some(("comment", value)),
+            Some((b"comment", value)),
         ));
     }
     Ok(())

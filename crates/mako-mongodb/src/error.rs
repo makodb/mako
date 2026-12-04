@@ -99,8 +99,12 @@ impl Error {
         self
     }
 
-    pub(crate) fn with_context(mut self, context: &str) -> Self {
-        let mut message = context.as_bytes().to_vec();
+    pub(crate) fn with_context(self, context: &str) -> Self {
+        self.with_context_bytes(context.as_bytes())
+    }
+
+    pub(crate) fn with_context_bytes(mut self, context: &[u8]) -> Self {
+        let mut message = context.to_vec();
         message.extend_from_slice(b" :: caused by :: ");
         message.extend_from_slice(&self.message);
         self.message = message;

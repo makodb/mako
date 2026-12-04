@@ -227,7 +227,9 @@ impl DocumentTransaction<'_> {
                         index
                             .spec
                             .iter()
-                            .filter(|(field, _)| !matches!(field.as_str(), "v" | "unique"))
+                            .filter(|(field, _)| {
+                                !matches!(field.as_str(), Some("v") | Some("unique"))
+                            })
                             .map(|(field, value)| (field.clone(), value.clone())),
                     );
                     crate::bson_diagnostic::document(&mut reason, &info)?;

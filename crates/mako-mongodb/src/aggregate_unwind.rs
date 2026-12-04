@@ -7,8 +7,8 @@ use crate::{
 use bson::Bson;
 
 pub(super) struct Unwind {
-    path: Vec<String>,
-    index_path: Option<Vec<String>>,
+    path: Vec<bson::FieldName>,
+    index_path: Option<Vec<bson::FieldName>>,
     preserve: bool,
     smallest_limit: Option<u64>,
     pending: Option<Pending>,
@@ -21,20 +21,20 @@ struct Pending {
 
 impl Unwind {
     pub fn parse(operand: &Bson) -> Result<Self> {
-        let mut path = "";
+        let mut path = b"".as_slice();
         let mut index_path = None;
         let mut preserve = false;
         match operand {
-            Bson::String(value) => path = value,
+            value if value.as_string_bytes().is_some() => path = value.as_string_bytes().unwrap(),
             Bson::Document(options) => {
                 for (name, value) in options {
                     match name.as_str() {
-                        "path" => {
-                            path = value.as_str().ok_or_else(|| {
+                        Some("path") => {
+                            path = value.as_string_bytes().ok_or_else(|| {
                                 Error::new(28808, "Location28808", "$unwind path must be a string")
                             })?;
                         }
-                        "preserveNullAndEmptyArrays" => {
+                        Some("preserveNullAndEmptyArrays") => {
                             preserve = value.as_bool().ok_or_else(|| {
                                 Error::new(
                                     28809,
@@ -43,9 +43,9 @@ impl Unwind {
                                 )
                             })?;
                         }
-                        "includeArrayIndex" => {
+                        Some("includeArrayIndex") => {
                             let name = value
-                                .as_str()
+                                .as_string_bytes()
                                 .filter(|value| !value.is_empty())
                                 .ok_or_else(|| {
                                     Error::new(
@@ -54,7 +54,7 @@ impl Unwind {
                                         "$unwind index needs a nonempty string",
                                     )
                                 })?;
-                            if name.starts_with('$') {
+                            if name.starts_with(b"$") {
                                 return Err(Error::new(
                                     28822,
                                     "Location28822",
@@ -88,10 +88,10 @@ impl Unwind {
                 "$unwind requires a path",
             ));
         }
-        let path = path.strip_prefix('$').ok_or_else(|| {
+        let path = path.strip_prefix(b"$").ok_or_else(|| {
             Error::new(28818, "Location28818", "$unwind path must start with '$'")
         })?;
-        if path.contains('\0') {
+        if path.contains(&0) {
             return Err(Error::new(
                 16419,
                 "Location16419",
@@ -111,9 +111,9 @@ impl Unwind {
         dependencies.insert(&self.path);
     }
 
-    pub fn input_path(&self, path: &[String]) -> Option<Vec<String>> {
+    pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         let intersects =
-            |modified: &[String]| path.starts_with(modified) || modified.starts_with(path);
+            |modified: &[bson::FieldName]| path.starts_with(modified) || modified.starts_with(path);
         (!intersects(&self.path)
             && !self
                 .index_path
@@ -209,7 +209,7 @@ impl Unwind {
     }
 }
 
-fn check_runtime_path(path: &[String]) -> Result<()> {
+fn check_runtime_path(path: &[bson::FieldName]) -> Result<()> {
     if path.len() >= 200 {
         Err(Error::new(
             5984700,
@@ -221,7 +221,7 @@ fn check_runtime_path(path: &[String]) -> Result<()> {
     }
 }
 
-fn lookup<'a>(mut value: &'a Value, path: &[String]) -> Option<&'a Value> {
+fn lookup<'a>(mut value: &'a Value, path: &[bson::FieldName]) -> Option<&'a Value> {
     for name in path {
         value = value.get(name)?;
     }
@@ -230,7 +230,7 @@ fn lookup<'a>(mut value: &'a Value, path: &[String]) -> Option<&'a Value> {
 
 // Unwind and index paths address object fields. Intermediate arrays and scalars
 // become objects when writing an index; they do not fan out like projections.
-fn write(input: &Value, path: &[String], replacement: Option<Value>) -> Value {
+fn write(input: &Value, path: &[bson::FieldName], replacement: Option<Value>) -> Value {
     let mut fields = input.fields().unwrap_or(&[]).to_vec();
     let position = fields.iter().position(|(name, _)| name == &path[0]);
     let replacement = if path.len() == 1 {

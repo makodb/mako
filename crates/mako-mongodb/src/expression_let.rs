@@ -16,7 +16,7 @@ mod native;
 #[derive(Clone)]
 pub(crate) struct Function {
     pub bindings: Vec<(usize, Expression)>,
-    pub binding_names: HashMap<usize, String>,
+    pub binding_names: HashMap<usize, bson::FieldName>,
     pub body: Box<Expression>,
     pub classic: bool,
     pub group_key: bool,
@@ -33,8 +33,8 @@ impl Function {
         let (mut variables, mut body) = (None, None);
         for (name, value) in document {
             match name.as_str() {
-                "vars" => variables = Some(value),
-                "in" => body = Some(value),
+                Some("vars") => variables = Some(value),
+                Some("in") => body = Some(value),
                 _ => return Err(error(16875, "unknown $let argument")),
             }
         }
@@ -45,7 +45,7 @@ impl Function {
             Bson::Array(variables) => variables
                 .iter()
                 .enumerate()
-                .map(|(i, v)| (i.to_string(), v))
+                .map(|(i, v)| (i.to_string().into(), v))
                 .collect(),
             _ => return Err(error(10065, "$let vars must be an object")),
         };

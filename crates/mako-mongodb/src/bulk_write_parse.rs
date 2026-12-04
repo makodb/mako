@@ -72,7 +72,11 @@ fn flag(path: &str, value: &Bson, default: bool) -> Result<bool> {
     value.as_bool().ok_or_else(|| wrong(path, value, "bool"))
 }
 
-fn number(path: &str, field: &str, value: &Bson) -> Result<usize> {
+fn number(
+    path: &str,
+    field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized),
+    value: &Bson,
+) -> Result<usize> {
     let count = crate::key::numeric_i64(value)?.ok_or_else(|| Error::new(14, "TypeMismatch", format!("BSON field '{path}' is the wrong type '{}', expected types '[double, decimal, long, int']", bson_type_name(value))))?;
     usize::try_from(count).map_err(|_| {
         Error::bad_value(format!(
@@ -119,17 +123,17 @@ impl<'a> Request<'a> {
         for (field, value) in command {
             let path = format!("bulkWrite.{field}");
             match field.as_str() {
-                "bulkWrite"
-                | "$db"
-                | "$readPreference"
-                | "apiVersion"
-                | "apiStrict"
-                | "apiDeprecationErrors"
-                | "comment"
-                | "help"
-                | "maxTimeMS" => (),
-                field if crate::session::FIELDS.contains(&field) => (),
-                "ops" | "nsInfo" => {
+                Some("bulkWrite")
+                | Some("$db")
+                | Some("$readPreference")
+                | Some("apiVersion")
+                | Some("apiStrict")
+                | Some("apiDeprecationErrors")
+                | Some("comment")
+                | Some("help")
+                | Some("maxTimeMS") => (),
+                field if field.is_some_and(|field| crate::session::FIELDS.contains(&field)) => (),
+                Some("ops") | Some("nsInfo") => {
                     if absent(value) {
                         continue;
                     }
@@ -153,9 +157,9 @@ impl<'a> Request<'a> {
                                 for (field, value) in document {
                                     let path = format!("bulkWrite.nsInfo.{field}");
                                     match field.as_str() {
-                                        "ns" if absent(value) => (),
-                                        "ns" => namespace = Some(value.as_str().ok_or_else(|| wrong(&path, value, "string"))?),
-                                        "collectionUUID" | "encryptionInformation" | "isTimeseriesNamespace" | "shardVersion" | "databaseVersion" => return Err(Error::unsupported(format!("bulkWrite namespace option {field} is not implemented"))),
+                                        Some("ns") if absent(value) => (),
+                                        Some("ns") => namespace = Some(value.as_str().ok_or_else(|| wrong(&path, value, "string"))?),
+                                        Some("collectionUUID") | Some("encryptionInformation") | Some("isTimeseriesNamespace") | Some("shardVersion") | Some("databaseVersion") => return Err(Error::unsupported(format!("bulkWrite namespace option {field} is not implemented"))),
                                         _ => return Err(unknown(&path)),
                                     }
                                 }
@@ -168,9 +172,9 @@ impl<'a> Request<'a> {
                         }
                     }
                 }
-                "ordered" => request.ordered = flag(&path, value, true)?,
-                "errorsOnly" => request.errors_only = flag(&path, value, false)?,
-                "bypassEmptyTsReplacement" => {
+                Some("ordered") => request.ordered = flag(&path, value, true)?,
+                Some("errorsOnly") => request.errors_only = flag(&path, value, false)?,
+                Some("bypassEmptyTsReplacement") => {
                     if request.strict {
                         return Err(Error::new(
                             323,
@@ -180,7 +184,7 @@ impl<'a> Request<'a> {
                     }
                     request.bypass_timestamps = flag(&path, value, false)?;
                 }
-                "bypassDocumentValidation" => {
+                Some("bypassDocumentValidation") => {
                     if !absent(value)
                         && !matches!(
                             value,
@@ -195,8 +199,8 @@ impl<'a> Request<'a> {
                     }
                     // This adapter currently rejects collection validators at creation.
                 }
-                "let" => request.variables = object(&path, value)?,
-                "cursor" => {
+                Some("let") => request.variables = object(&path, value)?,
+                Some("cursor") => {
                     if let Some(options) = object(&path, value)? {
                         for (field, value) in options {
                             let path = format!("bulkWrite.cursor.{field}");
@@ -209,8 +213,8 @@ impl<'a> Request<'a> {
                         }
                     }
                 }
-                "writeConcern" => (),
-                "readConcern" => {
+                Some("writeConcern") => (),
+                Some("readConcern") => {
                     if let Some(concern) = object("request.readConcern", value)? {
                         for (field, value) in concern {
                             if field != "level" {
@@ -230,7 +234,10 @@ impl<'a> Request<'a> {
                         }
                     }
                 }
-                "stmtId" | "stmtIds" | "$_originalQuery" | "$_originalCollation" => {
+                Some("stmtId")
+                | Some("stmtIds")
+                | Some("$_originalQuery")
+                | Some("$_originalCollation") => {
                     return Err(Error::unsupported(format!(
                         "bulkWrite option {field} is not implemented"
                     )))
@@ -295,34 +302,34 @@ impl<'a> Request<'a> {
 
 impl<'a> Operation<'a> {
     fn parse(document: &'a Document, strict: bool) -> Result<Self> {
-        let kind = document.keys().next().map(String::as_str).unwrap_or("");
-        if !matches!(kind, "insert" | "update" | "delete") {
-            return Err(unknown(&if kind.is_empty() {
-                "bulkWrite".into()
-            } else {
-                format!("bulkWrite.{kind}")
-            }));
-        }
+        let name = document.keys().next();
+        let kind = name.and_then(bson::FieldName::as_str);
+        let Some(kind @ ("insert" | "update" | "delete")) = kind else {
+            return Err(crate::ddl_request::unknown(
+                "bulkWrite",
+                name.map(bson::FieldName::as_bytes).unwrap_or(b""),
+            ));
+        };
         let mut namespace = None;
         let mut multi = false;
         let mut upsert = false;
         for (field, value) in document {
             let path = format!("bulkWrite.ops.{field}");
             match field.as_str() {
-                name if name == kind => {
+                name if name == Some(kind) => {
                     if !absent(value) {
                         namespace = Some(number(&path, field, value)?);
                     }
                 }
-                "document" if kind == "insert" => {
+                Some("document") if kind == "insert" => {
                     object(&path, value)?;
                 }
-                "filter" | "collation" if kind != "insert" => {
+                Some("filter") | Some("collation") if kind != "insert" => {
                     object(&path, value)?;
                 }
-                "multi" if kind != "insert" => multi = flag(&path, value, false)?,
-                "upsert" if kind == "update" => upsert = flag(&path, value, false)?,
-                "sort" | "constants" if kind == "update" => {
+                Some("multi") if kind != "insert" => multi = flag(&path, value, false)?,
+                Some("upsert") if kind == "update" => upsert = flag(&path, value, false)?,
+                Some("sort") | Some("constants") if kind == "update" => {
                     object(&path, value)?;
                     if field == "sort" && strict {
                         return Err(Error::new(
@@ -332,12 +339,12 @@ impl<'a> Operation<'a> {
                         ));
                     }
                 }
-                "hint" if kind != "insert" => {
+                Some("hint") if kind != "insert" => {
                     Hint::parse(Some(value)).map_err(|_| {
                         Error::new(9, "FailedToParse", "Hint must be a string or an object")
                     })?;
                 }
-                "arrayFilters" if kind == "update" => {
+                Some("arrayFilters") if kind == "update" => {
                     if absent(value) {
                         continue;
                     }
@@ -348,7 +355,7 @@ impl<'a> Operation<'a> {
                         object(&format!("{path}.{index}"), value)?;
                     }
                 }
-                "updateMods" if kind == "update" => match value {
+                Some("updateMods") if kind == "update" => match value {
                     Bson::Document(_) => (),
                     Bson::Array(stages) => {
                         for value in stages {
@@ -369,9 +376,9 @@ impl<'a> Operation<'a> {
                         ))
                     }
                 },
-                "upsertSupplied"
-                | "sampleId"
-                | "$_allowShardKeyUpdatesWithoutFullShardKeyInQuery"
+                Some("upsertSupplied")
+                | Some("sampleId")
+                | Some("$_allowShardKeyUpdatesWithoutFullShardKeyInQuery")
                     if kind != "insert" =>
                 {
                     return Err(Error::unsupported(format!(

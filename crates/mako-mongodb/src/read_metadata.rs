@@ -11,13 +11,7 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::new(72, "InvalidOptions", message)
 }
 
-fn unknown(path: &str, key: &str) -> Error {
-    Error::new(
-        40415,
-        "IDLUnknownField",
-        format!("BSON field '{path}.{key}' is an unknown field."),
-    )
-}
+use crate::ddl_request::unknown;
 
 fn enumeration<'a>(path: &str, value: &'a Bson, allowed: &[&str]) -> Result<Option<&'a str>> {
     match value {
@@ -92,26 +86,30 @@ fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
         if field.is_null()
             && matches!(
                 key.as_str(),
-                "mode" | "tags" | "hedge" | "maxStalenessSeconds" | "$_isPretargeted"
+                Some("mode")
+                    | Some("tags")
+                    | Some("hedge")
+                    | Some("maxStalenessSeconds")
+                    | Some("$_isPretargeted")
             )
         {
             continue;
         }
         let path = format!("readPreference.{key}");
         match key.as_str() {
-            "mode" if value.as_string_bytes().is_none() => {
+            Some("mode") if value.as_string_bytes().is_none() => {
                 return Err(wrong_type(&path, value, "string"))
             }
-            "tags" if !matches!(value, Bson::Array(_)) => {
+            Some("tags") if !matches!(value, Bson::Array(_)) => {
                 return Err(wrong_type(&path, value, "array"))
             }
-            "hedge" if !matches!(value, Bson::Document(_)) => {
+            Some("hedge") if !matches!(value, Bson::Document(_)) => {
                 return Err(wrong_type(&path, value, "object"))
             }
-            "$_isPretargeted" if !matches!(value, Bson::Boolean(_)) => {
+            Some("$_isPretargeted") if !matches!(value, Bson::Boolean(_)) => {
                 return Err(wrong_type(&path, value, "bool"))
             }
-            "maxStalenessSeconds"
+            Some("maxStalenessSeconds")
                 if !matches!(
                     value,
                     Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
@@ -123,7 +121,7 @@ fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
         }
         field.check_duplicate(&mut seen, "readPreference")?;
         match key.as_str() {
-            "mode" => {
+            Some("mode") => {
                 mode = enumeration(
                     "readPreference.mode",
                     value,
@@ -136,14 +134,14 @@ fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
                     ],
                 )?
             }
-            "tags" => {
+            Some("tags") => {
                 tags = Some(
                     value
                         .as_array()
                         .ok_or_else(|| wrong_type("readPreference.tags", value, "array"))?,
                 )
             }
-            "hedge" => {
+            Some("hedge") => {
                 let document = field.document("readPreference.hedge")?;
                 let mut enabled = true;
                 let mut seen = std::collections::HashSet::new();
@@ -161,7 +159,7 @@ fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
                 }
                 hedge = Some(enabled);
             }
-            "maxStalenessSeconds" => {
+            Some("maxStalenessSeconds") => {
                 staleness = crate::key::numeric_i64(value)?.ok_or_else(|| {
                     Error::bad_value("maxStalenessSeconds must be a non-negative integer")
                 })?;
@@ -183,7 +181,7 @@ fn read_preference_ordered(preference: &Fields<'_>) -> Result<()> {
                     ));
                 }
             }
-            "$_isPretargeted" => {
+            Some("$_isPretargeted") => {
                 pretargeted =
                     Some(value.as_bool().ok_or_else(|| {
                         wrong_type("readPreference.$_isPretargeted", value, "bool")
@@ -300,22 +298,24 @@ fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result
     let mut seen = std::collections::HashSet::new();
     for field in &concern.0 {
         let (key, value) = (&field.name, field.value.as_ref());
-        if field.is_null() && matches!(key.as_str(), "level" | "provenance") {
+        if field.is_null() && matches!(key.as_str(), Some("level") | Some("provenance")) {
             continue;
         }
-        if matches!(key.as_str(), "level" | "provenance") && value.as_string_bytes().is_none() {
+        if matches!(key.as_str(), Some("level") | Some("provenance"))
+            && value.as_string_bytes().is_none()
+        {
             return Err(wrong_type(&format!("readConcern.{key}"), value, "string"));
         }
         field.check_duplicate(&mut seen, "readConcern")?;
         match key.as_str() {
-            "level" => {
+            Some("level") => {
                 level = enumeration(
                     "readConcern.level",
                     value,
                     &["local", "majority", "available", "linearizable", "snapshot"],
                 )?
             }
-            "provenance" => {
+            Some("provenance") => {
                 provenance = enumeration(
                     "readConcern.provenance",
                     value,
@@ -328,7 +328,7 @@ fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result
                     ],
                 )?
             }
-            "afterClusterTime" | "atClusterTime" => {
+            Some("afterClusterTime") | Some("atClusterTime") => {
                 let timestamp = match value {
                     Bson::Timestamp(value) => *value,
                     value => {
@@ -348,7 +348,7 @@ fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result
                     at = Some(timestamp);
                 }
             }
-            "afterOpTime" => {
+            Some("afterOpTime") => {
                 if matches!(value, Bson::Array(_)) {
                     // The legacy BSON object accessor accepts arrays. Their
                     // numeric element names do not supply the required timestamp.
@@ -367,17 +367,21 @@ fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result
                 let mut seen = std::collections::HashSet::new();
                 for field in &document.0 {
                     let (key, value) = (&field.name, field.value.as_ref());
-                    if field.is_null() && matches!(key.as_str(), "ts" | "t") {
+                    if field.is_null() && matches!(key.as_str(), Some("ts") | Some("t")) {
                         continue;
                     }
                     match key.as_str() {
-                        "ts" if !matches!(value, Bson::Timestamp(_)) => {
+                        Some("ts") if !matches!(value, Bson::Timestamp(_)) => {
                             return Err(wrong_type("OpTimeBase.ts", value, "timestamp"))
                         }
-                        "t" if !matches!(
-                            value,
-                            Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
-                        ) =>
+                        Some("t")
+                            if !matches!(
+                                value,
+                                Bson::Int32(_)
+                                    | Bson::Int64(_)
+                                    | Bson::Double(_)
+                                    | Bson::Decimal128(_)
+                            ) =>
                         {
                             return Err(wrong_types(
                                 "OpTimeBase.t",
@@ -390,11 +394,11 @@ fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result
                     field.check_duplicate(&mut seen, "OpTimeBase")?;
                     match (key.as_str(), value) {
                         (_, Bson::Null | Bson::Undefined) => (),
-                        ("ts", Bson::Timestamp(value)) => ts = Some(*value),
-                        ("ts", value) => {
+                        (Some("ts"), Bson::Timestamp(value)) => ts = Some(*value),
+                        (Some("ts"), value) => {
                             return Err(wrong_type("OpTimeBase.ts", value, "timestamp"))
                         }
-                        ("t", value) => {
+                        (Some("t"), value) => {
                             let Some(value_integer) = crate::key::numeric_integer(value)? else {
                                 let mut message = if matches!(value, Bson::Double(number) if number.is_nan())
                                 {

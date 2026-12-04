@@ -246,7 +246,7 @@ mod tests {
                     .get_document("indexSizes")
                     .unwrap()
                     .keys()
-                    .map(String::as_str)
+                    .map(|name| name.as_str().expect("protocol field"))
                     .collect::<Vec<_>>(),
                 ["_id_", "n_1"]
             );

@@ -41,14 +41,14 @@ impl Pipeline {
                 continue;
             }
             stages.push(match name.as_str() {
-                "$match" => {
+                Some("$match") => {
                     let query = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
                     crate::query::Query::validate_unoptimized(query, context)?;
                     Stage::Forbidden
                 }
-                "$sort" => {
+                Some("$sort") => {
                     let spec = operand.as_document().ok_or_else(|| {
                         Error::new(15973, "Location15973", "$sort needs an object")
                     })?;

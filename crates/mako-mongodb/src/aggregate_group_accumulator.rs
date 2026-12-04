@@ -47,7 +47,7 @@ enum Kind {
 }
 
 pub(super) struct Spec {
-    pub name: String,
+    pub name: bson::FieldName,
     pub expression: Expression,
     pub initializer: Option<Expression>,
     pub sort: Option<Sorting>,
@@ -85,7 +85,7 @@ pub(super) enum State {
 }
 
 impl Spec {
-    pub fn parse(name: &str, value: &Bson, context: &Context) -> Result<Self> {
+    pub fn parse(name: &bson::FieldName, value: &Bson, context: &Context) -> Result<Self> {
         let object = value
             .as_document()
             .filter(|object| object.keys().next().is_some_and(|key| key.starts_with('$')))
@@ -101,28 +101,28 @@ impl Spec {
         }
         let (operator, operand) = object.iter().next().unwrap();
         let kind = match operator.as_str() {
-            "$sum" | "$count" => Kind::Sum,
-            "$avg" => Kind::Average,
-            "$stdDevPop" => Kind::PopulationDeviation,
-            "$stdDevSamp" => Kind::SampleDeviation,
-            "$first" => Kind::First,
-            "$last" => Kind::Last,
-            "$firstN" => Kind::FirstN,
-            "$lastN" => Kind::LastN,
-            "$minN" => Kind::MinimumN,
-            "$maxN" => Kind::MaximumN,
-            "$top" => Kind::Top,
-            "$bottom" => Kind::Bottom,
-            "$topN" => Kind::TopN,
-            "$bottomN" => Kind::BottomN,
-            "$min" => Kind::Minimum,
-            "$max" => Kind::Maximum,
-            "$push" => Kind::Push,
-            "$addToSet" => Kind::Set,
-            "$mergeObjects" => Kind::MergeObjects,
-            "$median" => Kind::Median,
-            "$percentile" => Kind::Percentile,
-            "$accumulator" => {
+            Some("$sum") | Some("$count") => Kind::Sum,
+            Some("$avg") => Kind::Average,
+            Some("$stdDevPop") => Kind::PopulationDeviation,
+            Some("$stdDevSamp") => Kind::SampleDeviation,
+            Some("$first") => Kind::First,
+            Some("$last") => Kind::Last,
+            Some("$firstN") => Kind::FirstN,
+            Some("$lastN") => Kind::LastN,
+            Some("$minN") => Kind::MinimumN,
+            Some("$maxN") => Kind::MaximumN,
+            Some("$top") => Kind::Top,
+            Some("$bottom") => Kind::Bottom,
+            Some("$topN") => Kind::TopN,
+            Some("$bottomN") => Kind::BottomN,
+            Some("$min") => Kind::Minimum,
+            Some("$max") => Kind::Maximum,
+            Some("$push") => Kind::Push,
+            Some("$addToSet") => Kind::Set,
+            Some("$mergeObjects") => Kind::MergeObjects,
+            Some("$median") => Kind::Median,
+            Some("$percentile") => Kind::Percentile,
+            Some("$accumulator") => {
                 return Err(Error::unsupported(format!(
                     "group accumulator {operator} is not implemented"
                 )));

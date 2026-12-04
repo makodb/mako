@@ -25,9 +25,9 @@ impl Bitwise {
         let mut wide = false;
         for (name, value) in document {
             let operation = match name.as_str() {
-                "and" => BitOperation::And,
-                "or" => BitOperation::Or,
-                "xor" => BitOperation::Xor,
+                Some("and") => BitOperation::And,
+                Some("or") => BitOperation::Or,
+                Some("xor") => BitOperation::Xor,
                 _ => return Err(Error::bad_value("unknown bit update operation")),
             };
             let value = match value {

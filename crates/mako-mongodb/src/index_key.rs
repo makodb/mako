@@ -1,6 +1,7 @@
 //! Compound simple-collation keys. Paths sharing an array advance together;
 //! independent arrays cannot produce a Cartesian product in an ordered index.
 use crate::error::{Error, Result};
+use bson::FieldPath;
 use bson::{Bson, Document};
 use std::collections::BTreeSet;
 
@@ -12,7 +13,7 @@ pub(crate) struct Keys {
 }
 
 pub(crate) struct Pattern {
-    fields: Vec<(Vec<String>, bool)>,
+    fields: Vec<(Vec<bson::FieldName>, bool)>,
     sparse: bool,
 }
 
@@ -35,7 +36,7 @@ impl Pattern {
             .iter()
             .map(|(path, direction)| {
                 Ok((
-                    path.split('.').map(str::to_owned).collect(),
+                    path.split('.').collect(),
                     crate::compare::compare(direction, &Bson::Int32(0))?
                         == std::cmp::Ordering::Less,
                 ))
@@ -134,7 +135,7 @@ impl Pattern {
                     let Cursor::Value(value) = cursor else {
                         unreachable!("complete index tuple");
                     };
-                    values.insert(path.join("."), value.unwrap_or(&Bson::Null).clone());
+                    values.insert(path.join_names("."), value.unwrap_or(&Bson::Null).clone());
                 }
                 found = Some(values);
                 Ok(false)

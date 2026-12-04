@@ -18,11 +18,14 @@ pub(crate) const FIELDS: &[&str] = &[
 ];
 
 pub(crate) fn validate(command: &Document) -> Result<()> {
-    Metadata::parse(command)?.validate(command.keys().next().map(String::as_str).unwrap_or(""))
+    Metadata::parse(command)?.validate(crate::command::command_name(command)?)
 }
 
 pub(crate) fn routing(command: &Document) -> Result<()> {
-    if command.keys().any(|key| FIELDS.contains(&key.as_str())) {
+    if command
+        .keys()
+        .any(|key| key.as_str().is_some_and(|key| FIELDS.contains(&key)))
+    {
         if let Some(value) = command.get("$readPreference") {
             crate::read_metadata::read_preference(value)?;
         }
@@ -106,7 +109,10 @@ impl Id {
         for field in &doc.0 {
             let (key, value) = (&field.name, field.value.as_ref());
             let path = format!("{prefix}.{key}");
-            if !["id", "uid", "txnNumber", "txnUUID"].contains(&key.as_str()) {
+            if !key
+                .as_str()
+                .is_some_and(|key| ["id", "uid", "txnNumber", "txnUUID"].contains(&key))
+            {
                 return Err(Error::new(
                     40415,
                     "IDLUnknownField",
@@ -117,21 +123,21 @@ impl Id {
                 continue;
             }
             match key.as_str() {
-                "id" | "txnUUID" => {
+                Some("id") | Some("txnUUID") => {
                     binary(&path, value, BinarySubtype::Uuid)?;
                 }
-                "uid" => {
+                Some("uid") => {
                     binary(&path, value, BinarySubtype::Generic)?;
                 }
-                "txnNumber" if !matches!(value, Bson::Int64(_)) => {
+                Some("txnNumber") if !matches!(value, Bson::Int64(_)) => {
                     return Err(wrong_type(&path, value, "long"))
                 }
                 _ => (),
             }
             field.check_duplicate(&mut seen, prefix)?;
             match key.as_str() {
-                "id" => id = Some(uuid(&path, value)?),
-                "uid" => {
+                Some("id") => id = Some(uuid(&path, value)?),
+                Some("uid") => {
                     let bytes = binary(&path, value, BinarySubtype::Generic)?;
                     uid = Some(bytes.try_into().map_err(|_| {
                         Error::new(
@@ -141,7 +147,7 @@ impl Id {
                         )
                     })?);
                 }
-                "txnNumber" => {
+                Some("txnNumber") => {
                     txn_number = Some(
                         value
                             .as_i64()
@@ -149,7 +155,7 @@ impl Id {
                             .ok_or_else(|| wrong_type(&path, value, "long"))?,
                     )
                 }
-                "txnUUID" => txn_uuid = Some(uuid(&path, value)?),
+                Some("txnUUID") => txn_uuid = Some(uuid(&path, value)?),
                 _ => unreachable!(),
             }
         }
@@ -267,7 +273,10 @@ pub(crate) struct Metadata {
 
 impl Metadata {
     pub fn parse(command: &Document) -> Result<Self> {
-        if !command.keys().any(|key| FIELDS.contains(&key.as_str())) {
+        if !command
+            .keys()
+            .any(|key| key.as_str().is_some_and(|key| FIELDS.contains(&key)))
+        {
             return Ok(Self::default());
         }
         Self::parse_fields(command, false)
@@ -276,7 +285,9 @@ impl Metadata {
     fn parse_fields(command: &Document, parse_help: bool) -> Result<Self> {
         let mut out = Self::default();
         for (key, value) in command {
-            out.parse_field(key, value, parse_help)?;
+            if let Some(key) = key.as_str() {
+                out.parse_field(key, value, parse_help)?;
+            }
         }
         Ok(out)
     }

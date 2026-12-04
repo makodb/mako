@@ -13,10 +13,10 @@ pub(super) struct Values {
 }
 
 impl Values {
-    pub fn insert(&mut self, name: &str, value: &Bson) -> Result<()> {
+    pub fn insert(&mut self, name: impl AsRef<[u8]>, value: &Bson) -> Result<()> {
         let key = crate::ordered_key::encode(value)?;
         if let std::collections::btree_map::Entry::Vacant(entry) = self.values.entry(key) {
-            self.size += crate::codec::value_size(value)? + name.len() + 2;
+            self.size += crate::codec::value_size(value)? + name.as_ref().len() + 2;
             if self.size >= LIMIT {
                 return Err(Error::new(
                     17217,
@@ -29,11 +29,11 @@ impl Values {
         Ok(())
     }
 
-    pub fn terminal(&mut self, name: &str, value: &Bson) -> Result<()> {
+    pub fn terminal(&mut self, name: impl AsRef<[u8]>, value: &Bson) -> Result<()> {
         match value {
             Bson::Array(values) => {
                 for (index, value) in values.iter().enumerate() {
-                    self.insert(&index.to_string(), value)?;
+                    self.insert(index.to_string(), value)?;
                 }
                 Ok(())
             }
@@ -41,14 +41,19 @@ impl Values {
         }
     }
 
-    pub fn document(&mut self, document: &Document, path: &[String]) -> Result<()> {
+    pub fn document(&mut self, document: &Document, path: &[bson::FieldName]) -> Result<()> {
         if let Some(value) = document.get(&path[0]) {
             self.value(&path[0], value, &path[1..])?;
         }
         Ok(())
     }
 
-    fn value(&mut self, name: &str, value: &Bson, path: &[String]) -> Result<()> {
+    fn value(
+        &mut self,
+        name: impl AsRef<[u8]>,
+        value: &Bson,
+        path: &[bson::FieldName],
+    ) -> Result<()> {
         if path.is_empty() {
             return self.terminal(name, value);
         }

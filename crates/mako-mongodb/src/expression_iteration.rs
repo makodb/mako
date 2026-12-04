@@ -24,7 +24,7 @@ enum Operator {
 pub(crate) struct Function {
     operator: Operator,
     variable: usize,
-    pub variable_name: String,
+    pub variable_name: bson::FieldName,
     accumulator: Option<usize>,
     pub input: Box<Expression>,
     pub body: Box<Expression>,
@@ -55,11 +55,11 @@ impl Function {
         let (mut input, mut name, mut body, mut limit) = (None, None, None, None);
         for (key, value) in fields {
             match key.as_str() {
-                "input" => input = Some(value),
-                "as" => name = Some(value),
-                "in" if map => body = Some(value),
-                "cond" if !map => body = Some(value),
-                "limit" if !map => {
+                Some("input") => input = Some(value),
+                Some("as") => name = Some(value),
+                Some("in") if map => body = Some(value),
+                Some("cond") if !map => body = Some(value),
+                Some("limit") if !map => {
                     if context.api_strict() {
                         return Err(error(323, "$filter limit is not in API Version 1"));
                     }
@@ -87,7 +87,9 @@ impl Function {
         })?;
         let input = Box::new(Expression::parse(input, context)?);
         // Non-string 'as' becomes an invalid empty variable name in the reference.
-        let name = name.map_or("this", |value| value.as_str().unwrap_or(""));
+        let name = name.map_or(b"this".as_slice(), |value| {
+            value.as_string_bytes().unwrap_or(b"")
+        });
         let mut inner = context.clone();
         let variable = inner.define_local(name)?;
         let body = Box::new(Expression::parse(body, &inner)?);
@@ -97,7 +99,7 @@ impl Function {
         Ok(Self {
             operator: if map { Operator::Map } else { Operator::Filter },
             variable,
-            variable_name: name.to_owned(),
+            variable_name: name.into(),
             accumulator: None,
             input,
             body,
@@ -116,9 +118,11 @@ impl Function {
         let (mut input, mut initial, mut body) = (None, None, None);
         for (name, value) in fields {
             match name.as_str() {
-                "input" => input = Some(Box::new(Expression::parse(value, context)?)),
-                "initialValue" => initial = Some(Box::new(Expression::parse(value, context)?)),
-                "in" => body = Some(Box::new(Expression::parse(value, &inner)?)),
+                Some("input") => input = Some(Box::new(Expression::parse(value, context)?)),
+                Some("initialValue") => {
+                    initial = Some(Box::new(Expression::parse(value, context)?))
+                }
+                Some("in") => body = Some(Box::new(Expression::parse(value, &inner)?)),
                 _ => return Err(error(40076, "unknown $reduce argument")),
             }
         }

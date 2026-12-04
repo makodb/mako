@@ -21,7 +21,7 @@ const SPILL_BYTES: usize = 32 * 1024 * 1024;
 
 pub(super) struct Grouping {
     key: Expression,
-    key_field: Option<String>,
+    key_field: Option<bson::FieldName>,
     named_key: bool,
     accumulators: Vec<Spec>,
     classic_required: bool,

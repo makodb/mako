@@ -3,10 +3,11 @@ use super::{
     secondary_assignments::{condition_order, condition_shape, expression_order},
     Condition, Expression, Query,
 };
+use bson::FieldPath;
 use std::collections::BTreeMap;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Shape(usize, String, u8, Vec<Shape>);
+struct Shape(usize, bson::FieldName, u8, Vec<Shape>);
 
 struct Context<'a> {
     selected: &'a BTreeMap<Vec<usize>, usize>,
@@ -42,7 +43,7 @@ impl Context<'_> {
     fn expression(&mut self, value: &Expression) -> (Expression, Shape) {
         if let Expression::Field(path, condition) = value {
             self.location.push(0);
-            let (condition, shape) = self.condition(condition, &path.join("."));
+            let (condition, shape) = self.condition(condition, path.join_names("."));
             self.location.pop();
             return (Expression::Field(path.clone(), condition), shape);
         }
@@ -62,7 +63,7 @@ impl Context<'_> {
             _ => {
                 return (
                     value.clone(),
-                    Shape(usize::MAX, String::new(), operator, Vec::new()),
+                    Shape(usize::MAX, bson::FieldName::default(), operator, Vec::new()),
                 )
             }
         };
@@ -84,10 +85,14 @@ impl Context<'_> {
             Expression::Nor(_) => Expression::Nor(children),
             _ => unreachable!(),
         };
-        (root, Shape(position, String::new(), operator, shapes))
+        (
+            root,
+            Shape(position, bson::FieldName::default(), operator, shapes),
+        )
     }
 
-    fn condition(&mut self, value: &Condition, path: &str) -> (Condition, Shape) {
+    fn condition(&mut self, value: &Condition, path: impl AsRef<[u8]>) -> (Condition, Shape) {
+        let path = path.as_ref();
         let selected = self.selected.get(&self.location).copied();
         let mut position = selected.unwrap_or(usize::MAX);
         let mut shapes = Vec::new();
@@ -144,13 +149,13 @@ impl Context<'_> {
             _ => value.clone(),
         };
         let name = if matches!(value, Condition::And(_) | Condition::Not(_)) {
-            ""
+            b"".as_slice()
         } else {
             path
         };
         (
             condition,
-            Shape(position, name.to_owned(), condition_order(value), shapes),
+            Shape(position, name.into(), condition_order(value), shapes),
         )
     }
 }

@@ -128,7 +128,7 @@ fn object<'a>(field: &str, value: &'a Bson) -> Result<Option<&'a Document>> {
     }
 }
 
-fn flag(field: &str, value: &Bson) -> Result<bool> {
+fn flag(field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized), value: &Bson) -> Result<bool> {
     match value {
         Bson::Null | Bson::Undefined => Ok(false),
         Bson::Boolean(value) => Ok(*value),
@@ -246,18 +246,18 @@ impl<'a> Request<'a> {
                 ));
             }
             match field.as_str() {
-                "query" => request.query = object("findAndModify.query", value)?,
-                "fields" => request.fields = object("findAndModify.fields", value)?,
-                "sort" => request.sort = object("findAndModify.sort", value)?,
-                "let" => request.variables = object("findAndModify.let", value)?,
-                "collation" => request.collation = object("findAndModify.collation", value)?,
-                "remove" => request.remove = flag(field, value)?,
-                "new" => request.new = flag(field, value)?,
-                "upsert" => request.upsert = flag(field, value)?,
-                "bypassDocumentValidation" => {
+                Some("query") => request.query = object("findAndModify.query", value)?,
+                Some("fields") => request.fields = object("findAndModify.fields", value)?,
+                Some("sort") => request.sort = object("findAndModify.sort", value)?,
+                Some("let") => request.variables = object("findAndModify.let", value)?,
+                Some("collation") => request.collation = object("findAndModify.collation", value)?,
+                Some("remove") => request.remove = flag(field, value)?,
+                Some("new") => request.new = flag(field, value)?,
+                Some("upsert") => request.upsert = flag(field, value)?,
+                Some("bypassDocumentValidation") => {
                     flag(field, value)?;
                 }
-                "bypassEmptyTsReplacement" => {
+                Some("bypassEmptyTsReplacement") => {
                     if request.strict {
                         return Err(Error::new(
                             323,
@@ -267,7 +267,7 @@ impl<'a> Request<'a> {
                     }
                     request.bypass_timestamps = flag(field, value)?;
                 }
-                "update" => {
+                Some("update") => {
                     match value {
                         Bson::Document(_) => (),
                         Bson::Array(values) => {
@@ -290,7 +290,7 @@ impl<'a> Request<'a> {
                     }
                     request.update = Some(value);
                 }
-                "arrayFilters" => {
+                Some("arrayFilters") => {
                     if matches!(value, Bson::Null | Bson::Undefined) {
                         continue;
                     }
@@ -302,16 +302,16 @@ impl<'a> Request<'a> {
                     }
                     request.array_filters = Some(values);
                 }
-                "hint" => {
+                Some("hint") => {
                     request.hint = Hint::parse(Some(value))
                         .map_err(|_| parse_error("Hint must be a string or an object"))?
                 }
-                "writeConcern" => {
+                Some("writeConcern") => {
                     // This command declares an optional object in its IDL.
                     // The concern's contents are parsed after the full envelope.
                     object("findAndModify.writeConcern", value)?;
                 }
-                "readConcern" => {
+                Some("readConcern") => {
                     if let Some(concern) = object("request.readConcern", value)? {
                         for (field, value) in concern {
                             if field != "level" {
@@ -331,14 +331,14 @@ impl<'a> Request<'a> {
                         }
                     }
                 }
-                "batchSize" => {
+                Some("batchSize") => {
                     if !matches!(value, Bson::Null | Bson::Undefined) {
                         crate::key::numeric_i32(value)?.ok_or_else(|| {
                             wrong_type("findAndModify.batchSize", value, "number")
                         })?;
                     }
                 }
-                "singleBatch"
+                Some("singleBatch")
                     if !matches!(value, Bson::Null | Bson::Undefined | Bson::Boolean(_)) =>
                 {
                     return Err(wrong_type("findAndModify.singleBatch", value, "bool"))

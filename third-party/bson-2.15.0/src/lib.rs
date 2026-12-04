@@ -336,6 +336,8 @@ mod base64;
 pub mod binary;
 mod bson;
 mod legacy;
+mod field_name;
+pub use field_name::{FieldName, FieldPath, FieldPattern};
 pub mod datetime;
 pub mod de;
 pub mod decimal128;

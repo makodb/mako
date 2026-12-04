@@ -1235,11 +1235,10 @@ actual PyMongo/Node zlib frame captures. Evidence is indexed in
 `tests/mongodb/compression_observations_provenance.json`.
 
 Compression remains partial pending configuration, metrics, exhaustive protocol
-and resource/concurrency audits. A damaged-payload corpus retains 28 BSON/parser
-differences that also occur without compression. The transport test verifies
-compression transparency for those cases, preserves their exact differing
-replies in `compression_parser_gaps.json`, and excludes them from passing API
-comparison counts. Authentication, TLS, replicated topology and full support
+and resource/concurrency audits. All 606 damaged-payload comparisons now pass,
+including the 28 malformed-name cases formerly excluded from passing counts.
+`compression_parser_gaps.json` is empty; retained captures preserve the earlier
+differences and their resolution. Authentication, TLS, replicated topology and full support
 remain unfinished.
 
 
@@ -1261,14 +1260,15 @@ ping, hello and find, after the observed argument-validation phases.
 This increment adds 750 passing wire comparisons and resolves 91 previously
 recorded corruption cases. The 606-case corpus checks transport failures and
 compressed/plain equivalence wherever decompression succeeds. The remaining
-28 malformed-name cases are retained in
-`compression_parser_gaps.json`. The six accepted legacy-value cases formerly listed in
+28 malformed-name cases were resolved by the raw field-name increment below;
+`compression_parser_gaps.json` is now empty. The six accepted legacy-value cases formerly listed in
 `wire_bson_pending.json` now pass. The list is empty, and the native structural
 fixture includes all 390 captured histories.
 
 Evidence is indexed in `tests/mongodb/wire_bson_observations_provenance.json`.
-Raw field names, duplicate-field behavior, dotted document-sequence collisions,
-other commands' comment limits and the broader protocol audit remain unfinished.
+Duplicate-field behavior, dotted document-sequence collisions, other commands'
+comment limits and the broader protocol audit remain unfinished. Raw field-name
+coverage is described below.
 These checks do not establish complete BSON or MongoDB compatibility.
 
 
@@ -1302,6 +1302,35 @@ scenarios. Of the upgrade comparisons, 244 establish the old binary baseline and
 748 exercise the final binary. Evidence is indexed in
 `tests/mongodb/legacy_bson_observations_provenance.json`.
 
-Raw field names, duplicate fields, broader legacy-value operator behavior and the
-remaining protocol audit are unfinished. The 28 malformed-name cases remain
-explicit. This is partial MongoDB compatibility.
+Duplicate fields, broader legacy-value operator behavior and the remaining
+protocol audit are unfinished. This is partial MongoDB compatibility.
+
+
+## Raw BSON field names
+
+The server preserves field names as bytes through decoding, storage, query and
+update paths, expressions, projections, sorting, index keys and catalog metadata.
+Invalid UTF-8 names remain distinct from each other and from U+FFFD. The vendored
+BSON document uses `FieldName` keys with explicit UTF-8 conversion. Its generic
+Serde codec still rejects invalid UTF-8 keys; server paths use the server codec.
+
+The registered suite adds 678 reference histories covering raw names, dotted
+paths, variable names, literal field operations, nested arrays, pipeline updates,
+distinct values and indexes. It compares user BSON as exact bytes. All pass,
+and all 28 previously excluded corruption histories now pass. Four native tests
+cover codec and spill preservation, query/projection/expression identity,
+secondary keys, and storage/index metadata across reopen and a later update.
+
+Validation passes 280 Rust tests, formatting, strict Clippy/build, 29,628 distinct
+targeted Python checks and 68 Node driver scenarios. A separate 120-case command
+group has 24 mismatches because `planCacheClear` rejects implicit session `lsid`.
+The previous binary reproduces the same failure. That group remains registered
+and is excluded from the passing total. Evidence and failed attempts are indexed
+in `tests/mongodb/raw_field_name_observations_provenance.json`.
+
+These checks do not establish complete raw-name or BSON compatibility. The
+remaining work includes byte-exact diagnostics in other parsers, duplicate
+fields, automatic index names, dotted sequence collisions, other commands'
+comment limits, and the broader protocol and operator audits. Session handling
+for `planCacheClear`, authentication, replication and distributed execution also
+remain unfinished.

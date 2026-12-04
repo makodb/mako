@@ -7,6 +7,7 @@ use crate::{
     secondary_scan::Index,
 };
 use bson::Bson;
+use bson::FieldPath;
 
 #[path = "secondary_step_bounds.rs"]
 mod stepping;
@@ -14,7 +15,7 @@ pub(crate) use stepping::Check;
 
 #[derive(Clone)]
 pub(crate) struct Component {
-    pub name: String,
+    pub name: bson::FieldName,
     pub logical: Bounds,
     pub descending: bool,
     physical: Bounds,
@@ -65,13 +66,13 @@ impl Plan {
                             .split('.')
                             .take(offset + 1)
                             .collect::<Vec<_>>()
-                            .join(".");
+                            .join_names(".");
                         let shared = paths[previous].iter().any(|old| {
                             names[previous]
                                 .split('.')
                                 .take(old + 1)
                                 .collect::<Vec<_>>()
-                                .join(".")
+                                .join_names(".")
                                 == prefix
                         });
                         !shared

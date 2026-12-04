@@ -66,7 +66,7 @@ enum Stage {
     Match(Query),
     Skip(u64),
     Limit(u64),
-    Count { field: String, count: u64 },
+    Count { field: bson::FieldName, count: u64 },
     Unwind(Box<unwind::Unwind>),
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
@@ -297,21 +297,23 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
-                "$group" => {
+                Some("$group") => {
                     let mut group = grouping::Grouping::parse(operand, context, allow_disk)?;
                     group.require_classic(projection_classic);
                     Stage::Group(Box::new(group))
                 }
-                "$sort" => Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?)),
-                "$unwind" => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
-                "$match" => {
+                Some("$sort") => {
+                    Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?))
+                }
+                Some("$unwind") => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
+                Some("$match") => {
                     let document = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
                     let query = Query::parse_unoptimized(document, context)?;
                     Stage::Match(query)
                 }
-                "$skip" | "$limit" => {
+                Some("$skip") | Some("$limit") => {
                     let count = crate::key::numeric_integer(operand)?
                         .filter(|value| *value >= 0)
                         .ok_or_else(|| {
@@ -342,8 +344,8 @@ impl Pipeline {
                         Stage::Limit(count)
                     }
                 }
-                "$count" => {
-                    let field = operand.as_str().ok_or_else(|| {
+                Some("$count") => {
+                    let field = operand.as_string_bytes().ok_or_else(|| {
                         Error::new(40156, "Location40156", "$count requires a string")
                     })?;
                     if field.is_empty() {
@@ -353,28 +355,28 @@ impl Pipeline {
                             "$count field must not be empty",
                         ));
                     }
-                    if field.starts_with('$') {
+                    if field.starts_with(b"$") {
                         return Err(Error::new(
                             40158,
                             "Location40158",
                             "$count field must not start with '$'",
                         ));
                     }
-                    if field.contains('\0') {
+                    if field.contains(&0) {
                         return Err(Error::new(
                             40159,
                             "Location40159",
                             "$count field must not contain NUL",
                         ));
                     }
-                    if field.contains('.') {
+                    if field.contains(&b'.') {
                         return Err(Error::new(
                             40160,
                             "Location40160",
                             "$count field must not contain '.'",
                         ));
                     }
-                    if field == "_id" {
+                    if field == b"_id" {
                         return Err(Error::new(
                             15948,
                             "Location15948",

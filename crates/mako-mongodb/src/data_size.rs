@@ -56,17 +56,19 @@ impl Request {
                 ],
             )?;
             match key.as_str() {
-                "min" | "max" | "keyPattern" if !matches!(value, Bson::Null | Bson::Undefined) => {
+                Some("min") | Some("max") | Some("keyPattern")
+                    if !matches!(value, Bson::Null | Bson::Undefined) =>
+                {
                     let document = value
                         .as_document()
                         .ok_or_else(|| wrong_type(&format!("dataSize.{key}"), value, "object"))?;
                     match key.as_str() {
-                        "min" => min = Some(document.clone()),
-                        "max" => max = Some(document.clone()),
+                        Some("min") => min = Some(document.clone()),
+                        Some("max") => max = Some(document.clone()),
                         _ => key_pattern = Some(document.clone()),
                     }
                 }
-                "estimate" => {
+                Some("estimate") => {
                     estimate = crate::write_concern::safe_bool(
                         "dataSize.estimate",
                         value,
@@ -74,7 +76,9 @@ impl Request {
                     )?
                     .unwrap_or(false)
                 }
-                "maxSize" | "maxObjects" if !matches!(value, Bson::Null | Bson::Undefined) => {
+                Some("maxSize") | Some("maxObjects")
+                    if !matches!(value, Bson::Null | Bson::Undefined) =>
+                {
                     let number = crate::key::numeric_i64(value)?.ok_or_else(|| {
                         wrong_types(
                             &format!("dataSize.{key}"),

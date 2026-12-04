@@ -32,9 +32,9 @@ impl Control {
                 let mut parts = [None, None, None];
                 for (name, value) in fields {
                     let index = match name.as_str() {
-                        "if" => 0,
-                        "then" => 1,
-                        "else" => 2,
+                        Some("if") => 0,
+                        Some("then") => 1,
+                        Some("else") => 2,
                         _ => return Err(invalid(17083, "unknown $cond option")),
                     };
                     parts[index] = Some(Expression::parse(value, context)?);
@@ -91,7 +91,7 @@ impl Control {
         let mut default = None;
         for (name, value) in fields {
             match name.as_str() {
-                "branches" => {
+                Some("branches") => {
                     let Bson::Array(values) = value else {
                         return Err(invalid(40061, "$switch branches must be an array"));
                     };
@@ -102,8 +102,8 @@ impl Control {
                         let (mut case, mut then) = (None, None);
                         for (name, value) in fields {
                             match name.as_str() {
-                                "case" => case = Some(Expression::parse(value, context)?),
-                                "then" => then = Some(Expression::parse(value, context)?),
+                                Some("case") => case = Some(Expression::parse(value, context)?),
+                                Some("then") => then = Some(Expression::parse(value, context)?),
                                 _ => return Err(invalid(40063, "unknown $switch branch option")),
                             }
                         }
@@ -113,7 +113,7 @@ impl Control {
                         ));
                     }
                 }
-                "default" => default = Some(Box::new(Expression::parse(value, context)?)),
+                Some("default") => default = Some(Box::new(Expression::parse(value, context)?)),
                 _ => return Err(invalid(40067, "unknown $switch option")),
             }
         }

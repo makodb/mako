@@ -1,5 +1,5 @@
 //! BSON values preserve payload bytes independently of UTF-8 validity.
-use bson::{raw::RawBsonRef, spec::ElementType, Bson, Document, RawDocument};
+use bson::{raw::RawBsonRef, spec::ElementType, Bson, Document, FieldName, RawDocument};
 type Result<T> = std::result::Result<T, String>;
 
 #[path = "codec_legacy.rs"]
@@ -14,11 +14,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Document> {
     document(RawDocument::from_bytes(bytes).map_err(error)?, 0)
 }
 
-pub(super) fn decode_fields(bytes: &[u8]) -> Result<Vec<(String, Bson)>> {
+pub(super) fn decode_fields(bytes: &[u8]) -> Result<Vec<(FieldName, Bson)>> {
     values(RawDocument::from_bytes(bytes).map_err(error)?, 0)
 }
 
-fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(String, Bson)>> {
+fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(FieldName, Bson)>> {
     if depth > 200 {
         return Err("BSON depth exceeds 200".into());
     }
@@ -26,7 +26,7 @@ fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(String, Bson)>> {
     let mut offset = 4;
     for element in raw.iter_elements() {
         let element = element.map_err(error)?;
-        offset += 1 + element.key().len() + 1;
+        offset += 1 + element.key_bytes().len() + 1;
         let end = offset + element.len();
         let body = raw
             .as_bytes()
@@ -58,7 +58,7 @@ fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(String, Bson)>> {
                 raw => raw.to_raw_bson().try_into().map_err(error)?,
             }
         };
-        values.push((element.key().to_owned(), value));
+        values.push((FieldName::from(element.key_bytes()), value));
         offset = end;
     }
     Ok(values)
@@ -115,11 +115,12 @@ fn value_size_with_limit(value: &Bson, limit: usize) -> Result<usize> {
     write_value(value, &mut output, 0, limit)?;
     Ok(output.len())
 }
-fn cstring(value: &str, out: &mut Vec<u8>) -> Result<()> {
-    if value.as_bytes().contains(&0) {
+fn cstring(value: impl AsRef<[u8]>, out: &mut Vec<u8>) -> Result<()> {
+    let value = value.as_ref();
+    if value.contains(&0) {
         return Err("BSON cstring contains NUL".into());
     }
-    out.extend_from_slice(value.as_bytes());
+    out.extend_from_slice(value);
     out.push(0);
     Ok(())
 }
@@ -157,7 +158,7 @@ fn write_document(
     finish(out, start)
 }
 fn write_element(
-    key: &str,
+    key: impl AsRef<[u8]>,
     value: &Bson,
     out: &mut Vec<u8>,
     depth: usize,
@@ -175,7 +176,7 @@ fn write_array(values: &[Bson], out: &mut Vec<u8>, depth: usize, limit: usize) -
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
     for (index, value) in values.iter().enumerate() {
-        write_element(&index.to_string(), value, out, depth, limit)?;
+        write_element(index.to_string(), value, out, depth, limit)?;
     }
     out.push(0);
     finish(out, start)

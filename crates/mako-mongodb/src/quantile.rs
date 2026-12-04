@@ -26,9 +26,9 @@ pub(crate) fn parse(
     let (mut input, mut probabilities, mut method) = (None, None, false);
     for (name, value) in fields {
         match name.as_str() {
-            "input" => input = Some(value),
-            "p" if !median => probabilities = Some(value),
-            "method" => match value {
+            Some("input") => input = Some(value),
+            Some("p") if !median => probabilities = Some(value),
+            Some("method") => match value {
                 Bson::Null | Bson::Undefined => (),
                 Bson::String(value) if value == "approximate" => method = true,
                 Bson::String(_) => return Err(Error::bad_value("unknown percentile method")),

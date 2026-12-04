@@ -1,19 +1,20 @@
 //! Parameterized classic query shapes, separate from matcher execution order.
 use super::*;
+use bson::FieldPath;
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct Shape {
     kind: u8,
-    path: String,
+    path: bson::FieldName,
     extra: Vec<u8>,
     children: Vec<Self>,
 }
 
 impl Shape {
-    fn leaf(kind: u8, path: &[String]) -> Self {
+    fn leaf(kind: u8, path: &[bson::FieldName]) -> Self {
         Self {
             kind,
-            path: path.join("."),
+            path: path.join_names("."),
             extra: Vec::new(),
             children: Vec::new(),
         }
@@ -164,7 +165,7 @@ impl Condition {
         )
     }
 
-    fn cache_shape(&self, path: &[String]) -> Shape {
+    fn cache_shape(&self, path: &[bson::FieldName]) -> Shape {
         let mut shape = Shape::leaf(10 + self.position_order(), path);
         match self {
             Self::And(children) => {

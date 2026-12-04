@@ -100,7 +100,7 @@ impl Regex {
         let mut options: &[u8] = b"";
         for (name, value) in document {
             match name.as_str() {
-                "$regex" => match value {
+                Some("$regex") => match value {
                     Bson::String(value) => pattern = value.as_bytes(),
                     Bson::RawString(value) => pattern = value,
                     value if crate::legacy_value::is_regex(value) => {
@@ -120,7 +120,7 @@ impl Regex {
                     }
                     _ => return Err(Error::bad_value("$regex has to be a string")),
                 },
-                "$options" => {
+                Some("$options") => {
                     let Some(value) = value.as_string_bytes() else {
                         return Err(Error::bad_value("$options has to be a string"));
                     };

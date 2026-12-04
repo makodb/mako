@@ -71,8 +71,8 @@ pub(crate) fn help_requested(command: &Document) -> Result<bool> {
 }
 
 pub(crate) struct Request<'a> {
-    key: &'a str,
-    path: Vec<String>,
+    key: &'a [u8],
+    path: Vec<bson::FieldName>,
     query: Query,
     empty_query: bool,
     hint: Hint,
@@ -95,7 +95,10 @@ fn wrong_type(field: &str, value: &Bson, expected: &str) -> Error {
     )
 }
 
-fn object<'a>(field: &str, value: &'a Bson) -> Result<Option<&'a Document>> {
+fn object<'a>(
+    field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized),
+    value: &'a Bson,
+) -> Result<Option<&'a Document>> {
     match value {
         Bson::Null | Bson::Undefined => Ok(None),
         Bson::Document(value) => Ok(Some(value)),
@@ -147,19 +150,19 @@ impl<'a> Request<'a> {
                 ));
             }
             match field.as_str() {
-                "key" => match value {
+                Some("key") => match value {
                     Bson::Null | Bson::Undefined => (),
-                    Bson::String(value) => key = Some(value.as_str()),
+                    value if value.as_string_bytes().is_some() => key = value.as_string_bytes(),
                     _ => return Err(wrong_type("distinctCommandRequest.key", value, "string")),
                 },
-                "query" => query = object(field, value)?,
-                "collation" => collation = object(field, value)?,
-                "hint" => {
+                Some("query") => query = object(field, value)?,
+                Some("collation") => collation = object(field, value)?,
+                Some("hint") => {
                     hint = Hint::parse(Some(value)).map_err(|_| {
                         Error::new(9, "FailedToParse", "Hint must be a string or an object")
                     })?
                 }
-                "mirrored" if !matches!(value, Bson::Boolean(_)) => {
+                Some("mirrored") if !matches!(value, Bson::Boolean(_)) => {
                     return Err(Error::new(
                         14,
                         "TypeMismatch",
@@ -169,13 +172,13 @@ impl<'a> Request<'a> {
                         ),
                     ));
                 }
-                "maxTimeMS" => {
+                Some("maxTimeMS") => {
                     let millis = max_time(value)?;
                     if millis != 0 {
                         deadline = Some(Instant::now() + Duration::from_millis(millis));
                     }
                 }
-                "$queryOptions" if !matches!(value, Bson::Document(_)) => {
+                Some("$queryOptions") if !matches!(value, Bson::Document(_)) => {
                     return Err(Error::new(
                         14,
                         "TypeMismatch",
@@ -185,7 +188,7 @@ impl<'a> Request<'a> {
                         ),
                     ));
                 }
-                "sampleId" | "encryptionInformation" => {
+                Some("sampleId") | Some("encryptionInformation") => {
                     return Err(Error::unsupported(format!("{field} is not implemented")))
                 }
                 _ => (),
@@ -208,7 +211,7 @@ impl<'a> Request<'a> {
                 "BSON field 'querySettings' is an unknown field",
             ));
         }
-        if key.contains('\0') {
+        if key.contains(&0) {
             return Err(Error::new(
                 31032,
                 "Location31032",
@@ -275,32 +278,9 @@ impl<'a> Request<'a> {
     }
 }
 
-fn path(key: &str) -> Result<Vec<String>> {
+fn path(key: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
     crate::expression::field_path(key).map_err(|error| {
-        let message = match error.code {
-            40352 => "FieldPath cannot be constructed with empty string".to_owned(),
-            40353 => "FieldPath must not end with a '.'.".to_owned(),
-            15998 => "FieldPath field names may not be empty strings.".to_owned(),
-            16410 => format!(
-                "FieldPath field names may not start with '$', given '{}'.",
-                key.split('.')
-                    .find(|part| part.starts_with('$')
-                        && !matches!(
-                            *part,
-                            "$ref"
-                                | "$id"
-                                | "$db"
-                                | "$sortKey"
-                                | "$recordId"
-                                | "$searchScore"
-                                | "$searchSortValues"
-                        ))
-                    .unwrap_or("")
-            ),
-            _ => return error,
-        };
-        let error = Error::new(error.code, error.name, message);
-        if matches!(error.code, 15998 | 16410) {
+        if error.code == 15998 {
             error.with_context(
                 "Consider using $getField or $setField for a field path with '.' or '$'.",
             )

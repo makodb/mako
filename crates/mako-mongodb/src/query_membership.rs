@@ -17,7 +17,7 @@ impl Expression {
             }
             Self::Or(children) => {
                 let children = normalize_children(children, true)?;
-                let mut groups: BTreeMap<Arc<[String]>, Vec<Condition>> = BTreeMap::new();
+                let mut groups: BTreeMap<Arc<[bson::FieldName]>, Vec<Condition>> = BTreeMap::new();
                 let mut remaining = Vec::new();
                 for child in children {
                     match child {
@@ -71,7 +71,10 @@ fn normalize_children(children: Vec<Expression>, disjunction: bool) -> Result<Ve
     Ok(direct)
 }
 
-pub(super) fn normalize_in(path: Arc<[String]>, conditions: Vec<Condition>) -> Result<Expression> {
+pub(super) fn normalize_in(
+    path: Arc<[bson::FieldName]>,
+    conditions: Vec<Condition>,
+) -> Result<Expression> {
     let mut equalities = BTreeMap::new();
     let mut regexes = Vec::new();
     for condition in conditions {

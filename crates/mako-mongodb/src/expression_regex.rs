@@ -34,9 +34,9 @@ impl Function {
         let (mut input, mut pattern, mut options) = (None, None, None);
         for (name, value) in fields {
             match name.as_str() {
-                "input" => input = Some(Expression::parse(value, context)?),
-                "regex" => pattern = Some(Expression::parse(value, context)?),
-                "options" => options = Some(Expression::parse(value, context)?),
+                Some("input") => input = Some(Expression::parse(value, context)?),
+                Some("regex") => pattern = Some(Expression::parse(value, context)?),
+                Some("options") => options = Some(Expression::parse(value, context)?),
                 _ => return Err(error(31024)),
             }
         }

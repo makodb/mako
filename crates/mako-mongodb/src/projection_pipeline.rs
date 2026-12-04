@@ -3,6 +3,7 @@
 use super::*;
 use crate::expression::Dependencies;
 use crate::expression_value::{Data, Layout};
+use bson::FieldPath;
 use std::collections::{HashMap, HashSet};
 
 type Memo = HashMap<(usize, usize), Option<Value>>;
@@ -13,7 +14,7 @@ impl Projection {
     pub fn from_dependencies(dependencies: Dependencies) -> Result<Self> {
         let mut root = Node::default();
         for path in dependencies.paths {
-            field_path(&path.join("."))?;
+            field_path(path.join_names("."))?;
             root.insert(&path, Action::Include)?;
         }
         Ok(Self {
@@ -36,7 +37,11 @@ impl Projection {
     }
 
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) -> bool {
-        fn visit(node: &mut Node, path: &mut Vec<String>, dependencies: &mut Dependencies) {
+        fn visit(
+            node: &mut Node,
+            path: &mut Vec<bson::FieldName>,
+            dependencies: &mut Dependencies,
+        ) {
             // A computed descendant preserves the array shape of each parent.
             if !path.is_empty() && !node.children.is_empty() && node.has_computed() {
                 dependencies.insert(path);
@@ -75,7 +80,7 @@ impl Projection {
     /// Return the input path providing an unchanged projected value. A simple
     /// source-field rename can preserve a suffix; a dotted source expression
     /// may traverse arrays and is not interchangeable with a query path.
-    pub fn input_path(&self, path: &[String]) -> Option<Vec<String>> {
+    pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         if self.root.children.is_empty() && !self.include {
             return Some(path.to_vec());
         }
@@ -125,7 +130,11 @@ impl Projection {
         })
     }
 
-    pub fn parse_unset(paths: &[&str]) -> Result<Self> {
+    pub fn parse_unset(paths: &[impl AsRef<[u8]>]) -> Result<Self> {
+        let paths: Vec<_> = paths
+            .iter()
+            .map(|path| bson::FieldName::from(path.as_ref()))
+            .collect();
         let mut root = Node::default();
         if paths.iter().any(|path| path.contains('\0')) {
             return Err(Error::new(
@@ -163,7 +172,7 @@ impl Parser {
     fn parse_aggregation(
         &mut self,
         document: &Document,
-        parent: &[String],
+        parent: &[bson::FieldName],
         add_fields: bool,
     ) -> Result<()> {
         for (name, value) in document {
@@ -216,7 +225,10 @@ impl Parser {
                         && error.code == 168
                         && value.as_document().is_some_and(|document| {
                             document.keys().next().is_some_and(|name| {
-                                name != "$elemMatch" && !crate::aggregation_names::expression(name)
+                                name != "$elemMatch"
+                                    && !name
+                                        .as_str()
+                                        .is_some_and(crate::aggregation_names::expression)
                             })
                         })
                     {
@@ -316,12 +328,12 @@ impl Node {
             };
             if let Some(value) = selected {
                 layout.insert(name);
-                emitted.insert(name.as_str());
+                emitted.insert(name.as_bytes());
                 output.push((name.clone(), value));
             }
         }
         for (name, node) in &self.children {
-            if node.has_computed() && !emitted.contains(name.as_str()) {
+            if node.has_computed() && !emitted.contains(name.as_bytes()) {
                 layout.insert(name);
                 let original = fields
                     .iter()

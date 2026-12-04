@@ -65,18 +65,23 @@ fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
     let mut seen = std::collections::HashSet::new();
     for element in &document.0 {
         let (field, value) = (&element.name, element.value.as_ref());
-        if element.is_null() && matches!(field.as_str(), "j" | "fsync" | "provenance") {
+        if element.is_null()
+            && matches!(
+                field.as_str(),
+                Some("j") | Some("fsync") | Some("provenance")
+            )
+        {
             continue;
         }
         match field.as_str() {
-            "j" | "fsync" => {
+            Some("j") | Some("fsync") => {
                 safe_bool(
                     &format!("WriteConcernOptions.{field}"),
                     value,
                     "long, decimal, int, double, bool",
                 )?;
             }
-            "provenance" if value.as_string_bytes().is_none() => {
+            Some("provenance") if value.as_string_bytes().is_none() => {
                 return Err(crate::ddl_request::wrong_type(
                     "WriteConcernOptions.provenance",
                     value,
@@ -87,7 +92,7 @@ fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
         }
         element.check_duplicate(&mut seen, "WriteConcernOptions")?;
         match field.as_str() {
-            "w" => match value {
+            Some("w") => match value {
                 Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => {
                     if crate::compare::is_nan(value) {
                         return Err(Error::new(9, "FailedToParse", "w cannot be NaN"));
@@ -133,7 +138,7 @@ fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
                     ))
                 }
             },
-            "j" | "fsync" => {
+            Some("j") | Some("fsync") => {
                 let flag = safe_bool(
                     &format!("WriteConcernOptions.{field}"),
                     value,
@@ -146,7 +151,7 @@ fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
                     fsync = flag;
                 }
             }
-            "wtimeout" => {
+            Some("wtimeout") => {
                 // The custom parser accepts other BSON types as zero, rounds
                 // Decimal128 and truncates doubles through safeNumberLong.
                 if crate::key::numeric_i64(value)?.unwrap_or(0) > i64::from(i32::MAX) {
@@ -157,8 +162,8 @@ fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
                     ));
                 }
             }
-            "wElectionId" | "wOpTime" | "getLastError" => (),
-            "provenance" => {
+            Some("wElectionId") | Some("wOpTime") | Some("getLastError") => (),
+            Some("provenance") => {
                 if matches!(value, Bson::Null | Bson::Undefined) {
                     continue;
                 }

@@ -288,7 +288,7 @@ impl Expression {
     }
 }
 
-fn object(fields: impl IntoIterator<Item = (impl Into<String>, Value)>) -> Value {
+fn object(fields: impl IntoIterator<Item = (impl Into<bson::FieldName>, Value)>) -> Value {
     Value::object(
         fields
             .into_iter()
@@ -296,8 +296,8 @@ fn object(fields: impl IntoIterator<Item = (impl Into<String>, Value)>) -> Value
             .collect(),
     )
 }
-fn string(value: impl Into<String>) -> Result<Value> {
-    Value::from_bson(Bson::String(value.into()))
+fn string(value: impl Into<bson::FieldName>) -> Result<Value> {
+    Value::from_bson(Bson::from(value.into()))
 }
 fn array(values: &[Expression]) -> Result<Value> {
     Ok(Value::array(

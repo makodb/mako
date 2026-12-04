@@ -20,7 +20,7 @@ const INTERNAL_BYTES: usize = 125 * 1024 * 1024;
 
 pub(super) struct Sorting {
     pattern: Sort,
-    signature: Vec<(Vec<String>, bool)>,
+    signature: Vec<(Vec<bson::FieldName>, bool)>,
     unavailable_metadata: bool,
     has_metadata: bool,
     ranked_shared_prefix: bool,
@@ -79,7 +79,7 @@ impl Sorting {
         // A natural scan is a find option, not a pipeline sort pattern.
         for (name, direction) in document {
             if let Bson::Document(meta) = direction {
-                if meta.keys().next().map(String::as_str) != Some("$meta") {
+                if meta.keys().next().and_then(bson::FieldName::as_str) != Some("$meta") {
                     return Err(Error::new(
                         17312,
                         "Location17312",
@@ -179,7 +179,7 @@ impl Sorting {
         }
     }
 
-    pub fn paths(&self) -> impl Iterator<Item = &[String]> {
+    pub fn paths(&self) -> impl Iterator<Item = &[bson::FieldName]> {
         self.pattern.fields.iter().map(|(path, _)| path.as_slice())
     }
 
@@ -240,7 +240,7 @@ impl Sorting {
         let fields: Vec<_> = values
             .into_iter()
             .enumerate()
-            .map(|(index, value)| (index.to_string(), value))
+            .map(|(index, value)| (index.to_string().into(), value))
             .collect();
         let pattern = Sort {
             fields: self
@@ -248,7 +248,7 @@ impl Sorting {
                 .fields
                 .iter()
                 .enumerate()
-                .map(|(index, (_, ascending))| (vec![index.to_string()], *ascending))
+                .map(|(index, (_, ascending))| (vec![index.to_string().into()], *ascending))
                 .collect(),
             natural_reverse: None,
         };

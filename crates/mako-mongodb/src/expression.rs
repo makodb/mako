@@ -106,7 +106,7 @@ pub(crate) enum Expression {
         classic: bool,
     },
     Object {
-        fields: Vec<(String, Expression)>,
+        fields: Vec<(bson::FieldName, Expression)>,
         classic: bool,
     },
     Remove,
@@ -142,7 +142,7 @@ pub(crate) enum Expression {
 }
 
 impl Expression {
-    pub fn field(parts: Vec<String>) -> Self {
+    pub fn field(parts: Vec<bson::FieldName>) -> Self {
         Self::Field(Reference {
             name: "CURRENT".into(),
             parts,
@@ -411,7 +411,13 @@ impl Expression {
 
     pub fn parse(value: &Bson, context: &Context) -> Result<Self> {
         match value {
-            Bson::String(value) if value.starts_with('$') => context.parse_reference(value),
+            value
+                if value
+                    .as_string_bytes()
+                    .is_some_and(|value| value.starts_with(b"$")) =>
+            {
+                context.parse_reference(value.as_string_bytes().unwrap())
+            }
             Bson::Array(values) => Ok(Self::Array {
                 values: values
                     .iter()
@@ -432,7 +438,13 @@ impl Expression {
                             "an expression object must have exactly one field",
                         ));
                     }
-                    match operator.as_str() {
+                    let operator = operator.as_str().ok_or_else(|| {
+                        let mut message = b"Unrecognized expression '".to_vec();
+                        message.extend_from_slice(operator.as_bytes());
+                        message.push(b'\'');
+                        Error::from_bytes(168, "InvalidPipelineOperator", message)
+                    })?;
+                    match operator {
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
                         "$zip" => Ok(Self::Zip(Box::new(zip::Function::parse(value, context)?))),
                         "$sortArray" => Ok(Self::SortArray(Box::new(sort_array::Function::parse(
@@ -814,7 +826,7 @@ fn check_limit(bytes: usize, limit: Option<usize>) -> Result<()> {
     Ok(())
 }
 
-fn extract(document: &Value, path: &[String]) -> Option<Value> {
+fn extract(document: &Value, path: &[bson::FieldName]) -> Option<Value> {
     document.cache_field(&path[0]);
     let value = document.get(&path[0])?;
     if path.len() == 1 {
@@ -832,22 +844,36 @@ fn extract(document: &Value, path: &[String]) -> Option<Value> {
     }
 }
 
-fn expression_path(path: &str) -> Result<Vec<String>> {
+fn expression_path(path: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
     // Expressions include their variable or implicit CURRENT component in
     // the reference's 200-component FieldPath allowance.
-    let mut parts = field_path(&format!("CURRENT.{path}"))?;
+    let mut prefixed = b"CURRENT.".to_vec();
+    prefixed.extend_from_slice(path.as_ref());
+    let mut parts = field_path(prefixed)?;
     parts.remove(0);
     Ok(parts)
 }
 
-pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
+pub(crate) fn field_path(path: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
+    let path = path.as_ref();
     if path.is_empty() {
-        return Err(Error::new(40352, "Location40352", "field path is empty"));
+        return Err(Error::new(
+            40352,
+            "Location40352",
+            "FieldPath cannot be constructed with empty string",
+        ));
     }
-    if path.ends_with('.') {
-        return Err(Error::new(40353, "Location40353", "field path ends in '.'"));
+    if path.ends_with(b".") {
+        return Err(Error::new(
+            40353,
+            "Location40353",
+            "FieldPath must not end with a '.'.",
+        ));
     }
-    let parts: Vec<_> = path.split('.').map(str::to_owned).collect();
+    let parts: Vec<_> = path
+        .split(|byte| *byte == b'.')
+        .map(bson::FieldName::from)
+        .collect();
     if parts.len() > 200 {
         return Err(Error::new(
             15,
@@ -861,40 +887,47 @@ pub(crate) fn field_path(path: &str) -> Result<Vec<String>> {
     Ok(parts)
 }
 
-fn validate_field_name(part: &str) -> Result<()> {
+fn validate_field_name(part: impl AsRef<[u8]>) -> Result<()> {
+    let part = part.as_ref();
     if part.is_empty() {
         return Err(Error::new(
             15998,
             "Location15998",
-            "field path contains an empty component",
+            "FieldPath field names may not be empty strings.",
         ));
     }
-    if part.starts_with('$')
+    if part.starts_with(b"$")
         && !matches!(
             part,
-            "$ref"
-                | "$id"
-                | "$db"
-                | "$sortKey"
-                | "$recordId"
-                | "$searchScore"
-                | "$searchSortValues"
+            b"$ref"
+                | b"$id"
+                | b"$db"
+                | b"$sortKey"
+                | b"$recordId"
+                | b"$searchScore"
+                | b"$searchSortValues"
         )
     {
-        return Err(Error::new(
+        return Err(Error::from_bytes(
             16410,
             "Location16410",
-            "field path component starts with '$'",
-        ));
+            [
+                b"FieldPath field names may not start with '$', given '".as_slice(),
+                part,
+                b"'.",
+            ]
+            .concat(),
+        )
+        .with_context("Consider using $getField or $setField for a field path with '.' or '$'."));
     }
-    if part.contains('\0') {
+    if part.contains(&0) {
         return Err(Error::new(
             16411,
             "Location16411",
             "field path component contains NUL",
         ));
     }
-    if part.contains('.') {
+    if part.contains(&b'.') {
         return Err(Error::new(
             16412,
             "Location16412",

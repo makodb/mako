@@ -1,12 +1,13 @@
 //! References retain their variable name for canonical planner serialization.
+use bson::FieldPath;
 #[derive(Clone)]
 pub(crate) struct Reference {
-    pub name: String,
-    pub parts: Vec<String>,
+    pub name: bson::FieldName,
+    pub parts: Vec<bson::FieldName>,
 }
 
 impl std::ops::Deref for Reference {
-    type Target = Vec<String>;
+    type Target = Vec<bson::FieldName>;
 
     fn deref(&self) -> &Self::Target {
         &self.parts
@@ -14,13 +15,19 @@ impl std::ops::Deref for Reference {
 }
 
 impl Reference {
-    pub fn serialized(&self) -> String {
+    pub fn serialized(&self) -> bson::FieldName {
+        let mut bytes = Vec::new();
         if self.name == "CURRENT" && !self.parts.is_empty() {
-            format!("${}", self.parts.join("."))
-        } else if self.parts.is_empty() {
-            format!("$${}", self.name)
+            bytes.push(b'$');
+            bytes.extend_from_slice(self.parts.join_names(".").as_bytes());
         } else {
-            format!("$${}.{}", self.name, self.parts.join("."))
+            bytes.extend_from_slice(b"$$");
+            bytes.extend_from_slice(self.name.as_bytes());
+            if !self.parts.is_empty() {
+                bytes.push(b'.');
+                bytes.extend_from_slice(self.parts.join_names(".").as_bytes());
+            }
         }
+        bytes.into()
     }
 }

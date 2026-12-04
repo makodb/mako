@@ -4,6 +4,7 @@ use crate::error::Result;
 use crate::index_bounds::{Bounds, Endpoint};
 use crate::ordered_key::encode;
 use bson::Bson;
+use bson::FieldPath;
 use std::collections::BTreeSet;
 
 #[derive(Clone)]
@@ -717,7 +718,7 @@ fn comparison_terms(value: &Expression) -> Result<(BTreeSet<Vec<u8>>, usize)> {
             Expression::Field(path, value) => {
                 let mut local = BTreeSet::new();
                 condition(value, &mut local, unknown)?;
-                let path = path.join(".");
+                let path = path.join_names(".");
                 for atom in local {
                     let mut key = (path.len() as u32).to_le_bytes().to_vec();
                     key.extend(path.as_bytes());
@@ -737,7 +738,7 @@ fn comparison_terms(value: &Expression) -> Result<(BTreeSet<Vec<u8>>, usize)> {
 // Access planning sorts tagged predicates before unindexed residuals, then
 // by path, operator and children. The only index currently available is _id_.
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
-struct Shape(bool, String, u8, Vec<Shape>);
+struct Shape(bool, bson::FieldName, u8, Vec<Shape>);
 
 impl Shape {
     fn group(kind: u8, children: impl IntoIterator<Item = Shape>) -> Self {
@@ -755,7 +756,7 @@ impl Shape {
         } else {
             Self(
                 flattened.iter().all(|child| child.0),
-                String::new(),
+                bson::FieldName::default(),
                 kind,
                 flattened,
             )
@@ -780,21 +781,22 @@ fn branch_shape(value: &Expression) -> Shape {
                 .map(|child| branch_shape(child).untag())
                 .collect::<Vec<_>>();
             children.sort();
-            Shape(true, String::new(), 19, children)
+            Shape(true, bson::FieldName::default(), 19, children)
         }
-        Expression::Field(path, value) => condition_shape(value, &path.join(".")),
-        Expression::Computed(_) => Shape(true, String::new(), 23, Vec::new()),
+        Expression::Field(path, value) => condition_shape(value, path.join_names(".")),
+        Expression::Computed(_) => Shape(true, bson::FieldName::default(), 23, Vec::new()),
         Expression::Always(value) => Shape(
             true,
-            String::new(),
+            bson::FieldName::default(),
             if *value { 25 } else { 24 },
             Vec::new(),
         ),
     }
 }
 
-fn condition_shape(value: &Condition, path: &str) -> Shape {
-    let unindexed = path != "_id" || !condition(value).is_ok_and(|bounds| bounds.is_some());
+fn condition_shape(value: &Condition, path: impl AsRef<[u8]>) -> Shape {
+    let path = path.as_ref();
+    let unindexed = path != b"_id" || !condition(value).is_ok_and(|bounds| bounds.is_some());
     match value {
         Condition::And(children) => {
             Shape::group(0, children.iter().map(|child| condition_shape(child, path)))
@@ -802,13 +804,16 @@ fn condition_shape(value: &Condition, path: &str) -> Shape {
         Condition::In(children) if children.len() == 1 => condition_shape(&children[0], path),
         Condition::Not(child) => Shape(
             unindexed,
-            String::new(),
+            bson::FieldName::default(),
             18,
             vec![condition_shape(child, path)],
         ),
-        Condition::ElemObject(child) => {
-            Shape(true, path.to_owned(), 2, vec![branch_shape(child).untag()])
-        }
+        Condition::ElemObject(child) => Shape(
+            true,
+            bson::FieldName::from(path),
+            2,
+            vec![branch_shape(child).untag()],
+        ),
         Condition::ElemValue(child) => {
             let mut children = match child.as_ref() {
                 Condition::And(children) => children
@@ -818,12 +823,12 @@ fn condition_shape(value: &Condition, path: &str) -> Shape {
                 child => vec![condition_shape(child, "")],
             };
             children.sort();
-            Shape(true, path.to_owned(), 3, children)
+            Shape(true, bson::FieldName::from(path), 3, children)
         }
-        Condition::Never => Shape(true, String::new(), 24, Vec::new()),
+        Condition::Never => Shape(true, bson::FieldName::default(), 24, Vec::new()),
         leaf => Shape(
             unindexed,
-            path.to_owned(),
+            bson::FieldName::from(path),
             leaf.position_order(),
             Vec::new(),
         ),
@@ -836,7 +841,7 @@ fn expression(value: &Expression) -> Result<Option<Bounds>> {
 
 fn field_expression(value: &Expression, field: &str) -> Result<Option<Bounds>> {
     match value {
-        Expression::Field(path, predicate) if path.join(".") == field => condition(predicate),
+        Expression::Field(path, predicate) if path.join_names(".") == field => condition(predicate),
         Expression::And(children) => {
             let mut bounds: Option<Bounds> = None;
             for child in children {

@@ -22,7 +22,7 @@ pub(crate) fn read_option(value: Option<&Bson>, find: bool) -> Result<Option<&Do
     }
 }
 
-fn type_error(field: &str) -> Error {
+fn type_error(field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized)) -> Error {
     Error::new(
         14,
         "TypeMismatch",
@@ -36,7 +36,7 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
         // IDL fields treat null and undefined as absent, except optionalBool.
         let absent = matches!(value, Bson::Null | Bson::Undefined);
         match field.as_str() {
-            "locale" | "version" => {
+            Some("locale") | Some("version") => {
                 if absent {
                     continue;
                 }
@@ -50,17 +50,17 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
                     locale = Some(value.as_str());
                 }
             }
-            "caseLevel" | "numericOrdering" | "normalization" => {
+            Some("caseLevel") | Some("numericOrdering") | Some("normalization") => {
                 if !absent && !matches!(value, Bson::Boolean(_)) {
                     return Err(type_error(field));
                 }
             }
-            "backwards" => {
+            Some("backwards") => {
                 if !matches!(value, Bson::Boolean(_)) {
                     return Err(type_error(field));
                 }
             }
-            "strength" => {
+            Some("strength") => {
                 if absent {
                     continue;
                 }
@@ -69,7 +69,7 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
                     return Err(Error::bad_value("collation strength must be in [0, 5]"));
                 }
             }
-            "caseFirst" | "alternate" | "maxVariable" => {
+            Some("caseFirst") | Some("alternate") | Some("maxVariable") => {
                 if absent {
                     continue;
                 }
@@ -77,8 +77,8 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
                     return Err(type_error(field));
                 };
                 let valid = match field.as_str() {
-                    "caseFirst" => matches!(value.as_str(), "upper" | "lower" | "off"),
-                    "alternate" => matches!(value.as_str(), "non-ignorable" | "shifted"),
+                    Some("caseFirst") => matches!(value.as_str(), "upper" | "lower" | "off"),
+                    Some("alternate") => matches!(value.as_str(), "non-ignorable" | "shifted"),
                     _ => matches!(value.as_str(), "punct" | "space"),
                 };
                 if !valid {

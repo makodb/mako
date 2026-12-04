@@ -33,13 +33,13 @@ pub(crate) enum Update {
 
 pub(crate) struct Fields {
     mutations: Vec<Mutation>,
-    filters: BTreeMap<String, ArrayFilter>,
+    filters: BTreeMap<bson::FieldName, ArrayFilter>,
     tree: Arc<tree::Node>,
     dynamic: bool,
 }
 
 pub(crate) struct Mutation {
-    path: Vec<String>,
+    path: Vec<bson::FieldName>,
     action: Action,
 }
 
@@ -51,18 +51,18 @@ enum Action {
     Compare(Ordering, Bson),
     Bitwise(Bitwise),
     CurrentDate(CurrentDate),
-    Rename(Vec<String>),
+    Rename(Vec<bson::FieldName>),
     Array(ArrayUpdate),
 }
 
 #[derive(Default)]
 struct Paths {
     end: bool,
-    children: BTreeMap<String, Paths>,
+    children: BTreeMap<bson::FieldName, Paths>,
 }
 
 impl Paths {
-    fn insert(&mut self, path: &[String]) -> bool {
+    fn insert(&mut self, path: &[bson::FieldName]) -> bool {
         if self.end {
             return false;
         }
@@ -134,9 +134,9 @@ impl Update {
         let mut dynamic = false;
         for (operator, operand) in document {
             match operator.as_str() {
-                "$set" | "$unset" | "$setOnInsert" | "$inc" | "$mul" | "$min" | "$max"
-                | "$rename" | "$currentDate" | "$bit" | "$push" | "$pop" | "$pull" | "$pullAll"
-                | "$addToSet" => (),
+                Some("$set") | Some("$unset") | Some("$setOnInsert") | Some("$inc") | Some("$mul") | Some("$min") | Some("$max")
+                | Some("$rename") | Some("$currentDate") | Some("$bit") | Some("$push") | Some("$pop") | Some("$pull") | Some("$pullAll")
+                | Some("$addToSet") => (),
                 _ => return Err(parse_error(format!("Unknown modifier: {operator}. Expected a valid update modifier or pipeline-style update specified as an array"))),
             }
             let fields = operand
@@ -146,9 +146,9 @@ impl Update {
                 if operator == "$rename" {
                     let source = rename_source_path(name)?;
                     let target = value
-                        .as_str()
+                        .as_string_bytes()
                         .ok_or_else(|| Error::bad_value("rename target must be a string"))?;
-                    if target.contains('\0') {
+                    if target.contains(&0) {
                         return Err(Error::new(
                             9867600,
                             "Location9867600",
@@ -185,20 +185,20 @@ impl Update {
                             ));
                         }
                         dynamic = true;
-                        let identifier = &part[2..part.len() - 1];
+                        let identifier = &part.as_bytes()[2..part.len() - 1];
                         if !identifier.is_empty() {
                             if !filters.contains_key(identifier) {
                                 return Err(Error::bad_value("array identifier has no filter"));
                             }
-                            used_filters.insert(identifier.to_owned());
+                            used_filters.insert(bson::FieldName::from(identifier));
                         }
                     }
                 }
                 tree.insert(&path, Some(mutations.len()))?;
                 let action = match operator.as_str() {
-                    "$set" => Action::Set(value.clone()),
-                    "$setOnInsert" => Action::SetOnInsert(value.clone()),
-                    "$inc" | "$mul" => {
+                    Some("$set") => Action::Set(value.clone()),
+                    Some("$setOnInsert") => Action::SetOnInsert(value.clone()),
+                    Some("$inc") | Some("$mul") => {
                         arithmetic::validate(value)?;
                         Action::Arithmetic(
                             if operator == "$inc" {
@@ -209,13 +209,15 @@ impl Update {
                             value.clone(),
                         )
                     }
-                    "$min" => Action::Compare(Ordering::Greater, value.clone()),
-                    "$max" => Action::Compare(Ordering::Less, value.clone()),
-                    "$bit" => Action::Bitwise(Bitwise::parse(value)?),
-                    "$currentDate" => Action::CurrentDate(CurrentDate::parse(value)?),
-                    "$push" | "$pop" | "$pull" | "$pullAll" | "$addToSet" => {
-                        Action::Array(ArrayUpdate::parse(operator, value)?)
-                    }
+                    Some("$min") => Action::Compare(Ordering::Greater, value.clone()),
+                    Some("$max") => Action::Compare(Ordering::Less, value.clone()),
+                    Some("$bit") => Action::Bitwise(Bitwise::parse(value)?),
+                    Some("$currentDate") => Action::CurrentDate(CurrentDate::parse(value)?),
+                    Some("$push") | Some("$pop") | Some("$pull") | Some("$pullAll")
+                    | Some("$addToSet") => Action::Array(ArrayUpdate::parse(
+                        operator.as_str().expect("recognized array update operator"),
+                        value,
+                    )?),
                     _ => Action::Unset,
                 };
                 mutations.push(Mutation { path, action });
@@ -252,7 +254,7 @@ impl Update {
                     ));
                 }
             }
-            if path.iter().any(String::is_empty) {
+            if path.iter().any(bson::FieldName::is_empty) {
                 return Err(Error::new(
                     56,
                     "EmptyFieldName",
@@ -352,7 +354,7 @@ impl Update {
                     old,
                     mutations,
                     filters: &fields.filters,
-                    position,
+                    position: position.map(Into::into),
                     inserting,
                     clock,
                     force_write: false,
@@ -444,8 +446,8 @@ struct Execution<'a> {
     output: Bson,
     old: &'a Document,
     mutations: &'a [Mutation],
-    filters: &'a BTreeMap<String, ArrayFilter>,
-    position: Option<String>,
+    filters: &'a BTreeMap<bson::FieldName, ArrayFilter>,
+    position: Option<bson::FieldName>,
     inserting: bool,
     clock: &'a Clock,
     force_write: bool,
@@ -453,7 +455,7 @@ struct Execution<'a> {
 }
 
 impl Execution<'_> {
-    fn execute(&mut self, path: &[String], action: &Action) -> Result<()> {
+    fn execute(&mut self, path: &[bson::FieldName], action: &Action) -> Result<()> {
         if !self.inserting && matches!(action, Action::SetOnInsert(_)) {
             return Ok(());
         }
@@ -513,7 +515,7 @@ impl Execution<'_> {
     }
 }
 
-fn encoded_at(root: &Bson, path: &[String]) -> Result<Option<Vec<u8>>> {
+fn encoded_at(root: &Bson, path: &[bson::FieldName]) -> Result<Option<Vec<u8>>> {
     let mut value = root;
     for part in path {
         let child = match value {
@@ -532,9 +534,20 @@ fn encoded_at(root: &Bson, path: &[String]) -> Result<Option<Vec<u8>>> {
     codec::encode(&doc! { "v": value }).map(Some)
 }
 
-fn path_components(name: &str) -> Result<Vec<String>> {
-    let path = name.split('.').map(str::to_owned).collect::<Vec<_>>();
-    if path.iter().any(String::is_empty) {
+fn path_components(name: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
+    let name = name.as_ref();
+    if name.is_empty() {
+        return Err(Error::new(
+            56,
+            "EmptyFieldName",
+            "An empty update path is not valid.",
+        ));
+    }
+    let path = name
+        .split(|byte| *byte == b'.')
+        .map(bson::FieldName::from)
+        .collect::<Vec<_>>();
+    if path.iter().any(bson::FieldName::is_empty) {
         return Err(Error::new(
             56,
             "EmptyFieldName",
@@ -547,26 +560,34 @@ fn path_components(name: &str) -> Result<Vec<String>> {
     Ok(path)
 }
 
-fn update_path(name: &str) -> Result<Vec<String>> {
+fn update_path(name: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
     let path = path_components(name)?;
-    let positional = path.iter().filter(|part| part.as_str() == "$").count();
+    let positional = path
+        .iter()
+        .filter(|part| part.as_str() == Some("$"))
+        .count();
     if path[0] == "$" || positional > 1 {
         return Err(Error::bad_value("invalid positional update path"));
     }
     Ok(path)
 }
 
-fn array_identifier(part: &str) -> bool {
-    part.starts_with("$[") && part.ends_with(']')
+fn array_identifier(part: impl AsRef<[u8]>) -> bool {
+    let part = part.as_ref();
+    part.starts_with(b"$[") && part.ends_with(b"]")
 }
 
-fn rename_source_path(name: &str) -> Result<Vec<String>> {
+fn rename_source_path(name: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
     let path = path_components(name)?;
     // These source-path failures precede parsing the rename operand. Positional
     // and all-element components elsewhere are rejected after target validation.
     if path[0] == "$"
         || array_identifier(&path[0])
-        || path.iter().filter(|part| part.as_str() == "$").count() > 1
+        || path
+            .iter()
+            .filter(|part| part.as_str() == Some("$"))
+            .count()
+            > 1
         || path
             .iter()
             .any(|part| array_identifier(part) && part != "$[]")
@@ -576,7 +597,7 @@ fn rename_source_path(name: &str) -> Result<Vec<String>> {
     Ok(path)
 }
 
-fn rename_source<'a>(mut value: &'a Bson, path: &[String]) -> Result<Option<&'a Bson>> {
+fn rename_source<'a>(mut value: &'a Bson, path: &[bson::FieldName]) -> Result<Option<&'a Bson>> {
     let mut array = false;
     for part in path {
         let child = match value {
@@ -604,7 +625,7 @@ fn rename_source<'a>(mut value: &'a Bson, path: &[String]) -> Result<Option<&'a 
     Ok(Some(value))
 }
 
-fn rename_target(mut value: &Bson, path: &[String]) -> Result<()> {
+fn rename_target(mut value: &Bson, path: &[bson::FieldName]) -> Result<()> {
     for part in path {
         match value {
             Bson::Document(document) => {
@@ -622,11 +643,11 @@ fn rename_target(mut value: &Bson, path: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn path_order(left: &[String], right: &[String]) -> Ordering {
+fn path_order(left: &[bson::FieldName], right: &[bson::FieldName]) -> Ordering {
     for (left, right) in left.iter().zip(right) {
         // MongoDB orders unpadded digit-prefixed components by length, then
         // bytes. Other components, including zero-padded names, use byte order.
-        let numeric = |part: &str| {
+        let numeric = |part: &bson::FieldName| {
             part.as_bytes()[0].is_ascii_digit() && (part.len() == 1 || !part.starts_with('0'))
         };
         let order = if numeric(left) && numeric(right) {
@@ -644,7 +665,7 @@ fn path_order(left: &[String], right: &[String]) -> Ordering {
 fn leaf(
     previous: Option<&Bson>,
     action: &Action,
-    field: &str,
+    field: &bson::FieldName,
     id: Option<&Bson>,
 ) -> Result<(Option<Bson>, Effects)> {
     Ok(match action {
@@ -669,9 +690,11 @@ fn leaf(
                 } else {
                     message.extend_from_slice(b"{no id}");
                 }
+                message.extend_from_slice(b" has the field '");
+                message.extend_from_slice(field.as_bytes());
                 message.extend_from_slice(
                     format!(
-                        " has the field '{field}' of non-numeric type {}",
+                        "' of non-numeric type {}",
                         crate::command::bson_type_name(value)
                     )
                     .as_bytes(),
@@ -694,13 +717,13 @@ fn leaf(
     })
 }
 
-fn mutate(value: &mut Bson, path: &[String], action: &Action) -> Result<Effects> {
+fn mutate(value: &mut Bson, path: &[bson::FieldName], action: &Action) -> Result<Effects> {
     mutate_at(value, path, action, None)
 }
 
 fn mutate_at(
     value: &mut Bson,
-    path: &[String],
+    path: &[bson::FieldName],
     action: &Action,
     id: Option<&Bson>,
 ) -> Result<Effects> {
@@ -775,12 +798,12 @@ fn mutate_at(
 fn validate_field(
     value: &Bson,
     old: &Document,
-    path: &[String],
+    path: &[bson::FieldName],
     inserting: bool,
     forced: bool,
     storage_validation: bool,
 ) -> Result<()> {
-    let name = path[0].as_str();
+    let name = &path[0];
     let document = value.as_document().expect("update root remains a document");
     if name == "_id" {
         if let Some(old_id) = old.get("_id") {
@@ -810,11 +833,11 @@ fn validate_root(
     document: &Document,
     previous: Option<&Document>,
     forced: bool,
-    only: Option<&str>,
+    only: Option<&bson::FieldName>,
 ) -> Result<()> {
     let fields = document.iter().collect::<Vec<_>>();
     for (index, (name, value)) in fields.iter().enumerate() {
-        if !name.starts_with('$') || only.is_some_and(|only| only != name.as_str()) {
+        if !name.starts_with('$') || only.is_some_and(|only| only != *name) {
             continue;
         }
         if let Some(old_value) = previous.and_then(|document| document.get(*name)) {
@@ -826,20 +849,18 @@ fn validate_root(
             }
         }
         let valid = match name.as_str() {
-            "$ref" => {
+            Some("$ref") => {
                 value.as_string_bytes().is_some()
                     && fields
                         .get(index + 1)
-                        .is_some_and(|(name, _)| name.as_str() == "$id")
+                        .is_some_and(|(name, _)| name.as_str() == Some("$id"))
             }
-            "$id" => index > 0 && fields[index - 1].0 == "$ref",
-            "$db" => value.as_string_bytes().is_some() && index > 0 && fields[index - 1].0 == "$id",
+            Some("$id") => index > 0 && fields[index - 1].0 == "$ref",
+            Some("$db") => {
+                value.as_string_bytes().is_some() && index > 0 && fields[index - 1].0 == "$id"
+            }
             _ => {
-                return Err(Error::new(
-                    52,
-                    "DollarPrefixedFieldName",
-                    "root update fields cannot start with '$'",
-                ))
+                return Err(Error::from_bytes(52, "DollarPrefixedFieldName", [b"The dollar ($) prefixed field '".as_slice(), name.as_bytes(), b"' in '", name.as_bytes(), b"' is not allowed in the context of an update's replacement document. Consider using an aggregation pipeline with $replaceWith."].concat()))
             }
         };
         if !valid {

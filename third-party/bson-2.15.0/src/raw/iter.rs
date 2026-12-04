@@ -52,7 +52,7 @@ impl<'a> Iterator for Iter<'a> {
         match self.inner.next() {
             Some(Ok(elem)) => match elem.value() {
                 Err(e) => Some(Err(e)),
-                Ok(value) => Some(Ok((elem.key, value))),
+                Ok(value) => Some(elem.key().map(|key| (key, value))),
             },
             Some(Err(e)) => Some(Err(e)),
             None => None,
@@ -113,7 +113,7 @@ impl<'a> RawIter<'a> {
 
 #[derive(Clone)]
 pub struct RawElement<'a> {
-    key: &'a str,
+    key: &'a [u8],
     kind: ElementType,
     doc: &'a RawDocument,
     start_at: usize,
@@ -149,7 +149,7 @@ impl<'a> RawElement<'a> {
     pub(crate) fn toplevel(bytes: &'a [u8]) -> Result<Self> {
         let doc = RawDocument::from_bytes(bytes)?;
         Ok(Self {
-            key: "TOPLEVEL",
+            key: b"TOPLEVEL",
             kind: ElementType::EmbeddedDocument,
             doc,
             start_at: 0,
@@ -160,8 +160,12 @@ impl<'a> RawElement<'a> {
         self.size
     }
 
-    pub fn key(&self) -> &'a str {
+    pub fn key_bytes(&self) -> &'a [u8] {
         self.key
+    }
+
+    pub fn key(&self) -> Result<&'a str> {
+        std::str::from_utf8(self.key).map_err(|error| Error::malformed(error.to_string()))
     }
 
     pub fn element_type(&self) -> ElementType {
@@ -313,7 +317,7 @@ impl<'a> RawElement<'a> {
     }
 
     fn malformed_error(&self, e: impl ToString) -> Error {
-        Error::malformed(e).with_key(self.key)
+        Error::malformed(e).with_key(diagnostic_key(self.key))
     }
 
     pub(crate) fn slice(&self) -> &'a [u8] {
@@ -340,7 +344,7 @@ impl<'a> RawElement<'a> {
         Ok(ObjectId::from_bytes(
             self.doc.as_bytes()[start_at..(start_at + 12)]
                 .try_into()
-                .map_err(|e| Error::malformed(e).with_key(self.key))?,
+                .map_err(|e| Error::malformed(e).with_key(diagnostic_key(self.key)))?,
         ))
     }
 }
@@ -375,7 +379,9 @@ impl<'a> Iterator for RawIter<'a> {
             return Some(Err(Error::malformed("iteration overflowed document")));
         }
 
-        let key = match self.doc.read_cstring_at(self.offset + 1) {
+        let key = match self.doc.as_bytes().get(self.offset + 1..)
+            .and_then(|tail| tail.iter().position(|byte| *byte == 0).map(|end| &tail[..end]))
+            .ok_or_else(|| Error::malformed("unterminated field name")) {
             Ok(k) => k,
             Err(e) => {
                 self.valid = false;
@@ -384,7 +390,8 @@ impl<'a> Iterator for RawIter<'a> {
         };
 
         let offset = self.offset + 1 + key.len() + 1; // type specifier + key + \0
-        let kvp_result = try_with_key(key, || {
+        let context = diagnostic_key(key);
+        let kvp_result = try_with_key(context.as_ref(), || {
             let element_type = match ElementType::from(self.doc.as_bytes()[self.offset]) {
                 Some(et) => et,
                 None => {
@@ -392,7 +399,7 @@ impl<'a> Iterator for RawIter<'a> {
                         "invalid tag: {}",
                         self.doc.as_bytes()[self.offset]
                     ))
-                    .with_key(key))
+                    .with_key(context.as_ref()))
                 }
             };
 
@@ -460,4 +467,11 @@ pub(crate) enum Utf8LossyBson<'a> {
 pub(crate) struct Utf8LossyJavaScriptCodeWithScope<'a> {
     pub(crate) code: String,
     pub(crate) scope: &'a RawDocument,
+}
+
+fn diagnostic_key(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.into(),
+        Err(_) => format!("FieldNameBytes({bytes:?})").into(),
+    }
 }

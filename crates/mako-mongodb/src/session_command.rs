@@ -175,7 +175,12 @@ mod tests {
         {
             let (command, expected) = line.split_once('\t').unwrap();
             let command = crate::codec::decode(&unhex(command)).unwrap();
-            let name = command.keys().next().unwrap();
+            let name = command
+                .keys()
+                .next()
+                .unwrap()
+                .as_str()
+                .expect("fixture command name");
             let actual = match Request::parse(&command, name) {
                 Ok(_) => Document::new(),
                 Err(error) => error.response(),

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct ObjectMerge {
-    fields: Vec<(String, Value)>,
-    index: HashMap<String, usize>,
+    fields: Vec<(bson::FieldName, Value)>,
+    index: HashMap<bson::FieldName, usize>,
     bytes: usize,
 }
 

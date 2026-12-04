@@ -581,7 +581,10 @@ impl Context {
             Err(error) => return error.response(),
         };
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
-        let name = command.keys().next().map(String::as_str).unwrap_or("");
+        let name = match command::command_name(command) {
+            Ok(name) => name,
+            Err(error) => return error.response(),
+        };
         if crate::operation_command::handles(name) {
             return crate::operation_command::execute(
                 command,
@@ -1469,10 +1472,10 @@ impl Context {
         // contents or parsing pipeline stages. Preserve request field order.
         for (field, value) in command {
             match field.as_str() {
-                "maxTimeMS" => {
+                Some("maxTimeMS") => {
                     crate::read_deadline::idl("aggregate", value)?;
                 }
-                "pipeline" => {
+                Some("pipeline") => {
                     let stages = value.as_array().ok_or_else(|| {
                         Error::new(14, "TypeMismatch", "A pipeline must be an array of objects")
                     })?;
@@ -1481,12 +1484,12 @@ impl Context {
                     }
                     values = Some(stages);
                 }
-                "explain" | "allowDiskUse" => {
+                Some("explain") | Some("allowDiskUse") => {
                     if !matches!(value, Bson::Boolean(_)) {
                         return Err(type_error(field, "boolean"));
                     }
                 }
-                "cursor" => {
+                Some("cursor") => {
                     let options = value.as_document().ok_or_else(|| {
                         Error::new(
                             14,
@@ -1496,7 +1499,7 @@ impl Context {
                     })?;
                     batch_size = Some(cursor_batch_size(options, 101)?);
                 }
-                "hint" => {
+                Some("hint") => {
                     hint = Hint::parse(Some(value)).map_err(|mut error| {
                         if error.message == b"hint must be a string or an object" {
                             error.message[0] = b'H';
@@ -1504,14 +1507,14 @@ impl Context {
                         error
                     })?
                 }
-                "let" => {
+                Some("let") => {
                     variables = match value {
                         Bson::Document(spec) => spec,
                         Bson::Null | Bson::Undefined => &empty,
                         _ => return Err(type_error(field, "object")),
                     };
                 }
-                "collation" => collation = crate::collation::read_option(Some(value), false)?,
+                Some("collation") => collation = crate::collation::read_option(Some(value), false)?,
                 _ => (),
             }
         }
@@ -1765,7 +1768,7 @@ impl Context {
         let mut hint = Hint::None;
         for (field, value) in command {
             match field.as_str() {
-                "filter" => {
+                Some("filter") => {
                     filter = value.as_document().ok_or_else(|| {
                         Error::new(
                             14,
@@ -1774,29 +1777,29 @@ impl Context {
                         )
                     })?
                 }
-                "projection" => {
+                Some("projection") => {
                     projection_spec = value
                         .as_document()
                         .ok_or_else(|| type_error(field, "object"))?
                 }
-                "sort" => {
+                Some("sort") => {
                     sort_spec = Some(
                         value
                             .as_document()
                             .ok_or_else(|| type_error(field, "object"))?,
                     )
                 }
-                "let" => {
+                Some("let") => {
                     variables = match value {
                         Bson::Document(spec) => spec,
                         Bson::Null | Bson::Undefined => &empty,
                         _ => return Err(type_error(field, "object")),
                     };
                 }
-                "collation" => collation = crate::collation::read_option(Some(value), true)?,
-                "limit" => limit = find_count(command, field, 0)?,
-                "skip" => skip = find_count(command, field, 0)?,
-                "batchSize" => {
+                Some("collation") => collation = crate::collation::read_option(Some(value), true)?,
+                Some("limit") => limit = find_count(command, field, 0)?,
+                Some("skip") => skip = find_count(command, field, 0)?,
+                Some("batchSize") => {
                     if !matches!(value, Bson::Null | Bson::Undefined)
                         && crate::key::numeric_i64(value)?.is_none()
                     {
@@ -1808,9 +1811,9 @@ impl Context {
                     }
                     batch_size = find_count(command, field, 101)?;
                 }
-                "allowDiskUse" => allow_disk = boolean(command, field, true)?,
-                "singleBatch" => single_batch = boolean(command, field, false)?,
-                "hint" => hint = Hint::parse(Some(value))?,
+                Some("allowDiskUse") => allow_disk = boolean(command, field, true)?,
+                Some("singleBatch") => single_batch = boolean(command, field, false)?,
+                Some("hint") => hint = Hint::parse(Some(value))?,
                 _ => (),
             }
         }
@@ -2381,7 +2384,11 @@ fn string<'a>(document: &'a Document, field: &str) -> Result<&'a str> {
         .map_err(|_| type_error(field, "string"))
 }
 
-fn boolean(document: &Document, field: &str, default: bool) -> Result<bool> {
+fn boolean(
+    document: &Document,
+    field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized),
+    default: bool,
+) -> Result<bool> {
     match document.get(field) {
         None => Ok(default),
         Some(Bson::Boolean(value)) => Ok(*value),
@@ -2404,7 +2411,11 @@ pub(crate) fn cursor_batch_size(options: &Document, default: usize) -> Result<us
     Ok(batch_size)
 }
 
-fn find_count(document: &Document, field: &str, default: usize) -> Result<usize> {
+fn find_count(
+    document: &Document,
+    field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized),
+    default: usize,
+) -> Result<usize> {
     let value = match document.get(field) {
         None | Some(Bson::Null | Bson::Undefined) => return Ok(default),
         Some(value) => {
@@ -2414,7 +2425,7 @@ fn find_count(document: &Document, field: &str, default: usize) -> Result<usize>
     usize::try_from(value).map_err(|_| Error::bad_value(format!("{field} must be nonnegative")))
 }
 
-fn type_error(field: &str, kind: &str) -> Error {
+fn type_error(field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized), kind: &str) -> Error {
     Error::new(14, "TypeMismatch", format!("{field} must be a {kind}"))
 }
 
@@ -2430,7 +2441,7 @@ fn write_response(count: i64, errors: Vec<Document>) -> Result<Document> {
         // allocating another copy of a potentially oversized message.
         let mut size = 39 + error["errmsg"].as_string_bytes().unwrap().len();
         for (name, value) in error {
-            if !matches!(name.as_str(), "index" | "code" | "errmsg") {
+            if !matches!(name.as_str(), Some("index") | Some("code") | Some("errmsg")) {
                 size += name.len() + 2 + crate::codec::reply_value_size(value)?;
             }
         }

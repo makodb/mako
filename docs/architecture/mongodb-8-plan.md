@@ -5635,3 +5635,43 @@ frozen full runs keep their own source and tool copies. Command statuses remain
 Raw field names, duplicates, dotted sequence collisions, other commands' comment
 limits and broader legacy operator semantics remain pending, along with security,
 replication, distributed execution and the other feature stages.
+
+
+### Raw BSON field names and durable byte identity
+
+The owned BSON document now uses byte-preserving `FieldName` keys. Query paths,
+expression references and variables, projections, updates, sorting, secondary
+indexes and metadata retain the original bytes. Protocol operator matching uses
+explicit UTF-8 conversion. Generic client serialization remains strict, while
+server serialization preserves accepted raw names.
+
+All 678 new reference histories pass. The previous binary matched 188 and differed
+on 490, including 269 unexpected connection closures. The identity histories
+keep invalid names and U+FFFD in the same document to detect accidental merging.
+Four native tests check codec/spill preservation, expression and query paths,
+literal mutation, secondary keys and catalog/document persistence across reopen.
+All 606 corruption comparisons pass; the 28 pending malformed-name entries have
+been removed with their original observations retained.
+
+Validation passes 280 Rust tests and formatting, strict Clippy and build checks.
+Distinct passing Python checks total 29,628: 678 new raw-name histories, 3,178
+wire/compression/protocol checks, 10,204 session checks and 15,568 semantic checks.
+Repeated protocol checks and the repeated corruption run are excluded. All 68
+Node driver scenarios pass. Adding the native reopen test leaves the production
+executable byte-identical, so all runtime evidence applies to the final binary.
+Source manifests, executable hashes and failed attempts are recorded in
+`tests/mongodb/raw_field_name_observations_provenance.json`.
+
+The additional 120-case search-metadata command group fails on 24 planCacheClear
+requests because the parser rejects the driver's implicit lsid. The previous
+committed binary reproduces the same mismatch. The group remains registered,
+without changing its comparison or counting its successful subset as a pass.
+Next, integrate that command with the existing session validation and cache.
+
+Full-suite expectations become 1,226,076 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. The four
+earlier frozen full runs retain their original source and tools. Command statuses
+remain 36 partial and 124 pending; completion and inventory-audit flags stay false.
+Raw-name diagnostics in other parsers, automatic index names, duplicates, dotted
+sequence collisions, comment limits, security, replication, distributed execution
+and the other feature stages remain unfinished.

@@ -819,7 +819,7 @@ impl<'de> de::Deserializer<'de> for Deserializer {
                 &format!("expected map with a single key, got extra key \"{}\"", k).as_str(),
             )),
             None => visitor.visit_enum(EnumDeserializer {
-                val: Bson::String(variant),
+                val: Bson::from(variant),
                 deserializer: VariantDeserializer {
                     val: Some(value),
                     options: self.options,
@@ -1101,7 +1101,7 @@ impl<'de> MapAccess<'de> for MapDeserializer {
                 self.len -= 1;
                 self.value = Some(value);
 
-                let de = Deserializer::new_with_options(Bson::String(key), self.options.clone());
+                let de = Deserializer::new_with_options(Bson::from(key), self.options.clone());
                 match seed.deserialize(de) {
                     Ok(val) => Ok(Some(val)),
                     Err(e) => Err(e),

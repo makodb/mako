@@ -42,7 +42,10 @@ pub(crate) struct Request<'a> {
     api_strict: bool,
 }
 
-fn object<'a>(value: &'a Bson, field: &str) -> Result<Option<&'a Document>> {
+fn object<'a>(
+    value: &'a Bson,
+    field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized),
+) -> Result<Option<&'a Document>> {
     match value {
         Bson::Null | Bson::Undefined => Ok(None),
         Bson::Document(value) => Ok(Some(value)),
@@ -83,8 +86,8 @@ impl<'a> Request<'a> {
                 ],
             )?;
             match field.as_str() {
-                "query" => query = object(value, field)?.cloned().unwrap_or_default(),
-                "limit" => {
+                Some("query") => query = object(value, field)?.cloned().unwrap_or_default(),
+                Some("limit") => {
                     if !matches!(
                         value,
                         Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
@@ -104,7 +107,7 @@ impl<'a> Request<'a> {
                         as u64;
                     limit = (value != 0).then_some(value);
                 }
-                "skip" => {
+                Some("skip") => {
                     if matches!(value, Bson::Null | Bson::Undefined) {
                         continue;
                     }
@@ -115,29 +118,29 @@ impl<'a> Request<'a> {
                     }
                     skip = value as u64;
                 }
-                "hint" => hint = Hint::parse(Some(value))?,
-                "collation" => {
+                Some("hint") => hint = Hint::parse(Some(value))?,
+                Some("collation") => {
                     if let Some(spec) = object(value, field)?.filter(|spec| !spec.is_empty()) {
                         crate::collation::binary(spec)?;
                     }
                 }
-                "$queryOptions" => {
+                Some("$queryOptions") => {
                     object(value, field)?;
                 }
-                "mirrored" if !matches!(value, Bson::Boolean(_)) => {
+                Some("mirrored") if !matches!(value, Bson::Boolean(_)) => {
                     return Err(Error::new(14, "TypeMismatch", "mirrored must be boolean"));
                 }
-                "maxTimeMS" => {
+                Some("maxTimeMS") => {
                     let _ = crate::read_metadata::deadline(command)?;
                 }
-                "writeConcern" => {
+                Some("writeConcern") => {
                     return Err(Error::new(
                         72,
                         "InvalidOptions",
                         "count does not support writeConcern",
                     ))
                 }
-                "sampleId" | "encryptionInformation" => {
+                Some("sampleId") | Some("encryptionInformation") => {
                     return Err(Error::unsupported(format!("{field} is not implemented")))
                 }
                 _ => (),

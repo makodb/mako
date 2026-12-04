@@ -30,7 +30,7 @@ impl Query {
 
     pub fn split_for_transform(
         self,
-        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        translate: &impl Fn(&[bson::FieldName]) -> Option<Vec<bson::FieldName>>,
         renames: bool,
     ) -> (Option<Self>, Option<Self>) {
         let (before, after) = self.root.split(translate);
@@ -66,7 +66,7 @@ impl Expression {
 
     fn split(
         mut self,
-        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        translate: &impl Fn(&[bson::FieldName]) -> Option<Vec<bson::FieldName>>,
     ) -> (Option<Self>, Option<Self>) {
         if self.rewrite_paths(translate, false) {
             self.rewrite_paths(translate, true);
@@ -106,7 +106,7 @@ impl Expression {
 
     fn rewrite_paths(
         &mut self,
-        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        translate: &impl Fn(&[bson::FieldName]) -> Option<Vec<bson::FieldName>>,
         apply: bool,
     ) -> bool {
         match self {
@@ -133,7 +133,7 @@ impl Expression {
     }
 }
 
-fn numeric_parent(path: &[String]) -> usize {
+fn numeric_parent(path: &[bson::FieldName]) -> usize {
     path.iter()
         .enumerate()
         .skip(1)

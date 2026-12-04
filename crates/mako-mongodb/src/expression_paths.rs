@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(crate) struct Dependencies {
     pub whole: bool,
-    pub paths: BTreeSet<Vec<String>>,
+    pub paths: BTreeSet<Vec<bson::FieldName>>,
 }
 
 impl Dependencies {
-    pub fn insert(&mut self, path: &[String]) {
+    pub fn insert(&mut self, path: &[bson::FieldName]) {
         if path.is_empty() {
             self.whole = true;
         } else if !self.paths.iter().any(|parent| path.starts_with(parent)) {
@@ -52,7 +52,7 @@ impl Expression {
 
     pub fn rewrite_fields(
         &mut self,
-        translate: &impl Fn(&[String]) -> Option<Vec<String>>,
+        translate: &impl Fn(&[bson::FieldName]) -> Option<Vec<bson::FieldName>>,
         apply: bool,
     ) -> bool {
         let mut valid = true;
@@ -137,7 +137,11 @@ impl Expression {
         self.configure_native_bindings(&std::collections::HashMap::new());
     }
 
-    fn visit_fields(&mut self, empty_root: bool, visitor: &mut impl FnMut(&mut Vec<String>)) {
+    fn visit_fields(
+        &mut self,
+        empty_root: bool,
+        visitor: &mut impl FnMut(&mut Vec<bson::FieldName>),
+    ) {
         self.visit(&mut |expression| {
             if let Self::Field(path) = expression {
                 if empty_root && path.is_empty() {
