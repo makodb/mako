@@ -901,10 +901,11 @@ repository identity and archives the full patch and provider delegation.
 
 Native rerun 02 selects 284 cases per engine, checks the previous failures first,
 and uses two fresh processes with disjoint port ranges for the remaining cases.
-All 284 RocksDB cases and strict owned lint pass. Masstree passes the five prior
-failure controls and continues its broader run. The complete native result is
-still pending. Neither the stopped run nor standalone checks qualify the
-complete value-length draft.
+All 284 selected cases and strict owned lint now pass on each engine. Each
+engine executes 283 C fixture modes with 29,148 observations, plus the manifest
+coverage check. All 576 build, fixture, case and lint result rows pass, with
+frozen source and native archive hashes verified. This qualifies the selected
+value/literal/rollback checkpoint. Complete value-length support remains open.
 
 Separately, 312 metadata-length observations expose 139 differences. The
 original runtime length fixture retains three preparation-stage differences
@@ -938,7 +939,7 @@ qualification leaves all production and fixture bytes unchanged.
 The frontend commit is `e6234dcc7662d532d7ba91160e4d4d44ba156982`, tree
 `9464611f71386fc61a63b5d72b5123e21d68f72c`. Full and incremental patches are
 archived. An independent provider registers four new suites, for 68 suites and
-412 modes. Its native build waits for the preceding native run to finish.
+412 modes. Its native checks will be combined with the binding correction below.
 Metadata checks still allocate some strings before checking their length.
 
 The next C binding probe has 48 differences among 198 observations. Text and
@@ -946,8 +947,37 @@ blob bindings must reject oversized input before copying it, release the prior
 binding, and leave NULL after failure. Custom destructors run on the rejected
 input, including NUL-terminated text. Lowering the limit after a successful bind
 must cause execution to fail until the limit rises again. The initial 108-case
-probe and expanded probe remain preserved before implementation. Mainline
-fetch 37 confirms the remote mainline is already included.
+probe and expanded probe remain preserved before implementation.
+
+The binding draft checks C input lengths before copying and VM parameter
+lengths before cloning into registers. The first build catches a raw-pointer
+autoref error. After that correction, nine diagnostic differences remain.
+Failed binds now store the error code without a sticky custom message, so a
+later successful row reports its standard diagnostic. All 1,942 observations
+then match, and 128 existing C ownership/callback controls plus the basic C
+assertion program pass. A formatting check leaves the owned helper unchanged;
+the redundant fourth comparison is retained.
+
+Twelve added destructor histories expose seven differences on the old library
+and all match the binding draft. They cover a replaced input changing the
+limit, a rejected input changing the limit and diagnostic, and re-binding from
+the rejected input's destructor. The first fixture attempted re-binding during
+finalization on the old library and aborted. The corrected fixture restricts
+that action to the bind call; both versions and the original stderr are saved.
+
+Broader Rust qualification passes 322 tests but fails two connection-hook
+tests. Both failures reproduce on the unchanged metadata parent. Internal
+schema reads share active-statement accounting and were also publishing an
+application statement completion. The next correction limits that notification
+to application roots while retaining transaction accounting. Its full combined
+qualification is pending. Core audit 35 introduces no findings before this
+hook correction and still fails strictly with 104 findings.
+
+A separate 78-observation callback-result probe exposes 30 differences.
+`sqlite3_result_error_toobig` has the wrong code, later result setters discard
+callback errors, oversized error text differs, and accepted custom result
+destructors run early. This probe has no implementation yet. Mainline fetch 38
+confirms the remote mainline is already included.
 
 ## Source and records
 
@@ -1344,3 +1374,11 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-metadata-length-checkpoint-01.json`, `sql-metadata-provider-preparation-01.json` | Committed frontend and independent provider registration; native metadata checks pending |
 | `sql-bound-lengths-before-01.json`, `sql-bound-lengths-before-02.json` | Initial 21 differences in 108 observations, then 48 in 198 before binding enforcement |
 | `sql-limits-mainline-37.json` | Mainline already included; no merge required |
+| `sql-value-literal-native-result-02.json`, `sql-value-literal-native-audit-02.json` | Both engines pass 284 selected checks and 29,148 C observations; strict owned lint passes |
+| `sql-binding-lengths-after-01.json` through `sql-binding-lengths-after-04.json` | Initial compile error, nine remaining diagnostics, then all 1,942 observations match |
+| `sql-binding-c-controls-01.json`, `sql-binding-format-01.json` | Existing C controls pass; owned helper already matches rustfmt |
+| `sql-bound-length-callbacks-before-01.json`, `sql-bound-length-callbacks-before-02.json` | Initial fixture lifecycle error retained; corrected 12 histories match the draft and expose seven old-library differences |
+| `sql-binding-length-qualification-01.json`, `sql-hook-metadata-baseline-01.json` | Two hook tests fail in the binding draft and its unchanged metadata parent |
+| `sql-limits-core-clippy-audit-35.json` | No new diagnostics before the hook correction; strict core lint still fails |
+| `sql-result-lengths-before-01.json` | 30 callback-result differences in 78 completed observations |
+| `sql-limits-mainline-38.json` | Mainline already included; no merge required |
