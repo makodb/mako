@@ -1210,6 +1210,41 @@ explicit collations and balanced four-arm queries. Release and debug SQLite
 agree, while this checkpoint retains 936 differences. Native Mako
 qualification remains pending.
 
+The sorted-merge checkpoint is `000c283c83b02df7f7ceab33aca72bee194a62aa`, tree
+`d1c0c5a4ba1dea1fc5ac9e1d877e04b68bd729eb`. It emits two input coroutines per merge, with
+an explicit compiler work stack. VALUES rows become individual inputs;
+UNION and UNION ALL balance longer runs of the same operator. Each input
+gets its sort order before scan planning, allowing indexed scans to stop
+when the parent limit is satisfied. Explicit ORDER BY collations on set
+operations retain materialization because duplicate comparison can differ
+from sorting.
+
+The seven SQL failures now pass. Further C probes exposed premature buffer
+release in materialized queries and duplicate callback evaluation for COLLATE
+sort keys. Separate destination register scopes, allocated at first use,
+preserve the buffer lifetimes. Result-expression reuse ignores an outer
+COLLATE when comparing the produced value.
+
+All 2,700 ordered-compound, 2,700 unordered-compound and 216 collation histories
+match SQLite. Together with the previous controls, all 17,596 C observations
+match. The initial corpus run passed 24,454 tests and failed one obsolete JSON
+plan expectation. That expectation now describes the merge and its two inputs.
+The full regression selection passes 2,302 Rust tests and 24,455 SQL
+tests with 873 existing skips. Production source is unchanged after the
+expectation update, so the earlier Rust, build and lint results are reused
+with source hashes; the full SQL corpus is rerun. FTS and PostgreSQL compile,
+strict C binding lint passes, and all 70 recorded PostgreSQL expectations pass, including
+seven existing bytea gaps. Core lint retains 104 baseline findings and adds
+none; this is not a strict core lint pass. Six ASan/UBSan/leak checks pass
+for the new C fixtures, with linked database libraries uninstrumented.
+
+An additional 2,592-history probe wraps compound queries in scalar subqueries.
+It retains 288 destructor-order differences across eight queries. Release and
+debug SQLite agree. Those failures remain open and are recorded separately
+from the passing top-level fixtures. Native Mako qualification of this
+checkpoint remains pending. Mainline fetch 47 found `ad12db5ee` already
+included, so no merge was required.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1657,3 +1692,14 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-ordered-merge-before-01.json`, `sql-ordered-merge-explain-01.json` | Seven SQL failures and SQLite/frontend plans for sorted-arm merging |
 | `sql-result-ordered-compound-expanded-before-01.json` | Wider 2,700-history fixture; 936 remaining differences |
 | `sql-limits-mainline-46.json` | Mainline fetch; ad12db5ee was already an ancestor |
+
+| `sql-compound-merge-after-01.json` | Initial merge implementation passes seven regressions and 309 controls |
+| `sql-compound-merge-c-after-01.json` through `sql-compound-merge-c-after-05.json` | Preserved intermediate failures; final 17,596 C observations match |
+| `sql-result-unordered-compound-owner-before-01.json`, `sql-result-merge-collation-before-01.json` | Unordered buffer lifetime and COLLATE expression reuse failures before correction |
+| `sql-compound-merge-callback-explain-01.json` | SQLite and frontend plans for callback lifetime failures |
+| `sql-compound-merge-qualification-01.json`, `sql-compound-merge-plan-expectation-01.json`, `sql-compound-merge-qualification-02.json` | Retained JSON plan expectation failure, correction and full SQL revalidation |
+| `sql-limits-core-clippy-audit-44.json` | No new core lint diagnostics |
+| `sql-compound-merge-c-sanitizer-01.json` | Six C fixture sanitizer runs pass; linked database libraries uninstrumented |
+| `sql-compound-merge-checkpoint-01.json` | Committed frontend, source hashes and patch archives |
+| `sql-compound-scalar-owner-before-01.json`, `sql-compound-scalar-owner-debug-01.json` | 288 remaining scalar-subquery destructor-order differences; reference builds agree |
+| `sql-limits-mainline-47.json` | Mainline already included; no merge required |

@@ -22,34 +22,28 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The latest runtime-limit draft passes 1,954 focused C observations, 324 selected
-Rust tests and 24,428 frontend SQL tests with 873 existing skips. PostgreSQL
-compilation and strict C binding lint pass. The committed metadata, binding and
-hook corrections pass 291 selected native checks and 29,743 C observations per
-engine, with strict owned lint. The original disk-full and participant-timeout
-histories remain preserved and unresolved. The preceding value/literal/rollback checkpoint
-passes 284 checks and 29,148 observations on each engine. A separate callback
-error draft passes 421 selected Rust tests and fixes scalar, aggregate and
-window error propagation. The ownership draft retains callback buffers in VM
-registers and through CAST, then releases them on the corresponding text
-conversion. All 216 aggregate/window output histories and 7,452 conversion/copy
-histories match SQLite. Of the older 1,296 scalar histories, 36 still differ in
-ordered compound queries. Aggregate inputs and mixed-numeric concatenation
-now match SQLite on all 864 histories in those two fixtures. Compound queries
-validate LIMIT before evaluating their arms, and a zero LIMIT skips OFFSET
-expressions and subqueries. Regression checks pass 2,302 Rust tests and all
-24,448 frontend SQL tests with 873 existing skips.
-FTS and PostgreSQL compile, strict C binding lint passes, and core lint adds no
-findings. The C allocation fixture passes ASan/UBSan and leak checks, with the
-linked database libraries uninstrumented. BLOB concatenation now returns TEXT;
-PostgreSQL retains its bytea operator behavior. Native ownership qualification
-remains pending. The bound-evaluation fix passes nine SQL regressions and
-removes all 108 LIMIT-zero differences from the expanded 1,620-history probe.
-Further tests retain 936 differences in 2,700 histories and seven SQL
-failures. These require merging sorted query arms, including stopping when
-the left input is empty or a limit has been satisfied.
+The current frontend draft merges sorted compound-query inputs. LIMIT stops
+input evaluation, and an empty left side of EXCEPT or INTERSECT skips the right
+side. Materialized queries keep input and output buffers in separate register
+scopes. ORDER BY reuses a result expression even when the key adds COLLATE.
+All 17,596 selected C observations match SQLite, including the earlier callback
+ownership, conversion and bound checks. Regression checks pass 2,302 Rust tests
+and 24,455 frontend SQL tests with 873 existing skips. FTS and PostgreSQL compile,
+strict C binding lint passes, and core lint adds no findings to its 104 existing
+findings. Six C fixture sanitizer runs pass with linked database libraries
+uninstrumented.
+
+A further scalar-subquery probe retains 288 destructor-order differences in
+2,592 histories. Release and debug SQLite agree. This is the next ownership
+fix; native Mako qualification of the current frontend is also pending.
+The last completed native checkpoint covers metadata, binding and hooks, with
+291 selected checks and 29,743 C observations per engine. Original disk-full
+and participant-timeout histories remain preserved and unresolved.
+
 These runtime drafts remain separate from the integrated 89-patch frontend.
-Full compatibility is incomplete.
+Full compatibility is incomplete. The
+[runtime-limit record](../testing/turso-sql/runtime-limits.md) records source
+identities, regression failures and remaining gaps.
 
 Patch 0074 implements application window callbacks and synchronous SQL writes
 from callbacks. Its frontend tree is
