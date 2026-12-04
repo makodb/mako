@@ -2004,3 +2004,4 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-blob64-provider-preparation-01.json`, `sql-result-blob64-native-follow-01.json` | Separate provider and serialized native queue; qualification pending |
 | `sql-limits-mainline-55.json` | Mainline already included; no merge required |
 | `sql-result-transaction-native-result-01.json`, `sql-result-transaction-native-audit-01.json` | All 325 selected checks and 59,729 observations pass per engine; source and captured binary identities verified |
+| `sql-runtime-integration-stage-01.json` | Isolated 112-patch series reconstructs the current frontend tree; four provider files staged; feature branch and active native inputs unchanged |

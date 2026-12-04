@@ -86,6 +86,10 @@ four provider changes into the maintained series. Verify the reconstructed
 tree before updating the feature branch's checkout. Keep the unresolved runtime
 categories and historical failures explicit; integration will not close those
 compatibility gates.
+The isolated integration stage now verifies all 112 patches against frontend
+tree `674cba1de59dbfc2fab60cc623ec65e7f3d5a8cf`. It includes the four provider
+files without changing this branch's prepared source or the active native
+inputs. The stage is ready for the remaining integration checks.
 Full compatibility is incomplete. The
 [runtime-limit record](../testing/turso-sql/runtime-limits.md) records source
 identities, regression failures and remaining gaps.
