@@ -281,7 +281,18 @@
         "tests/mongodb/lookup_trial_cases.py",
         "tests/mongodb/lookup_trial_cursor_cases.py",
         "tests/mongodb/lookup_trial_stream_cases.py",
-        "tests/mongodb/bucket_provenance.json"
+        "tests/mongodb/bucket_provenance.json",
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -3398,7 +3409,10 @@
     },
     "$ln": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ln/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ln/",
+      "gaps": [
+        "The retained first facet rotation probe reaches CommandNotSupported during parsing. See facet_provenance.json; this probe is excluded from passing scheduling comparisons."
+      ]
     },
     "$log": {
       "status": "pending",
@@ -5196,7 +5210,8 @@
     "TTL command validation now preserves the complete diagnostic without an extra specification prefix, resolving 108 differences in the existing 220 definition cases. Validation passes 2572 targeted Python checks, 352 distinct native tests, and 69 Node scenarios. Full expectation 1252852 is unchanged and is not a full-suite pass. See tests/mongodb/ttl_context_provenance.json.",
     "Lookup filter absorption and constant query predicates pass 2696 new comparisons, resolving 652 retained differences against 8ae0927a9 and 96 against 4f6b1cfe3. Validation passes 45922 targeted Python checks, 352 native tests and 69 Node scenarios. The cursor-envelope comparator correction is independently audited; result BSON ordering and types remain checked. Full expectation 1255548 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_match_provenance.json.",
     "Sort-by-count and outer document sources pass 986 new comparisons and 21736 targeted Python checks, 352 native tests and 69 Node scenarios. Foreign groups now select classic execution and covered expression/path errors retain exact messages. The failed first candidate and 918 retained baseline differences across two binary versions are recorded in tests/mongodb/sort_by_count_provenance.json. Full expectation 1256534 includes 24 safety checks and is not a full-suite pass.",
-    "Bucket aggregation and foreign scan trials pass 1742 newly registered comparisons, 23478 targeted Python checks, 352 native tests and 69 Node scenarios. The 96 previously supplemental document lifetime comparisons are now registered. Failed candidate and baseline evidence is retained in tests/mongodb/bucket_provenance.json. Full expectation 1258276 includes 24 safety checks and is not a full-suite pass."
+    "Bucket aggregation and foreign scan trials pass 1742 newly registered comparisons, 23478 targeted Python checks, 352 native tests and 69 Node scenarios. The 96 previously supplemental document lifetime comparisons are now registered. Failed candidate and baseline evidence is retained in tests/mongodb/bucket_provenance.json. Full expectation 1258276 includes 24 safety checks and is not a full-suite pass.",
+    "Facet branches and shared stage diagnostics pass 1806 newly registered comparisons, 25284 targeted Python checks, 352 native tests and 70 Node scenarios. Failed attempts and the scheduling probe revision remain in tests/mongodb/facet_provenance.json. Full expectation 1260082 includes 24 safety checks and is not a full-suite pass."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5353,8 +5368,27 @@
       ]
     },
     "$facet": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/",
+      "evidence": [
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json",
+        "crates/mako-mongodb/src/aggregate_facet.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs"
+      ],
+      "gaps": [
+        "Complete raw-BSON and competing-error validation, including forbidden-stage standalone operand/namespace validation, remains unaudited.",
+        "Full optimizer, collation, indexed source, cancellation, memory, cursor/catalog lifetime and distributed execution auditing remains open."
+      ]
     },
     "$fill": {
       "status": "pending",
@@ -5437,7 +5471,18 @@
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json"
       ]
     },
     "$listClusterCatalog": {
@@ -5521,7 +5566,18 @@
         "tests/mongodb/lookup_trial_cases.py",
         "tests/mongodb/lookup_trial_cursor_cases.py",
         "tests/mongodb/lookup_trial_stream_cases.py",
-        "tests/mongodb/bucket_provenance.json"
+        "tests/mongodb/bucket_provenance.json",
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json"
       ],
       "gaps": [
         "Basic lookup has retained foreign snapshots, selected ordered/identifier scans and ordinary scans with foreign collection/index dependencies. Snapshot matching uses the ordinary matcher; hash-table execution, shared local-key matching, spilling and the physical storage threshold remain incomplete. Broader multikey/index-order/deadline audits, multiple-join extraction and outer selected-index retention after scan EOF remain open.",
@@ -5621,7 +5677,18 @@
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/aggregate.rs",
-        "tests/mongodb/aggregate_source_cases.py"
+        "tests/mongodb/aggregate_source_cases.py",
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json"
       ]
     },
     "$replaceWith": {
@@ -5639,7 +5706,18 @@
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/aggregate.rs",
-        "tests/mongodb/aggregate_source_cases.py"
+        "tests/mongodb/aggregate_source_cases.py",
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json"
       ]
     },
     "$sample": {
@@ -5691,7 +5769,18 @@
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
         "tests/mongodb/driver.mjs",
-        "crates/mako-mongodb/src/aggregate.rs"
+        "crates/mako-mongodb/src/aggregate.rs",
+        "tests/mongodb/facet_stage_cases.py",
+        "tests/mongodb/facet_context_cases.py",
+        "tests/mongodb/facet_length_cases.py",
+        "tests/mongodb/facet_validation_cases.py",
+        "tests/mongodb/cardinality_validation_cases.py",
+        "tests/mongodb/facet_pause_cases.py",
+        "tests/mongodb/facet_memory_cases.py",
+        "tests/mongodb/replace_diagnostic_cases.py",
+        "tests/mongodb/facet_rotation_cases.py",
+        "tests/mongodb/facet_driver.mjs",
+        "tests/mongodb/facet_provenance.json"
       ]
     },
     "$sort": {

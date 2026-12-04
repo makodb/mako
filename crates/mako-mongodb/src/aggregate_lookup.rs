@@ -35,6 +35,7 @@ pub(super) struct Lookup {
     input_cache: Option<super::source::LookupInputCache>,
     basic: bool,
     classic_keys: bool,
+    facet_allowed: bool,
     foreign_plan: Option<plan::Plan>,
     unwind: Option<Box<super::unwind::Unwind>>,
     pending: Option<stream::Pending>,
@@ -287,7 +288,7 @@ impl Lookup {
         // Actual values are bound separately for each input document.
         let documents_correlated = reads.take_observed();
         let mut correlated = Vec::new();
-        Pipeline::parse_stages_observed(
+        let parsed = Pipeline::parse_stages_observed(
             &pipeline,
             &validation,
             allow_disk,
@@ -295,6 +296,8 @@ impl Lookup {
             false,
             |_| correlated.push(reads.take_observed()),
         )?;
+        let facet_allowed =
+            documents.is_none() && parsed.iter().all(super::Stage::allowed_inside_facet);
         let cacheable =
             local.is_none() && !documents_correlated && !correlated.iter().any(|value| *value);
         let prefix_cache = local.is_none() && !documents_correlated && !cacheable;
@@ -316,11 +319,16 @@ impl Lookup {
             input_cache: None,
             basic,
             classic_keys: true,
+            facet_allowed,
             foreign_plan: None,
             unwind: None,
             pending: None,
             absorbed_match: None,
         })
+    }
+
+    pub fn allowed_inside_facet(&self) -> bool {
+        self.facet_allowed
     }
 
     pub fn clear(&mut self) {

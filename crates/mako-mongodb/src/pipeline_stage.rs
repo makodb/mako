@@ -10,7 +10,10 @@ use bson::Bson;
 #[derive(Clone)]
 pub(crate) enum Transform {
     Project(Projection),
-    Replace(Expression),
+    Replace {
+        expression: Expression,
+        label: &'static str,
+    },
     DocumentsArray(Expression),
     DocumentsRoot,
 }
@@ -23,7 +26,7 @@ impl Transform {
                 true
             }
             Self::Project(projection) => projection.dependencies(dependencies),
-            Self::Replace(expression) | Self::DocumentsArray(expression) => {
+            Self::Replace { expression, .. } | Self::DocumentsArray(expression) => {
                 expression.dependencies(dependencies);
                 true
             }
@@ -38,7 +41,7 @@ impl Transform {
         match self {
             Self::DocumentsRoot | Self::DocumentsArray(_) => true,
             Self::Project(projection) => projection.parsed_classic_group(),
-            Self::Replace(expression) => expression.parsed_classic_group(),
+            Self::Replace { expression, .. } => expression.parsed_classic_group(),
         }
     }
 
@@ -46,7 +49,7 @@ impl Transform {
         match self {
             Self::DocumentsRoot => Ok(()),
             Self::Project(projection) => projection.optimize(),
-            Self::Replace(expression) | Self::DocumentsArray(expression) => {
+            Self::Replace { expression, .. } | Self::DocumentsArray(expression) => {
                 *expression = std::mem::replace(expression, Expression::Remove).optimize()?;
                 Ok(())
             }
@@ -64,7 +67,7 @@ impl Transform {
     pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         match self {
             Self::Project(projection) => projection.input_path(path),
-            Self::Replace(_) | Self::DocumentsRoot | Self::DocumentsArray(_) => None,
+            Self::Replace { .. } | Self::DocumentsRoot | Self::DocumentsArray(_) => None,
         }
     }
 
@@ -130,7 +133,10 @@ impl Transform {
                 };
                 Self::Project(Projection::parse_unset(&paths)?)
             }
-            "$replaceWith" => Self::Replace(Expression::parse(operand, context)?),
+            "$replaceWith" => Self::Replace {
+                expression: Expression::parse(operand, context)?,
+                label: "'replacement document'",
+            },
             "$replaceRoot" => {
                 let spec = operand.as_document().ok_or_else(|| {
                     Error::new(40229, "Location40229", "$replaceRoot needs an object")
@@ -145,7 +151,10 @@ impl Transform {
                 let expression = spec.get("newRoot").ok_or_else(|| {
                     Error::new(40414, "IDLFailedToParse", "$replaceRoot requires newRoot")
                 })?;
-                Self::Replace(Expression::parse(expression, context)?)
+                Self::Replace {
+                    expression: Expression::parse(expression, context)?,
+                    label: "'newRoot' expression",
+                }
             }
             _ => return Ok(None),
         }))
@@ -193,16 +202,31 @@ impl Transform {
                 crate::bson_diagnostic::shared(&mut message, input, true)?;
                 Err(Error::from_bytes(40228, "Location40228", message))
             }
-            Self::Replace(expression) => expression
-                .evaluate(input, None)?
-                .filter(|value| value.fields().is_some())
-                .ok_or_else(|| {
-                    Error::new(
-                        40228,
-                        "Location40228",
-                        "replacement root must evaluate to an object",
-                    )
-                }),
+            Self::Replace { expression, label } => {
+                let value = expression
+                    .evaluate(input, None)?
+                    .unwrap_or_else(Value::missing);
+                if value.fields().is_some() {
+                    return Ok(value);
+                }
+                let mut message =
+                    format!("{label}  must evaluate to an object, but resulting value was: ")
+                        .into_bytes();
+                crate::bson_diagnostic::shared(&mut message, &value, true)?;
+                message.extend_from_slice(b". Type of resulting value: '");
+                let kind = match value.data() {
+                    crate::expression_value::Data::Array(_) => "array",
+                    crate::expression_value::Data::Scalar(value) => {
+                        crate::command::bson_type_name(value)
+                    }
+                    crate::expression_value::Data::Missing => "missing",
+                    crate::expression_value::Data::Object { .. } => unreachable!(),
+                };
+                message.extend_from_slice(kind.as_bytes());
+                message.extend_from_slice(b"'. Input document: ");
+                crate::bson_diagnostic::shared(&mut message, input, true)?;
+                Err(Error::from_bytes(40228, "Location40228", message))
+            }
         }
     }
 }
@@ -216,7 +240,7 @@ pub(crate) fn validate_envelope(values: &[Bson]) -> Result<()> {
             return Err(Error::new(
                 40323,
                 "Location40323",
-                "pipeline stage must contain exactly one field",
+                "A pipeline stage specification object must contain exactly one field.",
             ));
         }
         let name = stage.keys().next().unwrap();

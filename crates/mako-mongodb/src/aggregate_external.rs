@@ -2,6 +2,12 @@
 //! The producer is called only when execution actually needs another row.
 use super::*;
 
+pub(super) enum Input {
+    Value(Value),
+    Pause,
+    End,
+}
+
 impl Pipeline {
     pub fn page_external(
         &mut self,
@@ -47,9 +53,35 @@ impl Pipeline {
         &mut self,
         limit: usize,
         mut next: impl FnMut() -> Result<Option<Value>>,
-        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+        storage: Option<(&mut DocumentTransaction<'_>, &str)>,
         internal: bool,
     ) -> Result<(Rows, bool)> {
+        let (rows, more, paused) = self.page_external_input(
+            limit,
+            || Ok(next()?.map_or(Input::End, Input::Value)),
+            storage,
+            internal,
+        )?;
+        debug_assert!(!paused);
+        Ok((rows, more))
+    }
+
+    pub(super) fn page_facet_values(
+        &mut self,
+        next: impl FnMut() -> Result<Input>,
+        storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<(Vec<Value>, bool, bool)> {
+        let (rows, more, paused) = self.page_external_input(1, next, storage, true)?;
+        Ok((rows.values(), more, paused))
+    }
+
+    fn page_external_input(
+        &mut self,
+        limit: usize,
+        mut next: impl FnMut() -> Result<Input>,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+        internal: bool,
+    ) -> Result<(Rows, bool, bool)> {
         let first = std::mem::replace(&mut self.first, false);
         if first {
             for stage in &self.stages {
@@ -59,7 +91,7 @@ impl Pipeline {
             }
         }
         if limit == 0 {
-            return Ok((Rows::new(internal), !self.done));
+            return Ok((Rows::new(internal), !self.done, false));
         }
         let mut batch = Batch {
             rows: Rows::new(internal),
@@ -70,7 +102,8 @@ impl Pipeline {
             self.emit(value, &mut batch)?;
         }
         if batch.full() {
-            return Ok(self.full_batch(batch, first));
+            let (rows, more) = self.full_batch(batch, first);
+            return Ok((rows, more, false));
         }
         while !self.source_done {
             crate::session_cache::check_interrupt()?;
@@ -83,8 +116,9 @@ impl Pipeline {
                             break;
                         }
                         match next()? {
-                            Some(value) => (0, value),
-                            None => {
+                            Input::Value(value) => (0, value),
+                            Input::Pause => return Ok((batch.rows, true, true)),
+                            Input::End => {
                                 self.close_source(0);
                                 break;
                             }
@@ -99,10 +133,12 @@ impl Pipeline {
                 self.emit(value, &mut batch)?;
             }
             if batch.full() || self.pending.is_some() {
-                return Ok(self.full_batch(batch, first));
+                let (rows, more) = self.full_batch(batch, first);
+                return Ok((rows, more, false));
             }
         }
         self.finish_batch(batch, first, storage)
+            .map(|(rows, more)| (rows, more, false))
     }
 }
 

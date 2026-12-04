@@ -99,6 +99,10 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 false
             }
             Stage::Count { .. } => true,
+            Stage::Facet(facet) => {
+                facet.dependencies(dependencies);
+                true
+            }
             Stage::Group(group) => {
                 group.dependencies(dependencies);
                 true

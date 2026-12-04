@@ -55,6 +55,15 @@ from lookup_match_guard_cases import lookup_match_guards
 from query_constant_cases import query_constants
 from query_constant_optimizer_cases import query_constant_optimizers
 from expression_object_cases import expression_object
+from facet_memory_cases import facet_memory
+from replace_diagnostic_cases import replace_diagnostics
+from facet_rotation_cases import facet_rotation
+from facet_pause_cases import facet_pause
+from facet_stage_cases import facet_stage_cases
+from facet_context_cases import facet_contexts
+from facet_length_cases import facet_length
+from facet_validation_cases import facet_validation_cases
+from cardinality_validation_cases import cardinality_validation
 from bucket_value_cases import bucket_values
 from lookup_trial_cases import lookup_trial
 from lookup_trial_cursor_cases import lookup_trial_cursor_pins
@@ -1429,6 +1438,15 @@ def main():
                                         + query_constant_optimizers(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
                                     + expression_object(addresses, client)
+                                    + facet_memory(addresses, client)
+                                    + replace_diagnostics(addresses, client)
+                                    + facet_rotation(addresses, client)
+                                    + facet_pause(addresses, client)
+                                    + facet_stage_cases(addresses, client)
+                                    + facet_contexts(addresses, client)
+                                    + facet_length(addresses, client)
+                                    + facet_validation_cases(addresses, client)
+                                    + cardinality_validation(addresses, client)
                                     + bucket_values(addresses, client)
                                     + lookup_trial(addresses, client)
                                     + lookup_trial_cursor_pins(addresses, client)

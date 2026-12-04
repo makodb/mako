@@ -14,10 +14,14 @@ use std::sync::Arc;
 
 #[path = "aggregate_bucket.rs"]
 mod bucket;
+#[path = "aggregate_cardinality.rs"]
+mod cardinality;
 #[path = "aggregate_diagnostic.rs"]
 mod diagnostic;
 #[path = "aggregate_external.rs"]
 mod external;
+#[path = "aggregate_facet.rs"]
+mod facet;
 #[path = "aggregate_group.rs"]
 mod grouping;
 #[path = "aggregate_lookup.rs"]
@@ -85,7 +89,18 @@ enum Stage {
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
     Lookup(Box<lookup::Lookup>),
+    Facet(Box<facet::Facet>),
     LookupCache,
+}
+
+impl Stage {
+    fn allowed_inside_facet(&self) -> bool {
+        match self {
+            Self::Facet(_) => false,
+            Self::Lookup(lookup) => lookup.allowed_inside_facet(),
+            _ => true,
+        }
+    }
 }
 
 struct Batch {
@@ -441,6 +456,10 @@ impl Pipeline {
                 Some("$lookup") => Stage::Lookup(Box::new(lookup::Lookup::parse(
                     operand, context, allow_disk,
                 )?)),
+                Some("$facet") => {
+                    parsed_classic = true;
+                    Stage::Facet(Box::new(facet::Facet::parse(operand, context, allow_disk)?))
+                }
                 Some("$group") => {
                     let mut group = grouping::Grouping::parse(operand, context, allow_disk)?;
                     group.require_classic(parsed_classic);
@@ -481,33 +500,10 @@ impl Pipeline {
                     Stage::Match(query)
                 }
                 Some("$skip") | Some("$limit") => {
-                    let count = crate::key::numeric_integer(operand)?
-                        .filter(|value| *value >= 0)
-                        .ok_or_else(|| {
-                            if name == "$skip" {
-                                Error::new(
-                                    5107200,
-                                    "Location5107200",
-                                    "$skip requires a nonnegative 64-bit integer",
-                                )
-                            } else {
-                                Error::new(
-                                    5107201,
-                                    "Location5107201",
-                                    "$limit requires a nonnegative 64-bit integer",
-                                )
-                            }
-                        })? as u64;
+                    let count = cardinality::parse(name.as_str().unwrap(), operand)?;
                     if name == "$skip" {
                         Stage::Skip(count)
                     } else {
-                        if count == 0 {
-                            return Err(Error::new(
-                                15958,
-                                "Location15958",
-                                "$limit must be positive",
-                            ));
-                        }
                         Stage::Limit(count)
                     }
                 }
@@ -742,6 +738,7 @@ impl Pipeline {
             match stage {
                 Stage::Transform(transform) => transform.optimize().map_err(optimization_error)?,
                 Stage::Group(group) => group.optimize().map_err(optimization_error)?,
+                Stage::Facet(facet) => facet.optimize().map_err(optimization_error)?,
                 Stage::Match(query) => {
                     query.optimize().map_err(optimization_error)?;
                     elided_query_classic |= query.match_all() && query.parsed_classic_group();
@@ -807,7 +804,9 @@ impl Pipeline {
                     lookup.set_classic_keys(classic);
                     classic = true;
                 }
-                Stage::Unwind(_) | Stage::Count { .. } | Stage::LookupCache => classic = true,
+                Stage::Unwind(_) | Stage::Count { .. } | Stage::LookupCache | Stage::Facet(_) => {
+                    classic = true
+                }
             }
         }
         let mut source_order = hint.order()?;
@@ -1083,6 +1082,7 @@ impl Pipeline {
                         Stage::Sort(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
                         Stage::Lookup(lookup) => lookup.clear(),
+                        Stage::Facet(facet) => facet.clear(),
                         _ => (),
                     }
                 }
@@ -1107,6 +1107,7 @@ impl Pipeline {
                 }
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
+                Stage::Facet(facet) => facet.next(),
                 Stage::Sort(sort) if index >= self.source_end => sort.next()?,
                 Stage::LookupCache => {
                     crate::session_cache::check_interrupt()?;
@@ -1147,6 +1148,15 @@ impl Pipeline {
                     })?;
                     match lookup.apply(value, tx, database)? {
                         Some(output) => value = output,
+                        None => return Ok(None),
+                    }
+                }
+                Stage::Facet(facet) => {
+                    match facet.push(value, storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))? {
+                        Some(output) => {
+                            value = output;
+                            self.cutoff = Some(self.cutoff.map_or(index, |old| old.min(index)));
+                        }
                         None => return Ok(None),
                     }
                 }
@@ -1541,6 +1551,9 @@ impl Pipeline {
             match &mut self.stages[index] {
                 Stage::Sort(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
+                Stage::Facet(facet) => {
+                    facet.finish(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
+                }
                 Stage::Lookup(lookup) => lookup.clear(),
                 Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().complete(),
                 _ => (),
