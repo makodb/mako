@@ -43,6 +43,28 @@ for (const address of JSON.parse(process.argv[2])) {
         assert.equal(point.executionStats.nReturned,1);
         assert.equal(point.executionStats.totalDocsExamined,1);
         assert.equal(point.executionStats.totalKeysExamined,1);
+        const sorted=await db.collection('rows').find({a:1},{session})
+            .hint({$natural:1}).sort({a:1,_id:-1}).skip(1).limit(2).project({_id:0,a:1})
+            .explain('executionStats');
+        assert.equal(sorted.executionStats.nReturned,2);
+        assert.equal(sorted.executionStats.totalDocsExamined,17);
+        const sort=sorted.executionStats.executionStages.inputStage.inputStage;
+        assert.equal(sort.stage,'SORT');
+        assert.equal(sort.limitAmount,3);
+        assert.equal(sort.nReturned,3);
+        assert.equal(sort.inputStage.nReturned,6);
+        assert.equal(sort.usedDisk,false);
+        result.push([sort.stage,sort.limitAmount,sort.nReturned,sort.inputStage.nReturned]);
+        const early=await db.collection('rows').find({a:1},{session})
+            .hint({$natural:1}).sort({a:1}).skip(1).project({_id:0,a:1})
+            .explain('executionStats');
+        const earlySort=early.executionStats.executionStages.inputStage;
+        assert.equal(early.executionStats.nReturned,5);
+        assert.equal(earlySort.stage,'SORT');
+        assert.ok(earlySort.inputStage.stage.startsWith('PROJECTION_'));
+        assert.equal(earlySort.inputStage.nReturned,6);
+        assert.equal(earlySort.inputStage.inputStage.stage,'COLLSCAN');
+        result.push([early.executionStats.nReturned,earlySort.nReturned,earlySort.inputStage.nReturned]);
         const failed=await db.collection('rows').find({$expr:{$divide:['$a',0]}})
             .hint({$natural:1}).explain('executionStats');
         assert.equal(failed.ok,1);
@@ -58,4 +80,4 @@ for (const address of JSON.parse(process.argv[2])) {
     results.push(result);
 }
 assert.deepEqual(results[0],results[1]);
-console.log('Node find explain verbosity, counters, errors, sessions and Stable API passed');
+console.log('Node find explain scans, blocking sorts, counters, errors, sessions and Stable API passed');

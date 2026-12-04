@@ -139,6 +139,34 @@ impl Projection {
         }
     }
 
+    /// Field-only projections may run before an unbounded sort when they
+    /// preserve the full value at every sort path, including dotted paths.
+    pub fn can_project_before_sort(&self, paths: &[(Vec<bson::FieldName>, bool)]) -> bool {
+        fn ordinary(node: &Node) -> bool {
+            matches!(node.action, None | Some(Action::Include | Action::Exclude))
+                && node.children.iter().all(|(_, child)| ordinary(child))
+        }
+        fn preserves(node: &Node, path: &[bson::FieldName], include: bool) -> bool {
+            match node.action {
+                Some(Action::Include) => true,
+                Some(Action::Exclude) => false,
+                None => match path.split_first() {
+                    Some((head, tail)) => node
+                        .child(head)
+                        .map_or(!include, |child| preserves(child, tail, include)),
+                    None => !include && node.children.is_empty(),
+                },
+                _ => false,
+            }
+        }
+        !self.root.children.is_empty()
+            && self.positional.is_none()
+            && ordinary(&self.root)
+            && paths
+                .iter()
+                .all(|(path, _)| preserves(&self.root, path, self.include))
+    }
+
     pub fn prune_for_sort(&self, document: Document) -> Document {
         document
             .into_iter()

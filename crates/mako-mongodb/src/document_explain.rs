@@ -55,6 +55,8 @@ impl Cursor {
         request: &Request,
     ) -> Result<Document> {
         let started = Instant::now();
+        let mut blocking_sort = None;
+        let mut projection_before_sort = false;
         let mut plan = if self.generation.is_none()
             || matches!(self.source, CursorSource::Data { plan_eof: true, .. })
         {
@@ -72,11 +74,18 @@ impl Cursor {
                 }
                 CursorSource::Data {
                     query,
-                    sort: None,
+                    projection,
+                    sort,
                     branches: None,
                     order: ScanOrder::Natural(reverse),
                     ..
                 } => {
+                    if let Some(sort) = sort {
+                        sort.validate_collection()?;
+                        projection_before_sort = self.remaining.is_none()
+                            && projection.can_project_before_sort(&sort.fields);
+                        blocking_sort = Some(sort.explain_pattern());
+                    }
                     let mut plan = doc! {"stage":"COLLSCAN"};
                     if !query.match_all() {
                         plan.insert("filter", query.explain_filter()?);
@@ -99,13 +108,28 @@ impl Cursor {
             .ok()
             .filter(|value| !value.is_empty());
         if base_stage != "EOF" && base_stage != "EXPRESS_IXSCAN" {
+            if let Some(pattern) = blocking_sort.as_ref() {
+                if projection_before_sort {
+                    if let Some(projection) = projection {
+                        plan = doc! {"stage":"PROJECTION_DEFAULT", "transformBy":projection.clone(), "inputStage":plan};
+                    }
+                }
+                plan = doc! {"stage":"SORT", "sortPattern":pattern.clone(),
+                "memLimit": crate::sort::MEMORY_LIMIT as i64, "type":"simple", "inputStage":plan};
+                if let Some(top) = self
+                    .remaining
+                    .and_then(|limit| limit.checked_add(self.skip))
+                {
+                    plan.insert("limitAmount", top as i64);
+                }
+            }
             if self.skip != 0 {
                 plan = doc! {"stage":"SKIP", "skipAmount": self.skip as i64, "inputStage":plan};
             }
-            if let Some(projection) = projection {
+            if let Some(projection) = projection.filter(|_| !projection_before_sort) {
                 plan = doc! {"stage":"PROJECTION_DEFAULT", "transformBy":projection.clone(), "inputStage":plan};
             }
-            if let Some(limit) = self.remaining {
+            if let Some(limit) = self.remaining.filter(|_| blocking_sort.is_none()) {
                 plan = doc! {"stage":"LIMIT", "limitAmount":limit as i64, "inputStage":plan};
             }
         }
@@ -136,7 +160,7 @@ impl Cursor {
                 }
             }
             let counters = execution.counters();
-            crate::explain::execution_stages(&mut plan, counters);
+            crate::explain::execution_stages(&mut plan, counters, false);
             plan.insert("nReturned", returned);
             plan.insert(
                 "executionTimeMillisEstimate",

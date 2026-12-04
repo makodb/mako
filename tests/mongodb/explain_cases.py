@@ -8,6 +8,13 @@ from connection_diagnostic_cases import SID, VALUES
 def envelope_requests():
     for field, value in product(['explain', 'verbosity', 'unknown', 'help', 'maxTimeMS',
                                   'readConcern', 'writeConcern'], VALUES):
+        # These cases compare parsing and dispatch, so valid budgets must leave
+        # time for either server under load. Expiration is a separate behavior.
+        if field=='maxTimeMS':
+            if type(value) is int and value>0:value=60001
+            elif isinstance(value,Int64) and value>0:value=Int64(60001)
+            elif isinstance(value,float) and value>0:value=60001.5
+            elif isinstance(value,Decimal128):value=Decimal128('60001.5')
         command={'explain':{'ping':1},field:value,'$db':'explain_checks'}
         yield ['type', field, repr(value)],BSON.encode(command)
     bad = [('explain',False),('verbosity','bad'),('unknown',1),('help','bad'),
@@ -102,6 +109,8 @@ def normalized(reply, command):
         result={'stage':'PROJECTION' if name in ['PROJECTION_SIMPLE','PROJECTION_DEFAULT'] else name}
         for key in ['filter','direction','keyPattern','indexName','skipAmount','limitAmount','transformBy']:
             if key in node:result[key]=node[key]
+        if name=='SORT':
+            result.update({key:node[key] for key in ['sortPattern','memLimit','type']})
         if execution:
             result['nReturned']=node['nReturned']
             assert isinstance(result['nReturned'],int) and result['nReturned']>=0
@@ -109,6 +118,11 @@ def normalized(reply, command):
                 if key in node:
                     assert isinstance(node[key],int) and node[key]>=0
                     result[key]=node[key]
+            if name=='SORT':
+                assert isinstance(node['usedDisk'],bool)
+                for key in ['spills','spilledDataStorageSize']:
+                    assert isinstance(node[key],int) and node[key]>=0
+                result.update({key:node[key] for key in ['usedDisk','spills','spilledDataStorageSize']})
         if 'inputStage' in node:result['inputStage']=stage(node['inputStage'],execution)
         return result
 

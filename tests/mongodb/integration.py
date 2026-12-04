@@ -20,6 +20,10 @@ from catalog_cases import catalog_cases, database_drop_cases
 from query_cases import query_cases
 from explain_cases import explain_envelopes, explain_find, explain_wire
 from explain_nested_cases import explain_nested_find
+from explain_sort_cases import explain_sort
+from explain_sort_options_cases import explain_sort_options
+from explain_sort_paths_cases import explain_sort_paths
+from explain_sort_bounds_cases import explain_sort_bounds
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -768,7 +772,9 @@ def main():
                                              + read_preference_cursors(addresses, client))
                     cases = protocol_cases(addresses)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
-                                     + explain_wire(addresses, client) + explain_nested_find(addresses, client))
+                                     + explain_wire(addresses, client) + explain_nested_find(addresses, client)
+                                     + explain_sort(addresses, client) + explain_sort_options(addresses, client)
+                                     + explain_sort_paths(addresses, client) + explain_sort_bounds(addresses, client))
                     idle_connections = connection_idle_cases(addresses, client)
                     document_checks = document_cases(addresses)
                     boundary_checks = boundary_cases(addresses)

@@ -1406,6 +1406,14 @@ impl DocumentTransaction<'_> {
         let matched_in_branches = scan.branches.is_some();
         self.visit_documents_after(database, collection, None, scan, |_, document| {
             if matched_in_branches || query.matches(&document)? {
+                crate::explain::advanced(crate::explain::Advanced::Match);
+                let document = if sorter.projection_before_sort {
+                    let document = projection.apply(document, query)?;
+                    crate::explain::advanced(crate::explain::Advanced::SortProject);
+                    document
+                } else {
+                    document
+                };
                 sorter.push(document, projection)?;
             }
             Ok(true)
@@ -1463,6 +1471,7 @@ impl DocumentTransaction<'_> {
                             "stored document exceeds the generated-identifier size allowance",
                         ));
                     }
+                    crate::explain::examined_document(false);
                     visitor(key, decode_document(value)?)
                 })();
                 match result {

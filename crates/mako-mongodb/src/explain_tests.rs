@@ -137,3 +137,83 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
     assert_eq!(outer.counters().documents, 0);
     assert_eq!(outer.counters().projected, 0);
 }
+
+#[test]
+fn blocking_sort_counts_input_output_and_early_failures() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let engine = Engine::new(store);
+    let mut context = Context::new(Arc::clone(&engine)).unwrap();
+    let documents: Vec<_> = (0..233).map(|id| doc! {"_id":id,"a":id%4}).collect();
+    assert_eq!(
+        context
+            .execute(
+                &doc! {"insert":"rows","documents":documents,"$db":"explain"},
+                1
+            )
+            .get_i32("n"),
+        Ok(233)
+    );
+    let outer = crate::explain::Execution::new();
+    let nested = doc! {"find":"rows","sort":{"a":1},"hint":{"$natural":1},"skip":2,"limit":3,"projection":{"_id":0,"a":1}};
+    let planner = context.execute(
+        &doc! {"explain":nested.clone(),"verbosity":"queryPlanner","$db":"explain"},
+        1,
+    );
+    assert_eq!(planner.get_f64("ok"), Ok(1.0), "{planner:?}");
+    assert_eq!(outer.counters().documents, 0);
+    let result = context.execute(&doc! {"explain":nested,"$db":"explain"}, 1);
+    let stats = result.get_document("executionStats").unwrap();
+    assert_eq!(stats.get_i64("totalDocsExamined"), Ok(233));
+    assert_eq!(stats.get_i64("nReturned"), Ok(3));
+    let projection = stats.get_document("executionStages").unwrap();
+    let skip = projection.get_document("inputStage").unwrap();
+    let sort = skip.get_document("inputStage").unwrap();
+    assert_eq!(sort.get_str("stage"), Ok("SORT"));
+    assert_eq!(sort.get_i64("limitAmount"), Ok(5));
+    assert_eq!(sort.get_i64("nReturned"), Ok(5));
+    assert_eq!(sort.get_bool("usedDisk"), Ok(false));
+    assert_eq!(
+        sort.get_document("inputStage")
+            .unwrap()
+            .get_i64("nReturned"),
+        Ok(233)
+    );
+    let early = context.execute(
+        &doc! {"explain":{"find":"rows","sort":{"a":1,"_id":1},
+        "hint":{"$natural":1},"skip":2,"projection":{"a":1,"_id":1}},"$db":"explain"},
+        1,
+    );
+    let stats = early.get_document("executionStats").unwrap();
+    assert_eq!(stats.get_i64("nReturned"), Ok(231));
+    let sort = stats
+        .get_document("executionStages")
+        .unwrap()
+        .get_document("inputStage")
+        .unwrap();
+    let projection = sort.get_document("inputStage").unwrap();
+    assert_eq!(sort.get_str("stage"), Ok("SORT"));
+    assert_eq!(projection.get_str("stage"), Ok("PROJECTION_DEFAULT"));
+    assert_eq!(projection.get_i64("nReturned"), Ok(233));
+    let failed = context.execute(
+        &doc! {"explain":{"find":"rows","sort":{"a":1},"hint":{"$natural":1},
+        "filter":{"$expr":{"$divide":[1,{"$subtract":["$_id",5]}]}}},"$db":"explain"},
+        1,
+    );
+    let stats = failed.get_document("executionStats").unwrap();
+    assert_eq!(stats.get_bool("executionSuccess"), Ok(false));
+    assert_eq!(stats.get_i64("nReturned"), Ok(0));
+    assert_eq!(stats.get_i64("totalDocsExamined"), Ok(6));
+    assert_eq!(
+        stats
+            .get_document("executionStages")
+            .unwrap()
+            .get_document("inputStage")
+            .unwrap()
+            .get_i64("nReturned"),
+        Ok(5)
+    );
+    assert_eq!(outer.counters().documents, 0);
+    assert_eq!(outer.counters().sorted, 0);
+    assert!(engine.cursors.lock().unwrap().active.is_empty());
+}

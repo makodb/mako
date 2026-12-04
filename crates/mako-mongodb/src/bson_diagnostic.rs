@@ -7,6 +7,22 @@ pub(crate) fn document(output: &mut Vec<u8>, value: &Document) -> Result<()> {
     object(output, value, 0)
 }
 
+/// A BSON array's object representation uses numeric element names.
+pub(crate) fn array_object(output: &mut Vec<u8>, values: &[Bson]) -> Result<()> {
+    output.push(b'{');
+    for (index, value) in values.iter().enumerate() {
+        output.extend_from_slice(if index == 0 { b" " } else { b", " });
+        output.extend_from_slice(index.to_string().as_bytes());
+        output.extend_from_slice(b": ");
+        element(output, value, 0)?;
+    }
+    if !values.is_empty() {
+        output.push(b' ');
+    }
+    output.push(b'}');
+    Ok(())
+}
+
 pub(crate) fn value(output: &mut Vec<u8>, value: &Bson) -> Result<()> {
     element(output, value, 0)
 }

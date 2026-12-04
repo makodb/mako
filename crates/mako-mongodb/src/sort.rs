@@ -4,13 +4,13 @@ use crate::compare::classic as compare;
 use crate::error::{Error, Result};
 use crate::expression::field_path;
 use crate::key::{numeric_i32, numeric_integer};
-use bson::{Bson, Document};
+use bson::{Bson, Document, FieldPath};
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, Write};
 
-const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
+pub(crate) const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 const NULL: Bson = Bson::Null;
 const UNDEFINED: Bson = Bson::Undefined;
 
@@ -43,6 +43,18 @@ struct Part<'a> {
 }
 
 impl Sort {
+    pub fn explain_pattern(&self) -> Document {
+        self.fields
+            .iter()
+            .map(|(path, ascending)| {
+                (
+                    path.join_names("."),
+                    Bson::Int32(if *ascending { 1 } else { -1 }),
+                )
+            })
+            .collect()
+    }
+
     pub fn parse(document: &Document) -> Result<Option<Self>> {
         if document.is_empty() {
             return Ok(None);
@@ -220,11 +232,11 @@ impl Sort {
                         .is_some_and(|document| document.contains_key(&part.path[0]))
                 })
             {
-                return Err(Error::new(
-                    16746,
-                    "Location16746",
-                    "ambiguous numeric field name in array",
-                ));
+                let mut message = b"Ambiguous field name found in array (do not use numeric field names in embedded elements in an array), field: '".to_vec();
+                message.extend_from_slice(part.path[0].as_bytes());
+                message.extend_from_slice(b"' for array: ");
+                crate::bson_diagnostic::array_object(&mut message, array)?;
+                return Err(Error::from_bytes(16746, "Location16746", message));
             }
         }
         let positions_only = numeric_positions
@@ -362,6 +374,7 @@ fn heap_size(value: &Bson) -> usize {
 }
 
 pub(crate) struct Sorter {
+    pub projection_before_sort: bool,
     sort: Sort,
     records: Vec<Record>,
     bytes: usize,
@@ -374,6 +387,7 @@ pub(crate) struct Sorter {
 impl Sorter {
     pub fn new(sort: Sort, allow_disk: bool, top: Option<usize>) -> Self {
         Self {
+            projection_before_sort: false,
             sort,
             records: Vec::new(),
             bytes: 0,
@@ -443,6 +457,9 @@ impl Sorter {
         self.records = Vec::new();
         self.bytes = 0;
         let mut run = writer.finish()?;
+        if run.bytes != 0 {
+            crate::explain::sort_spilled(run.bytes);
+        }
         // Binary carry merging bounds open files to logarithmic in row count.
         let mut level = 0;
         loop {
@@ -520,10 +537,12 @@ impl Sorter {
 struct RunWriter {
     writer: BufWriter<File>,
     count: usize,
+    bytes: i64,
 }
 struct Run {
     reader: BufReader<File>,
     remaining: usize,
+    bytes: i64,
 }
 
 impl RunWriter {
@@ -531,6 +550,7 @@ impl RunWriter {
         Ok(Self {
             writer: BufWriter::new(tempfile::tempfile().map_err(io_error)?),
             count: 0,
+            bytes: 0,
         })
     }
     fn push(&mut self, record: &Record) -> Result<()> {
@@ -540,6 +560,7 @@ impl RunWriter {
         self.writer.write_all(&encoded).map_err(io_error)?;
         self.writer.write_all(&record.document).map_err(io_error)?;
         self.count += 1;
+        self.bytes += (encoded.len() + record.document.len()) as i64;
         Ok(())
     }
     fn finish(self) -> Result<Run> {
@@ -551,6 +572,7 @@ impl RunWriter {
         Ok(Run {
             reader: BufReader::new(file),
             remaining: self.count,
+            bytes: self.bytes,
         })
     }
 }
@@ -656,11 +678,15 @@ impl Sorted {
                     if filter && !query.matches(&document)? {
                         continue;
                     }
+                    crate::explain::advanced(crate::explain::Advanced::Sort);
                     if *skip != 0 {
                         *skip -= 1;
                         continue;
                     }
-                    projection.apply(document, query)?
+                    crate::explain::advanced(crate::explain::Advanced::Select);
+                    let document = projection.apply(document, query)?;
+                    crate::explain::advanced(crate::explain::Advanced::Project);
+                    document
                 }
             };
             let length = crate::codec::encode(&document).map_err(bson_error)?.len();
@@ -732,6 +758,7 @@ mod tests {
     #[test]
     fn positional_projection_after_sort_spill_and_skip() {
         for memory_limit in [1, usize::MAX] {
+            let execution = crate::explain::Execution::new();
             let sort = Sort::parse(&doc! { "_id": -1 }).unwrap().unwrap();
             let projection = crate::projection::Projection::parse(&doc! { "a.$": 1 }).unwrap();
             let mut query = crate::query::Query::parse(&doc! { "needle": 2 }).unwrap();
@@ -765,6 +792,12 @@ mod tests {
                     .map(|id| doc! { "_id": id, "a": [(id % 3 + 1) * 10] })
                     .collect::<Vec<_>>()
             );
+            let counters = execution.counters();
+            assert_eq!(counters.sorted, 6);
+            assert_eq!(counters.selected, 5);
+            assert_eq!(counters.projected, 5);
+            assert_eq!(counters.sort_spills > 0, memory_limit == 1);
+            assert_eq!(counters.sort_spilled_bytes > 0, memory_limit == 1);
         }
     }
 

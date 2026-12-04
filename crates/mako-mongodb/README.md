@@ -1474,10 +1474,49 @@ used by Mako and check timing types without requiring equal timings. Raw replies
 are retained. Evidence is indexed in
 `tests/mongodb/explain_observations_provenance.json`.
 
-Index, branch, trial and blocking-sort plan explanations remain unsupported, as
+Index, branch and trial plan explanations remain unsupported, as
 do explanations for commands other than find. Full nested-option/raw-BSON,
 namespace, UUID, query normalization, resource, cancellation and concurrency
 audits remain open. Hashes, server metadata and detailed works/yield/spill metrics
 are unfinished. `explain` remains partial. Full-suite expectations are 1,233,925
 Python checks including 24 safety checks and 69 Node scenarios; this is not a
 full-suite pass.
+
+
+## Blocking-sort explanations
+
+Find explain now supports blocking sorts over natural collection scans. The plan
+reports the sort pattern, memory bound and absorbed skip-plus-limit bound.
+Counters measure the collection input, sorter output, skip and projection rows,
+including prior rows when a later filter or projection fails. Sort spill counts
+and written bytes come from actual temporary runs. A native test checks those
+counters with a small spill threshold.
+
+Field-only projections that preserve every sort value move before an unbounded
+sort, including supported dotted paths. A limit keeps projection after the sort;
+skip alone does not. Ordinary find and explain share this execution order. The
+new checks include 72 ordinary find histories across array and numeric paths to
+verify output order, projections, errors and cursor batches.
+
+Validation passes 313 Rust tests, formatting, strict Clippy/build, 8,254 targeted
+Python checks and 69 Node scenarios. New registered coverage is 3,303 Python
+checks: 1,647 sort cases, 1,296 projection-option combinations, 216 path plans,
+72 ordinary find histories and 72 large skip/limit boundary cases. The latter
+retain the reference's signed representation of an overflowing combined bound.
+The original projection-error probe used tied sort
+keys; its raw observations remain preserved. The regression case adds a unique
+identifier tie-breaker so the number of rows before an error is deterministic.
+
+One earlier envelope comparison hit a legitimate reference timeout with a
+1.5 ms parsing budget. Four valid numeric parsing budgets now allow 60 seconds,
+retaining their BSON types and fractional shape. Recapturing all 389 envelopes
+produced identical reply BSON to the previous fixture. The failure and both
+fixtures remain recorded in `tests/mongodb/explain_sort_observations_provenance.json`.
+
+Index and competing-plan explanations, other explained commands, broader sort
+resource/cancellation/concurrency checks, total-data-size and works/yield metrics,
+server metadata and full option/raw-BSON audits remain open. Spill counters are
+Mako measurements; their representation and thresholds need further comparison
+with MongoDB. Full-suite expectations are 1,237,228 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. The inventory remains
+38 partial and 122 pending commands, with completion and inventory audit false.

@@ -262,7 +262,10 @@ impl Cursor {
                     .remaining
                     .and_then(|limit| limit.checked_add(self.skip))
                     .filter(|_| !filter);
+                let project_before =
+                    top.is_none() && !filter && projection.can_project_before_sort(&sort.fields);
                 let mut sorter = Sorter::new(*sort, *allow_disk, top);
+                sorter.projection_before_sort = project_before;
                 let all = Query::parse(&Document::new())?;
                 let full = Projection::parse(&Document::new())?;
                 tx.sort_documents(
@@ -278,8 +281,11 @@ impl Cursor {
                     &mut sorter,
                 )?;
                 let rows = sorter.finish()?;
-                let projection =
-                    std::mem::replace(projection, Box::new(Projection::parse(&Document::new())?));
+                let projection = if project_before {
+                    Box::new(Projection::parse(&Document::new())?)
+                } else {
+                    std::mem::replace(projection, Box::new(Projection::parse(&Document::new())?))
+                };
                 let query = std::mem::replace(query, Query::parse(&Document::new())?);
                 self.source = CursorSource::Sorted {
                     rows,

@@ -170,6 +170,10 @@ pub(crate) struct Counters {
     pub matched: i64,
     pub selected: i64,
     pub projected: i64,
+    pub sorted: i64,
+    pub sort_projected: i64,
+    pub sort_spills: i64,
+    pub sort_spilled_bytes: i64,
 }
 thread_local! { static COUNTERS: Cell<Option<Counters>> = const { Cell::new(None) }; }
 /// Nested scopes restore the caller's measurements, including on errors.
@@ -201,6 +205,8 @@ pub(crate) enum Advanced {
     Match,
     Select,
     Project,
+    Sort,
+    SortProject,
 }
 
 pub(crate) fn advanced(stage: Advanced) {
@@ -210,13 +216,26 @@ pub(crate) fn advanced(stage: Advanced) {
                 Advanced::Match => counters.matched += 1,
                 Advanced::Select => counters.selected += 1,
                 Advanced::Project => counters.projected += 1,
+                Advanced::Sort => counters.sorted += 1,
+                Advanced::SortProject => counters.sort_projected += 1,
             }
             slot.set(Some(counters));
         }
     });
 }
 
-pub(crate) fn execution_stages(plan: &mut Document, counters: Counters) {
+pub(crate) fn sort_spilled(bytes: i64) {
+    COUNTERS.with(|slot| {
+        if let Some(mut counters) = slot.get() {
+            counters.sort_spills += 1;
+            counters.sort_spilled_bytes += bytes;
+            slot.set(Some(counters));
+        }
+    });
+}
+
+pub(crate) fn execution_stages(plan: &mut Document, counters: Counters, below_sort: bool) {
+    let is_sort = plan.get_str("stage") == Ok("SORT");
     let returned = match plan.get_str("stage").unwrap() {
         "COLLSCAN" => {
             plan.insert("docsExamined", counters.documents);
@@ -229,12 +248,19 @@ pub(crate) fn execution_stages(plan: &mut Document, counters: Counters) {
         }
         "SKIP" => counters.selected,
         "LIMIT" => counters.projected,
+        "PROJECTION_DEFAULT" if below_sort => counters.sort_projected,
         "PROJECTION_DEFAULT" => counters.projected,
+        "SORT" => {
+            plan.insert("usedDisk", counters.sort_spills != 0);
+            plan.insert("spills", counters.sort_spills);
+            plan.insert("spilledDataStorageSize", counters.sort_spilled_bytes);
+            counters.sorted
+        }
         "EOF" => 0,
         _ => unreachable!("unsupported explain stage"),
     };
     plan.insert("nReturned", returned);
     if let Ok(child) = plan.get_document_mut("inputStage") {
-        execution_stages(child, counters);
+        execution_stages(child, counters, below_sort || is_sort);
     }
 }
