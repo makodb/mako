@@ -12,6 +12,13 @@ pub(crate) struct Regex {
 }
 
 impl Regex {
+    pub fn bson(&self) -> bson::Regex {
+        bson::Regex {
+            pattern: self.compiled.as_str().to_owned(),
+            options: self.options.clone(),
+        }
+    }
+
     pub fn diagnostic(&self, output: &mut Vec<u8>) {
         output.push(b'/');
         output.extend_from_slice(self.compiled.as_str().as_bytes());

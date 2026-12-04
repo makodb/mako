@@ -1448,3 +1448,36 @@ Full-suite expectations become 1,231,499 Python checks including 24 safety check
 and 68 Node scenarios, not a full-suite pass. IPv6 transport, broader generic
 options, resource/concurrency audits, security and distributed deployments remain
 open. The command remains partial in the compatibility inventory.
+
+
+## Find explanations
+
+`explain` supports find plans for natural collection scans, literal direct `_id`
+lookups and empty results. It shares find parsing and execution, reports the
+normalized predicate and actual stage structure, and supports `queryPlanner`,
+`executionStats` and `allPlansExecution`. Query-planner requests do not scan data.
+Execution counters measure document/key reads and rows through skip, projection
+and limit. Later execution failures retain prior result counts and report their
+error in execution statistics. Explain bypasses the plan cache and does not
+register a client cursor.
+
+Ordered outer validation, nested find field types, help, concerns, API/session
+inheritance, command echo and wire document-sequence rejection follow captured
+MongoDB 8.0.38 behavior. A captured catalog recognizes 287 reference command names
+for error routing; recognition does not imply implementation.
+
+Validation passes 312 Rust tests, formatting, strict Clippy/build, 4,267 targeted
+Python checks and 69 Node scenarios. The new explain coverage has 2,426 registered
+Python checks. Comparisons preserve predicates, stage structure, result/read
+counters, errors and echoed commands. They accept the general projection stage
+used by Mako and check timing types without requiring equal timings. Raw replies
+are retained. Evidence is indexed in
+`tests/mongodb/explain_observations_provenance.json`.
+
+Index, branch, trial and blocking-sort plan explanations remain unsupported, as
+do explanations for commands other than find. Full nested-option/raw-BSON,
+namespace, UUID, query normalization, resource, cancellation and concurrency
+audits remain open. Hashes, server metadata and detailed works/yield/spill metrics
+are unfinished. `explain` remains partial. Full-suite expectations are 1,233,925
+Python checks including 24 safety checks and 69 Node scenarios; this is not a
+full-suite pass.

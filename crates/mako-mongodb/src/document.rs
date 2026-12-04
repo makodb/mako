@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sto_rocksdb::Worker;
 
+#[path = "document_explain.rs"]
+mod explain;
+
 const CURSOR_TTL: Duration = Duration::from_secs(600);
 
 #[path = "bulk_write.rs"]
@@ -334,7 +337,13 @@ impl Cursor {
             let batch = tx
                 .get(&self.database, &self.collection, id)?
                 .into_iter()
-                .map(|document| projection.apply(document, query))
+                .map(|document| {
+                    crate::explain::advanced(crate::explain::Advanced::Match);
+                    crate::explain::advanced(crate::explain::Advanced::Select);
+                    let result = projection.apply(document, query)?;
+                    crate::explain::advanced(crate::explain::Advanced::Project);
+                    Ok(result)
+                })
                 .collect::<Result<Vec<_>>>()?;
             let more = (!query.literal_id || query.fast_point_id().is_none())
                 && batch.len() == size
@@ -362,11 +371,15 @@ impl Cursor {
                 if !matched_in_branches && !query.matches(&document)? {
                     return Ok(None);
                 }
+                crate::explain::advanced(crate::explain::Advanced::Match);
                 if self.skip != 0 {
                     self.skip -= 1;
                     return Ok(None);
                 }
-                projection.apply(document, query).map(Some)
+                crate::explain::advanced(crate::explain::Advanced::Select);
+                let result = projection.apply(document, query)?;
+                crate::explain::advanced(crate::explain::Advanced::Project);
+                Ok(Some(result))
             },
         )?;
         *pending = next;
@@ -585,6 +598,11 @@ impl Context {
             Ok(name) => name,
             Err(error) => return error.response(),
         };
+        if name == "explain" {
+            return self
+                .explain(command, raw, has_document_sequences)
+                .unwrap_or_else(|error| error.response());
+        }
         if crate::operation_command::handles(name) {
             return crate::operation_command::execute(
                 command,
@@ -818,7 +836,7 @@ impl Context {
             }
             "insert" => self.insert(command),
             "update" => self.update(command),
-            "find" => self.find(command, raw),
+            "find" => self.find(command, raw, None),
             "count" => self.count(command, raw),
             "distinct" => self.distinct(command, raw),
             "aggregate" => self.aggregate(command, raw),
@@ -1729,7 +1747,12 @@ impl Context {
         self.first_batch(cursor, batch, more)
     }
 
-    fn find(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
+    fn find(
+        &mut self,
+        command: &Document,
+        raw: Option<&[u8]>,
+        explain: Option<&crate::explain::Request>,
+    ) -> Result<Document> {
         let allowed = &[
             "find",
             "filter",
@@ -1749,7 +1772,9 @@ impl Context {
         ];
         let mut unsupported = None;
         for (key, value) in command {
-            if key == "writeConcern" {
+            if key == "writeConcern" && explain.is_some() {
+                continue;
+            } else if key == "writeConcern" {
                 unsupported.get_or_insert_with(|| {
                     Error::new(
                         40415,
@@ -1829,13 +1854,18 @@ impl Context {
                 _ => (),
             }
         }
-        let deadline = crate::read_metadata::deadline(command)?;
+        let deadline = match explain {
+            Some(request) => request.deadline,
+            None => crate::read_metadata::deadline(command)?,
+        };
         crate::session::validate(command)?;
         crate::request_metadata::comment_size(command)?;
-        if crate::distinct::help_requested(command)? {
+        if explain.is_none() && crate::distinct::help_requested(command)? {
             return Ok(doc! {"help":"help for: find query for documents","ok":1.0});
         }
-        crate::read_metadata::collection_concern(command, "find", raw)?;
+        if explain.is_none() {
+            crate::read_metadata::collection_concern(command, "find", raw)?;
+        }
         if let Some(error) = unsupported {
             return Err(error);
         }
@@ -1960,7 +1990,7 @@ impl Context {
             query.prepare_expression_constants(bounds.is_some());
         }
         let sort = sort.filter(|_| !index_sort);
-        let cache_key = if trial.is_some() && !hint.explicit() {
+        let cache_key = if explain.is_none() && trial.is_some() && !hint.explicit() {
             Some(crate::plan_cache::Key::new(
                 &query,
                 projection.cache_fields(),
@@ -2013,6 +2043,7 @@ impl Context {
             remaining_time: None,
             touched: Instant::now(),
         };
+        let mut explanation = None;
         let (batch, more) = self
             .engine
             .store
@@ -2065,7 +2096,12 @@ impl Context {
                         return Err(error.clone());
                     }
                 }
-                cursor.data_page(tx, batch_size, true)
+                if let Some(request) = explain {
+                    explanation = Some(cursor.explain(tx, request)?);
+                    Ok((Vec::new(), false))
+                } else {
+                    cursor.data_page(tx, batch_size, true)
+                }
             })
             .map_err(|error| {
                 error.with_plan_context(|| {
@@ -2088,6 +2124,9 @@ impl Context {
                     .format()
                 })
             })?;
+        if let Some(explanation) = explanation {
+            return Ok(explanation);
+        }
         self.first_batch(cursor, batch, more && !single_batch)
     }
 

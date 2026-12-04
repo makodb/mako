@@ -960,8 +960,29 @@
       ]
     },
     "explain": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/explain/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/explain/",
+      "evidence": [
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/explain_find_fields.rs",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/command_catalog.rs",
+        "crates/mako-mongodb/src/explain_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_envelope.tsv",
+        "crates/mako-mongodb/tests/fixtures/explain_nested.tsv",
+        "tests/mongodb/explain_cases.py",
+        "tests/mongodb/explain_nested_cases.py",
+        "tests/mongodb/explain_driver.mjs",
+        "tests/mongodb/explain_observations_provenance.json"
+      ],
+      "gaps": [
+        "Index, branch, trial and blocking-sort plan explanations and competing-plan statistics",
+        "Explain for aggregate, count, distinct, update, delete, findAndModify and other commands",
+        "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
+        "Full predicate/expression normalization, resource, cancellation and concurrency audit",
+        "Plan hashes, server metadata, works/yield/spill metrics, security and distributed execution"
+      ]
     },
     "filemd5": {
       "status": "pending",
@@ -5031,7 +5052,8 @@
     "PlanCacheClear honors positive command deadlines and ordered generic metadata and duplicate-field rules. All 1536 new cases pass, resolving 1114 baseline differences including 380 connection closures. Validation passes 281 Rust tests, strict Clippy/build, 13115 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1227948 Python checks including 24 safety checks, not a full-suite pass. Nested query duplicates, broader generic/namespace audits, collations, plan families, security and distributed features remain incomplete. See tests/mongodb/plan_cache_metadata_observations_provenance.json.",
     "PlanCacheClear namespace validation now matches early database/prefix checks, later empty-collection errors and dollar-database read lookups. All 1116 new histories pass, resolving 135 baseline differences. Validation passes 281 Rust tests, strict Clippy/build, 13991 distinct targeted Python checks and 68 Node scenarios. The full-suite expectation is 1229064 Python checks including 24 safety checks, not a full-suite pass. Arbitrary-byte namespaces, broader namespace lifecycle, query duplicates, comment bounds, collations, plan families and distributed features remain incomplete. See tests/mongodb/plan_cache_namespace_observations_provenance.json.",
     "Regex expressions validate UTF-8 once for repeated matches and preserve checked matching for malformed strings or invalid boundaries. All 1740 new histories pass, resolving 1044 existing error-message differences. Validation passes 307 Rust tests, strict Clippy/build, 102679 distinct targeted Python checks and 68 Node scenarios. The 60 large-subject and 36 capture-limit comparisons remain pending for this candidate. Full-suite expectations are 1230804 Python checks including 24 safety checks, not a full-suite pass. Remaining expression, error, optimizer, resource and distributed audits are open. See tests/mongodb/regex_utf8_observations_provenance.json.",
-    "whatsmyuri now returns the active TCP connection address and matches ordered validation, help, session attachment and document-sequence rejection. All 695 new histories pass: 537 command, 144 wire and 14 session-activity cases. Validation passes 309 Rust tests, strict Clippy/build, 10937 distinct targeted Python checks and 68 Node scenarios. Full-suite expectations are 1231499 Python checks including 24 safety checks, not a full-suite pass. The inventory has 37 partial and 123 pending commands; full support and the inventory audit remain incomplete. See tests/mongodb/whatsmyuri_observations_provenance.json."
+    "whatsmyuri now returns the active TCP connection address and matches ordered validation, help, session attachment and document-sequence rejection. All 695 new histories pass: 537 command, 144 wire and 14 session-activity cases. Validation passes 309 Rust tests, strict Clippy/build, 10937 distinct targeted Python checks and 68 Node scenarios. Full-suite expectations are 1231499 Python checks including 24 safety checks, not a full-suite pass. The inventory has 37 partial and 123 pending commands; full support and the inventory audit remain incomplete. See tests/mongodb/whatsmyuri_observations_provenance.json.",
+    "Find explain now supports natural collection scans, direct literal _id lookups and empty plans with normalized queries, actual execution counters and errors, three verbosity levels, ordered envelopes and nested typing. All 2426 new registered Python checks pass within 4267 targeted checks; 312 Rust tests, strict Clippy/build and 69 Node scenarios pass. Full-suite expectations are 1233925 Python checks including 24 safety checks, not a full-suite pass. Explain remains partial with index/sort/trial plans and other commands unsupported. The inventory has 38 partial and 122 pending commands, with complete and inventory_audited false. See tests/mongodb/explain_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

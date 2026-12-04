@@ -19,6 +19,8 @@ pub(crate) mod bounds;
 mod cache;
 #[path = "query_diagnostic.rs"]
 mod diagnostic;
+#[path = "query_explain.rs"]
+mod explain;
 pub(crate) use diagnostic::{PlanContext, ProjectionSpec};
 #[path = "query_membership.rs"]
 mod membership;

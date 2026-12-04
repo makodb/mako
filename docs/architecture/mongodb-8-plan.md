@@ -5849,3 +5849,50 @@ with their original sources. The command inventory now has 37 partial and 123
 pending entries; completion and inventory-audit flags remain false. IPv6
 transport, remaining generic arguments, wider resource/concurrency validation,
 security, replication and distributed execution remain unfinished.
+
+
+### Find explanations
+
+`explain` supports find plans for natural collection scans, literal direct `_id`
+lookups and empty results. It shares find parsing and execution, reports the
+normalized predicate and actual stage structure, and supports `queryPlanner`,
+`executionStats` and `allPlansExecution`. Query-planner requests do not scan data.
+Execution counters measure document/key reads and rows through skip, projection
+and limit. Later execution failures retain prior result counts and report their
+error in execution statistics. Explain bypasses the plan cache and does not
+register a client cursor.
+
+Ordered outer validation, nested find field types, help, concerns, API/session
+inheritance, command echo and wire document-sequence rejection follow captured
+MongoDB 8.0.38 behavior. A captured catalog recognizes 287 reference command names
+for error routing; recognition does not imply implementation.
+
+Validation passes 312 Rust tests, formatting, strict Clippy/build, 4,267 targeted
+Python checks and 69 Node scenarios. The new explain coverage has 2,426 registered
+Python checks. Comparisons preserve predicates, stage structure, result/read
+counters, errors and echoed commands. They accept the general projection stage
+used by Mako and check timing types without requiring equal timings. Raw replies
+are retained. Evidence is indexed in
+`tests/mongodb/explain_observations_provenance.json`.
+
+Index, branch, trial and blocking-sort plan explanations remain unsupported, as
+do explanations for commands other than find. Full nested-option/raw-BSON,
+namespace, UUID, query normalization, resource, cancellation and concurrency
+audits remain open. Hashes, server metadata and detailed works/yield/spill metrics
+are unfinished. `explain` remains partial. Full-suite expectations are 1,233,925
+Python checks including 24 safety checks and 69 Node scenarios; this is not a
+full-suite pass.
+
+
+Retained attempts include the initial 312-case baseline, a 1,500-case find probe,
+the candidate continuation after its first duplicate-field transport failure,
+and 770 nested-find reference cases. The first full find comparison exposed
+redundant expression rewrites in physical filters and projection/limit ordering;
+the envelope run exposed unknown-command duplicate handling. The nested probe
+found 333 typing, help-precedence, ignored-inner-metadata and comment-echo
+differences. Those cases pass in native/runtime v5. Native v2's strict-lint
+failure and v4's compile failure remain preserved along with their source inputs.
+
+The inventory now has 38 partial and 122 pending commands. Completion and the
+inventory-audit flags remain false. Earlier frozen full runs retain their own
+source and expected counts; they are not evidence for this new implementation.

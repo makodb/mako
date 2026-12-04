@@ -92,6 +92,7 @@ struct Node {
     text: Vec<u8>,
     children: Vec<Node>,
     identity: Option<Vec<u8>>,
+    rewrite: Option<(bson::FieldName, String, Value)>,
 }
 
 impl Node {
@@ -107,6 +108,7 @@ impl Node {
             text,
             children: Vec::new(),
             identity,
+            rewrite: None,
         }
     }
 
@@ -183,6 +185,7 @@ impl Node {
             text: text.as_bytes().to_vec(),
             children: flat,
             identity: complete.then_some(identity),
+            rewrite: None,
         }
     }
 
@@ -378,6 +381,33 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
     ))
 }
 
+pub(super) fn rewritten_bson(value: &Value) -> Result<Option<Document>> {
+    fn serialize(node: &Node) -> Result<Option<Document>> {
+        if let Some((path, operator, value)) = &node.rewrite {
+            return Ok(Some(
+                bson::doc! {path.clone():{operator.clone():value.materialize(crate::MAX_BSON_BYTES)?}},
+            ));
+        }
+        let operator = match node.kind {
+            0 => "$and",
+            1 => "$or",
+            _ => return Ok(None),
+        };
+        let mut children = Vec::new();
+        for child in &node.children {
+            let Some(child) = serialize(child)? else {
+                return Ok(None);
+            };
+            children.push(child);
+        }
+        Ok((!children.is_empty()).then(|| bson::doc! {operator:children}))
+    }
+    match rewritten_comparison(value)? {
+        Some(node) => serialize(&node),
+        None => Ok(None),
+    }
+}
+
 fn rewritten_comparison(value: &Value) -> Result<Option<Node>> {
     let Data::Object { fields, .. } = value.data() else {
         return Ok(None);
@@ -441,7 +471,13 @@ fn rewritten_comparison(value: &Value) -> Result<Option<Node>> {
     };
     let mut text = format!("$_internalExpr{name} ").into_bytes();
     bson_text::shared_element(&mut text, constant)?;
-    Ok(Some(Node::leaf(50, Some(path.into()), text, None)))
+    let mut node = Node::leaf(50, Some(path.into()), text, None);
+    node.rewrite = Some((
+        path.into(),
+        format!("$_internalExpr{name}"),
+        constant.clone(),
+    ));
+    Ok(Some(node))
 }
 
 #[cfg(test)]

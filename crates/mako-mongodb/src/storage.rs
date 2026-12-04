@@ -485,6 +485,7 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
                 "stored document exceeds the generated-identifier size allowance",
             ));
         }
+        crate::explain::examined_document(false);
         let Some(document) = (self.transform)(decode_document(value)?)? else {
             return Ok(true);
         };
@@ -1211,7 +1212,10 @@ impl DocumentTransaction<'_> {
         };
         self.locate(&namespace, &encoded_id)?
             .1
-            .map(decode_document)
+            .map(|value| {
+                crate::explain::examined_document(true);
+                decode_document(value)
+            })
             .transpose()
     }
 

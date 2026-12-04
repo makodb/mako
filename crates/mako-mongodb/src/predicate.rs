@@ -125,6 +125,10 @@ pub(crate) struct Modulo {
 }
 
 impl Modulo {
+    pub fn explain_document(&self) -> bson::Document {
+        bson::doc! {"$mod":[self.divisor, self.remainder]}
+    }
+
     pub fn diagnostic(&self, output: &mut Vec<u8>) {
         output.extend_from_slice(
             format!("mod {} % x == {}", self.divisor, self.remainder).as_bytes(),
@@ -173,6 +177,28 @@ enum BitMask {
 }
 
 impl Bits {
+    pub fn explain_document(&self) -> bson::Document {
+        let name = match (self.all, self.set) {
+            (true, true) => "$bitsAllSet",
+            (true, false) => "$bitsAllClear",
+            (false, true) => "$bitsAnySet",
+            (false, false) => "$bitsAnyClear",
+        };
+        let positions: Vec<i64> = match &self.mask {
+            BitMask::Positions(values) => values.iter().map(|value| i64::from(*value)).collect(),
+            BitMask::Bytes(bytes) => bytes
+                .iter()
+                .enumerate()
+                .flat_map(|(index, byte)| {
+                    (0..8)
+                        .filter(move |bit| byte & (1 << bit) != 0)
+                        .map(move |bit| index as i64 * 8 + bit)
+                })
+                .collect(),
+        };
+        bson::doc! {name:positions}
+    }
+
     pub fn diagnostic(&self, output: &mut Vec<u8>) {
         let name = match (self.all, self.set) {
             (true, true) => "$bitsAllSet",

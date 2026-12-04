@@ -545,25 +545,29 @@ impl<'a> Input<'a> {
         }
         let raw =
             bson::RawDocument::from_bytes(bytes).map_err(|error| invalid(error.to_string()))?;
+        let name = raw
+            .iter_elements()
+            .next()
+            .transpose()
+            .map_err(|error| invalid(error.to_string()))?
+            .map(|field| field.key_bytes());
         let preserve_duplicates = ordered.is_some()
-            && matches!(
-                raw.iter_elements()
-                    .next()
-                    .transpose()
-                    .map_err(|error| invalid(error.to_string()))?
-                    .map(|field| field.key_bytes()),
-                Some(
-                    b"commitTransaction"
-                        | b"abortTransaction"
-                        | b"buildInfo"
-                        | b"buildinfo"
-                        | b"connectionStatus"
-                        | b"whatsmyuri"
-                        | b"currentOp"
-                        | b"killOp"
-                        | b"planCacheClear"
-                )
-            );
+            && (name.is_some_and(|name| !crate::command_catalog::contains(name))
+                || matches!(
+                    name,
+                    Some(
+                        b"commitTransaction"
+                            | b"abortTransaction"
+                            | b"buildInfo"
+                            | b"buildinfo"
+                            | b"connectionStatus"
+                            | b"whatsmyuri"
+                            | b"explain"
+                            | b"currentOp"
+                            | b"killOp"
+                            | b"planCacheClear"
+                    )
+                ));
         let ordered_documents = if ordered.is_some()
             && raw
                 .iter_elements()
