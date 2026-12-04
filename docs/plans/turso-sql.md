@@ -22,8 +22,16 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend checkpoint, `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728`,
-adds `sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`. All 13,374
+The current frontend checkpoint, `ff493c1ca28dbde1dbdc9e8f2292e9ecd89794b1`,
+adds `sqlite3_result_blob64` and fixes the existing text/BLOB setters' destructor
+order when they reject an oversized input. All 14,769 selected C observations
+match, including 1,395 new observations. Binding tests, strict binding lint,
+C/C++ headers and six C fixture sanitizer runs pass. The SQL core is unchanged.
+Its native selection has 83 checks and 3,166 C observations per engine and waits
+for the preceding queued runs.
+
+Parent `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728` adds
+`sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`. All 13,374
 selected C observations match SQLite, including 321 new zero-BLOB observations.
 Binding tests, strict binding lint, C/C++ headers and C fixture sanitizer checks
 pass. The database libraries remain uninstrumented. This addition leaves the
@@ -57,20 +65,27 @@ recheck passed its seven observations. The original timeout remains unresolved.
 The later result API run passed scalar ownership, then exceeded its deadline
 in the error-code fixture. Its partial output and history are retained.
 
-Native qualification of parent `20e7a1ee0` has passed all 325 selected RocksDB
-checks and strict owned lint; Masstree is running. Smaller fixture groups
-preserve every original scenario with the same deadline per group. The reader
+Native qualification of parent `20e7a1ee0` passes all 325 selected checks and
+59,729 C observations on each engine, plus strict owned lint. Its terminal
+record has 658 passing rows, and the audit verifies source, library and binary
+identities. Smaller fixture groups preserve every original scenario with the
+same deadline per group. The reader
 checkpoint has a separate provider with 89 suites and 468 modes. Its planned
 native selection is 115 checks and 4,230 C observations per engine. That build
-waits for the parent to finish using the shared target directory.
+has started after the parent audit.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
-The frontend inventory still has 155
+The frontend inventory still has 154
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-54 found `ad12db5ee` already included; no merge was required.
+55 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
+After the queued native gates pass, export their 23 frontend commits and the
+four provider changes into the maintained series. Verify the reconstructed
+tree before updating the feature branch's checkout. Keep the unresolved runtime
+categories and historical failures explicit; integration will not close those
+compatibility gates.
 Full compatibility is incomplete. The
 [runtime-limit record](../testing/turso-sql/runtime-limits.md) records source
 identities, regression failures and remaining gaps.

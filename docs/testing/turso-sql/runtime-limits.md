@@ -1438,6 +1438,51 @@ incomplete. The compatibility documents mark both APIs partial. The refreshed
 inventory reports 123 exports, 155 missing functions, three missing globals,
 eight aborting stubs and 42 declaration differences.
 
+## 64-bit BLOB results and input cleanup
+
+Checkpoint `ff493c1ca28dbde1dbdc9e8f2292e9ecd89794b1`, tree
+`674cba1de59dbfc2fab60cc623ec65e7f3d5a8cf`, adds `sqlite3_result_blob64`.
+It rejects unsigned lengths above the signed 32-bit maximum before reading the
+buffer. It invokes a real input destructor before replacing the previous result,
+including for a null data pointer at those lengths. Smaller lengths use the
+existing BLOB setter.
+
+The first implementation exposed seven destructor-order differences in that
+shared setter's length rejection. Direct probes confirmed seven BLOB and five
+text differences in the parent. Both setters now release the rejected input
+before replacing the old result. The text setter checks explicit lengths before
+creating a slice. Null pointers at ordinary lengths still produce SQL NULL
+without calling an input destructor.
+
+The three new fixtures match both reference builds across 1,395 observations.
+All 14,769 selected C observations match. Eighteen binding tests, strict binding
+lint, four C11/C++17 header checks and six C fixture sanitizer runs pass. The
+database libraries remain uninstrumented. The 144 group records prove complete
+scenario coverage. Core, SQL frontend and dependency sources are unchanged from
+the preceding checkpoint, so its regression evidence and retained io_uring
+environment failure remain applicable.
+
+The separate native provider has 93 suites and 548 modes. Its queued selection
+contains 83 checks and 3,166 C observations per engine. Those checks have not
+passed yet. The inventory now reports 124 exports, 154 missing functions, three
+missing globals, eight aborting stubs and 42 declaration differences. BLOB values
+still use the frontend's copied representation. Full compatibility remains open.
+
+## Native transaction checkpoint
+
+The native run for parent `20e7a1ee01ec4953a0577bac399d6256b770ce7b`
+finished with all 658 rows passing. Both RocksDB and Masstree pass 325 selected
+checks and 59,729 C observations, their production/fixture builds and strict
+owned SQL/C API lint. The audit verifies every input, log, captured library and
+test binary, and reports no failed or unrun selected cases. The reader native
+build started after that audit. The following reader, zero-BLOB and BLOB-input
+checkpoints remain separate qualifications.
+
+This passing selection does not explain the earlier saved-Commit completion
+timeout or the error-code fixture deadline failure. Their original records,
+partial output and histories remain retained. Five known runtime-limit modes
+remain excluded from this selected native gate and are still unimplemented.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1951,3 +1996,11 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-zeroblob-header-01.json`, `sql-result-zeroblob-c-sanitizer-01.json`, `sql-result-zeroblob-groups-01.json` | Header checks, C fixture sanitizer checks and complete numeric group coverage |
 | `sql-result-zeroblob-capi-inventory-01.json`, `sql-result-zeroblob-checkpoint-01.json` | Export inventory, committed source and patch archives |
 | `sql-result-zeroblob-provider-preparation-01.json`, `sql-result-zeroblob-native-follow-01.json` | Independent provider and serialized native queue; not passing native evidence |
+| `sql-result-blob64-before-01.json`, `sql-result-blob64-after-01.json`, `sql-result-blob64-after-02.json` | Missing export, seven retained shared-setter differences, then 577 matching observations |
+| `sql-result-blob-input-order-before-01.json`, `sql-result-text-input-order-before-01.json` | Direct parent regressions expose seven BLOB and five text cleanup-order differences |
+| `sql-result-blob64-c-after-01.json`, `sql-result-blob64-qualification-01.json` | All 14,769 C comparisons, binding tests and strict binding lint pass |
+| `sql-result-blob64-header-01.json`, `sql-result-blob64-c-sanitizer-01.json`, `sql-result-blob64-groups-01.json` | Four header checks, six C fixture sanitizer runs and 144 exact group records pass |
+| `sql-result-blob64-capi-inventory-01.json`, `sql-result-blob64-checkpoint-01.json` | Updated inventory, committed frontend and patch archives |
+| `sql-result-blob64-provider-preparation-01.json`, `sql-result-blob64-native-follow-01.json` | Separate provider and serialized native queue; qualification pending |
+| `sql-limits-mainline-55.json` | Mainline already included; no merge required |
+| `sql-result-transaction-native-result-01.json`, `sql-result-transaction-native-audit-01.json` | All 325 selected checks and 59,729 observations pass per engine; source and captured binary identities verified |
