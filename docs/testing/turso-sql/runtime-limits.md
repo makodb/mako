@@ -1078,8 +1078,24 @@ queries. The complete focused run executes 3,664 observations, retaining those
 48 differences and one preexisting BLOB concatenation type difference. The
 1,954 older controls and 56 callback-error histories still match. The separate
 C controls pass all 32 checks, with 128 observations and 12 basic assertions.
-Broader Rust, PostgreSQL and SQL qualification is running. The ownership draft
-is uncommitted and has not been qualified on native Mako storage.
+Broader qualification passes 1,881 core unit tests with nine existing ignores,
+421 selected Rust tests, FTS and PostgreSQL compilation, strict C binding lint,
+and all 24,428 frontend SQL tests with 873 existing skips. Core audit 38 retains
+104 findings and introduces none; strict core lint still fails.
+
+The partial ownership checkpoint is
+`02e3426ed9cc77aa16776acec0a2d005ef6323f8`, tree
+`65fdcab2d57084055c349338af09876bee4a671c`. Its full and incremental patches
+are archived. Formatting and a comment correction account for the production
+source differences since the focused C run. Only documentation changed after
+broader qualification. The 48 scalar lifetime differences remain open, and this
+checkpoint has not been qualified on native Mako storage.
+
+Seven new SQL regressions isolate the preexisting BLOB concatenation difference.
+All agree with pinned SQLite; five fail on the captured earlier frontend.
+Two BLOB operands should produce TEXT, preserving their bytes. The failures
+also cover embedded NULs, register reuse and a persisted result's type. The
+implementation is still pending.
 
 ## Source and records
 
@@ -1492,3 +1508,11 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-binding-native-inputs-01.json` | Frozen inputs for the ongoing combined native run; not a passing result |
 | `sql-result-length-edit-01.json`, `sql-result-after-binding-01.json` | Independent unqualified result draft and preserved rebase onto the binding checkpoint |
 | `sql-limits-mainline-39.json` | Mainline already included; no merge required |
+| `sql-binding-native-result-02.json`, `sql-binding-native-audit-02.json` | All 590 continuation rows pass; each engine has 291 selected checks and 29,743 observations, with original failures retained |
+| `sql-result-owner-after-04.json`, `sql-result-owner-row-edit-01.json` | VM build passes but row access panics before recognizing owned results |
+| `sql-result-owner-after-05.json`, `sql-result-owner-after-06.json` | Aggregate and length cases match; sharing unordered compound output fixes 24 scalar histories |
+| `sql-result-owner-expanded-before-01.json`, `sql-result-owner-after-07.json` | Expanded scalar fixture agrees with debug SQLite; sorter replacement reduces 192 differences to 48 |
+| `sql-result-owner-c-controls-01.json`, `sql-result-owner-qualification-01.json` | Older C controls, 2,302 Rust tests, FTS/PG checks, strict C binding lint and 24,428 SQL tests pass |
+| `sql-limits-core-clippy-audit-38.json`, `sql-result-owner-checkpoint-01.json` | No new core lint findings; committed partial ownership source and patch archives |
+| `sql-blob-concat-type-before-01.json` | Seven reference SQL cases reproduce five frontend type failures |
+| `sql-limits-mainline-42.json` | Mainline already included; no merge required |

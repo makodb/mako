@@ -33,7 +33,9 @@ error draft passes 421 selected Rust tests and fixes scalar, aggregate and
 window error propagation. The ownership prototype now retains callback buffers
 in VM registers. All 216 aggregate/window histories match, while 48 of 1,296
 scalar histories still differ in text conversion or ordered compound queries.
-Broader ownership regression checks are running. These runtime
+Ownership regression checks pass 2,302 Rust tests and all 24,428 frontend SQL
+tests. FTS and PostgreSQL compile, strict C binding lint passes, and core lint
+has no new findings. Native ownership qualification remains pending. These runtime
 drafts remain separate from the integrated 89-patch frontend. Full compatibility
 is incomplete.
 
