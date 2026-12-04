@@ -310,10 +310,22 @@ for unnamed derived-table numbering. The expanded metadata probe also retains
 four scalar-subquery declared-type differences. The archived runtime-limit draft
 is still outside the integrated series.
 
-The next work covers scalar-subquery metadata, window expression depths, cold
-schema loading, VALUES syntax and row/schema diagnostics. Unnamed SELECT
-numbering also remains. Instruction and value limits remain incomplete. The
-independent stack guard still rejects some input that SQLite accepts at its default expression-depth
+Checkpoint 13 preserves scalar-subquery source metadata through nested queries,
+views, CTEs, UPDATE RETURNING and schema reprepare. Recursive CTE inputs report
+no database name and derive their declared types from every SELECT arm. The
+change preserves the recursive queue's execution affinities. All 35 Rust
+metadata tests and 18 stack tests pass. The 173 scalar-origin C comparisons and
+157 window controls match SQLite. The full frontend corpus passes 24,283 cases
+with 873 existing skips. Both Mako engines pass twelve selected checks and
+6,290 observations each, plus strict owned SQL/C API Clippy. PostgreSQL
+compilation and C binding Clippy pass; the existing core lint diagnostics are
+unchanged. The expanded window metadata probe now differs only on unnamed
+SELECT numbering. The archived runtime-limit draft remains unintegrated.
+
+The next work covers window expression depths, cold schema loading, VALUES
+syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
+Instruction and value limits remain incomplete. The independent stack guard
+still rejects some input that SQLite accepts at its default expression-depth
 limit.
 
 The previous native checkpoint passes all 27 selected RocksDB checks and

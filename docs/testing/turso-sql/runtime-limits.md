@@ -412,6 +412,47 @@ not remeasured by this metadata change. Mainline is already included at the
 latest fetch. Checkpoint 12 archives the full draft and provider files; the
 runtime-limit patch and broader compatibility and recovery gates remain open.
 
+Checkpoint 13 retains the source column of a scalar subquery when its plan is
+emitted. The retained reference names a leaf table and column, so it does not
+keep the subquery plan alive. UPDATE RETURNING carries this metadata through
+both its read scope and its optional write-set scope. Repreparing after a
+schema change refreshes the declared type and source metadata.
+
+Recursive CTE inputs need deferred type resolution. SQLite reports their table
+and column names with a NULL database name. Their declared types combine the
+initial and recursive SELECT arms in column order. The planner fills a shared
+type cell after those arms are planned. Scalar subqueries keep a reference to
+that cell, including through nested scalar queries. The temporary affinities
+used to derive reported types do not change the queue's execution affinities.
+`ColumnOrigin.database` is now optional to represent the absent database name.
+
+The initial Rust regressions fail before the change. In the expanded standalone
+fixture, 45 of 54 metadata observations and all three schema-reprepare
+observations differ from SQLite before the fix. Two further probes reproduce four mixed-type
+recursive cases and 112 recursive combinations. The permanent fixture includes
+all of these cases, with controls for computed expressions and queries without
+rows. All 173 scalar-origin observations now match SQLite. All 157 window
+metadata controls still match. The broader 72-observation window probe now has
+one difference, for the generated name of an unnamed derived table.
+
+The same source passes all 35 Rust metadata tests, 18 stack tests, PostgreSQL
+compilation and strict C binding Clippy. The full frontend SQL corpus passes
+24,283 cases with 873 existing skips. Core Clippy still reports the existing
+104 errors and one warning, with no new or removed diagnostics. Both native
+engines pass twelve selected checks and 6,290 comparisons each, production and
+test builds, and strict owned SQL/C API Clippy. The catalog registers 257 fixture
+modes in 48 suites, plus its manifest coverage test. No native histories fail
+in this checkpoint.
+
+Intermediate records retain an ATTACH setup failure, the first implementation's
+UPDATE RETURNING failure, and two subsequent compile failures. The setup enables
+the existing experimental ATTACH switch, the implementation preserves the
+RETURNING scope, and the final source fixes the conversion and lifetime errors.
+Mainline is already included after fetch 17. Checkpoint 13 archives the frontend
+patch, provider changes and evidence. Other runtime-limit measurements carry
+forward from checkpoint 11. Runtime integration and the remaining compatibility
+and recovery gates stay open.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -658,3 +699,20 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-window-metadata-review-01.json` | Review patch and passing diff check |
 | `sql-limits-mainline-16.json` | Mainline fetch succeeds; no merge needed |
 | `sql-runtime-limits-checkpoint-12.json` | Full draft and provider archive with remaining gaps |
+| `sql-scalar-origin-before-01.json` | Four new Rust metadata tests fail; 29 existing tests pass |
+| `sql-scalar-origin-fixture-before-02.json` | 45 metadata differences and three reprepare differences |
+| `sql-recursive-origin-affinity-before-01.json` | Four recursive mixed-type differences |
+| `sql-recursive-origin-matrix-before-01.json` | 112 recursive combinations differ before the change |
+| `sql-scalar-origin-after-01.json` | Initial fix retains one UPDATE RETURNING failure |
+| `sql-scalar-origin-after-02.json` | Intermediate conversion compile failure retained |
+| `sql-scalar-origin-after-03.json` | Intermediate closure lifetime compile failure retained |
+| `sql-scalar-origin-after-04.json` | 35 metadata tests, 18 stack tests, PG compile and C binding Clippy pass |
+| `sql-scalar-origin-qualified-01.json` | Final standalone build, C fixtures and full SQL corpus pass |
+| `sql-scalar-origin-fixture-after-01.json` | All 173 scalar-origin C comparisons match |
+| `sql-scalar-origin-window-control-01.json` | All 157 window controls match |
+| `sql-scalar-origin-expanded-window-01.json` | One unnamed SELECT numbering difference remains in 72 observations |
+| `sql-scalar-origin-native-result-01.json` | Both engines pass twelve checks and 6,290 comparisons each |
+| `sql-limits-core-clippy-audit-14.json` | Existing 105 core diagnostics unchanged |
+| `sql-scalar-origin-review-01.json` | Review patch and passing diff check |
+| `sql-limits-mainline-17.json` | Mainline fetch succeeds; no merge needed |
+| `sql-runtime-limits-checkpoint-13.json` | Full draft and provider archive with remaining gaps |
