@@ -265,31 +265,27 @@ tests, 17 stack tests, 184 logical-storage tests and all 24,215 SQL cases with
 and the two-line formatting delta between focused and broader qualification.
 The runtime-limit draft remains outside the integrated frontend patch series.
 
-The VALUES checkpoint preserves SQLite's parse-time coroutine choices, including
-mixed constant and nonconstant rows, first-row affinity, WITH clauses, schema
-parsing and function registration changes. Two parser regressions fail before
-their fixes. All 2,327 segment, 1,027 raw VALUES, 1,417 earlier VALUES and 252
-function-flag observations now match SQLite. The older row-value suite clears
-its direct, FROM and CREATE VIEW differences; 76 enclosing-view differences
-remain. A wider syntax probe retains 13 differences that predate this change.
-Both native engines pass 19 selected checks and 6,888 observations per engine,
-production and fixture builds, and strict owned SQL/C API Clippy. The production
-source passes 50 parser tests, PostgreSQL compilation,
-strict AST/parser/C-binding library Clippy, 1,884 core tests, 17 stack tests,
-184 logical models and all 24,215 frontend SQL cases with 873 existing skips.
-The broader build exposed 13 stale text-value callers in the fuzzer. A separate
-fix in five tooling files preserves raw TEXT bytes in comparisons and passes
-10 shared-oracle tests, 52 fuzzer tests, compilation across all targets and
-strict shared-oracle Clippy. Production source is unchanged by that fix.
-Core's diagnostic baseline remains unchanged. The complete draft and provider
-files are retained in `sql-runtime-limits-checkpoint-09.json`; the runtime-limit
-patch remains outside the integrated series.
+The latest checkpoint preserves the original expression budget while planning
+stored views. Name binding, WHERE/HAVING splitting, LIMIT/OFFSET, RETURNING and
+shared GROUP BY subqueries retain that budget; aliases keep their source
+expression's budget. A Rust regression fails before the fix. All 5,330 expanded
+view observations now match SQLite, as do the older CAST/COLLATE, row-value and
+VALUES suites: 14,788 focused observations in total. Both native engines pass
+17 selected checks and 12,064 observations each, builds and strict owned
+SQL/C API Clippy. The frontend passes 50 parser tests, PostgreSQL compilation,
+1,884 core tests, 18 stack tests, 184 logical models, fuzzer compilation and
+strict AST/parser/C-binding library Clippy. Two older simulator text-decoding
+callers are repaired separately and verified by its build and relevant tests.
+The final source passes 24,215 frontend SQL cases with 873 existing skips;
+core's existing lint diagnostics are unchanged. The complete draft is retained in
+`sql-runtime-limits-checkpoint-10.json`. The runtime-limit patch remains outside
+the integrated series, and the full Mako corpus and compatibility gates remain
+open.
 
-The next expression work covers enclosing queries over views, cold schema
-loading, VALUES syntax, invalid-row/schema diagnostics and window
-compilation. Broader window cases show that a constant view-depth adjustment is
-insufficient. The default scalar boundary matches the tested levels through
-99; deeper input still reaches Turso's earlier stack guard.
+The next work covers window rewrites, cold schema loading, VALUES syntax and
+row/schema diagnostics. Instruction and value limits remain incomplete. The
+independent stack guard still rejects some input that SQLite accepts at its
+default expression-depth limit.
 
 The previous native checkpoint passes all 27 selected RocksDB checks and
 1,383 C observations. Masstree passes 25 checks and 1,365 observations, but catalog initialization fails before

@@ -288,50 +288,53 @@ The focused build precedes a formatting-only reflow of two parser lines;
 `sql-cast-collate-format-01.json` verifies that exact delta. Native, core,
 stack, model and corpus qualification use the final formatted source.
 
-The VALUES checkpoint now retains SQLite's coroutine row ranges in the parsed
-AST. A nonconstant row can end one range, and later constant rows can start
-another. Starting a range requires a first row without affinity and checks that
-row's resolution depth immediately. WITH clauses and stored-schema parsing
-disable new ranges. The parser uses function flags available at parse time;
-changing a registration later does not rewrite cached metadata. SQL execution
-still receives the original rows.
+The VALUES draft retains SQLite's parse-time coroutine ranges, including
+first-row affinity, WITH/schema context and function-registration flags. Its
+qualified results are retained in checkpoint09.
 
-A syntax error on the lookahead that completes a coroutine takes precedence
-over its first-row depth error. Two new parser tests fail before their fixes.
-All 2,327 expanded segment, 1,027 raw VALUES, 1,417 earlier VALUES and 252
-function-flag observations match SQLite. The 4,284-observation row-value suite
-now differs only in its 76 enclosing-view observations. The wider 92-observation
-syntax probe retains 13 preexisting ORDER BY, LIMIT and lexer differences.
-The 34 enclosing-view CAST/COLLATE and ten row-arity diagnostic differences
-remain. Earlier implemented runtime-limit and SQL-length checks still pass;
-the pending groups are instruction count, value length, cold/primed view
-windows, DDL diagnostics and enclosing row-value views.
+Checkpoint10 preserves the original enclosing expression's resolution height
+before name binding, WHERE/HAVING splitting and LIMIT/OFFSET processing. Nested
+queries inherit that budget through stored-view expansion. A scope guard
+restores the caller's budget on success and error. Aliases retain the budget of
+the expression they copy. Shared GROUP BY/result subqueries are checked against
+the largest original budget among their uses, and RETURNING is annotated before
+its subqueries are planned. The metadata does not change AST equality or its
+serialized form.
 
-Both native engines pass 19 selected checks and 6,888 observations each.
-Production, fixture and test builds and strict owned SQL/C API Clippy pass.
-The inventory contains 250 tests: 249 modes across 45 suites and one manifest
-check. The new syntax suite is registered but remains an open failure.
-The production source passes 50 parser tests, PostgreSQL compilation,
-strict AST/parser/C-binding library Clippy, 1,884 core tests with nine existing
-ignores, 17 stack tests, 184 logical models and 24,215 frontend SQL cases
-with 873 existing skips.
-Core Clippy retains its 104 errors and one warning, with no diagnostic changes.
+The new Rust regression fails before the change. An expanded comparison drops
+from 488 differences to zero across 5,330 observations. Its intermediate run
+retains 21 GROUP BY/RETURNING differences, which the follow-up fix clears.
+All 1,820 CAST/COLLATE, 4,284 row-value, 2,327 VALUES-segment and 1,027 raw VALUES
+observations also match SQLite. This closes the previous 34 CAST/COLLATE and
+76 row-value enclosing-view differences. The standalone runtime survey retains
+five known failing groups: instruction count (4), value length (7), cold and
+primed window views (4 each), and DDL diagnostics (24). Earlier implemented
+runtime-limit, SQL-length, reprepare and function-registration checks pass.
 
-The fuzzer build initially fails at 13 callers of the earlier fallible text API.
-That failed record remains retained. A separate five-file tooling change fixes
-schema/diagnostic conversions and preserves raw TEXT bytes in both result
-comparators. All ten shared-oracle tests, 52 fuzzer tests, the build across all
-fuzzer targets and strict shared-oracle Clippy pass afterward. The new byte test
-is included in that full fuzzer run. Its initial test build failed to compile;
-it did not execute the runtime assertion. The source record verifies that this
-delta changes no frontend or provider production code. The SQL corpus and core
-lint audit use the final tree.
+Both native engines pass 17 selected checks and 12,064 observations each,
+production/fixture/test builds and strict owned SQL/C API Clippy. The inventory
+contains 253 tests: 252 modes across 46 suites and one manifest check.
+The production source passes 50 parser tests, PostgreSQL compilation, 1,884 core
+tests with nine existing ignores, 18 stack tests, 184 logical models, fuzzer
+compilation and strict AST/parser/C-binding library Clippy.
 
-Enclosing stored views need the caller's resolution budget. A follow-up probe
-covers 2,470 observations across scalar, IN, EXISTS, CTE, FROM, WHERE, ORDER BY
-and chained-view contexts; 195 differ. Its direct-view cases pass. This is
-expanded coverage of the next known issue, not a regression from the VALUES
-change. These results do not close the full Mako corpus or compatibility gates.
+The simulator build initially fails at two older callers of the fallible text
+API. That failed record is retained. A separate two-file tooling repair
+propagates decoding errors for schema names and integrity-check messages. Its
+build across all targets, five property tests and two execution tests pass.
+The final source passes 24,215 frontend SQL cases with 873 existing skips.
+Core Clippy retains its existing
+104 errors and one warning, with no diagnostic changes; this is not a strict
+core Clippy pass.
+
+The next window probe retains 92 differences across 832 observations. SQLite
+adds a parent SELECT's expression height when emitting a FROM subquery, and its
+window rewrite creates additional FROM queries. A separate six-case SQL
+regression shows that window arguments reject scalar subqueries. SQLite 3.50.4
+returns the expected rows in all six. Other open work includes 13 VALUES
+syntax differences, ten scalar-row-arity diagnostics, cold-schema contexts,
+the stack guard, instruction/value enforcement and the full Mako compatibility
+and recovery gates. This checkpoint does not complete SQLite support.
 
 ## Source and records
 
@@ -517,3 +520,28 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-expression-view-budget-before-01.json` | Expanded enclosing-view budget probe: 195 differences across 2,470 observations |
 | `sql-expression-view-budget-pre-values-01.json` | Earlier immutable library gives identical results for all 2,470 enclosing-view observations |
 | `sql-runtime-limits-checkpoint-09.json` | Complete draft patch, provider files, source identities and open failures |
+| `sql-expression-view-budget-before-03.json` | Expanded 5,330-observation baseline: 488 differences |
+| `sql-view-budget-parser-before-01.json` | New Rust regression executes and fails before the fix |
+| `sql-view-budget-edit-01.json` | Original-root metadata and inherited resolution scopes |
+| `sql-view-budget-edit-02.json` | SQL-generation AST constructor correction |
+| `sql-view-budget-after-01.json` | Initial build failure retained |
+| `sql-view-budget-after-02.json` | Initial regression and library build pass |
+| `sql-view-budget-comparison-01.json` | 21 GROUP BY/RETURNING differences remain after the first fix |
+| `sql-view-budget-edit-03.json` | Shared-query budgets and RETURNING preparation |
+| `sql-view-budget-after-03.json` | Expanded Rust regression and C-library build pass |
+| `sql-view-budget-comparison-02.json` | All 14,788 focused observations match SQLite |
+| `sql-view-budget-register-01.json` | Permanent three-mode native fixture registration |
+| `sql-view-budget-review-01.json` | Review patch and production source tree; diff check passes |
+| `sql-runtime-limits-draft-result-19.json` | Earlier implemented checks pass; five known failing groups remain |
+| `sql-limits-view-native-result-01.json` | Both engines pass 17 checks and 12,064 observations each |
+| `sql-limits-frontend-result-08.json` | Production frontend checks pass; original two-caller simulator failure retained |
+| `sql-simulator-text-edit-01.json` | Exact two-file tooling repair; production code unchanged |
+| `sql-simulator-text-after-01.json` | Simulator build and relevant tests after the repair |
+| `sql-limits-corpus-result-09.json` | Final-source full frontend SQL corpus |
+| `sql-limits-core-clippy-audit-09.json` | Existing core diagnostic baseline unchanged |
+| `sql-limits-mainline-13.json` | Mainline fetch succeeds; latest mainline already included |
+| `sql-expression-window-depth-before-02.json` | Next window probe: 92 differences across 832 observations |
+| `sql-window-argument-before-01.json` | Five window-argument queries reject scalar subqueries; both control queries pass |
+| `sql-window-arguments-sqltest-before-01.json` | Six external SQL regressions fail before the next window-argument fix |
+| `sql-window-arguments-sqlite-01.json` | SQLite 3.50.4 verifies the expected rows for all six regressions |
+| `sql-runtime-limits-checkpoint-10.json` | Complete draft, provider files, identities and open failures |
