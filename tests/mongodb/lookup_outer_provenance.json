@@ -1,0 +1,581 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "7d91d92429d908f2460da6c3b579d9aa343d00a5",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-lookup-outer-v2",
+  "candidate_sha256": "f3245ac7a1b28d47b1081adaa87e3a7e066d49de99fb48036f344575f082ab09",
+  "validation": {
+    "rust_tests": 326,
+    "duplicate_focused_native_checks_excluded": 3,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 300,
+    "runtime": {
+      "exit": 0,
+      "checks": 41341,
+      "results": {
+        "protocol_cases": 14,
+        "lookup_outer_changes": 300,
+        "lookup_missing_foreign": 30,
+        "lookup_local_keys": 64,
+        "lookup_local_key_plans": 34,
+        "lookup_cache_dependencies": 96,
+        "lookup_cache_prefix": 160,
+        "lookup_uncorrelated_cache": 32,
+        "lookup_cache_scope": 80,
+        "lookup_intermediates": 192,
+        "source_memory": 138,
+        "source_memory_types": 66,
+        "source_values": 833,
+        "source_empty": 504,
+        "source_large": 28,
+        "source_zero_skip": 208,
+        "lookup_envelopes": 2412,
+        "lookup_equality": 432,
+        "lookup_pipelines": 693,
+        "aggregate_cases": 3448,
+        "aggregate_transform_cases": 6331,
+        "aggregate_unwind_cases": 2286,
+        "aggregate_sort_cases": 2481,
+        "array_expression_cases": 16221,
+        "aggregate_point_rewrites": 1440,
+        "aggregate_point_values": 2592,
+        "group_execution_cursors": 96,
+        "group_counts": 130
+      }
+    },
+    "distinct_targeted_python": 41341,
+    "node_scenarios": 69,
+    "focused_python_repeated_in_runtime": 810
+  },
+  "source_binding": {
+    "native_manifest": "lookup-outer-native-v2-inputs.json",
+    "runtime_manifests": [
+      "lookup-outer-focused-v2-inputs.json",
+      "lookup-outer-runtime-v2-inputs.json",
+      "lookup-outer-node-all-v2_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/lookup_outer_provenance.json"
+    ]
+  },
+  "retained_attempts": {
+    "baseline": {
+      "commit": "7d91d92429d908f2460da6c3b579d9aa343d00a5",
+      "cases": 300,
+      "differences": 144,
+      "exit": 1
+    },
+    "candidate_v1": {
+      "native_tests": 326,
+      "node": 69,
+      "focused_passing": 510,
+      "failed_group_cases": 300,
+      "differences": 8,
+      "new_difference_labels": 6,
+      "runtime_v1": "prepared and never run"
+    }
+  },
+  "comparison": "Complete returned BSON in order, cursor namespace/liveness and decoded errors. Verify dropped UUID against endpoint listCollections metadata before normalizing only that UUID; raw request/reply frames retained.",
+  "unregistered_followup": {
+    "label": "lookup-outer-foreign-v2",
+    "cases": 336,
+    "differences": 105,
+    "exit": 1,
+    "candidate_pass": false,
+    "excluded_from_passing_totals": true
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1251256,
+    "node_scenarios": 69
+  },
+  "limitations": [
+    "Basic hash/index/nested-loop plans and foreign collection/selected-index dependencies remain incomplete. Initial first-basic-lookup query prefixes support outer-row streaming and residual joined-output buffering. Multiple-join extraction, outer selected-index retention after scan EOF, point/group/limit interactions and broader resource/cursor audits remain incomplete. The separate 336-case foreign mutation matrix retains 105 differences.",
+    "Lookup/unwind coalescing, exact memory/output diagnostics and accounting, spills and broader resource/cancellation audits remain incomplete; 36 reference resource probes are not candidate passes.",
+    "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
+    "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines.",
+    "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",
+    "Classic equality-key construction validates shared BSON sizes and planner diagnostics; basic versus classic key eligibility has initial coverage. Eligible basic joins still materialize local keys for matching. Exact threshold, depth, buffer, optimizer and resource boundaries remain incomplete.",
+    "Exact cache memory boundaries, dependency pruning, incomplete-cache and cancellation behavior beyond the captured shapes remain unaudited; nondeterministic stages/expressions need cache eligibility handling when implemented.",
+    "Initial clause-level bound-variable tracking, constant $documents prefix caching and independent match movement across lookup are supported. Broader optimizer interactions, nested scope/resource boundaries and cancellation audits remain incomplete.",
+    "Basic foreign sources missing at cursor preparation remain empty across later collection/index creation in the captured shapes. Existing collection/index dependency lifetimes, multiple joins and broader preparation/error-order interactions remain incomplete."
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_lookup_outer_focused_v1.py": {
+      "sha256": "b3c5d7ead696547e9c7cc5e9701ce9ea88856ef0f47d01b13f4bc693223f5577",
+      "bytes": 1358
+    },
+    "analyze_lookup_outer_reference_v1.py": {
+      "sha256": "142cbcc33c4960a8801d84f0b260300a88d63a524a8534aa01a8411b31a27d81",
+      "bytes": 1138
+    },
+    "finalize_lookup_outer_v1.py": {
+      "sha256": "fc6a3d099ce27697a1d06727383783742fa143b568c6b064bab85c106daa50e3",
+      "bytes": 10013
+    },
+    "freeze_lookup_outer_final_source_v1.py": {
+      "sha256": "b98156754e8e331a1f1958606e5a7678cb93a8d0a01e5d7eae35c9f944740e00",
+      "bytes": 1812
+    },
+    "lookup-foreign-pins-baseline-v1-analysis.json": {
+      "sha256": "deaf2c31e5f4e706009e1fbee16c387f92da422e9764f2d9b4e822b415688b17",
+      "bytes": 261688
+    },
+    "lookup-missing-commit-v1.json": {
+      "sha256": "8303ec8dcbf2bbbaaf725c97abb399433305af469b021b800872f37d8e8ca9a0",
+      "bytes": 765
+    },
+    "lookup-outer-baseline-v1-analysis.json": {
+      "sha256": "7540c002501f6fe7506a8bcc90ddaebcd423e9cc9464d5af119ff43e88e11e24",
+      "bytes": 1479606
+    },
+    "lookup-outer-baseline-v1-inputs.json": {
+      "sha256": "cf03ab1286dcbcea0c85a0ad74c8a8ccf69886eb4cd29585a5307b77b96d4269",
+      "bytes": 53944
+    },
+    "lookup-outer-baseline-v1-observations.json": {
+      "sha256": "42cc4299f9e732c46aba1cf58af614ff419f4ca52ed2429b91bed280040a9edc",
+      "bytes": 4938517
+    },
+    "lookup-outer-baseline-v1-result.json": {
+      "sha256": "a1d3103cc903bd75a1f4c256737c96d6586f092e134b2fded9d2a6dc001fb6ad",
+      "bytes": 54
+    },
+    "lookup-outer-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-focused-v1-analysis.json": {
+      "sha256": "9d1b3a2e0b109890aac8dc03706fbdd94e53b0e217df52ecbe11163de2ab3e86",
+      "bytes": 17982
+    },
+    "lookup-outer-focused-v1-inputs.json": {
+      "sha256": "0201dfc2acb45a046ef6262186d45c9037f650a8c542555e05ac245c07e113b6",
+      "bytes": 114515
+    },
+    "lookup-outer-focused-v1-lookup_cache_dependencies-observations.json": {
+      "sha256": "fc712ddbdd90ecbbcc880b428ba4fbf36f1099742491aca07a8278be70a0a81e",
+      "bytes": 916900
+    },
+    "lookup-outer-focused-v1-lookup_cache_prefix-observations.json": {
+      "sha256": "bf3bb01f4a09d56a37f0c3253cb2fb9fdfbc939ee1fe72751e1cac115482ab5d",
+      "bytes": 1369352
+    },
+    "lookup-outer-focused-v1-lookup_cache_scope-observations.json": {
+      "sha256": "85d0db20c1d916c52cc650fcd58dc1c1f32dc831bf942b2cfa53e40dafcf9934",
+      "bytes": 606430
+    },
+    "lookup-outer-focused-v1-lookup_local_key_plans-observations.json": {
+      "sha256": "278d20b6ed8480aff83b77cf693ec103f10b39b94ba3400dda225210577e07c1",
+      "bytes": 125472
+    },
+    "lookup-outer-focused-v1-lookup_local_keys-observations.json": {
+      "sha256": "015ab89fb9fcdb3af5df5df215d8dd986e0d8f09c6469e087f54ff4e1be7d157",
+      "bytes": 819552
+    },
+    "lookup-outer-focused-v1-lookup_missing_foreign-observations.json": {
+      "sha256": "fce6f2da4f358853d899a0d5199f22a6ebc6575b2f97531b71991de7f24d4c5a",
+      "bytes": 149360
+    },
+    "lookup-outer-focused-v1-lookup_outer_changes-failure.txt": {
+      "sha256": "6d2f151bf9f5af9b65b2969b0d98ecd0bb442486eaea9f57d8d6da7fa9a46dd7",
+      "bytes": 735
+    },
+    "lookup-outer-focused-v1-lookup_outer_changes-observations.json": {
+      "sha256": "4f311b32ff6b26177a036b43d97af9e8eaa02732c54d88fd158d58f91f45fb2a",
+      "bytes": 7202974
+    },
+    "lookup-outer-focused-v1-lookup_uncorrelated_cache-observations.json": {
+      "sha256": "d7bc5777c9ce2017d7ee02a2c529d72d03557dc53a4f35d7b182378b7a4f2f04",
+      "bytes": 1184956
+    },
+    "lookup-outer-focused-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-focused-v1-reference.log": {
+      "sha256": "6b084ca4a348238e21cb9799fa3a930b0cea40bb5ec08654f4e79548820354d5",
+      "bytes": 11969377
+    },
+    "lookup-outer-focused-v1-result.json": {
+      "sha256": "040fb3102bc91c92807b48bc749e350a7ee6eed9966eb463f9a51c28fba128eb",
+      "bytes": 345
+    },
+    "lookup-outer-focused-v1-results.json": {
+      "sha256": "b4e4e21f15255cbfcac98e1aa8b11ec1d5330011018e3e629a85419f2cbf0e79",
+      "bytes": 278
+    },
+    "lookup-outer-focused-v1-source.zip": {
+      "sha256": "23ec7c8f7731c69d20fab22bf446cb9d05e43bfc455d4242d1d06bd92d5e98b8",
+      "bytes": 1211790
+    },
+    "lookup-outer-focused-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "lookup-outer-focused-v2-inputs.json": {
+      "sha256": "1f0c5fe865c07e10a91bbe7f20f8a0cf5a07676191186d32eb2f88ddcedf7d3d",
+      "bytes": 114515
+    },
+    "lookup-outer-focused-v2-lookup_cache_dependencies-observations.json": {
+      "sha256": "884fa76e046f0d94e336d24ee9682f1ac281c6ebe2c8111080287608551546c2",
+      "bytes": 916900
+    },
+    "lookup-outer-focused-v2-lookup_cache_prefix-observations.json": {
+      "sha256": "358407431876a7aab19ab34355e391914ed9221f7d772a553a10f5e9e0a85023",
+      "bytes": 1369352
+    },
+    "lookup-outer-focused-v2-lookup_cache_scope-observations.json": {
+      "sha256": "5a1e62b985ac411021282ebad682235fa13c0c543d3b80eed16e47c0d66f7c1e",
+      "bytes": 606430
+    },
+    "lookup-outer-focused-v2-lookup_local_key_plans-observations.json": {
+      "sha256": "624a5d4f7a255498c5c0d000450963cd48940c70394efbd32929c345d73a7bbf",
+      "bytes": 125472
+    },
+    "lookup-outer-focused-v2-lookup_local_keys-observations.json": {
+      "sha256": "f6a791de4e9b1755fc3496c3d53a8c6f05471bcecaf24bb7868b5ceba9f4dfa6",
+      "bytes": 819552
+    },
+    "lookup-outer-focused-v2-lookup_missing_foreign-observations.json": {
+      "sha256": "b15efe6eac6337bd235eb1fc18900494578134f1c7053f6293c156e280ef6233",
+      "bytes": 149360
+    },
+    "lookup-outer-focused-v2-lookup_outer_changes-observations.json": {
+      "sha256": "2b90a5e17f6f3deff235aec42b1121ec8dcdfb7ef2f6e3af57c1439bc4dda14a",
+      "bytes": 7204614
+    },
+    "lookup-outer-focused-v2-lookup_uncorrelated_cache-observations.json": {
+      "sha256": "07812cf10638b42ffc9a0665f8fe088dcf65a5812a2cbf92de32163743e7c884",
+      "bytes": 1184956
+    },
+    "lookup-outer-focused-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-focused-v2-reference.log": {
+      "sha256": "362f542489860de2012ac596d8d7a6c5fbc102036e4fa0d5c2dc22c7c473f9b6",
+      "bytes": 11980430
+    },
+    "lookup-outer-focused-v2-result.json": {
+      "sha256": "e9ed37aa5372dff00e5b834b9e844774db5aee52a623e20079907fa857b1c05a",
+      "bytes": 344
+    },
+    "lookup-outer-focused-v2-results.json": {
+      "sha256": "7d6d55ba06150de793a9470b8e0b2d390251f98c665758db91f8a165e876c055",
+      "bytes": 277
+    },
+    "lookup-outer-focused-v2-source.zip": {
+      "sha256": "23ec7c8f7731c69d20fab22bf446cb9d05e43bfc455d4242d1d06bd92d5e98b8",
+      "bytes": 1211790
+    },
+    "lookup-outer-focused-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup-outer-foreign-v2-analysis.json": {
+      "sha256": "807336735492ac2edf0488181e8a04aa5de5ab1aa9b90feab2efd226b8000522",
+      "bytes": 224674
+    },
+    "lookup-outer-foreign-v2-inputs.json": {
+      "sha256": "6a204749d6b19fb5c1ea818fcf81a165e0059c882c0072b4bec2994b47b615ae",
+      "bytes": 167790
+    },
+    "lookup-outer-foreign-v2-observations.json": {
+      "sha256": "0850b7d75dd0e11ed80842801934d5f47623b7d6f90c8a7103098b1347cfbddb",
+      "bytes": 1426255
+    },
+    "lookup-outer-foreign-v2-result.json": {
+      "sha256": "410a427370b7a04644043accd044fbc1c2a6fa7544ee6b72797e76b18d36b4bb",
+      "bytes": 54
+    },
+    "lookup-outer-foreign-v2-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-foreign-v2-source.zip": {
+      "sha256": "efbe6ef73f58be34194d3e75c3abafd9f790ff4dcbb27f9ab65f7cf4d4a2506b",
+      "bytes": 1201367
+    },
+    "lookup-outer-native-v1-inputs.json": {
+      "sha256": "5720ed904eb368ebe5b7ed864a3204c89cecee91ac2d251bbbc0abbb519c6da2",
+      "bytes": 57695
+    },
+    "lookup-outer-native-v1-result.json": {
+      "sha256": "834450576e4addfea25f76a8fc8b638e92f96421b00b1a290f7bfcc7bdddcdc0",
+      "bytes": 1886
+    },
+    "lookup-outer-native-v1-source.zip": {
+      "sha256": "aae022234d66848e40f6f92b3bfdec0767ec5490e45bb4e40f9b55c8df017432",
+      "bytes": 2811722
+    },
+    "lookup-outer-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup-outer-native-v1.log": {
+      "sha256": "726c98aca7b3ac0625a3ca1754c70a63c7cacb1178663b5fdada813b82430eba",
+      "bytes": 55436
+    },
+    "lookup-outer-native-v2-inputs.json": {
+      "sha256": "e7cd10bc28fe708b941ce2afc27b2bc8d67b87ad9cc9e5c1015c8d6b39f050a6",
+      "bytes": 57695
+    },
+    "lookup-outer-native-v2-result.json": {
+      "sha256": "b13a768e3806f7653aad3d55876eb991f416a59a6e15aeafed0ded6b50db3bd8",
+      "bytes": 1886
+    },
+    "lookup-outer-native-v2-source.zip": {
+      "sha256": "00b8e2e906346a6ee058003f24dcef039ed098f3c2bbebd6501753ca13db0dfe",
+      "bytes": 2811625
+    },
+    "lookup-outer-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup-outer-native-v2.log": {
+      "sha256": "3bd3d82a11a2c8cde6b2a65c6e098ad68e92a81ee61b7b797d326abc6d0e1c01",
+      "bytes": 55436
+    },
+    "lookup-outer-node-all-v1-frozen.zip": {
+      "sha256": "59a7494da29514639eb61a99ae0fb674b7f4c2dc8c084eead895fad6fbce6533",
+      "bytes": 1199706
+    },
+    "lookup-outer-node-all-v1-native-binding.json": {
+      "sha256": "18d997f11d13a1e7cddd1e1eb4d2c2fc8284ffeba81e216f53bb00482301aa52",
+      "bytes": 60799
+    },
+    "lookup-outer-node-all-v1_inputs.json": {
+      "sha256": "37b182bba07b0841351a61c5859a02e09912389daba2dde13e043f9afcd0c145",
+      "bytes": 53680
+    },
+    "lookup-outer-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-node-all-v1_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "lookup-outer-node-all-v2-frozen.zip": {
+      "sha256": "59a7494da29514639eb61a99ae0fb674b7f4c2dc8c084eead895fad6fbce6533",
+      "bytes": 1199706
+    },
+    "lookup-outer-node-all-v2-native-binding.json": {
+      "sha256": "a6210d5d83b56fa00e3f235604fbbe3fc26d13597e34160b55e96aee3cacf0a7",
+      "bytes": 60799
+    },
+    "lookup-outer-node-all-v2_inputs.json": {
+      "sha256": "2b57778d52c735f0761906a84abacef4ca4f9636be6fec6c82561add829af9be",
+      "bytes": 53680
+    },
+    "lookup-outer-node-all-v2_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-node-all-v2_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "lookup-outer-reference-v1-analysis.json": {
+      "sha256": "0d13e526177912ea5b190c20ea19cf39104546c4c1605b41748a7f725350222e",
+      "bytes": 1481390
+    },
+    "lookup-outer-reference-v1-inputs.json": {
+      "sha256": "de291ef11e77edd749852e774e1ee127193839527316255cc8167d9d23830c5f",
+      "bytes": 53846
+    },
+    "lookup-outer-reference-v1-observations.json": {
+      "sha256": "ee642a55a11bf6eb974e7334b314711d44cbc057677311df5083eba9e98b6d06",
+      "bytes": 3952981
+    },
+    "lookup-outer-reference-v1-result.json": {
+      "sha256": "bcf4476a810c336c7abddc853005c41ebc56adec93a3824623dda073d05868be",
+      "bytes": 32
+    },
+    "lookup-outer-reference-v1-server.log": {
+      "sha256": "adaec95ebdca5c5946fcce9113918993d08c27b282566a75b1ef5f1ca50a4b32",
+      "bytes": 7107735
+    },
+    "lookup-outer-runtime-v2-aggregate_point_rewrites-observations.json": {
+      "sha256": "451ef1db09a61260fb9586bdd4a1f2a8fe429fc3c001b662bdc85c240dc61cde",
+      "bytes": 2866178
+    },
+    "lookup-outer-runtime-v2-aggregate_point_values-observations.json": {
+      "sha256": "bf42ecc874ee3ac12e845eeafb63c059f9e4dc2ebbf29b20a4a681c556a68023",
+      "bytes": 5165422
+    },
+    "lookup-outer-runtime-v2-inputs.json": {
+      "sha256": "1f0c5fe865c07e10a91bbe7f20f8a0cf5a07676191186d32eb2f88ddcedf7d3d",
+      "bytes": 114515
+    },
+    "lookup-outer-runtime-v2-lookup_cache_dependencies-observations.json": {
+      "sha256": "d3e81ffb9faebef147acbc960c85356cd5333689f0ec42265180ba0f5310e569",
+      "bytes": 916900
+    },
+    "lookup-outer-runtime-v2-lookup_cache_prefix-observations.json": {
+      "sha256": "ae9a67b42aef3a304c485db1b318823e43df9b723836f14c0320b567f8333a04",
+      "bytes": 1369352
+    },
+    "lookup-outer-runtime-v2-lookup_cache_scope-observations.json": {
+      "sha256": "e3f698eafac13ed3f70ae737c8b8a0e973d0d63c0a7bcad6bc46162f176e131d",
+      "bytes": 606430
+    },
+    "lookup-outer-runtime-v2-lookup_envelopes-observations.json": {
+      "sha256": "09021d8818c6512ef45adcb15038ded3499d461c16972efa7741bab2dbb54eaf",
+      "bytes": 4874792
+    },
+    "lookup-outer-runtime-v2-lookup_equality-observations.json": {
+      "sha256": "5a900bb72f6c2bb91e50cb9fc06b71c74393cdedd4aaaf201e864c6b157c5461",
+      "bytes": 175292472
+    },
+    "lookup-outer-runtime-v2-lookup_intermediates-observations.json": {
+      "sha256": "50cc1d53e86eade57b1f4c975cc51db4799540f64d8676a1274fe35b3958e875",
+      "bytes": 499190
+    },
+    "lookup-outer-runtime-v2-lookup_local_key_plans-observations.json": {
+      "sha256": "7d31e267e11abf4e05023aad3e7dd0bf56f9d40cc8e4463e958081e3e1091917",
+      "bytes": 125472
+    },
+    "lookup-outer-runtime-v2-lookup_local_keys-observations.json": {
+      "sha256": "d0dd0cb9abc969d9c344a6f3eabcf51b7ee05e6c9ba5247d0331817414e48f35",
+      "bytes": 819552
+    },
+    "lookup-outer-runtime-v2-lookup_missing_foreign-observations.json": {
+      "sha256": "12c8bc3897a279ac035f19138e508de063e48dbc9558106c859cea1167207561",
+      "bytes": 149360
+    },
+    "lookup-outer-runtime-v2-lookup_outer_changes-observations.json": {
+      "sha256": "600bda9f1842e8cabf38c85c26c844990d9c7ea16bbe9c5f2c8be14fec6585be",
+      "bytes": 7204614
+    },
+    "lookup-outer-runtime-v2-lookup_pipelines-observations.json": {
+      "sha256": "2b6beb70aa879a8625c132a4e9bf3917c2e235a74d73d4795aa091959bdc3fe5",
+      "bytes": 2246490
+    },
+    "lookup-outer-runtime-v2-lookup_uncorrelated_cache-observations.json": {
+      "sha256": "f6605c565078dc89a2322fb5deefc25899665bcfc7507beacd98ae3c460d0685",
+      "bytes": 1184956
+    },
+    "lookup-outer-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-outer-runtime-v2-reference.log": {
+      "sha256": "c6dad1de1500ebbbd3179b936e4a85f98e718201f7b98d27cec5ba9b28f3ab6f",
+      "bytes": 37659103
+    },
+    "lookup-outer-runtime-v2-result.json": {
+      "sha256": "a2f1d6ddce894755d8c3155f714aefb8159706921aaefe479efa10f8afd25ed0",
+      "bytes": 936
+    },
+    "lookup-outer-runtime-v2-results.json": {
+      "sha256": "fbd3053bf12638be057ebe2839fa3fc3cc2bfbcebe72fa35212211e03df51064",
+      "bytes": 829
+    },
+    "lookup-outer-runtime-v2-source.zip": {
+      "sha256": "23ec7c8f7731c69d20fab22bf446cb9d05e43bfc455d4242d1d06bd92d5e98b8",
+      "bytes": 1211790
+    },
+    "lookup-outer-runtime-v2-source_memory-observations.json": {
+      "sha256": "76d61a7596a33669030b04260186b177c6deb19227976fee45b3fc755d96621a",
+      "bytes": 161255
+    },
+    "lookup-outer-runtime-v2-source_memory_types-observations.json": {
+      "sha256": "c3a4391233bed9fbea9b14e44719792f93586b7498d6486717ad79c1c9064b64",
+      "bytes": 74363
+    },
+    "lookup-outer-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup-pins-reference-v1-analysis.json": {
+      "sha256": "9972404ab57d28b2a05991103cab41b3c197591ae90ff7eb721882c1b075df79",
+      "bytes": 766603
+    },
+    "lookup-pins-reference-v1-inputs.json": {
+      "sha256": "718234c6d03cd7af260637c79a0a22b45137c197562f4cf0064c6f3425dba92b",
+      "bytes": 52270
+    },
+    "lookup-pins-reference-v1-observations.json": {
+      "sha256": "c1033a005af2d7d30ece39de59199585deb48e3fbc0d519e5b7dc37403fd3ff2",
+      "bytes": 1256025
+    },
+    "lookup-pins-reference-v1-result.json": {
+      "sha256": "f362bff301a8cd6bd39865bfc270a3c07b14d7514c78024746dcdecf9bf0ce35",
+      "bytes": 32
+    },
+    "lookup-pins-reference-v1-server.log": {
+      "sha256": "b4537b105678e7cab34f62e982f4f998d207bedb7bb8ea793a4e4e17850c4151",
+      "bytes": 3824781
+    },
+    "lookup_foreign_pin_cases_v2.py": {
+      "sha256": "827da643c3cd36315a0ab456bc769fb7be9215c0b32ac38de1baf03e2034fa1c",
+      "bytes": 4286
+    },
+    "lookup_outer_probe_cases_v1.py": {
+      "sha256": "4909078f4bf4914b024606674f23e668710028698e37f56b83dac49d1df1747e",
+      "bytes": 4658
+    },
+    "mako-mongodb-lookup-outer-v1": {
+      "sha256": "a771563ac0cf6223613b1bd2a8e0fb3ba44860da7e44becf77efcd47f0ae4d40",
+      "bytes": 84209216
+    },
+    "mako-mongodb-lookup-outer-v2": {
+      "sha256": "f3245ac7a1b28d47b1081adaa87e3a7e066d49de99fb48036f344575f082ab09",
+      "bytes": 84166136
+    },
+    "probe_lookup_outer_v1.py": {
+      "sha256": "795208372019c103761ff6375323c80e6c4f91a348a7e92ed7fb1dd099359638",
+      "bytes": 2387
+    },
+    "record_lookup_outer_commit_v1.py": {
+      "sha256": "419c3a3bcadce3da2b5df852e2d2005d81ca8583db887808670b75da16ba20da",
+      "bytes": 1432
+    },
+    "run_lookup_outer_baseline_v1.py": {
+      "sha256": "584dae6067fa596160d564f8ad09790bd838d9493696c392012cc79ac2e492de",
+      "bytes": 3224
+    },
+    "run_lookup_outer_focused_v1.py": {
+      "sha256": "29125bba5b3176b0314bc0caa367212587246345da4c4372ce0213e8359f71fd",
+      "bytes": 4825
+    },
+    "run_lookup_outer_focused_v2.py": {
+      "sha256": "42eb92cd5fe96af036dd71bcc98e3b13d256b9f982eccc9b4704683fdb3b8990",
+      "bytes": 4825
+    },
+    "run_lookup_outer_foreign_v2.py": {
+      "sha256": "7c36592726810fa3da6a5df2d7b89762110d04a23df84d9e7d9b916cf1b3e0cc",
+      "bytes": 3357
+    },
+    "run_lookup_outer_native_v1.py": {
+      "sha256": "53f7731502182b4ddd1ad2612da6919cf5f098f05cf428de3e0519e8a8ff3da4",
+      "bytes": 3073
+    },
+    "run_lookup_outer_native_v2.py": {
+      "sha256": "89fe3f25536a8a02a2efcbd70a115a43d497fdf2d385e84f3ab86374f638786a",
+      "bytes": 3073
+    },
+    "run_lookup_outer_node_all_v1.py": {
+      "sha256": "429c260bdc65df7f75b9e9105016ad2288c3ba8cac91ecf695ad5ffd32ec9485",
+      "bytes": 3038
+    },
+    "run_lookup_outer_node_all_v2.py": {
+      "sha256": "a91fa6980e1733b99c626d9808d4abc77e1d58726fed175016de51aceae57fe6",
+      "bytes": 3038
+    },
+    "run_lookup_outer_runtime_v1.py": {
+      "sha256": "769f43ed0df6fff4d6cee0ed0969e3d9e0f576417132c3dd5b3fa8372e03f1ad",
+      "bytes": 5713
+    },
+    "run_lookup_outer_runtime_v2.py": {
+      "sha256": "ae90f073668b6500682a43c95c85a1bbb7113e314368c746dc4b978e6bf9239f",
+      "bytes": 5713
+    }
+  }
+}

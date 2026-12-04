@@ -169,17 +169,47 @@ impl Pipeline {
         collection: &str,
         generation: Option<[u8; 12]>,
     ) -> Result<()> {
+        if self.source_prefix.is_some() {
+            let mut bytes = 0usize;
+            loop {
+                crate::session_cache::check_interrupt()?;
+                let (rows, more) = self
+                    .source_prefix
+                    .as_mut()
+                    .unwrap()
+                    .page_values(tx, database, collection, generation)?;
+                for row in rows {
+                    bytes = bytes.saturating_add(self.push_source(row)?);
+                }
+                if !more {
+                    self.close_source(0);
+                    break;
+                }
+                if bytes > SOURCE_BYTES
+                    || (self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count)
+                {
+                    if self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count
+                    {
+                        self.source_batch_count =
+                            self.source_batch_count.checked_mul(2).unwrap_or(0);
+                    }
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        if self.native_query {
+            self.source_batch_count = 1;
+        }
         if generation.is_none() {
             self.close_source(self.source_end);
             self.cutoff = None;
             return Ok(());
         }
         if tx.collection_generation(database, collection)? != generation {
-            return Err(Error::new(
-                175,
-                "QueryPlanKilled",
-                "collection was dropped or renamed",
-            ));
+            return Err(self.source_dropped());
         }
         if let Some(secondary) = &self.secondary {
             secondary.validate(tx, database, collection)?;
@@ -650,6 +680,11 @@ impl Pipeline {
         batch: &mut Batch,
     ) -> Result<()> {
         loop {
+            if self.native_query {
+                if let Some(cutoff) = self.cutoff.take() {
+                    self.close_source(cutoff + 1);
+                }
+            }
             let (start, value) = if let Some(expansion) = self.next_expansion()? {
                 expansion
             } else {

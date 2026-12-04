@@ -6496,3 +6496,45 @@ safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
 remain attributed to their own commits. Inventory counts remain 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Lookup query prefixes and outer collection lifetime
+
+The first eligible basic lookup now runs in a separate query prefix. A terminal
+prefix requests outer rows individually, so later updates and deletes affect
+unconsumed rows. Residual stages consume buffered joined results instead, using
+the existing initial 32-row queue and four-MiB source budget. Source UUIDs are
+captured during preparation. A native prefix retains its outer collection
+dependency through group output and until prefix EOF, even after the raw scan
+has finished. A parent can release an exhausted prefix while keeping buffered
+results. Group opening validation preserves stage order across the split.
+
+The 300 new comparisons cover ten pipeline shapes, indexed and unindexed foreign
+collections, five outer mutations and initial batches of zero, one and three.
+They compare complete returned BSON, cursor namespace/liveness and decoded
+errors. Collection-drop UUIDs are checked against each endpoint's captured
+metadata before normalizing that UUID alone. The reference captures distinguish
+bare native restore errors from errors wrapped while a residual pipeline pulls
+the prefix. All 144 differences in the preceding committed binary are resolved.
+
+The first candidate retained eight cursor-exhaustion differences for limits
+after lookup, including six previously passing labels. The corrected candidate
+keeps those cursors open after their last limited row until the next getMore
+observes EOF. Failed source snapshots, binaries and request/reply captures are
+retained. Validation passes 41,341 targeted Python checks, 326 distinct native
+tests, formatting, strict Clippy/build and 69 Node scenarios. The 810-check
+focused run and three repeated native checks are excluded from distinct totals.
+See `tests/mongodb/lookup_outer_provenance.json`.
+
+A separate unregistered 336-case foreign-mutation matrix now has 105
+differences, down from 117: buffering joined output resolves twelve project-after
+cases. This group is excluded from passing totals. Foreign hash/index/nested-loop
+strategies and foreign collection/index dependencies remain incomplete. Broader
+prefix extraction, multiple joins, outer selected-index retention after scan EOF,
+point/group/limit interactions and resource boundaries need further auditing.
+
+The registered full-suite expectation is 1,251,256 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
+remain attributed to their own commits. Inventory counts remain 39 partial and
+121 pending commands, 16 partial and 31 pending aggregation stages. Completion
+and inventory audit remain false.

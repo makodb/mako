@@ -322,10 +322,14 @@ impl Lookup {
         &self.output
     }
 
-    // This controls BSON construction limits, not foreign join plan execution.
-    // Native hash/index/nested-loop execution is tracked separately.
+    // Key construction and query-prefix eligibility share this classification.
+    // Foreign hash/index/nested-loop strategies are tracked separately.
     pub fn set_classic_keys(&mut self, classic: bool) {
         self.classic_keys = classic || !self.basic;
+    }
+
+    pub fn basic_query(&self) -> bool {
+        !self.classic_keys
     }
 
     pub fn prepare(&mut self, tx: &mut DocumentTransaction<'_>, database: &str) -> Result<()> {

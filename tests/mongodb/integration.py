@@ -38,6 +38,7 @@ from lookup_cache_dependencies_cases import lookup_cache_dependencies
 from lookup_local_key_cases import lookup_local_keys
 from lookup_local_key_plan_cases import lookup_local_key_plans
 from lookup_missing_foreign_cases import lookup_missing_foreign
+from lookup_outer_cases import lookup_outer_changes
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1404,6 +1405,7 @@ def main():
                                     + lookup_local_keys(addresses, client)
                                     + lookup_local_key_plans(addresses, client)
                                     + lookup_missing_foreign(addresses, client)
+                                    + lookup_outer_changes(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
                                     + aggregate_let_pipeline(addresses, client)

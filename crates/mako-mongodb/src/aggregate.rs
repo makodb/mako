@@ -37,6 +37,10 @@ pub(crate) struct Pipeline {
     pending: Option<Value>,
     cutoff: Option<usize>,
     source_done: bool,
+    source_uuid: Option<bson::Uuid>,
+    source_prefix: Option<Box<Pipeline>>,
+    native_query: bool,
+    native_nested: bool,
     finish: usize,
     done: bool,
     first: bool,
@@ -322,6 +326,9 @@ impl Batch {
 impl Pipeline {
     pub fn set_api_strict(&mut self, strict: bool) {
         self.api_strict = strict;
+        if let Some(prefix) = &mut self.source_prefix {
+            prefix.set_api_strict(strict);
+        }
         if let Some(trial) = &mut self.source_trial {
             trial.set_api_strict(strict);
         }
@@ -832,6 +839,10 @@ impl Pipeline {
             pending: None,
             cutoff: None,
             source_done: false,
+            source_uuid: None,
+            source_prefix: None,
+            native_query: false,
+            native_nested: false,
             finish: 0,
             done: false,
             first: true,
@@ -861,7 +872,44 @@ impl Pipeline {
         if replaying {
             pipeline.close_source(0);
         }
-        Ok(pipeline)
+        if collection_source {
+            pipeline.split_lookup_prefix()
+        } else {
+            Ok(pipeline)
+        }
+    }
+
+    fn split_lookup_prefix(mut self) -> Result<Self> {
+        let Some(join) = self
+            .stages
+            .iter()
+            .position(|stage| matches!(stage, Stage::Lookup(lookup) if lookup.basic_query()))
+        else {
+            return Ok(self);
+        };
+        let mut end = join + 1;
+        if !self.stages[..join]
+            .iter()
+            .any(|stage| matches!(stage, Stage::Group(_)))
+        {
+            while matches!(self.stages.get(end), Some(Stage::Skip(_) | Stage::Limit(_))) {
+                end += 1;
+            }
+        }
+        let residual = self.stages.split_off(end);
+        self.native_query = true;
+        self.source_batch_count = 1;
+        if residual.is_empty() {
+            return Ok(self);
+        }
+        // The child produces the executable prefix. The parent retains the
+        // ordinary source queue so residual stages see buffered joined values.
+        let cache = self.lookup_input_cache.take();
+        let mut parent = Self::from_stages(residual, &Hint::None, false, 0)?;
+        parent.lookup_input_cache = cache;
+        self.native_nested = true;
+        parent.source_prefix = Some(Box::new(self));
+        Ok(parent)
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {
@@ -875,7 +923,7 @@ impl Pipeline {
         storage: Option<(&mut DocumentTransaction<'_>, &str)>,
     ) -> Result<Option<Value>> {
         let output = self.apply_range_with_storage(value, start, self.stages.len(), storage)?;
-        if !self.query_plan {
+        if !self.query_plan && !self.native_query {
             if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
                 if self.stages[..=cutoff]
                     .iter()
@@ -1042,12 +1090,26 @@ impl Pipeline {
     }
 
     fn close_source(&mut self, finish: usize) {
+        self.source_prefix = None;
         self.source_branches = None;
         self.source_trial = None;
         self.secondary = None;
         self.source_done = true;
         self.finish = self.finish.max(finish);
         self.after = None;
+    }
+
+    fn source_dropped(&self) -> Error {
+        let message = self.source_uuid.as_ref().map_or_else(
+            || "collection was dropped or renamed".to_string(),
+            |uuid| format!("collection dropped. UUID {uuid}"),
+        );
+        let error = Error::new(175, "QueryPlanKilled", message);
+        if self.native_query && !self.native_nested {
+            error.before_execution()
+        } else {
+            error
+        }
     }
 
     fn full_batch(&mut self, batch: Batch, first: bool) -> (Rows, bool) {
@@ -1121,16 +1183,11 @@ impl Pipeline {
         let first = std::mem::replace(&mut self.first, false);
         // A source missing at cursor creation remains empty after later creates.
         // A drained source no longer depends on the collection's incarnation.
-        if self.query_plan
-            && !self.source_done
+        if ((self.query_plan && !self.source_done) || (self.native_query && !self.done))
             && generation.is_some()
             && tx.collection_generation(database, collection)? != generation
         {
-            return Err(Error::new(
-                175,
-                "QueryPlanKilled",
-                "collection was dropped or renamed",
-            ));
+            return Err(self.source_dropped());
         }
         if self.query_plan && !self.source_done {
             if let Some(secondary) = &self.secondary {
@@ -1138,11 +1195,7 @@ impl Pipeline {
             }
         }
         if first && generation.is_some() {
-            for stage in &self.stages {
-                if let Stage::Group(group) = stage {
-                    group.validate_open()?;
-                }
-            }
+            self.validate_open_groups()?;
         }
         if generation.is_some() {
             if let Some(secondary) = &mut self.secondary {
@@ -1252,6 +1305,18 @@ impl Pipeline {
             }
         }
         self.finish_batch(batch, first, Some((tx, database)))
+    }
+
+    fn validate_open_groups(&self) -> Result<()> {
+        if let Some(prefix) = &self.source_prefix {
+            prefix.validate_open_groups()?;
+        }
+        for stage in &self.stages {
+            if let Stage::Group(group) = stage {
+                group.validate_open()?;
+            }
+        }
+        Ok(())
     }
 
     fn finish_batch(

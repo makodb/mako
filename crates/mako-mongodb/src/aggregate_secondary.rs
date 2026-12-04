@@ -288,6 +288,9 @@ impl Pipeline {
         hint: &Hint,
         exists: bool,
     ) -> Result<()> {
+        if let Some(prefix) = &mut self.source_prefix {
+            return prefix.resolve_hint(tx, database, collection, hint, exists);
+        }
         let query = match self.stages.first() {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,
@@ -318,6 +321,11 @@ impl Pipeline {
         } else {
             None
         };
+        if self.source_uuid.is_none() {
+            self.source_uuid = tx
+                .collection_read_identity(database, collection)?
+                .map(|(_, uuid)| uuid);
+        }
         for stage in &mut self.stages {
             if let Stage::Lookup(lookup) = stage {
                 lookup.prepare(tx, database)?;
