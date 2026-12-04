@@ -566,14 +566,39 @@ The expanded Rust baseline passes 29 cases and fails the same eight. A later
 cleanup reuses the ORDER BY and UPDATE expression boxes and makes terminal
 rewriting borrow an aggregate slice. Audit 19 introduces no diagnostics and
 removes the existing UPDATE diagnostic, leaving 104 baseline diagnostics.
-It is still not a strict core Clippy pass. The callback failures are the next
-work; the full-corpus result above applies to the archived source before this
-cleanup.
+It is still not a strict core Clippy pass. The full-corpus result above applies
+to the archived source before this cleanup.
+
+The fourth prototype fixes direct output alias classification. It distinguishes
+`ORDER BY s` from `ORDER BY s + 0`, retains parentheses and COLLATE wrappers,
+and handles aliases of computed projections. Those changes fix five of the
+eight failures. Projection and sort-key scalar subqueries now run after a row
+passes WHERE. That fixes the two empty-window cases and three additional
+ordinary SELECT controls. The expanded 45-case Rust and C suites each pass 44
+cases. The remaining correlated sort calls the callback six times instead of
+SQLite's twelve.
+
+The exact production tree `a23499fb53e795a28bab7a87d85cd9f655d53e0b` passes all
+49 depth/stack tests, 35 metadata tests, 2,496 window SQL cases and 17,873 existing
+C controls. PostgreSQL compilation and strict AST Clippy pass. The full frontend
+corpus passes 24,283 cases with 873 existing skips. Core audit 20 introduces no
+diagnostics and retains the 104 baseline diagnostics. The full draft and provider
+files are saved in `sql-window-codegen-prototype-04.json`.
+
+The next 17-case probe retains ten differences. One repeats the known correlated
+sort failure; the others cover correlated aliases, nested scalar queries, local
+table scopes, aggregates and EXISTS. Three cases return wrong rows. The alias
+controls pass, including multiple windows in a selected expression and
+likely/unlikely/likelihood wrappers. Sixteen distinct queries are registered
+as additional Rust and C regressions, bringing the fixture to 61 cases. The
+expanded Rust baseline passes 51 cases and fails ten. The next rewrite must
+retain scalar queries in the window layer that uses them
+and project only their correlated outer columns through generated inputs.
 
 Named-depth probe 02 retains 30 differences in 1,995 observations, down from
 97. Both parent modes now match. Depth-edge probe 02 still retains 65 differences
 in 2,520 observations. No native Mako run qualifies this new source; the prior
-native results apply to prototype 02. Mainline fetch 23 again finds `ad12db5ee`
+native results apply to prototype 02. Mainline fetch 24 again finds `ad12db5ee`
 already included. Runtime API integration and full SQLite compatibility remain
 open.
 

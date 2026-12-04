@@ -383,12 +383,33 @@ diagnostics, introduces none, and removes the existing UPDATE warning. The expan
 callback matrix retains eight differences in 37 cases, covering aliases inside
 expressions, wrapped aliases, correlated sort keys and empty inputs. Eighteen
 additional Rust regressions reproduce eight failures, with 29 of the 37 cases
-passing. The next pass fixes the remaining callback cases before further native
-qualification. The named-window depth
+passing. The named-window depth
 probe now retains 30 differences, down from 97; the separate depth-edge probe
 still retains 65. There is no new native Mako qualification for this prototype,
 and runtime API integration remains open. Mainline fetch 23 again finds
 `ad12db5ee` already included.
+
+The fourth prototype fixes five alias cases and both empty-window cases. Direct
+output aliases retain their selected values, including parentheses, COLLATE and
+computed projections; aliases within larger ORDER BY expressions remain separate
+expressions. Scalar projection and sort-key subqueries run after row filtering.
+Eight additional controls cover ordinary SELECT, VALUES, aggregates and LIMIT;
+three ordinary SELECT failures also pass after the timing fix. The Rust and C
+suites each pass 44 of 45 cases. One correlated sort failure remains.
+
+`sql-window-codegen-prototype-04.json` preserves the exact source and provider
+files. All 49 depth/stack tests, 35 metadata tests, 17,873 existing C comparisons
+and 2,496 window SQL cases pass. The full frontend corpus passes 24,283 cases
+with 873 existing skips. PostgreSQL compilation and strict AST Clippy pass;
+core audit 20 introduces no diagnostics and retains 104 baseline diagnostics.
+A further 17-case probe finds ten correlation and scalar-placement differences,
+including the known failure and three queries with wrong rows. Its alias
+controls pass. Sixteen distinct queries are added to the regression suite,
+bringing it to 61 cases. The expanded Rust baseline passes 51 and fails ten.
+The next pass retains each scalar query in its window
+layer and moves only the correlated column inputs. Native Mako qualification,
+runtime API integration and full compatibility remain open. Mainline fetch 24
+confirms `ad12db5ee` is already included.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
