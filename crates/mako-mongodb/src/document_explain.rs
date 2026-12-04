@@ -69,8 +69,24 @@ impl Cursor {
                     branches: None,
                     disable_point: false,
                     ..
-                } if query.literal_id && query.fast_point_id().is_some() && self.skip == 0 => {
-                    doc! {"stage":"EXPRESS_IXSCAN", "keyPattern":"{ _id: 1 }", "indexName":"_id_"}
+                } if query.fast_point_id().is_some()
+                    && self.skip == 0
+                    && (query.literal_id
+                        || !request
+                            .command
+                            .get_document("sort")
+                            .is_ok_and(|sort| !sort.is_empty())) =>
+                {
+                    if !query.literal_id
+                        && request
+                            .command
+                            .get_document("projection")
+                            .is_ok_and(|projection| !projection.is_empty())
+                    {
+                        crate::explain::point_fetch(query.fast_point_id().unwrap())?
+                    } else {
+                        doc! {"stage":"EXPRESS_IXSCAN", "keyPattern":"{ _id: 1 }", "indexName":"_id_"}
+                    }
                 }
                 CursorSource::Data {
                     query,

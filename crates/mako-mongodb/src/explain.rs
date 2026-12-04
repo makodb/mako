@@ -163,6 +163,26 @@ pub(crate) fn help() -> Document {
     doc! {"help":"help for: explain explain database reads and writes", "ok":1.0}
 }
 
+pub(crate) fn point_fetch(value: &bson::Bson) -> Result<Document> {
+    let mut formatted = Vec::new();
+    crate::bson_diagnostic::value(&mut formatted, value)?;
+    let mut interval = Vec::with_capacity(formatted.len() * 2 + 4);
+    interval.push(b'[');
+    interval.extend_from_slice(&formatted);
+    interval.extend_from_slice(b", ");
+    interval.extend_from_slice(&formatted);
+    interval.push(b']');
+    let interval = match String::from_utf8(interval) {
+        Ok(value) => bson::Bson::String(value),
+        Err(error) => bson::Bson::RawString(error.into_bytes()),
+    };
+    Ok(
+        doc! {"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_id":1},
+        "indexName":"_id_","isMultiKey":false,"isUnique":true,"isSparse":false,"isPartial":false,
+        "indexVersion":2,"direction":"forward","indexBounds":{"_id":[interval]}}},
+    )
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Counters {
     pub documents: i64,
@@ -245,6 +265,14 @@ pub(crate) fn execution_stages(plan: &mut Document, counters: Counters, below_so
             plan.insert("docsExamined", counters.documents);
             plan.insert("keysExamined", counters.keys);
             counters.projected
+        }
+        "IXSCAN" => {
+            plan.insert("keysExamined", counters.keys);
+            counters.keys
+        }
+        "FETCH" => {
+            plan.insert("docsExamined", counters.documents);
+            counters.matched
         }
         "SKIP" => counters.selected,
         "LIMIT" => counters.projected,

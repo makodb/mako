@@ -102,12 +102,13 @@ def normalized(reply, command):
     assert planner['rejectedPlans']==[]
     assert isinstance(planner['optimizationTimeMillis'],int) and planner['optimizationTimeMillis']>=0
     expected={**command['explain'],'$db':'explain_checks'}
-    assert value['command']==expected,(value['command'],expected)
+    assert BSON.encode(value['command'])==BSON.encode(expected),(value['command'],expected)
 
     def stage(node, execution=False):
         name=node['stage']
         result={'stage':'PROJECTION' if name in ['PROJECTION_SIMPLE','PROJECTION_DEFAULT'] else name}
-        for key in ['filter','direction','keyPattern','indexName','skipAmount','limitAmount','transformBy']:
+        for key in ['filter','direction','keyPattern','indexName','indexBounds','isMultiKey','isUnique',
+                    'isSparse','isPartial','indexVersion','skipAmount','limitAmount','transformBy']:
             if key in node:result[key]=node[key]
         if name=='SORT':
             result.update({key:node[key] for key in ['sortPattern','memLimit','type']})
@@ -140,7 +141,14 @@ def normalized(reply, command):
             result['execution'].update(errorCode=stats['errorCode'],errorMessage=stats['errorMessage'])
         assert ('allPlansExecution' in stats)==(level=='allPlansExecution')
         if level=='allPlansExecution':assert stats['allPlansExecution']==[]
-    return result
+    def comparable(value):
+        if isinstance(value,dict):return {key:comparable(child) for key,child in value.items()}
+        if isinstance(value,list):return [comparable(child) for child in value]
+        if value is None or type(value) in [bool,str,int] or isinstance(value,Int64):return value
+        # Exotic BSON scalars, including NaN, need stable equality and must be
+        # JSON-serializable in captures. A tuple cannot equal a BSON array.
+        return ('BSON scalar',BSON.encode({'value':value}).hex())
+    return comparable(result)
 
 
 def explain_envelopes(addresses, client):

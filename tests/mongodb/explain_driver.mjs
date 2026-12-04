@@ -39,10 +39,23 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal(sent.apiVersion,'1');
             assert.equal(sent.apiStrict,true);
         }
-        const point=await db.collection('rows').find({_id:4}).explain('executionStats');
-        assert.equal(point.executionStats.nReturned,1);
-        assert.equal(point.executionStats.totalDocsExamined,1);
-        assert.equal(point.executionStats.totalKeysExamined,1);
+        for (const filter of [{_id:4},{_id:{$eq:4}},{$and:[{_id:4}]},{$or:[{_id:4}]},{_id:{$in:[4]}}]) {
+            const point=await db.collection('rows').find(filter).explain('executionStats');
+            assert.equal(point.executionStats.executionStages.stage,'EXPRESS_IXSCAN');
+            assert.equal(point.executionStats.nReturned,1);
+            assert.equal(point.executionStats.totalDocsExamined,1);
+            assert.equal(point.executionStats.totalKeysExamined,1);
+            const projected=await db.collection('rows').find(filter).project({_id:0,a:1}).explain('executionStats');
+            assert.equal(projected.executionStats.nReturned,1);
+            assert.equal(projected.executionStats.totalDocsExamined,1);
+            assert.equal(projected.executionStats.totalKeysExamined,1);
+            if (filter._id!==4) {
+                const fetch=projected.executionStats.executionStages.inputStage;
+                assert.equal(fetch.stage,'FETCH');
+                assert.equal(fetch.inputStage.stage,'IXSCAN');
+                assert.deepEqual(fetch.inputStage.indexBounds,{_id:['[4, 4]']});
+            }
+        }
         const sorted=await db.collection('rows').find({a:1},{session})
             .hint({$natural:1}).sort({a:1,_id:-1}).skip(1).limit(2).project({_id:0,a:1})
             .explain('executionStats');

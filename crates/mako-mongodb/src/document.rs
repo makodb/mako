@@ -1923,6 +1923,9 @@ impl Context {
             ));
         }
         query.optimize()?;
+        if explain.is_some() && sort.is_none() && !disable_point && skip == 0 {
+            query.normalize_explain_point();
+        }
         query.clear_expression_caches();
         projection.optimize()?;
         if projection.needs_position() {

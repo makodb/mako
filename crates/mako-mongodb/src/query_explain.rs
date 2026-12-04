@@ -3,6 +3,34 @@ use super::*;
 use bson::{doc, FieldPath};
 
 impl Query {
+    /// Explain can select the direct lookup after reducing a single equality.
+    /// Inspect the small tree first instead of cloning unrelated large queries.
+    pub fn normalize_explain_point(&mut self) {
+        fn equality(condition: &Condition) -> bool {
+            match condition {
+                Condition::And(children) | Condition::In(children) if children.len() == 1 => {
+                    equality(&children[0])
+                }
+                Condition::Compare(Comparison::Eq, _) => true,
+                _ => false,
+            }
+        }
+        fn point(expression: &Expression) -> bool {
+            match expression {
+                Expression::And(children) | Expression::Or(children) if children.len() == 1 => {
+                    point(&children[0])
+                }
+                Expression::Field(path, condition) if path.as_ref() == ["_id"] => {
+                    equality(condition)
+                }
+                _ => false,
+            }
+        }
+        if point(&self.root) {
+            self.normalize();
+        }
+    }
+
     pub fn explain_document(&self) -> Result<Document> {
         expression(&self.root.clone().normalize())
     }

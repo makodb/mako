@@ -1,0 +1,496 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "992bb6b64783c8ccffd3f589b371339201383c31",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-explain-point-v2",
+  "candidate_sha256": "e8a4f6791fe2f346342716d2f49bc2b48c5aa5a4e27e516f818cbaaef58ba0cc",
+  "validation": {
+    "rust_tests": 313,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 558,
+    "runtime": {
+      "exit": 0,
+      "checks": 8812,
+      "results": {
+        "protocol_cases": 14,
+        "explain_envelopes": 389,
+        "explain_find": 1123,
+        "explain_wire": 144,
+        "explain_nested_find": 770,
+        "wire_bson_structure": 390,
+        "wire_bson_envelopes": 228,
+        "query_cases": 711,
+        "projection_cases": 270,
+        "find_error_context": 180,
+        "find_error_plan_bounds": 48,
+        "explain_sort": 1647,
+        "sort_cases": 678,
+        "find_error_auto_sort": 6,
+        "explain_sort_options": 1296,
+        "explain_sort_paths": 288,
+        "explain_sort_bounds": 72,
+        "explain_point_forms": 144,
+        "explain_point_values": 414
+      }
+    },
+    "distinct_targeted_python": 8812,
+    "node_scenarios": 69
+  },
+  "retained_attempts": {
+    "forms_baseline": "864 reference and sort-v4 candidate cases; no normalized pass claim.",
+    "values_baseline": "414 reference and sort-v4 candidate cases across 23 BSON values; no normalized pass claim.",
+    "index_baseline": "972 reference and older explain-find-v5 candidate cases. General index plans, branches, ranges and covered results remain exploratory.",
+    "native_runtime_v1": "313 Rust tests and 69 Node scenarios passed; runtime passed 8254 old checks but failed the new form group on 24 projected nonliteral points. All 144 form observations from each endpoint are retained.",
+    "native_runtime_v2": "313 Rust tests, formatting, strict Clippy/build, 8812 targeted Python checks and 69 Node scenarios pass."
+  },
+  "normalization": "Inherits prior explain normalization, adding exact selected index metadata and bounds. BSON command echoes are compared byte-for-byte after encoding. Exotic scalar values, including floating-point NaN, become tagged tuples containing scalar BSON bytes, so comparisons and JSON captures are reproducible; ordinary integers remain value comparisons. A tuple cannot compare equal to a BSON array during validation. Raw replies are retained. General/simple projection stages retain the prior common comparison name. Timings and implementation-specific planner metadata remain excluded.",
+  "inherited_envelope_fixture": {
+    "file": "crates/mako-mongodb/tests/fixtures/explain_envelope.tsv",
+    "sha256": "0d02f539630b23ecede976ec6d4d27d2bed1ab4999e26c57752093bc5a2413ed",
+    "cases": 389,
+    "generator_file_sha256": "4df32b5cc1b984bd34b8c0a10f3e7501aba68a7d9433d3078877fbf4290055f8",
+    "all_runtime_commands_and_replies_match_fixture": true
+  },
+  "source_binding": {
+    "native_manifest": "explain-point-native-v2-inputs.json",
+    "runtime_manifests": [
+      "explain-point-runtime-v2-inputs.json",
+      "explain-point-node-all-v2_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/explain_point_observations_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1237786,
+    "python_explain_cases": 6287,
+    "node_scenarios": 69
+  },
+  "limitations": [
+    "Range, hinted, secondary, covered and competing index plans, remaining sorted/skipped point variants, branch and trial explanations",
+    "Explain for aggregate, count, distinct, update, delete, findAndModify and other commands",
+    "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
+    "Full predicate/expression normalization, resource, cancellation and concurrency audit",
+    "Plan hashes, server metadata, works/yield/spill metrics, security and distributed execution",
+    "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics"
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_explain_index_baseline_v1.py": {
+      "sha256": "5a6a5f2b0ea6a980b4782c1b0a957e2ca620084044b36ec3e601be687cd0248b",
+      "bytes": 1910
+    },
+    "analyze_explain_point_forms_v1.py": {
+      "sha256": "89480737db1a843f12ce79c025b9b3681c177b02cb6cfe65db59b15bbbc97c66",
+      "bytes": 929
+    },
+    "explain-envelope-fixture-v2.json": {
+      "sha256": "7ac64179dd3a5edd62a0d8d5fca678bb2444eb521c50cdc2d910a3fc1c69038e",
+      "bytes": 840
+    },
+    "explain-find-commit-v1.json": {
+      "sha256": "fea024449af01c4637ccd5243a8b40f7a2f340c1c1de597ce18b5ec0603a6634",
+      "bytes": 766
+    },
+    "explain-index-baseline-v1-analysis.json": {
+      "sha256": "9d398a1eec0cc0d8553513291ce025949d4e604896290376ba6e920e5e9a6ce7",
+      "bytes": 25214
+    },
+    "explain-index-baseline-v1-inputs.json": {
+      "sha256": "68f128fb5245fb418300bc99f6cbce14d47d5d3f5d3e86dd0370473e4b9cd830",
+      "bytes": 51277
+    },
+    "explain-index-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "explain-index-baseline-v1-observations.json": {
+      "sha256": "b5b6d9e742163ee4a326e97239565a9bf80137125c34108f91a47e9ad5f75579",
+      "bytes": 5135906
+    },
+    "explain-index-baseline-v1-reference.log": {
+      "sha256": "5d1a7bb8d0080b7fe74842fddcd2180673dd5af31dd34a760f31509414af9d6c",
+      "bytes": 939449
+    },
+    "explain-index-baseline-v1-result.json": {
+      "sha256": "93389baa3af4ca0f4793be59762ccd2013a71b6dc805fe88a24eecf635d16709",
+      "bytes": 93
+    },
+    "explain-index-baseline-v1-source.zip": {
+      "sha256": "71aaa97e355293cbd77a58dfbdf1ff0cd947c49419ff2d4f233aa0aea07b1bed",
+      "bytes": 1069386
+    },
+    "explain-point-forms-baseline-v1-inputs.json": {
+      "sha256": "140c4f2bb06db44ba9d58392ce85c6542ad79535b40b648cd38089667104157a",
+      "bytes": 51414
+    },
+    "explain-point-forms-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "explain-point-forms-baseline-v1-observations.json": {
+      "sha256": "9ab8ea91b8ae1659c2dd5f91083e37ec9291cd908856f53d1aa88a3d3df3c15d",
+      "bytes": 4615288
+    },
+    "explain-point-forms-baseline-v1-reference.log": {
+      "sha256": "8ad1ef934f037a4a4e99592fd31b0949035008ebc2407371fd0f5285c9ee5af4",
+      "bytes": 834463
+    },
+    "explain-point-forms-baseline-v1-result.json": {
+      "sha256": "a8afca71f18c0876ac79ccda3764527f83e892d23c32e29e2051f3d87a659a0a",
+      "bytes": 93
+    },
+    "explain-point-forms-baseline-v1-source.zip": {
+      "sha256": "331a70f512a8ed04bfcdf789c047e0a838d8a59a2c506a216a5465b894e507b3",
+      "bytes": 1079425
+    },
+    "explain-point-native-v1-inputs.json": {
+      "sha256": "ce2b8a220d81b8e53d68b46560fb52b81379c080fc7ac5c124cb98a9fd0745bc",
+      "bytes": 56843
+    },
+    "explain-point-native-v1-result.json": {
+      "sha256": "3a50b751a17c3f60588faaa2d675e75027e4568b8ad062237fb85d300681dc0c",
+      "bytes": 1331
+    },
+    "explain-point-native-v1-source.zip": {
+      "sha256": "13cf624f387f17ddbf9627456216c23625e47a4b3b66ad1441b851cc9d95e33e",
+      "bytes": 2764460
+    },
+    "explain-point-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "explain-point-native-v1.log": {
+      "sha256": "fd0e9a2e9940df75529f8129e7e5dc230eedca5de28fa44ef29259ed27c3335b",
+      "bytes": 43947
+    },
+    "explain-point-native-v2-inputs.json": {
+      "sha256": "de15f8a6641e672dcd6b48697df251d2d9c067ea01d52e4d49b59375a5aebdd2",
+      "bytes": 56843
+    },
+    "explain-point-native-v2-result.json": {
+      "sha256": "486d53457056d5b94cca68dd7ed65ccad64bba7837130906ab243efd69c1605c",
+      "bytes": 1331
+    },
+    "explain-point-native-v2-source.zip": {
+      "sha256": "2896f5600b8dd120afffcc3619c257fa70acbdddd3817662fcf209cb791e50a8",
+      "bytes": 2764934
+    },
+    "explain-point-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "explain-point-native-v2.log": {
+      "sha256": "fd5813201d4c30aef34d8dfc8630ee270264093eca7529ac81b7b986d7947e94",
+      "bytes": 43947
+    },
+    "explain-point-node-all-v1-frozen.zip": {
+      "sha256": "c1e034c01362d8bca2ef1b3bbef3362f3ca94df2c6d1f547a692820deb636080",
+      "bytes": 1079634
+    },
+    "explain-point-node-all-v1-native-binding.json": {
+      "sha256": "b2d41e139636509917eb56d7a71d8350d5a0ab6559abc295058d0d9628d01fd1",
+      "bytes": 59322
+    },
+    "explain-point-node-all-v1_inputs.json": {
+      "sha256": "47b98b66777d6669f0f2a0a27d9f0e5a5ca5f555d0285800a77713fdd11a8117",
+      "bytes": 49925
+    },
+    "explain-point-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "explain-point-node-all-v1_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "explain-point-node-all-v2-frozen.zip": {
+      "sha256": "93e7aaa587508f68f3512154c31625c8f897b543a033723cdb7a8327cb6c4116",
+      "bytes": 1080755
+    },
+    "explain-point-node-all-v2-native-binding.json": {
+      "sha256": "58ed9f848465cfa85fb330b0c099ebcbc9de5d505777450693fa6578d70a20a1",
+      "bytes": 59322
+    },
+    "explain-point-node-all-v2_inputs.json": {
+      "sha256": "d9be3487b07137e34aba019c9de3b52a0fde130fefcfbb26dfe0c20af8ced7dc",
+      "bytes": 50044
+    },
+    "explain-point-node-all-v2_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "explain-point-node-all-v2_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "explain-point-runtime-v1-explain_envelopes-observations.json": {
+      "sha256": "19c7c6b75777c83e4f9046806132f85c6ade6f711730bf0888dfe92b46b8bd0c",
+      "bytes": 391942
+    },
+    "explain-point-runtime-v1-explain_find-observations.json": {
+      "sha256": "4dedae7d1db15d716c6a49fcebeb71842ccbf6901a65f7dca293e1c467a3f154",
+      "bytes": 6950092
+    },
+    "explain-point-runtime-v1-explain_nested_find-observations.json": {
+      "sha256": "937bf07a78fac590d407177634a669dd98ef6dfa119b0e6bd9c2e44b1d0d4b0d",
+      "bytes": 1601654
+    },
+    "explain-point-runtime-v1-explain_point_forms-failure.txt": {
+      "sha256": "5ec423d428ce9b462c750dcb9b3467504398e05a9efa742034dba5c0ac601845",
+      "bytes": 12796
+    },
+    "explain-point-runtime-v1-explain_point_forms-observations.json": {
+      "sha256": "b65b3c3b534133c75ca0e44b151c242cfa6af0526ad2b0920de9fe8f6580c6fd",
+      "bytes": 806644
+    },
+    "explain-point-runtime-v1-explain_sort-observations.json": {
+      "sha256": "1a319295ea5a4308baed87e832b14933114e8bb58fb56809f08ed3c95b85ef44",
+      "bytes": 11988914
+    },
+    "explain-point-runtime-v1-explain_sort_bounds-observations.json": {
+      "sha256": "ad88c959dd0224c03e8a9e02682935e9d2690d324a42f056a111a031e6764a6a",
+      "bytes": 492998
+    },
+    "explain-point-runtime-v1-explain_sort_options-observations.json": {
+      "sha256": "c04680e62ee428e7e0a3e197dc0d0b6edfcb6029f9e70c253081957dbb17bfd7",
+      "bytes": 10345738
+    },
+    "explain-point-runtime-v1-explain_sort_paths-observations.json": {
+      "sha256": "e0120012245518143045f494b89973704a1cd13a4221c54fde4f5cca0df71079",
+      "bytes": 1919627
+    },
+    "explain-point-runtime-v1-explain_wire-observations.json": {
+      "sha256": "f88184ddcd066037832250ce53b0bc8379c07efe8c8e0c3230b76a236dda1044",
+      "bytes": 594310
+    },
+    "explain-point-runtime-v1-inputs.json": {
+      "sha256": "841b209a19df87354a507956a4a7750590dd24085c028fa0178384b350f17857",
+      "bytes": 109283
+    },
+    "explain-point-runtime-v1-mako.log": {
+      "sha256": "7aa3602cba8f5bb29526724c9b72e44ad25e4a49028e96e358f9182732cbdf5e",
+      "bytes": 340
+    },
+    "explain-point-runtime-v1-reference.log": {
+      "sha256": "e73cf3b0c2a31562fec4be9124b43d229e51ae4484c87e051289558b9265cfa1",
+      "bytes": 6313362
+    },
+    "explain-point-runtime-v1-result.json": {
+      "sha256": "f56ea43e717b5375b1d0e70f111dbb31968fa3f8c832866f6340dce97a0de989",
+      "bytes": 583
+    },
+    "explain-point-runtime-v1-results.json": {
+      "sha256": "c36d23046f92e07ed30dcdafc1510d75cf1799b971b25bcc7bc77a8132c4a859",
+      "bytes": 497
+    },
+    "explain-point-runtime-v1-source.zip": {
+      "sha256": "7b9a535b2517fb1b33de0b446bf7603669b7e14aa1c8daf0cf6055d85bf3785a",
+      "bytes": 1091718
+    },
+    "explain-point-runtime-v1-wire_bson_envelopes-observations.json": {
+      "sha256": "b80402fb139d503aa83112c13de4fc598c6b7b32c773a608212588afb709c783",
+      "bytes": 1455110
+    },
+    "explain-point-runtime-v1-wire_bson_structure-observations.json": {
+      "sha256": "c6449c17246e8d9580de53bef6da655c20b859783cb79285074694f53053cb4a",
+      "bytes": 1157552
+    },
+    "explain-point-runtime-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "explain-point-runtime-v2-explain_envelopes-observations.json": {
+      "sha256": "19c7c6b75777c83e4f9046806132f85c6ade6f711730bf0888dfe92b46b8bd0c",
+      "bytes": 391942
+    },
+    "explain-point-runtime-v2-explain_find-observations.json": {
+      "sha256": "314bdc34035ac3f596cd468934d0cb9e395efab0b986961000605a9a22aab391",
+      "bytes": 6950092
+    },
+    "explain-point-runtime-v2-explain_nested_find-observations.json": {
+      "sha256": "c6cb942a3af71d7ee5f10ab453ad32a5b7755b8672be373d1fa96e81478a4435",
+      "bytes": 1601654
+    },
+    "explain-point-runtime-v2-explain_point_forms-observations.json": {
+      "sha256": "33b5c61de61bcf078deb1611143a200617358c2671dad9ca2edb384176fcb18a",
+      "bytes": 842772
+    },
+    "explain-point-runtime-v2-explain_point_values-observations.json": {
+      "sha256": "869f27d2bdc1c5e7e594d982d667dc86bdadd8adc072a6a96afacca4811d0ea9",
+      "bytes": 2727154
+    },
+    "explain-point-runtime-v2-explain_sort-observations.json": {
+      "sha256": "c83ac36d09c649b09d0d0df78f6537017e6d13a2600bda25886a10b2f07c0805",
+      "bytes": 11988914
+    },
+    "explain-point-runtime-v2-explain_sort_bounds-observations.json": {
+      "sha256": "904ab8e949912e210378997b023c46e57040b209b17afcb4c2f6422b0ec5a154",
+      "bytes": 492998
+    },
+    "explain-point-runtime-v2-explain_sort_options-observations.json": {
+      "sha256": "8db7dfe77589890f5fab6d0aa3df066b9401b78e69ede2da1daaf87d8cc61e16",
+      "bytes": 10345738
+    },
+    "explain-point-runtime-v2-explain_sort_paths-observations.json": {
+      "sha256": "5e3cf531d1178ac928eb08c2c1a075695a3fe045d9b8ab7da8e9b78dfb0ccdb0",
+      "bytes": 1919627
+    },
+    "explain-point-runtime-v2-explain_wire-observations.json": {
+      "sha256": "38418c4017e63880772b8682584d3cc438912bf96790b4ab23fa713a0efd2f85",
+      "bytes": 594328
+    },
+    "explain-point-runtime-v2-inputs.json": {
+      "sha256": "1a2f6b96fb6bf0568bee14feb6a312191364ef67e5915154c02257e45f76110b",
+      "bytes": 109402
+    },
+    "explain-point-runtime-v2-mako.log": {
+      "sha256": "7aa3602cba8f5bb29526724c9b72e44ad25e4a49028e96e358f9182732cbdf5e",
+      "bytes": 340
+    },
+    "explain-point-runtime-v2-reference.log": {
+      "sha256": "ef53122740a030186d3945c9ee498ca1d505a71d604c9c0a805361dcb448fe4c",
+      "bytes": 6808118
+    },
+    "explain-point-runtime-v2-result.json": {
+      "sha256": "a56ea8fd5ab2ec87f22637dab6361b745c35f3ab194afa020fba3884e92dcb98",
+      "bytes": 615
+    },
+    "explain-point-runtime-v2-results.json": {
+      "sha256": "b674101de44bc1212be59970546a94491be163309d914f9ef1394773f628dac3",
+      "bytes": 527
+    },
+    "explain-point-runtime-v2-source.zip": {
+      "sha256": "bd71ddd112d7647fcebfe48ca98f8935154e6df8bb8291d1a732c3ef101e931f",
+      "bytes": 1092839
+    },
+    "explain-point-runtime-v2-wire_bson_envelopes-observations.json": {
+      "sha256": "dc405487a947c1d7c109d30d8a18b74e220c18f7aa50a62494a05a9808042997",
+      "bytes": 1455110
+    },
+    "explain-point-runtime-v2-wire_bson_structure-observations.json": {
+      "sha256": "65c0223182111c668a7580bd425c509de492e29e49a5f4d4b771fd7253d0895f",
+      "bytes": 1157558
+    },
+    "explain-point-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "explain-point-values-baseline-v1-inputs.json": {
+      "sha256": "4276b3f239cd5a1e3ea57290ca7a00a192b3bbf9daa98bc251c87235c89d3792",
+      "bytes": 51527
+    },
+    "explain-point-values-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "explain-point-values-baseline-v1-observations.json": {
+      "sha256": "9b39f7f6ccaa1c4f0108a951f078ad76162b71ceb4de2a483d88b54070dcd20d",
+      "bytes": 1939028
+    },
+    "explain-point-values-baseline-v1-reference.log": {
+      "sha256": "24162f698bad48006b2ea7b1919b467dad84f073a552e922691620d0b1c60f89",
+      "bytes": 424944
+    },
+    "explain-point-values-baseline-v1-result.json": {
+      "sha256": "4368b1cbf5e5930576c18742dc926f1055aed1242274983169ef690ca424b251",
+      "bytes": 93
+    },
+    "explain-point-values-baseline-v1-source.zip": {
+      "sha256": "9c9de0a27cc165347b5e75d7c2e3ca62c4bcfc6a3d541141be7e0d5d581728a4",
+      "bytes": 1080301
+    },
+    "explain-sort-commit-v1.json": {
+      "sha256": "e586aa82bbef6a60e46d3ec7b58fd6bc747cce714784bf8309786c4aebda88d3",
+      "bytes": 766
+    },
+    "explain_index_probe_cases_v1.py": {
+      "sha256": "edf739c6da9d74133799201723b92362c7151a16cf0e583e55543e2de0e645b6",
+      "bytes": 1168
+    },
+    "explain_point_forms_probe_cases_v1.py": {
+      "sha256": "02a316fdd08067e23968d945e897ed3ae60a859114066ab2f8771500536add2b",
+      "bytes": 827
+    },
+    "explain_point_values_probe_cases_v1.py": {
+      "sha256": "e8c783d3145c70e7be5cf88b385c18e1387bfeea35f4c85b8ee0ec4c794cb55c",
+      "bytes": 963
+    },
+    "finalize_explain_point_docs_v1.py": {
+      "sha256": "2624b19f7787b3e4381df149131ccd2268b899ead1bf796b3c586844505a040e",
+      "bytes": 9511
+    },
+    "freeze_explain_point_final_source_v1.py": {
+      "sha256": "6aaeb0e9d7549f0efc10b5740ad411b24a2abc1bef87aa3e9bfb7f7fbde6e1fb",
+      "bytes": 1828
+    },
+    "inspect_explain_point_projection_v1.py": {
+      "sha256": "604e2027c227ab530782d56049d5ae32c866a8eed6df8d3cc117e71dc868ef0a",
+      "bytes": 869
+    },
+    "inspect_explain_point_values_v1.py": {
+      "sha256": "c7e006d594047c02c2b6fedc4bab23d12f071de195406ac89a7ee3180dacc1ab",
+      "bytes": 697
+    },
+    "mako-mongodb-explain-find-v5": {
+      "sha256": "1ee3077cb074be55e3073a0b27b4b6df57ae414324d1240b0cd655e3d55fb611",
+      "bytes": 83071544
+    },
+    "mako-mongodb-explain-point-v1": {
+      "sha256": "2b0d808a079640891c3b1b7474d91c28141f31acd78dc16010aacb842f50c3ca",
+      "bytes": 83134184
+    },
+    "mako-mongodb-explain-point-v2": {
+      "sha256": "e8a4f6791fe2f346342716d2f49bc2b48c5aa5a4e27e516f818cbaaef58ba0cc",
+      "bytes": 83130568
+    },
+    "mako-mongodb-explain-sort-v4": {
+      "sha256": "f1c025786197d0cb7f5d6debed9ce1b00da668d198d2a732bf53f1ecf197492f",
+      "bytes": 83106152
+    },
+    "probe_explain_index_baseline_v1.py": {
+      "sha256": "824a56b0be5bb3b388bb282c899e17fb1229b2b176ae28cbdc7392ead00bd870",
+      "bytes": 4598
+    },
+    "probe_explain_point_forms_baseline_v1.py": {
+      "sha256": "6fb3df6120d7f54e5e6b7d9f9ca86dbcb788dd8299ff771584d653304203b6c0",
+      "bytes": 4616
+    },
+    "probe_explain_point_values_baseline_v1.py": {
+      "sha256": "50d98b33ddd34758ec60e7f547c077910721761870a1ee301ffec40a38c9766b",
+      "bytes": 4619
+    },
+    "record_explain_point_commit_v1.py": {
+      "sha256": "2751f9b5b7b2593fd14ac289a50c58ce798940bd5515cadf5afbb679b0069391",
+      "bytes": 1435
+    },
+    "run_explain_point_native_v1.py": {
+      "sha256": "d8c0c5ee5965c6a03cee450389e26a4d26a4bd8d3d5f89c487fe07daa3e7e722",
+      "bytes": 2753
+    },
+    "run_explain_point_native_v2.py": {
+      "sha256": "18855f8acd30c4f7317b1e69a807d6a1492fcdd20f2b1752f1d1c85161001b92",
+      "bytes": 2753
+    },
+    "run_explain_point_node_all_v1.py": {
+      "sha256": "a926220c3d19c9c30a18327fa7ba8d5d4146cb6ea08ce3ba057783fe9020710a",
+      "bytes": 2997
+    },
+    "run_explain_point_node_all_v2.py": {
+      "sha256": "7fd400b8ca28b03d2be5c3f3f19fa076be5b7f7b9e8b27f2b81d99b0522ac15a",
+      "bytes": 2997
+    },
+    "run_explain_point_runtime_v1.py": {
+      "sha256": "45930898ecb5900cb2db2cbba54336e99c353bbb3ac3ec0febcd799c25c40d03",
+      "bytes": 4592
+    },
+    "run_explain_point_runtime_v2.py": {
+      "sha256": "9772694c9302b126e4ddcaf19cc865313b8aa1a996be23478eabdefd9c1d3f6c",
+      "bytes": 4657
+    }
+  }
+}

@@ -5947,3 +5947,37 @@ the path and ordinary-find checks. Closed binary artifacts were copied to the
 archive volume, hash-verified and replaced with links at their original paths;
 relocation manifests preserve every path and digest. Existing frozen full runs
 continue independently and are not evidence for this checkpoint.
+
+
+### Equivalent point-query explanations
+
+Explain now reduces a single `_id` equality inside `$eq`, `$and`, `$or` or a
+one-value `$in` before selecting a direct lookup when there is no sort, hint or
+skip. The reduction inspects the small predicate tree without cloning unrelated
+queries. The ordinary find path is unchanged by this reduction.
+
+A projected nonliteral equality reports a general projection over `FETCH` and
+`IXSCAN`, with actual document/key counters and the identifier index's metadata.
+Point bounds use the BSON diagnostic representation and retain original numeric
+and BSON types. Literal point queries retain their previously supported fast
+plan behavior, including their sort shortcut.
+
+All 558 new Python cases pass: 144 equality-form cases and 414 cases across 23
+BSON values, three collection states, three verbosity levels and projected or
+unprojected results. Validation passes 8,812 targeted Python checks, 313 Rust
+tests, formatting, strict Clippy/build and 69 Node scenarios. The driver checks
+both fast and projected point plans. Comparisons now include index metadata and
+bounds, check command echoes as exact BSON, and encode exotic scalar values into
+stable comparison tokens so NaN and other BSON types retain reproducible captures.
+
+The initial candidate passed the previous 8,254 checks but had 24 projected-plan
+differences; the second native/runtime version fixes them. The broader 972-case
+index probe remains exploratory. Captures, failed attempts and source/binary
+bindings are indexed in `tests/mongodb/explain_point_observations_provenance.json`.
+
+Range, hinted, secondary, covered and competing index plans, remaining sorted or
+skipped point variants, full BSON/resource/normalization audits and other
+explained commands remain unfinished. Full-suite expectations become 1,237,786
+Python checks including 24 safety checks and 69 Node scenarios, not a full-suite
+pass. The inventory remains 38 partial and 122 pending commands, with completion
+and inventory audit false.

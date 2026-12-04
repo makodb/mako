@@ -136,6 +136,54 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
     assert!(engine.cursors.lock().unwrap().active.is_empty());
     assert_eq!(outer.counters().documents, 0);
     assert_eq!(outer.counters().projected, 0);
+    for filter in [
+        doc! {"_id":{"$eq":3}},
+        doc! {"$and":[{"_id":3}]},
+        doc! {"$or":[{"_id":3}]},
+        doc! {"_id":{"$in":[3]}},
+    ] {
+        let reply = context.execute(
+            &doc! {"explain":{"find":"rows","filter":filter.clone()},"$db":"explain"},
+            1,
+        );
+        let stats = reply.get_document("executionStats").unwrap();
+        assert_eq!(
+            stats
+                .get_document("executionStages")
+                .unwrap()
+                .get_str("stage"),
+            Ok("EXPRESS_IXSCAN")
+        );
+        assert_eq!(stats.get_i64("nReturned"), Ok(1));
+        assert_eq!(stats.get_i64("totalDocsExamined"), Ok(1));
+        assert_eq!(stats.get_i64("totalKeysExamined"), Ok(1));
+        let projected = context.execute(
+            &doc! {"explain":{"find":"rows","filter":filter,
+            "projection":{"_id":0,"den":1}},"$db":"explain"},
+            1,
+        );
+        let stats = projected.get_document("executionStats").unwrap();
+        let fetch = stats
+            .get_document("executionStages")
+            .unwrap()
+            .get_document("inputStage")
+            .unwrap();
+        assert_eq!(fetch.get_str("stage"), Ok("FETCH"));
+        assert_eq!(fetch.get_i64("docsExamined"), Ok(1));
+        assert_eq!(
+            fetch.get_document("inputStage").unwrap().get_str("stage"),
+            Ok("IXSCAN")
+        );
+        assert_eq!(
+            fetch
+                .get_document("inputStage")
+                .unwrap()
+                .get_i64("keysExamined"),
+            Ok(1)
+        );
+    }
+    assert!(engine.cursors.lock().unwrap().active.is_empty());
+    assert_eq!(outer.counters().documents, 0);
 }
 
 #[test]
