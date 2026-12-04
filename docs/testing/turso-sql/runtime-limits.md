@@ -1385,9 +1385,29 @@ cursor-save failure and lock-release regression. The initial test assertion
 did not account for boxed errors; that compile failure is retained separately.
 All 32,106 selected C observations match. Each full 61-case callback probe now
 has one remaining difference, local-storage ROLLBACK with paused RETURNING.
-Broader frontend checks are running. Native after-fix qualification remains
-pending while the frozen parent completes. Mainline fetch 53 still finds
-`ad12db5ee` already included.
+The broader write-path run passes 58 cases with three existing ignores. One
+unchanged test explicitly requests `io_uring` and fails during test database
+construction because that backend is unavailable in this container. Its failure
+remains recorded. The first suspended-checkpoint selection found no tests
+because its feature was disabled; enabling `io_memory_yield` runs all five,
+which pass. Core lint retains 104 findings and adds none. The new C fixture
+passes both sanitizer runs, with database libraries uninstrumented.
+The remaining frontend checks pass, including all 24,455 SQL cases with 873
+existing skips, FTS/PG builds, strict C binding lint and 24 PostgreSQL scalar
+cases. Across the core and integration selections, 2,367 Rust tests pass;
+the one environment failure and twelve existing ignores remain separate.
+Checkpoint `f6a1b088ed9a2e37090c19e9537666b7ea1807a4`, tree
+`11bdf697c1a0533805fe3e4ace3c019431be2ae9`, saves this source and patch archives.
+Only transaction documentation changed after the core and C inputs were
+captured; production and test sources are identical across those runs.
+
+Native after-fix qualification remains pending while the frozen parent
+completes. That parent has passed all 325 selected RocksDB checks and strict
+owned lint; Masstree is running. The child provider contains 89 suites and
+468 modes. Its planned selection covers 115 checks and 4,230 C observations
+per engine, including all twenty new reader groups and transaction, callback,
+savepoint, schema and BLOB controls. Mainline fetch 54 still finds `ad12db5ee`
+already included.
 
 ## Source and records
 
@@ -1891,3 +1911,9 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-sibling-core-after-01.json`, `sql-result-sibling-core-after-02.json` | Retained test compile failure; corrected suite passes 1,882 tests |
 | `sql-result-sibling-c-after-01.json` | All 32,106 selected C observations match |
 | `sql-limits-mainline-52.json`, `sql-limits-mainline-53.json` | Mainline already included; no merge required |
+| `sql-result-sibling-qualification-01.json`, `sql-result-sibling-write-path-environment-01.json` | Passed selections and retained explicit-io_uring test initialization failure |
+| `sql-result-sibling-qualification-02.json` | Retained zero-test selection failure before enabling the required feature |
+| `sql-limits-core-clippy-audit-48.json`, `sql-result-sibling-c-sanitizer-01.json`, `sql-result-sibling-groups-01.json` | No new core lint findings, C fixture sanitizer checks and exact group coverage |
+| `sql-result-sibling-qualification-03.json`, `sql-result-sibling-checkpoint-01.json` | Remaining frontend checks and committed reader-fix source, with the earlier environment failure retained |
+| `sql-result-sibling-provider-preparation-01.json` | Separate provider prepared for native after-fix qualification |
+| `sql-limits-mainline-54.json` | Mainline already included; no merge required |

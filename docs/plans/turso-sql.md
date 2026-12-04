@@ -22,19 +22,23 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend checkpoint, `20e7a1ee01ec4953a0577bac399d6256b770ce7b`,
-fixes callback error rollback, failed DML change counts, named-savepoint cleanup
-and `SQLITE_IOERR_NOMEM` reporting. It includes the preceding
+The current frontend checkpoint, `f6a1b088ed9a2e37090c19e9537666b7ea1807a4`,
+preserves Mako readers' views and saves local table/index cursor positions
+before rollback restores pages. It builds on `20e7a1ee0`, which fixes callback
+error rollback, failed DML change counts, named-savepoint cleanup and
+`SQLITE_IOERR_NOMEM` reporting. It includes the preceding
 `sqlite3_result_error_code` and `sqlite3_result_value` implementations, raw-byte
 and JSON value preservation, and callback schema retries.
 
-All 31,922 selected C observations match SQLite, including 937 new transaction
-observations. Release and debug SQLite agree on the new fixture. Its C sanitizer
-checks pass with the linked database libraries uninstrumented. Regression
-qualification passes 2,302 Rust tests, all 24,455 frontend SQL tests with 873
-existing skips, and 24 PostgreSQL scalar-subquery cases. FTS and PostgreSQL
-compile, strict C binding lint passes, and core lint adds no findings to its
-104 existing ones.
+All 32,106 selected C observations match SQLite. The new 120-case rollback
+probe originally had 72 mismatches, including 36 crashes; all now match both
+reference builds. Its C sanitizer checks pass with the linked database
+libraries uninstrumented. Regression checks pass 2,367 Rust tests, all 24,455
+frontend SQL tests with 873 existing skips, and 24 PostgreSQL scalar-subquery
+cases. Twelve existing Rust tests remain ignored. One unchanged test fails
+before SQL because its explicitly requested `io_uring` backend is unavailable
+in this container. That failure is retained. FTS and PostgreSQL compile, strict
+C binding lint passes, and core lint adds no findings to its 104 existing ones.
 
 Native Mako qualification remains incomplete. The merge checkpoint finished
 302 selected checks and 45,385 C observations on RocksDB. Masstree passed 301
@@ -44,20 +48,18 @@ recheck passed its seven observations. The original timeout remains unresolved.
 The later result API run passed scalar ownership, then exceeded its deadline
 in the error-code fixture. Its partial output and history are retained.
 
-Native qualification of the new transaction checkpoint is running through an
-independent provider on both engines. Smaller fixture groups preserve every
-original scenario while keeping the same deadline per group. The separate
-`turso-result-sibling-draft` now preserves Mako readers' views and saves local
-cursor positions before rollback restores pages. Its expanded 120-case probe
-originally had 72 mismatches, including 36 crashes. All 120 now match SQLite,
-and all 32,106 selected C observations and 1,882 core tests pass. Broader frontend
-qualification is running; native qualification of this change is pending.
+Native qualification of parent `20e7a1ee0` has passed all 325 selected RocksDB
+checks and strict owned lint; Masstree is running. Smaller fixture groups
+preserve every original scenario with the same deadline per group. The reader
+checkpoint has a separate provider with 89 suites and 468 modes. Its planned
+native selection is 115 checks and 4,230 C observations per engine. That build
+waits for the parent to finish using the shared target directory.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
 The frontend inventory still has 157
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-53 found `ad12db5ee` already included; no merge was required.
+54 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
 Full compatibility is incomplete. The
