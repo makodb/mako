@@ -899,17 +899,55 @@ The source commit is `dfd91f37fcec13579459b86f552207ecaa6f7f04`, tree
 Git author configuration; its failure is retained. The second uses the existing
 repository identity and archives the full patch and provider delegation.
 
-Native rerun 02 is in progress. It selects 284 cases per engine, checks the
-previous failures first, and uses two fresh processes with disjoint port ranges
-for the remaining cases. Native qualification is still pending. Neither the
-stopped run nor the standalone checks qualify the complete value-length draft.
+Native rerun 02 selects 284 cases per engine, checks the previous failures first,
+and uses two fresh processes with disjoint port ranges for the remaining cases.
+All 284 RocksDB cases and strict owned lint pass. Masstree passes the five prior
+failure controls and continues its broader run. The complete native result is
+still pending. Neither the stopped run nor standalone checks qualify the
+complete value-length draft.
 
 Separately, 312 metadata-length observations expose 139 differences. The
 original runtime length fixture retains three preparation-stage differences
 caused by implicit result names. An independent checkout checks result names,
 declared types and origins during preparation, including EXPLAIN and RETURNING.
-That implementation remains uncompiled while the native failures are repaired.
-Mainline fetch 36 confirms the remote mainline is already included.
+
+## Metadata length and binding follow-up
+
+The metadata checkout includes the data-rollback repair before qualification.
+It checks new metadata before replacing a statement during reprepare. A failed
+reprepare retains the old columns, bindings and reprepare counter. Raising the
+limit permits a later retry. Existing prepared statements retain their metadata
+when the limit alone changes. Discarded trigger SELECT outputs do not create
+application metadata. PostgreSQL has a separate dialect policy.
+
+The first C build fixes preparation bounds but leaves six EXPLAIN declared-type
+differences. A dedicated probe exposes twelve such differences before the fix.
+EXPLAIN and EXPLAIN QUERY PLAN now return NULL declared types while retaining
+normalized type inspection. The origin probe adds attached database aliases,
+declared types and UTF-8 byte boundaries. Its first two launcher failures are
+retained separately from its 36 completed observations.
+
+All 1,744 observations now match SQLite, including 375 new metadata observations,
+the original ten length observations and the previous value/literal/trigger
+controls. All 367 selected Rust tests pass, along with PostgreSQL compilation,
+strict C binding lint and the full frontend corpus of 24,428 tests. The corpus
+retains 873 existing skips. Core lint has no new findings and still fails with
+104 existing findings. Correcting one inherited documentation sentence after
+qualification leaves all production and fixture bytes unchanged.
+
+The frontend commit is `e6234dcc7662d532d7ba91160e4d4d44ba156982`, tree
+`9464611f71386fc61a63b5d72b5123e21d68f72c`. Full and incremental patches are
+archived. An independent provider registers four new suites, for 68 suites and
+412 modes. Its native build waits for the preceding native run to finish.
+Metadata checks still allocate some strings before checking their length.
+
+The next C binding probe has 48 differences among 198 observations. Text and
+blob bindings must reject oversized input before copying it, release the prior
+binding, and leave NULL after failure. Custom destructors run on the rejected
+input, including NUL-terminated text. Lowering the limit after a successful bind
+must cause execution to fail until the limit rises again. The initial 108-case
+probe and expanded probe remain preserved before implementation. Mainline
+fetch 37 confirms the remote mainline is already included.
 
 ## Source and records
 
@@ -1299,3 +1337,10 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-schema-rollback-controls-01.json`, `sql-limits-core-clippy-audit-33.json` | 158 additional Rust tests pass; no new core lint findings, strict lint still fails |
 | `sql-schema-rollback-checkpoint-01.json`, `sql-schema-rollback-checkpoint-02.json` | Initial Git identity setup failure, then committed draft and full patch archive |
 | `sql-value-literal-native-inputs-02.json` | Frozen inputs for the ongoing expanded native rerun; not a passing result |
+| `sql-metadata-lengths-after-01.json`, `sql-explain-metadata-before-01.json` | Preparation bounds pass; EXPLAIN declared-type failures remain before correction |
+| `sql-origin-length-limits-before-01.json` through `sql-origin-length-limits-before-03.json` | Two setup failures retained; final 36-observation origin comparison completes |
+| `sql-metadata-lengths-after-02.json` | All 1,744 C observations match SQLite |
+| `sql-metadata-length-qualification-01.json`, `sql-limits-core-clippy-audit-34.json` | 367 Rust tests and 24,428 SQL tests pass; PostgreSQL and C binding lint pass; no new core findings |
+| `sql-metadata-length-checkpoint-01.json`, `sql-metadata-provider-preparation-01.json` | Committed frontend and independent provider registration; native metadata checks pending |
+| `sql-bound-lengths-before-01.json`, `sql-bound-lengths-before-02.json` | Initial 21 differences in 108 observations, then 48 in 198 before binding enforcement |
+| `sql-limits-mainline-37.json` | Mainline already included; no merge required |

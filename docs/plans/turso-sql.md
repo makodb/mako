@@ -549,13 +549,25 @@ rollback. Reprepare counters confirm the cause. The draft now expires prepared
 programs only when a restored main, temp or attached schema changes. Two new
 regressions fail before the fix. The final draft passes all 186 logical-storage
 tests and 158 transaction/lifecycle/reset controls, with no new core lint
-findings. Native rerun 02 is in progress with 284 selected cases per engine.
-An independent metadata-length draft
-has 139 differences among 312 reference observations; its implementation is
-uncompiled and parked during native repair. Configurable lookaside, allocator
-pressure and remaining ownership/allocation paths also remain open. Runtime
-integration and the remaining compatibility and recovery gates are still open.
-Mainline fetch 36 confirms `ad12db5ee` is already included.
+findings. Native rerun 02 passes all 284 selected RocksDB cases and strict owned
+lint. Masstree passes the five prior failure controls; its broader run continues.
+
+The metadata-length draft now checks result names, declared types and origins
+on prepare and reprepare. Failed reprepare retains the old program and bindings.
+EXPLAIN columns report no declared table type. All 1,744 focused C observations
+match SQLite, including 375 new metadata observations and the original length
+fixture. The draft also passes 367 Rust tests, PostgreSQL compilation, strict C
+binding lint and 24,428 frontend SQL tests with 873 existing skips. Core lint
+adds no findings but still fails strictly with 104 existing findings. The source
+is `e6234dcc7662d532d7ba91160e4d4d44ba156982`; its Mako qualification is pending.
+
+The next binding probe exposes 48 differences in 198 observations. Oversized
+text/blob bindings are accepted, and lowering the limit after binding fails to
+reject them at execution. Preserve destructor timing and failed-bind NULL state
+while fixing these paths. Configurable lookaside, allocator pressure and other
+ownership/allocation paths remain open. Runtime integration and the remaining
+compatibility and recovery gates are still open. Mainline fetch 37 confirms
+`ad12db5ee` is already included.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
