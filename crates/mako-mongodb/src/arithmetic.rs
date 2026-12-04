@@ -34,6 +34,9 @@ pub(crate) use unary::Unary;
 mod binary;
 pub(crate) use binary::Binary;
 
+#[path = "arithmetic_logarithm.rs"]
+mod logarithm;
+
 pub(crate) fn cast_decimal(value: &Bson) -> Decimal128 {
     Decimal::from_bson(value).encode()
 }

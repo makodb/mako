@@ -2441,3 +2441,45 @@ scenarios, not a full-suite pass. The independent full run from 4f6b1cfe3 does n
 validate this change. Inventory remains 39 partial and 121 pending commands;
 19 aggregation stages are partial and 28 pending. Completion and inventory audit
 remain false.
+
+
+## Natural, common and arbitrary-base logarithms
+
+`$ln`, `$log10` and `$log` now execute with MongoDB 8.0 numeric conversion,
+null propagation, argument evaluation order and observed errors. `$log` selects
+classic group execution. Native unary logarithms preserve double NaN bits and
+produce a missing execution value for signaling Decimal128 NaNs. Nested
+`$subtract` and unary group accumulator errors now retain their full diagnostics.
+
+Decimal operations use the permissively licensed Intel Decimal Floating-Point
+Math Library 2.0 Update 1, pinned to the bytes shipped with r8.0.38. The new
+`mako-mongodb-decimal` crate contains a fixed-width C bridge; expression logic
+stays in Rust. Local rounding/status arguments avoid shared mutable arithmetic
+state. Builds verify all 321 upstream source files and retain their license and
+line endings. The existing toolchain resolves dependencies offline. Validation
+covers the current Linux 64-bit little-endian build; other platforms are unaudited.
+
+Validation passes 28,964 newly registered comparisons, 105,516 targeted Python
+checks, 353 native tests, formatting, strict Clippy/build and 71 Node scenarios.
+The 28,978 focused checks repeat in the broader total. Initial numeric matrices,
+raw decimal and NaN encodings, mixed bases, optimizer/read contexts and pipeline
+writes retain exact BSON results and complete errors. The original 72-case facet
+rotation probe now executes with logarithms and passes. Its registration changes
+only the public function name to avoid colliding with the modulo variant.
+
+The first candidate retained eight nested subtraction message differences,
+96 precision differences and 192 signaling-composition differences. The second
+native attempt failed to compile a diagnostic string argument. These attempts,
+source snapshots and raw captures remain in `tests/mongodb/logarithm_provenance.json`.
+A separately audited update comparator correction permits command-envelope
+field order through the suite's existing normalizer. It preserves BSON types,
+write errors and stored document bytes. All 192 corrected cases pass, while the
+pre-logarithm baseline still differs in all 192. No captures were rewritten.
+
+The complete registered expectation is 1,289,046 Python checks including 24
+safety checks and 71 Node scenarios. This is not a full-suite pass. The older
+full run from 4f6b1cfe3 is independent of this change. Commands remain 39 partial
+and 121 pending; stages remain 19 partial and 28 pending. Expressions now include
+111 partial entries. Complete raw-BSON, optimizer, collation, resource/lifecycle,
+platform and distributed execution audits remain open. Completion and inventory
+audit remain false.

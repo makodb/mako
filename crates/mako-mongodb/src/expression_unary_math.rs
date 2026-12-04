@@ -22,6 +22,8 @@ impl Function {
             Unary::Ceil => "$ceil",
             Unary::Floor => "$floor",
             Unary::Sqrt => "$sqrt",
+            Unary::Ln => "$ln",
+            Unary::Log10 => "$log10",
         }
     }
 
@@ -35,13 +37,25 @@ impl Function {
             .map(|value| Expression::parse(value, context))
             .collect::<Result<Vec<_>>>()?
             .try_into()
-            .map_err(|_| Error::new(16020, "Location16020", "arithmetic requires one argument"))?;
+            .map_err(|_| {
+                let message = if matches!(operator, "$ln" | "$log10") {
+                    format!(
+                        "Expression {operator} takes exactly 1 arguments. {} were passed in.",
+                        values.len()
+                    )
+                } else {
+                    "arithmetic requires one argument".into()
+                };
+                Error::new(16020, "Location16020", message)
+            })?;
         Ok(Self {
             operation: match operator {
                 "$abs" => Unary::Abs,
                 "$ceil" => Unary::Ceil,
                 "$floor" => Unary::Floor,
                 "$sqrt" => Unary::Sqrt,
+                "$ln" => Unary::Ln,
+                "$log10" => Unary::Log10,
                 _ => unreachable!("unary arithmetic operators are dispatched explicitly"),
             },
             operand: Box::new(operand),
@@ -70,6 +84,21 @@ impl Function {
             value @ (Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)),
         ) = value.scalar()
         {
+            if !self.classic && matches!(self.operation, Unary::Ln | Unary::Log10) {
+                // Native logarithms return double NaNs before arithmetic and
+                // leave signaling decimal NaNs as an absent execution value.
+                match value {
+                    Bson::Double(number) if number.is_nan() => {
+                        return Value::from_bson(value.clone());
+                    }
+                    Bson::Decimal128(number)
+                        if u128::from_le_bytes(number.bytes()) >> 121 & 63 == 63 =>
+                    {
+                        return Ok(Value::missing());
+                    }
+                    _ => (),
+                }
+            }
             return Value::from_bson(self.operation.apply(value, self.classic)?);
         }
         let (code, name) = if self.classic {
@@ -80,13 +109,23 @@ impl Function {
                 Unary::Ceil => (7157702, "Location7157702"),
                 Unary::Floor => (7157703, "Location7157703"),
                 Unary::Sqrt => (7157709, "Location7157709"),
+                Unary::Ln => (7157705, "Location7157705"),
+                Unary::Log10 => (7157707, "Location7157707"),
             }
         };
-        Err(Error::new(
-            code,
-            name,
-            "arithmetic requires a numeric argument",
-        ))
+        let message = if matches!(self.operation, Unary::Ln | Unary::Log10) {
+            let mut message = format!("{} only supports numeric types", self.name());
+            if self.classic {
+                message.push_str(&format!(
+                    ", not {}",
+                    super::inspection::type_name(Some(&value))
+                ));
+            }
+            message
+        } else {
+            "arithmetic requires a numeric argument".into()
+        };
+        Err(Error::new(code, name, message))
     }
 }
 

@@ -96,6 +96,10 @@ fn general(value: f64, digits: usize) -> String {
     }
 }
 
+pub(crate) fn stream_double(value: f64) -> String {
+    general(value, 6)
+}
+
 fn double(value: f64) -> String {
     let mut result = general(value, 16);
     if !result.contains(['.', 'E', 'N']) {

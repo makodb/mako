@@ -24,6 +24,7 @@ members = [
     "mako-local-sys",
     "mako-mongodb",
     "mako-mongodb-compression",
+    "mako-mongodb-decimal",
     "masstree",
     "mrx",
     "mrx-ffi",

@@ -150,7 +150,10 @@ impl Spec {
             _ => return Err(error(15952, "unknown group accumulator")),
         };
         if matches!(operand, Bson::Array(_)) {
-            return Err(error(40237, "group accumulator is unary"));
+            return Err(error(
+                40237,
+                &format!("The {operator} accumulator is a unary operator"),
+            ));
         }
         let mut initializer = None;
         let mut sort = None;

@@ -10,10 +10,15 @@ pub(crate) enum Unary {
     Ceil,
     Floor,
     Sqrt,
+    Ln,
+    Log10,
 }
 
 impl Unary {
     pub fn apply(self, value: &Bson, classic: bool) -> Result<Bson> {
+        if matches!(self, Self::Ln | Self::Log10) {
+            return super::logarithm::unary(value, self == Self::Log10, classic);
+        }
         if self == Self::Sqrt {
             return square_root(value, classic);
         }
@@ -40,7 +45,9 @@ impl Unary {
                 _ if value.is_nan() => f64::from_bits(value.to_bits() | (1u64 << 51)),
                 Self::Ceil => value.ceil(),
                 Self::Floor => value.floor(),
-                Self::Sqrt => unreachable!("square root is evaluated separately"),
+                Self::Sqrt | Self::Ln | Self::Log10 => {
+                    unreachable!("nonlinear arithmetic is evaluated separately")
+                }
             }),
             Bson::Decimal128(value) => Bson::Decimal128(if self == Self::Abs {
                 // Absolute value changes only the sign, even for signaling NaNs

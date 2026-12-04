@@ -21,6 +21,7 @@ impl Function {
             Binary::Subtract => "$subtract",
             Binary::Divide => "$divide",
             Binary::Modulo => "$mod",
+            Binary::Log => "$log",
         }
     }
 
@@ -34,12 +35,23 @@ impl Function {
             .map(|value| Expression::parse(value, context))
             .collect::<Result<Vec<_>>>()?
             .try_into()
-            .map_err(|_| Error::new(16020, "Location16020", "arithmetic requires two arguments"))?;
+            .map_err(|_| {
+                let message = if operator == "$log" {
+                    format!(
+                        "Expression $log takes exactly 2 arguments. {} were passed in.",
+                        values.len()
+                    )
+                } else {
+                    "arithmetic requires two arguments".into()
+                };
+                Error::new(16020, "Location16020", message)
+            })?;
         Ok(Self {
             operation: match operator {
                 "$subtract" => Binary::Subtract,
                 "$divide" => Binary::Divide,
                 "$mod" => Binary::Modulo,
+                "$log" => Binary::Log,
                 _ => unreachable!("binary arithmetic operators are dispatched explicitly"),
             },
             operands: Box::new(operands),
@@ -49,6 +61,10 @@ impl Function {
 
     pub fn is_constant(&self) -> bool {
         self.operands.iter().all(Expression::is_constant)
+    }
+
+    pub fn requires_classic(&self) -> bool {
+        self.operation == Binary::Log
     }
 
     pub fn optimize(mut self, classic: &mut bool) -> Result<Self> {
@@ -64,13 +80,14 @@ impl Function {
         if !self.classic && self.known_missing_initializer() {
             return Ok(Value::null());
         }
-        let (left, right) = if self.classic && self.operation != Binary::Modulo {
-            let right = self.operands[1].eval(root, None)?;
-            (self.operands[0].eval(root, None)?, right)
-        } else {
-            let left = self.operands[0].eval(root, None)?;
-            (left, self.operands[1].eval(root, None)?)
-        };
+        let (left, right) =
+            if self.classic && matches!(self.operation, Binary::Subtract | Binary::Divide) {
+                let right = self.operands[1].eval(root, None)?;
+                (self.operands[0].eval(root, None)?, right)
+            } else {
+                let left = self.operands[0].eval(root, None)?;
+                (left, self.operands[1].eval(root, None)?)
+            };
         let Some(left) = left.filter(|value| !value.is_nullish()) else {
             return Ok(Value::null());
         };
@@ -83,6 +100,23 @@ impl Function {
                 Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
             )
         };
+        if self.operation == Binary::Log {
+            for (value, code, name, operand) in [
+                (&left, 28756, "Location28756", "argument"),
+                (&right, 28757, "Location28757", "base"),
+            ] {
+                if !value.scalar().is_some_and(numeric) {
+                    return Err(Error::new(
+                        code,
+                        name,
+                        format!(
+                            "$log's {operand} must be numeric, not {}",
+                            super::inspection::type_name(Some(value))
+                        ),
+                    ));
+                }
+            }
+        }
         if let (Some(left), Some(right)) = (left.scalar(), right.scalar()) {
             if (numeric(left) && numeric(right))
                 || (self.operation == Binary::Subtract
@@ -105,10 +139,30 @@ impl Function {
         } else {
             (7157720, "Location7157720")
         };
-        Err(Error::new(code, name, "invalid arithmetic operand"))
+        let message = if self.operation == Binary::Subtract {
+            if self.classic {
+                let left_type = if matches!(left.scalar(), Some(Bson::DateTime(_))) {
+                    "Date"
+                } else {
+                    super::inspection::type_name(Some(&left))
+                };
+                format!(
+                    "can't $subtract {} from {left_type}",
+                    super::inspection::type_name(Some(&right))
+                )
+            } else {
+                "Only numbers and dates are allowed in an $subtract expression. To subtract a number from a date, the date must be the first argument.".into()
+            }
+        } else {
+            "invalid arithmetic operand".into()
+        };
+        Err(Error::new(code, name, message))
     }
 
     pub fn known_missing_initializer(&self) -> bool {
+        if self.operation == Binary::Log {
+            return false;
+        }
         // A literal null eliminates the newer executor's remaining binding.
         // A missing binding, including $$REMOVE, still evaluates its sibling.
         matches!(&self.operands[0], Expression::Constant(value) if value.is_nullish())

@@ -55,6 +55,14 @@ from lookup_match_guard_cases import lookup_match_guards
 from query_constant_cases import query_constants
 from query_constant_optimizer_cases import query_constant_optimizers
 from expression_object_cases import expression_object
+from logarithm_value_cases import logarithm_values
+from logarithm_parser_cases import logarithm_parser
+from facet_logarithm_rotation_cases import facet_logarithm_rotation
+from logarithm_base_cases import logarithm_bases
+from logarithm_precision_cases import logarithm_precision
+from logarithm_context_cases import logarithm_contexts
+from logarithm_signal_cases import logarithm_signaling
+from logarithm_update_cases import logarithm_updates
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
 from facet_rotation_cases import facet_rotation
@@ -1438,6 +1446,14 @@ def main():
                                         + query_constant_optimizers(addresses, client))
                     aggregations = (aggregate_cases(addresses, client)
                                     + expression_object(addresses, client)
+                                    + logarithm_values(addresses, client)
+                                    + logarithm_parser(addresses, client)
+                                    + facet_logarithm_rotation(addresses, client)
+                                    + logarithm_bases(addresses, client)
+                                    + logarithm_precision(addresses, client)
+                                    + logarithm_contexts(addresses, client)
+                                    + logarithm_signaling(addresses, client)
+                                    + logarithm_updates(addresses, client)
                                     + facet_memory(addresses, client)
                                     + replace_diagnostics(addresses, client)
                                     + facet_rotation(addresses, client)

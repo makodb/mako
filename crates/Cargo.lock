@@ -653,6 +653,7 @@ dependencies = [
  "bson",
  "crc32c",
  "mako-mongodb-compression",
+ "mako-mongodb-decimal",
  "num-bigint",
  "pcre2",
  "pkg-config",
@@ -666,6 +667,14 @@ name = "mako-mongodb-compression"
 version = "0.1.0"
 dependencies = [
  "pkg-config",
+]
+
+[[package]]
+name = "mako-mongodb-decimal"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "sha2",
 ]
 
 [[package]]

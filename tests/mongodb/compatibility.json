@@ -292,7 +292,20 @@
         "tests/mongodb/replace_diagnostic_cases.py",
         "tests/mongodb/facet_rotation_cases.py",
         "tests/mongodb/facet_driver.mjs",
-        "tests/mongodb/facet_provenance.json"
+        "tests/mongodb/facet_provenance.json",
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
       ]
     },
     "analyzeShardKey": {
@@ -1257,7 +1270,20 @@
         "tests/mongodb/legacy_bson_observations_provenance.json",
         "tests/mongodb/raw_field_name_observations_provenance.json",
         "tests/mongodb/query_constant_cases.py",
-        "tests/mongodb/lookup_match_provenance.json"
+        "tests/mongodb/lookup_match_provenance.json",
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
       ]
     },
     "findAndModify": {
@@ -2080,7 +2106,20 @@
         "tests/mongodb/legacy_bson_observations_provenance.json",
         "tests/mongodb/raw_field_name_observations_provenance.json",
         "tests/mongodb/expression_set_write_cases.py",
-        "tests/mongodb/write_expression_cache_observations_provenance.json"
+        "tests/mongodb/write_expression_cache_observations_provenance.json",
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
       ]
     },
     "updateRole": {
@@ -3408,19 +3447,73 @@
       ]
     },
     "$ln": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/ln/",
       "gaps": [
-        "The retained first facet rotation probe reaches CommandNotSupported during parsing. See facet_provenance.json; this probe is excluded from passing scheduling comparisons."
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ],
+      "evidence": [
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
       ]
     },
     "$log": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log/",
+      "evidence": [
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$log10": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log10/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/log10/",
+      "evidence": [
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$lt": {
       "status": "partial",
@@ -4353,7 +4446,20 @@
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/expression_binary_cases.py",
-        "tests/mongodb/expression_binary_driver.mjs"
+        "tests/mongodb/expression_binary_driver.mjs",
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
       ]
     },
     "$switch": {
@@ -5211,7 +5317,8 @@
     "Lookup filter absorption and constant query predicates pass 2696 new comparisons, resolving 652 retained differences against 8ae0927a9 and 96 against 4f6b1cfe3. Validation passes 45922 targeted Python checks, 352 native tests and 69 Node scenarios. The cursor-envelope comparator correction is independently audited; result BSON ordering and types remain checked. Full expectation 1255548 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_match_provenance.json.",
     "Sort-by-count and outer document sources pass 986 new comparisons and 21736 targeted Python checks, 352 native tests and 69 Node scenarios. Foreign groups now select classic execution and covered expression/path errors retain exact messages. The failed first candidate and 918 retained baseline differences across two binary versions are recorded in tests/mongodb/sort_by_count_provenance.json. Full expectation 1256534 includes 24 safety checks and is not a full-suite pass.",
     "Bucket aggregation and foreign scan trials pass 1742 newly registered comparisons, 23478 targeted Python checks, 352 native tests and 69 Node scenarios. The 96 previously supplemental document lifetime comparisons are now registered. Failed candidate and baseline evidence is retained in tests/mongodb/bucket_provenance.json. Full expectation 1258276 includes 24 safety checks and is not a full-suite pass.",
-    "Facet branches and shared stage diagnostics pass 1806 newly registered comparisons, 25284 targeted Python checks, 352 native tests and 70 Node scenarios. Failed attempts and the scheduling probe revision remain in tests/mongodb/facet_provenance.json. Full expectation 1260082 includes 24 safety checks and is not a full-suite pass."
+    "Facet branches and shared stage diagnostics pass 1806 newly registered comparisons, 25284 targeted Python checks, 352 native tests and 70 Node scenarios. Failed attempts and the scheduling probe revision remain in tests/mongodb/facet_provenance.json. Full expectation 1260082 includes 24 safety checks and is not a full-suite pass.",
+    "Logarithms pass 28964 newly registered comparisons, 105516 targeted Python checks, 353 native tests and 71 Node scenarios. Pinned decimal library, failed attempts and update comparator audit are recorded in tests/mongodb/logarithm_provenance.json. Full expectation 1289046 includes 24 safety checks and is not a full-suite pass."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5383,7 +5490,20 @@
         "tests/mongodb/facet_driver.mjs",
         "tests/mongodb/facet_provenance.json",
         "crates/mako-mongodb/src/aggregate_facet.rs",
-        "crates/mako-mongodb/src/aggregate_facet_parse.rs"
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "tests/mongodb/logarithm_value_cases.py",
+        "tests/mongodb/logarithm_parser_cases.py",
+        "tests/mongodb/facet_logarithm_rotation_cases.py",
+        "tests/mongodb/logarithm_base_cases.py",
+        "tests/mongodb/logarithm_precision_cases.py",
+        "tests/mongodb/logarithm_context_cases.py",
+        "tests/mongodb/logarithm_signal_cases.py",
+        "tests/mongodb/logarithm_update_cases.py",
+        "tests/mongodb/logarithm_driver.mjs",
+        "tests/mongodb/logarithm_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_logarithm.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs",
+        "third-party/IntelRDFPMathLib20U1/UPSTREAM.json"
       ],
       "gaps": [
         "Complete raw-BSON and competing-error validation, including forbidden-stage standalone operand/namespace validation, remains unaudited.",

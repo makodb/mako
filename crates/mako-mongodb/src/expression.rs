@@ -256,7 +256,10 @@ impl Expression {
                     || function.operands.iter().any(Self::parsed_classic_group)
             }
             Self::Math(function) => function.operands.iter().any(Self::parsed_classic_group),
-            Self::BinaryMath(function) => function.operands.iter().any(Self::parsed_classic_group),
+            Self::BinaryMath(function) => {
+                function.requires_classic()
+                    || function.operands.iter().any(Self::parsed_classic_group)
+            }
             Self::UnaryMath(function) => function.operand.parsed_classic_group(),
             Self::Rounding(function) => function.operands.iter().any(Self::parsed_classic_group),
             Self::Array { values, .. } => values.iter().any(Self::parsed_classic_group),
@@ -511,10 +514,10 @@ impl Expression {
                         "$round" | "$trunc" => Ok(Self::Rounding(rounding::Function::parse(
                             operator, value, context,
                         )?)),
-                        "$abs" | "$ceil" | "$floor" | "$sqrt" => Ok(Self::UnaryMath(
-                            unary_math::Function::parse(operator, value, context)?,
-                        )),
-                        "$subtract" | "$divide" | "$mod" => Ok(Self::BinaryMath(
+                        "$abs" | "$ceil" | "$floor" | "$sqrt" | "$ln" | "$log10" => Ok(
+                            Self::UnaryMath(unary_math::Function::parse(operator, value, context)?),
+                        ),
+                        "$subtract" | "$divide" | "$mod" | "$log" => Ok(Self::BinaryMath(
                             binary_math::Function::parse(operator, value, context)?,
                         )),
                         "$add" | "$multiply" => {
