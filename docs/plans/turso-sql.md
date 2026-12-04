@@ -506,17 +506,27 @@ rebuilt C library matches all 20,770 selected observations. Core lint still has
 104 baseline diagnostics and does not pass strictly.
 
 Native qualification first stops at disk exhaustion during compilation, before
-any tests. An unchanged retry after compiler-cache cleanup is running 55 checks
-per engine. RocksDB passes all seven new source-expansion groups; the complete
-native result is pending. The original qualified source and provider remain
-unchanged. Mainline fetch 32 confirms the latest mainline commit is included.
+any tests. An unchanged retry after compiler-cache cleanup passes all 118 result
+rows across both engines. Each engine passes 55 selected checks and 26,887 C
+observations, with production/fixture builds and strict owned SQL/C API Clippy.
+Final source hashes match. The archived source-expansion checkpoint retains the
+full patch, provider files and evidence. The original qualified source and
+provider remain unchanged. Mainline fetch 33 confirms the latest commit is included.
 
-Value-length work now uses an independent checkout. Its 34-case C baseline has
-25 differences after short aliases separate value limits from result-name
-limits. New checks for literals, scalar results, concatenation, blob allocation,
-record construction and fetched columns reduce the differences to seven.
-Printf, hex, quote, group_concat and blob literals remain. Broader API lifecycle
-and native checks are still required before qualifying the length category.
+Value-length work uses an independent checkout. Its 34-case C baseline has
+25 differences after short aliases separate value limits from result names.
+Checks for literals, scalar results, concatenation, blob allocation, records,
+columns and aggregate output reduce that to two printf differences. All seven
+new callback observations match, preserving later input evaluation after an
+aggregate length failure and the exact callback error text. All 31 executor
+unit tests pass and core lint introduces no findings.
+
+A wider printf probe retains eleven differences in 28 cases. A source trace
+shows SQLite checks buffer growth and temporary formatting allocations, which
+can differ from the final result length. Those formatting rules, broader
+allocation settings, API lifecycle and native value-limit checks remain before
+qualifying the length category. Runtime integration and the remaining
+compatibility/recovery gates are still open.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.

@@ -735,11 +735,17 @@ core command still fails; it is not a strict lint pass.
 The independent provider registers 300 fixture modes and the manifest check.
 The first native attempt runs out of disk space while building a Mako sharding
 archive, before executing tests. Removing regenerable compiler archives permits
-an unchanged retry. That retry is running 55 selected checks on each engine;
-RocksDB has passed all seven new source-expansion groups. Final native
-qualification remains pending. The original qualified frontend and provider
-remain unchanged. Neither runtime draft has entered the root patch series.
-Mainline fetch 32 confirms `ad12db5ee` is already included.
+an unchanged retry. Both engines then pass 55 selected checks and 26,887 complete
+C observations each. Production and fixture builds and strict owned SQL/C API
+Clippy also pass. All 118 native result rows pass and the final source, provider
+and native input hashes match. The failed build remains retained.
+
+`sql-source-expansion-checkpoint-01.json` archives the full runtime/source patch,
+the source-expansion delta, provider files and qualification evidence for tree
+`079d03524c2c4adfbed2bf83f8a5cfe6a337d8e2`. This is a scoped checkpoint;
+remaining runtime, API and recovery contracts are open. The original qualified
+frontend and provider remain unchanged. Neither runtime draft has entered the
+root patch series. Mainline fetch 33 confirms `ad12db5ee` is already included.
 
 ## Value and record length work
 
@@ -756,10 +762,28 @@ Blob functions and record construction reject oversized allocations before
 reserving their buffers. Other allocation paths still need earlier checks.
 The first implementation reduces the alias-isolated probe to 13 differences;
 record and column enforcement reduces it to seven. All 34 observations finish.
-The remaining cases cover printf, hex, quote, group_concat and blob literals.
-The existing record-overlap and large-record decoding unit tests pass. Binding
-and callback ownership, metadata, reset behavior, wider SQL tests and native
-qualification remain open for this draft.
+Further changes check `hex` and `quote` output allocation, retain a
+`group_concat` length error until its value is requested, and leave an oversized
+blob literal as NULL. A callback probe verifies that later row expressions still
+run after aggregate accumulation overflows. A later callback error takes
+precedence. The C API now preserves that error text without a Rust prefix.
+
+The 34-case suite now has two printf differences. All seven added callback
+observations match SQLite, including window rows, call counts and diagnostics.
+All 31 executor unit tests pass. Core Clippy introduces no diagnostics and
+retains 104 baseline findings; it is not a strict pass. Binding and callback
+ownership, metadata, reset behavior, checks before column allocation, wider SQL
+and native qualification remain open for the value-limit draft.
+
+A wider 28-case printf probe exposes eleven differences. It includes field
+width, precision, multibyte characters, quoting, ignored conversions and results
+built from several pieces. Instrumenting the pinned SQLite source preserves all
+28 reference results and reveals checks on buffer growth and temporary buffers.
+For a 32-byte connection limit, a small first append obtains a 128-byte allocation;
+a subsequent append can fit that buffer even when a single append would fail.
+A large precision can also fail temporary allocation before trailing zeroes are
+removed. The next implementation must account for those behaviors and broader
+allocation settings; a final-output length comparison alone is insufficient.
 
 ## Source and records
 
@@ -1100,10 +1124,17 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-source-expansion-lint-edit-01.json`, `sql-source-expansion-review-03.json` | Exact rename and formatting proof; final source tree |
 | `sql-source-expansion-qualification-04.json`, `sql-source-expansion-c-comparison-01.json` | Final C library builds and all 20,770 observations match SQLite |
 | `sql-limits-core-clippy-audit-25.json`, `sql-limits-core-clippy-audit-26.json` | One introduced naming diagnostic, then none; strict core lint remains failing |
-| `sql-source-expansion-native-result-01.json`, `sql-source-expansion-native-progress-02.json` | ENOSPC before tests, followed by the unchanged native retry in progress |
+| `sql-source-expansion-native-result-01.json`, `sql-source-expansion-native-result-02.json` | ENOSPC before tests, followed by 118 passing result rows in the unchanged retry |
 | `sql-runtime-limits-cache-cleanup-16.json`, `sql-runtime-limits-cache-cleanup-17.json`, `sql-runtime-limits-cache-cleanup-18.json` | Compiler-cache removals preserve source, native inputs and executable evidence |
 | `sql-value-lengths-before-01.json`, `sql-value-lengths-before-03.json` | 34-case length probes; short aliases isolate value handling from result names |
 | `sql-value-limits-checkout-01.json`, `sql-value-limits-edit-01.json`, `sql-value-records-edit-01.json` | Independent value-limit source and initial enforcement changes |
 | `sql-value-limits-after-01.json`, `sql-value-limits-after-02.json` | 34 cases complete; differences decrease from 25 to 13, then seven |
 | `sql-limits-mainline-32.json` | Mainline already included; no merge required |
 | `sql-value-record-units-01.json`, `sql-value-record-units-02.json` | Record overlap and large-record decoding pass; an obsolete opcode-table filter selects zero tests and supplies no coverage |
+| `sql-source-expansion-checkpoint-01.json` | Archived source/provider checkpoint with both native engines qualified for the selected scope |
+| `sql-group-length-callbacks-before-01.json` | Seven callback cases expose four overflow/timing failures and an error-message prefix difference |
+| `sql-length-accumulators-edit-01.json`, `sql-value-limits-after-03.json` | Hex/quote allocation bounds and deferred group_concat errors; 34-case differences decrease to three |
+| `sql-length-blob-errors-edit-01.json`, `sql-value-limits-after-04.json` | Blob NULL behavior and callback diagnostic correction; two printf differences remain and all seven callback cases match |
+| `sql-value-accumulator-units-01.json`, `sql-limits-core-clippy-audit-28.json` | All 31 executor unit tests pass; no new core diagnostics, strict core lint still fails |
+| `sql-printf-lengths-before-01.json`, `sql-printf-length-trace-01.json` | 28 formatting cases, eleven differences; instrumented SQLite preserves the reference results and traces allocation checks |
+| `sql-limits-mainline-33.json` | Mainline already included; no merge required |
