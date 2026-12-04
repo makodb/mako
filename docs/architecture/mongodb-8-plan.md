@@ -6263,3 +6263,50 @@ the failed run is retained, and a separately frozen retry uses numbered capture
 files with the same source archive and binary.
 Command and stage status counts are unchanged; completion and inventory audit
 remain false.
+
+
+## Uncorrelated foreign-result caches
+
+`$lookup` now retains deterministic uncorrelated foreign pipeline results
+across outer rows and cursor batches. Parsed local-variable slot identities
+distinguish references from lexical shadowing and `$literal` text; references
+in dead branches still prevent whole-result caching. Let bindings evaluate
+on every outer row, including unused bindings after a cache has been filled.
+
+A first correlated nested `$lookup` can reuse the preceding collection cursor's
+input rows while rerunning its nested join. This input cache records consumed
+shared values, becomes reusable only after source EOF, and starts replay only
+for the next outer row. Incomplete and oversized builders are abandoned. Both
+cache forms release retained values when their owning stage drains or a later
+limit disposes it. General uncorrelated pipeline-prefix caching remains open.
+
+The 112 new comparisons cover 32 foreign mutation cases and 80 scope/binding
+cases, including inserts, updates, deletes, drops, recreation, zero/one-document
+initial batches, nested shadowing and correlated `$documents`. Full request
+and reply BSON is retained. Comparisons preserve result BSON types and order,
+cursor namespaces and liveness, and decoded error objects; no foreign-array
+normalization is applied. The parent binary has 34 differences. The first
+candidate fixes 30; the input cache fixes the remaining four nested-join cases.
+All failed baseline and candidate captures remain retained.
+
+Validation passes 40,657 targeted Python checks, 324 distinct Rust tests,
+formatting, strict Clippy/build and all 69 Node scenarios. Four focused native
+repeats are excluded from the distinct count. Existing Node scenarios now also
+insert a foreign row between batches of an uncorrelated join under ordinary and
+Stable API clients. Evidence is recorded in
+`tests/mongodb/lookup_cache_observations_provenance.json`.
+
+Separate reference probes retain 88 prefix-cache cases, 30 initially missing
+foreign collection cases, 336 dependency-lifetime cases and 28 corresponding
+plans. They are not blanket candidate passes. They show that eligible basic
+joins pin missing/existing collection identity and selected indexes, while
+buffered query-prefix output can release those dependencies before the outer
+cursor ends. Basic hash/index/nested-loop plans and their buffering/dependencies,
+general prefix caches, exact cache memory boundaries and interruption handling,
+lookup/unwind coalescing and the remaining resource/semantic audits are open.
+
+Full-suite expectations are 1,250,572 Python checks including 24 safety checks
+and 69 Node scenarios, not a full-suite pass. Frozen older full runs remain
+attributed to their own sources. Inventory counts are unchanged: 39 partial and
+121 pending commands, 16 partial and 31 pending aggregation stages. Completion
+and inventory audit remain false.

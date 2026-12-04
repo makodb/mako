@@ -59,6 +59,7 @@ pub(crate) struct Pipeline {
     source_materialized: bool,
     source_batch: source::SourceBatch,
     source_batch_count: usize,
+    lookup_input_cache: Option<source::LookupInputCache>,
     group_replay: bool,
     classic_group_input: Option<usize>,
 }
@@ -316,6 +317,16 @@ impl Pipeline {
         allow_disk: bool,
         collection_source: bool,
     ) -> Result<Vec<Stage>> {
+        Self::parse_stages_observed(values, context, allow_disk, collection_source, |_| {})
+    }
+
+    fn parse_stages_observed(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        collection_source: bool,
+        mut after_stage: impl FnMut(usize),
+    ) -> Result<Vec<Stage>> {
         crate::pipeline_stage::validate_envelope(values)?;
         let source_stages = usize::from(!collection_source);
         if values.len() + source_stages > 1000 {
@@ -327,11 +338,12 @@ impl Pipeline {
         }
         let mut stages = Vec::new();
         let mut projection_classic = false;
-        for value in values {
+        for (index, value) in values.iter().enumerate() {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
             if let Some(transform) = Transform::parse(name, operand, context)? {
                 projection_classic |= transform.parsed_classic_group();
                 stages.push(Stage::Transform(Box::new(transform)));
+                after_stage(index);
                 continue;
             }
             let stage = match name.as_str() {
@@ -436,6 +448,7 @@ impl Pipeline {
                 }
             };
             stages.push(stage);
+            after_stage(index);
         }
         validate_expanded_length(&stages, source_stages)?;
         Ok(stages)
@@ -720,6 +733,7 @@ impl Pipeline {
             source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
+            lookup_input_cache: None,
             group_replay,
             classic_group_input,
         })
@@ -738,12 +752,16 @@ impl Pipeline {
         let output = self.apply_range_with_storage(value, start, self.stages.len(), storage)?;
         if !self.query_plan {
             if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
+                if let Some(cache) = &mut self.lookup_input_cache {
+                    cache.abandon_build();
+                }
                 self.source_batch.clear();
                 for stage in &mut self.stages[..=cutoff] {
                     match stage {
                         Stage::Unwind(unwind) => unwind.clear(),
                         Stage::Sort(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
+                        Stage::Lookup(lookup) => lookup.clear(),
                         _ => (),
                     }
                 }
@@ -1127,6 +1145,7 @@ impl Pipeline {
             match &mut self.stages[index] {
                 Stage::Sort(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
+                Stage::Lookup(lookup) => lookup.clear(),
                 _ => (),
             }
             if let Stage::Count { field, count } = &self.stages[index] {

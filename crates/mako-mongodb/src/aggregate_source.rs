@@ -5,6 +5,73 @@ use std::collections::VecDeque;
 
 const SOURCE_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Default)]
+enum CacheState {
+    #[default]
+    Empty,
+    Building,
+    Ready,
+    Abandoned,
+}
+
+/// Foreign cursor output retained before a correlated residual stage.
+/// Only consumed rows enter the cache, and only observed EOF completes it.
+#[derive(Default)]
+pub(super) struct LookupInputCache {
+    state: CacheState,
+    rows: Vec<Value>,
+    bytes: usize,
+    position: usize,
+}
+
+impl LookupInputCache {
+    pub fn start(&mut self) {
+        match self.state {
+            CacheState::Empty => self.state = CacheState::Building,
+            CacheState::Building => self.abandon_build(),
+            CacheState::Ready => self.position = 0,
+            CacheState::Abandoned => (),
+        }
+    }
+
+    pub fn abandon_build(&mut self) {
+        if matches!(self.state, CacheState::Building) {
+            self.rows.clear();
+            self.state = CacheState::Abandoned;
+        }
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self.state, CacheState::Ready)
+    }
+
+    fn next(&mut self) -> Option<Value> {
+        let value = self.rows.get(self.position).cloned();
+        self.position += usize::from(value.is_some());
+        value
+    }
+
+    fn record(&mut self, value: &Value) {
+        if matches!(self.state, CacheState::Building) {
+            self.bytes = self.bytes.saturating_add(value.cursor_bytes());
+            if self.bytes > 100 * 1024 * 1024 {
+                self.abandon_build();
+            } else {
+                self.rows.push(value.clone());
+            }
+        }
+    }
+
+    fn complete(&mut self) {
+        if matches!(self.state, CacheState::Building) {
+            // Completion belongs to this reader's EOF. Replay starts only
+            // when another outer document attaches the retained cache.
+            self.position = self.rows.len();
+            self.state = CacheState::Ready;
+        }
+    }
+}
+
 pub(super) enum SourceBatch {
     Rows(VecDeque<Value>),
     Empty { count: usize, value: Value },
@@ -581,13 +648,31 @@ impl Pipeline {
         loop {
             let (start, value) = if let Some(expansion) = self.next_expansion()? {
                 expansion
+            } else if self
+                .lookup_input_cache
+                .as_ref()
+                .is_some_and(LookupInputCache::ready)
+            {
+                let Some(value) = self.lookup_input_cache.as_mut().unwrap().next() else {
+                    self.close_source(self.source_end);
+                    return Ok(());
+                };
+                (self.source_end, value)
             } else {
                 if self.source_batch.is_empty() && !self.source_done {
                     self.load_source(tx, database, collection, generation)?;
                 }
                 let Some(value) = self.source_batch.pop_front() else {
+                    if self.source_done {
+                        if let Some(cache) = &mut self.lookup_input_cache {
+                            cache.complete();
+                        }
+                    }
                     return Ok(());
                 };
+                if let Some(cache) = &mut self.lookup_input_cache {
+                    cache.record(&value);
+                }
                 (self.source_end, value)
             };
             if let Some(output) = self.apply_with_storage(value, start, Some((tx, database)))? {
@@ -603,6 +688,40 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookup_cache_replays_only_after_eof_and_abandons_oversized_inputs() {
+        let row = Value::from_document(bson::doc! {"x":1}).unwrap();
+        let mut cache = LookupInputCache::default();
+        cache.start();
+        cache.record(&row);
+        cache.complete();
+        assert!(
+            cache.next().is_none(),
+            "the building reader already consumed this row"
+        );
+        cache.start();
+        assert_eq!(cache.next().unwrap().identity(), row.identity());
+        assert!(cache.next().is_none());
+
+        let payload = Value::from_bson(Bson::String("x".repeat(1024 * 1024))).unwrap();
+        let row = Value::object(vec![("payload".into(), payload)]);
+        let mut cache = LookupInputCache::default();
+        cache.start();
+        for _ in 0..101 {
+            cache.record(&row);
+        }
+        cache.complete();
+        assert!(!cache.ready());
+        assert!(cache.rows.is_empty());
+        cache.start();
+        cache.record(&Value::object(Vec::new()));
+        cache.complete();
+        assert!(
+            !cache.ready(),
+            "an abandoned cache must not restart after input shrinks"
+        );
+    }
 
     #[test]
     fn empty_source_retains_one_value_and_a_count() {

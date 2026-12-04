@@ -21,6 +21,10 @@ pub(super) struct Lookup {
     bindings: Vec<(FieldName, Expression)>,
     context: Context,
     allow_disk: bool,
+    cacheable: bool,
+    cached: Option<Value>,
+    cache_input: bool,
+    input_cache: Option<super::source::LookupInputCache>,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -196,13 +200,15 @@ impl Lookup {
         }
         let mut validation = context.clone();
         let mut bindings = Vec::new();
+        let mut binding_ids = Vec::new();
         if let Some(variables) = variables {
             for (name, value) in variables {
-                validation.define_local(name)?;
+                binding_ids.push(validation.define_local(name)?);
                 // Sibling bindings see the outer scope, not each other.
                 bindings.push((name.clone(), Expression::parse(value, context)?));
             }
         }
+        let reads = validation.track_locals(binding_ids);
         let mut pipeline = pipeline.unwrap_or_default();
         if pipeline
             .iter()
@@ -255,7 +261,25 @@ impl Lookup {
         }
         // Local variable references remain nonconstant during eager validation.
         // Actual values are bound separately for each input document.
-        Pipeline::parse_stages(&pipeline, &validation, allow_disk, documents.is_none())?;
+        let mut first_correlated = false;
+        let validated = Pipeline::parse_stages_observed(
+            &pipeline,
+            &validation,
+            allow_disk,
+            documents.is_none(),
+            |index| {
+                if index == 0 {
+                    first_correlated = reads.observed();
+                }
+            },
+        )?;
+        let cacheable = local.is_none() && !reads.observed();
+        // A correlated nested pipeline cannot enter the collection query.
+        // Its preceding cursor can cache the unchanged foreign input rows.
+        let cache_input = local.is_none()
+            && documents.is_none()
+            && first_correlated
+            && matches!(validated.first(), Some(super::Stage::Lookup(_)));
         Ok(Self {
             database,
             collection: collection.unwrap_or_default(),
@@ -265,9 +289,18 @@ impl Lookup {
             pipeline,
             documents,
             bindings,
-            context: context.clone(),
+            context: context.without_local_tracking(),
             allow_disk,
+            cacheable,
+            cached: None,
+            cache_input,
+            input_cache: None,
         })
+    }
+
+    pub fn clear(&mut self) {
+        self.cached = None;
+        self.input_cache = None;
     }
 
     pub fn apply(
@@ -280,6 +313,11 @@ impl Lookup {
         let mut context = self.context.clone();
         for (name, expression) in &self.bindings {
             context.bind_lookup(name, expression.evaluate(&input, None)?);
+        }
+        // Bindings still evaluate for every outer row, even if the foreign
+        // pipeline never reads them and its result has already been cached.
+        if let Some(cached) = &self.cached {
+            return Ok(write(&input, &self.output, cached.clone()));
         }
         let mut stages = self.pipeline.clone();
         if let (Some(local), Some(foreign)) = (&self.local, &self.foreign) {
@@ -354,8 +392,14 @@ impl Lookup {
                 generation.is_some(),
             )?;
         }
+        if self.cache_input && pipeline.source_end == 0 {
+            let mut cache = self.input_cache.take().unwrap_or_default();
+            cache.start();
+            pipeline.lookup_input_cache = Some(cache);
+        }
         let mut matches = Vec::new();
         let mut bytes = 0usize;
+        let mut cache_bytes = 0usize;
         loop {
             crate::session_cache::check_interrupt()?;
             let (batch, more) = if self.documents.is_some() {
@@ -382,13 +426,26 @@ impl Lookup {
                         "Total size of documents in {} matching pipeline's $lookup stage exceeds 104857600 bytes", self.collection
                     )));
                 }
+                if self.cacheable {
+                    cache_bytes = cache_bytes.saturating_add(value.cursor_bytes());
+                    if cache_bytes > 100 * 1024 * 1024 {
+                        // Cache exhaustion abandons future caching; it does
+                        // not change the current foreign pipeline's result.
+                        self.cacheable = false;
+                    }
+                }
                 matches.push(value);
             }
             if !more {
                 break;
             }
         }
-        Ok(write(&input, &self.output, Value::array(matches)))
+        let matches = Value::array(matches);
+        self.input_cache = pipeline.lookup_input_cache.take();
+        if self.cacheable {
+            self.cached = Some(matches.clone());
+        }
+        Ok(write(&input, &self.output, matches))
     }
 }
 

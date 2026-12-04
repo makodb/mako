@@ -3,9 +3,9 @@ use super::{expression_path, extract, Data, Dependencies, Expression, Value};
 use crate::error::{Error, Result};
 use bson::{Bson, Document};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -23,6 +23,18 @@ pub(crate) struct Context {
     query: bool,
     api_strict: bool,
     database: Option<String>,
+    local_reads: Vec<Arc<LocalReads>>,
+}
+
+pub(crate) struct LocalReads {
+    ids: HashSet<usize>,
+    observed: AtomicBool,
+}
+
+impl LocalReads {
+    pub(crate) fn observed(&self) -> bool {
+        self.observed.load(Ordering::Relaxed)
+    }
 }
 
 impl Default for Context {
@@ -37,11 +49,29 @@ impl Default for Context {
             query: false,
             api_strict: false,
             database: None,
+            local_reads: Vec::new(),
         }
     }
 }
 
 impl Context {
+    /// Record parsed references before optimization can remove a dead branch.
+    /// Slot identities distinguish outer bindings from lexical shadowing.
+    pub(crate) fn track_locals(&mut self, ids: Vec<usize>) -> Arc<LocalReads> {
+        let reads = Arc::new(LocalReads {
+            ids: ids.into_iter().collect(),
+            observed: AtomicBool::new(false),
+        });
+        self.local_reads.push(reads.clone());
+        reads
+    }
+
+    pub(crate) fn without_local_tracking(&self) -> Self {
+        let mut context = self.clone();
+        context.local_reads.clear();
+        context
+    }
+
     pub(crate) fn with_database(mut self, database: &str) -> Self {
         self.database = Some(database.into());
         self
@@ -226,6 +256,11 @@ impl Context {
             parts,
         };
         if let Some(id) = self.locals.get(name) {
+            for reads in &self.local_reads {
+                if reads.ids.contains(id) {
+                    reads.observed.store(true, Ordering::Relaxed);
+                }
+            }
             return Ok(Expression::Variable(*id, reference));
         }
         if let Some(value) = self.variables.get(name) {

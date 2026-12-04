@@ -333,6 +333,18 @@ for (const address of addresses) {
         ], as: 'matches' } },
       ], { batchSize: 1 }).toArray();
       assert.deepEqual(correlated.map(row => row.matches), [[{ _id: 10, outer: 1 }], [{ _id: 11, outer: 2 }], []]);
+      const cachedJoin = joins.collection('rows').aggregate([
+        { $sort: { _id: 1 } },
+        { $lookup: { from: 'foreign', let: { unused: '$_id' },
+          pipeline: [{ $sort: { _id: 1 } }], as: 'matches' } },
+      ], { batchSize: 1 });
+      const firstCachedJoin = await cachedJoin.next();
+      assert.deepEqual(firstCachedJoin.matches.map(row => row._id), [10, 11, 12]);
+      await joins.collection('foreign').insertOne({ _id: 13, key: 1 });
+      const remainingCachedJoins = await cachedJoin.toArray();
+      assert.deepEqual(remainingCachedJoins.map(row => row._id), [2, 3]);
+      assert.deepEqual(remainingCachedJoins.map(row => row.matches.map(match => match._id)),
+        [[10, 11, 12], [10, 11, 12]]);
       await joins.dropDatabase();
       const catalog = await database.createCollection('source');
       await catalog.insertOne({ _id: 'kept' });
