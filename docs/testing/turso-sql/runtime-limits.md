@@ -1476,13 +1476,20 @@ finished with all 658 rows passing. Both RocksDB and Masstree pass 325 selected
 checks and 59,729 C observations, their production/fixture builds and strict
 owned SQL/C API lint. The audit verifies every input, log, captured library and
 test binary, and reports no failed or unrun selected cases. The reader native
-build started after that audit. The following reader, zero-BLOB and BLOB-input
-checkpoints remain separate qualifications.
+build started after that audit. The reader checkpoint also passes both native
+engines: all 115 selected checks and 4,230 observations per engine, plus strict
+owned lint. Its terminal record has 238 passing rows. The separate audit
+verifies source, libraries, binaries and logs with no failed or unrun selected
+cases. The zero-BLOB checkpoint then passes both engines' 11 selected checks
+and 1,702 observations, plus strict owned lint. Its 30 terminal rows pass and
+the audit verifies the source and captured binaries. BLOB-input, VALUES and
+BLOB64 binding checkpoints remain separate qualifications.
 
 This passing selection does not explain the earlier saved-Commit completion
 timeout or the error-code fixture deadline failure. Their original records,
-partial output and histories remain retained. Five known runtime-limit modes
-remain excluded from this selected native gate and are still unimplemented.
+partial output and histories remain retained. Five runtime-limit modes were
+excluded from these selected native gates. Later revalidation and the VALUES
+checkpoint below update their status; exclusions are not passing evidence.
 
 ## VALUES syntax checkpoint
 
@@ -1510,6 +1517,30 @@ on its parent already matched the original value-length probe and both
 484-observation view modes, so those earlier failures are no longer current.
 SQLite's release and debug builds disagree in two instruction-limit
 observations because their instruction allocation thresholds differ.
+
+## BLOB64 binding checkpoint
+
+Checkpoint `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75` adds
+`sqlite3_bind_blob64`. The shared BLOB binding helper checks the unsigned length
+before reading or copying input bytes. The new fixture also found missing
+destructor calls in the existing text and BLOB bindings when a statement handle
+or parameter is rejected. The correction releases NULL inputs and NUL-terminated
+text on those error paths. STATIC and TRANSIENT sentinel values remain exempt.
+
+Both SQLite reference builds agree on all 3,784 new observations. The parent
+has no wide binding export and differs in 175 narrow BLOB, 175 explicit-text
+and 60 NUL-terminated-text observations. All new observations and the existing
+ownership, reentry, callback and length controls now match: 4,098 in total.
+Eighteen binding tests and strict binding lint pass. Four typed C/C++ header
+checks and eight ASan/UBSan runs of the C fixture pass. The linked database
+libraries are uninstrumented. SQL/core/dependency sources are unchanged, with
+the parent's regression evidence retained by source hash.
+
+The separate provider has 94 suites and 552 fixture modes. Its queued native
+selection has 30 checks and 4,098 observations per engine. The API inventory
+has 125 exports, 153 missing reference functions, three missing globals,
+eight aborting stubs and 42 declaration differences. Native qualification and
+full compatibility remain pending.
 
 ## Source and records
 
@@ -2044,3 +2075,11 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-values-diagnostics-provider-preparation-01.json`, `sql-values-diagnostics-native-follow-01.json` | Separate provider and queued 24-check native selection; native qualification pending |
 | `sql-limits-mainline-57.json` | Mainline already included; no merge required |
 | `sql-runtime-integration-stage-02.json` | Updated 113-patch series reconstructs the VALUES checkpoint tree; feature-branch source and native inputs remain unchanged |
+| `sql-result-sibling-native-result-01.json`, `sql-result-sibling-native-audit-01.json` | Both engines pass all 115 selected checks and 4,230 observations, plus strict lint; all 238 terminal rows and source identities verified |
+| `sql-result-zeroblob-native-result-01.json`, `sql-result-zeroblob-native-audit-01.json` | Both engines pass all 11 selected checks and 1,702 observations, plus strict lint; source and captured binary identities verified |
+| `sql-bind-blob64-before-01.json`, `sql-bind-blob64-before-02.json`, `sql-bind-blob64-before-03.json` | Missing wide binding export and rejected-input destructor differences, with agreeing SQLite reference builds |
+| `sql-bind-blob64-after-01.json`, `sql-bind-blob64-qualification-01.json` | All 4,098 C observations, binding tests, strict lint, typed headers and C fixture sanitizer checks pass |
+| `sql-bind-blob64-capi-inventory-01.json`, `sql-bind-blob64-checkpoint-01.json` | Updated API inventory, committed source identity and archived patches |
+| `sql-bind-blob64-provider-preparation-01.json`, `sql-bind-blob64-native-follow-01.json` | Separate provider and serialized 30-check native gate; qualification pending |
+| `sql-limits-mainline-58.json` | Mainline already included; no merge required |
+| `sql-runtime-integration-stage-03.json` | Updated 114-patch series reconstructs the BLOB64 binding checkpoint; root source and active native inputs unchanged |

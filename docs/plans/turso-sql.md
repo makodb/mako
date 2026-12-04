@@ -22,7 +22,16 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend checkpoint, `2cfc23fb3f3275be656abac91b52cb111aedb564`,
+The current frontend checkpoint, `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75`,
+adds `sqlite3_bind_blob64` and corrects destructor calls when text/BLOB bindings
+reject a statement or parameter. Its 4,098 C observations match SQLite,
+including 3,784 new observations. Eighteen binding tests, strict lint, four
+C/C++ header checks and eight C fixture sanitizer runs pass. The linked database
+libraries remain uninstrumented. SQL/core sources are unchanged. Its native
+selection has 30 checks and 4,098 observations per engine and waits for the
+VALUES checkpoint.
+
+Parent `2cfc23fb3f3275be656abac91b52cb111aedb564`
 fixes VALUES syntax diagnostics. All 4,473 selected C observations match SQLite.
 The full frontend SQL suite passes 24,464 cases with 873 existing skips; 50
 parser, 187 logical-storage and 54 depth-limit tests pass. Strict parser,
@@ -44,8 +53,9 @@ selected C observations match SQLite, including 321 new zero-BLOB observations.
 Binding tests, strict binding lint, C/C++ headers and C fixture sanitizer checks
 pass. The database libraries remain uninstrumented. This addition leaves the
 SQL core unchanged. It materializes BLOB bytes, so SQLite's deferred allocation
-behavior remains a compatibility gap. Native checks are queued after the
-reader checkpoint.
+behavior remains a compatibility gap. Both native engines pass all 11 selected
+checks and 1,702 observations per engine, plus strict lint. The terminal record
+has 30 passing rows, and its source/binary audit passes.
 
 Its parent, `f6a1b088ed9a2e37090c19e9537666b7ea1807a4`, preserves Mako readers'
 views and saves local table/index cursor positions
@@ -79,23 +89,25 @@ record has 658 passing rows, and the audit verifies source, library and binary
 identities. Smaller fixture groups preserve every original scenario with the
 same deadline per group. The reader
 checkpoint has a separate provider with 89 suites and 468 modes. Its planned
-native selection is 115 checks and 4,230 C observations per engine. All selected
-RocksDB checks and strict owned lint pass; Masstree qualification is running.
+native selection is 115 checks and 4,230 C observations per engine. Both engines
+pass that complete selection and strict owned lint. All 238 terminal rows pass;
+the audit verifies source, library, binary and log identities. The zero-BLOB
+run started after this audit.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
-The frontend inventory still has 154
+The frontend inventory still has 153
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-57 found `ad12db5ee` already included; no merge was required.
+58 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
-After the queued native gates pass, export their 24 frontend commits and the
+After the queued native gates pass, integrate their 25 frontend commits and the
 four provider changes into the maintained series. Verify the reconstructed
 tree before updating the feature branch's checkout. Keep the unresolved runtime
 categories and historical failures explicit; integration will not close those
 compatibility gates.
-The isolated integration stage now verifies all 113 patches against frontend
-tree `45fbf46d34034cc9fee404f29aba0bffcff2e883`. It includes the four provider
+The isolated integration stage now verifies all 114 patches against frontend
+tree `b4cd22fdf0c167f1a2259658fac834b0e01e6e2d`. It includes the four provider
 files without changing this branch's prepared source or the active native
 inputs. The stage is ready for the remaining integration checks.
 
