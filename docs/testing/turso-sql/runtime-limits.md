@@ -1157,6 +1157,33 @@ text operands. Those fixtures agree between release and debug SQLite. Their
 failures and the 36 ordered-compound differences remain open. This checkpoint
 has not been qualified on native Mako storage.
 
+The aggregate-input checkpoint is `a6c3c81a4c4801adba0477379e4019fca17f4086`, tree
+`beccc1de7999d0ff54b675f3a6c0b6549721ae53`. The native aggregate path passes weak
+allocation references alongside its existing value arguments. C aggregate
+callbacks can now release the original buffer when converting an input to text.
+The value-only Rust entry points remain available. Mixed `concat` arguments
+follow SQLite's byte-count pass before text conversion, with `concat_ws`
+converting its separator first.
+
+Both new 432-history fixtures match SQLite, correcting the 90 aggregate-input
+and 216 concatenation differences. All 7,452 earlier conversion histories
+still match. The full focused run contains 11,980 observations and retains
+only the 36 previously known ordered-compound differences. All three fixtures
+pass C AddressSanitizer, UndefinedBehaviorSanitizer and leak checks against
+SQLite and the draft. The linked libraries remain uninstrumented.
+Regression checks pass 2,302 Rust tests, 24,439 frontend SQL tests with 873
+existing skips, FTS/PostgreSQL compilation and strict C binding lint. Core lint
+retains 104 findings and adds none. PostgreSQL checks pass 70 recorded
+expectations, including seven existing bytea gaps. Native Mako qualification
+is still pending.
+
+A wider ordered-compound fixture compares 1,620 histories. Release and debug
+SQLite agree; the draft differs in 576. Besides buffer lifetime, it executes
+query arms when LIMIT is zero. Nine SQL regressions fail before a fix and
+match the SQLite oracle. They cover all four compound operators, subquery and
+text limits, skipping OFFSET subqueries, and validating invalid bounds before
+query-arm errors. These failures remain open in this checkpoint.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1591,3 +1618,9 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-aggregate-input-owner-before-01.json`, `sql-result-concat-conversion-before-01.json` | Remaining aggregate-input and mixed-numeric concatenation ownership failures |
 | `sql-blob-concat-type-report-correction-01.json` | Corrects the prose core finding count from 103 to 104 |
 | `sql-runtime-limits-cache-cleanup-26.json` | Removed regenerable C static-library outputs; kept sources, shared libraries, native input archives and evidence |
+
+| `sql-result-input-after-01.json`, `sql-result-input-c-sanitizer-01.json` | Aggregate-input and concatenation conversion comparisons and C fixture sanitizer checks |
+| `sql-result-input-qualification-01.json`, `sql-limits-core-clippy-audit-41.json`, `sql-result-input-checkpoint-01.json` | Regression checks and saved aggregate-input source/patches |
+| `sql-result-ordered-compound-owner-before-01.json` | Expanded ordered-compound discovery, 576 differences in 1,620 histories |
+| `sql-ordered-limit-before-01.json`, `sql-ordered-limit-before-02.json` | Initial oracle driver expected the wrong error code; corrected driver confirms all nine SQL failures |
+| `sql-limits-mainline-45.json` | Mainline fetch; ad12db5ee was already an ancestor |

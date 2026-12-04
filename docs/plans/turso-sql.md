@@ -34,15 +34,19 @@ window error propagation. The ownership draft retains callback buffers in VM
 registers and through CAST, then releases them on the corresponding text
 conversion. All 216 aggregate/window output histories and 7,452 conversion/copy
 histories match SQLite. Of the older 1,296 scalar histories, 36 still differ in
-ordered compound queries. Separate probes retain 90 aggregate-input and 216
-mixed-numeric concatenation timing differences. Ownership regression checks
+ordered compound queries. The next checkpoint fixes all 90 aggregate-input
+and 216 mixed-numeric concatenation timing differences, matching SQLite on
+all 864 histories in those two fixtures. Ownership regression checks
 pass 2,302 Rust tests and all 24,439 frontend SQL tests with 873 existing skips.
 FTS and PostgreSQL compile, strict C binding lint passes, and core lint adds no
 findings. The C allocation fixture passes ASan/UBSan and leak checks, with the
 linked database libraries uninstrumented. BLOB concatenation now returns TEXT;
 PostgreSQL retains its bytea operator behavior. Native ownership qualification
-remains pending. These runtime drafts remain separate from the integrated
-89-patch frontend. Full compatibility is incomplete.
+remains pending. Expanded ordered-compound probes find 576 differences in
+1,620 histories, including execution of query arms when LIMIT is zero. Nine
+SQL regressions confirm early LIMIT/OFFSET evaluation is also required.
+These runtime drafts remain separate from the integrated 89-patch frontend.
+Full compatibility is incomplete.
 
 Patch 0074 implements application window callbacks and synchronous SQL writes
 from callbacks. Its frontend tree is
