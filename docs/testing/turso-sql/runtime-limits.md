@@ -859,6 +859,58 @@ Binding/result ownership beyond these histories, metadata allocation, checks
 before column allocation, configurable lookaside and native qualification
 remain open. Mainline fetch 35 confirms `ad12db5ee` is already included.
 
+
+## Native trigger qualification and rollback investigation
+
+The two large trigger fixtures now accept 99 smaller modes. Both SQLite and
+the frozen frontend library reproduce their original 990 observations, and
+partition checks prove that no observation is omitted or duplicated. This
+changes only the two C fixtures. The committed frontend is
+`bbbaadda1df9e2682d7c2dd2e27f9d3d6d12222d`, tree
+`67217cc561dfff2fd7aa5f7da2af7889d17aaef5`.
+
+The first native run stops after 71 completed result rows, including three
+SIGSEGV failures. A debugger on a fresh cluster shows unbounded recursion in
+Mako's `Sqlite::trigger_command_spans`. Its inherited default calls the internal
+dialect, which is the same Mako dialect. The provider now delegates directly
+to the SQLite parser. The three fixtures complete after that change. The
+literal ownership fixture still has five diagnostic differences; the other
+two pass. Four other selected native cases pass. An invalid `name_0_69`
+selector runs zero tests and supplies no coverage.
+
+A second literal probe includes `SQLITE_STMTSTATUS_REPREPARE`. Ten histories
+have extra recompiles, with the five retry-message differences among them.
+Restoring an unchanged logical schema bumps the prepare generation. That
+unnecessary recompile clears the previous error and reinitializes literals.
+Two new logical model tests fail before the correction. One records unnecessary
+recompiles after rollback, savepoint rollback and a constraint error. The other
+shows an initialized literal failing after an unrelated constraint error.
+The first correction passes 185 tests but leaves the savepoint case failing.
+The pinned SQLite reference confirms zero recompiles for all three histories.
+
+Schema restore helpers now report whether an identity changed. Transaction and
+savepoint rollback expire programs only when a main, temp or attached schema
+changes. All 186 logical-storage tests pass, including schema rollback controls.
+Another 158 transaction, lifecycle and reset tests pass. Core lint introduces
+no findings and still fails strictly with 104 existing findings. Incidental
+formatting of old logical tests is removed; the final file rerun also passes.
+The source commit is `dfd91f37fcec13579459b86f552207ecaa6f7f04`, tree
+`fc8b549d2a0110f8bb7446ef871b086011d74b1f`. The first checkpoint attempt lacks
+Git author configuration; its failure is retained. The second uses the existing
+repository identity and archives the full patch and provider delegation.
+
+Native rerun 02 is in progress. It selects 284 cases per engine, checks the
+previous failures first, and uses two fresh processes with disjoint port ranges
+for the remaining cases. Native qualification is still pending. Neither the
+stopped run nor the standalone checks qualify the complete value-length draft.
+
+Separately, 312 metadata-length observations expose 139 differences. The
+original runtime length fixture retains three preparation-stage differences
+caused by implicit result names. An independent checkout checks result names,
+declared types and origins during preparation, including EXPLAIN and RETURNING.
+That implementation remains uncompiled while the native failures are repaired.
+Mainline fetch 36 confirms the remote mainline is already included.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1235,3 +1287,15 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-trigger-compile-qualification-01.json` | Final source passes 289 Rust tests, 1,025 SQL cases, PostgreSQL check and strict C binding lint |
 | `sql-limits-core-clippy-audit-31.json`, `sql-limits-core-clippy-audit-32.json` | No new findings at either checkpoint; strict core lint remains failing with 104 findings |
 | `sql-literal-trigger-source-01.json`, `sql-literal-trigger-docs-01.json` | Committed frontend draft, complete runtime patch and root documentation checkpoint |
+| `sql-trigger-native-modes-01.json`, `sql-value-provider-preparation-01.json` | 99 fixture partitions preserve all 990 observations; provider registers 64 suites and 408 modes |
+| `sql-value-literal-native-stopped-01.json`, `sql-literal-native-debug-02.json` | Partial native run and independent debugger reproduction of recursive dialect delegation |
+| `sql-trigger-delegation-edit-01.json`, `sql-trigger-delegation-native-result-01.json`, `sql-trigger-delegation-native-audit-01.json` | Provider repair removes observed crashes; six nonempty cases pass, one differs, one invalid selector supplies no coverage |
+| `sql-literal-reprepare-native-01.json` | Ten native reprepare and diagnostic differences in 34 observations |
+| `sql-metadata-lengths-before-02.json`, `sql-metadata-lengths-edit-01.json`, `sql-metadata-lengths-edit-02.json` | 139 metadata failures among 312 observations; uncompiled independent implementation |
+| `sql-limits-mainline-36.json` | Mainline already included; no merge required |
+| `sql-schema-rollback-model-before-01.json`, `sql-schema-rollback-reference-01.json` | Two new regressions fail; SQLite keeps prepared programs for all three data rollback histories |
+| `sql-schema-rollback-model-after-01.json` through `sql-schema-rollback-model-after-03.json` | First correction leaves the savepoint failure; final correction passes all 186 logical-storage tests |
+| `sql-schema-rollback-edit-01.json` through `sql-schema-rollback-edit-03.json` | Transaction/savepoint correction and exact test-formatting cleanup proof |
+| `sql-schema-rollback-controls-01.json`, `sql-limits-core-clippy-audit-33.json` | 158 additional Rust tests pass; no new core lint findings, strict lint still fails |
+| `sql-schema-rollback-checkpoint-01.json`, `sql-schema-rollback-checkpoint-02.json` | Initial Git identity setup failure, then committed draft and full patch archive |
+| `sql-value-literal-native-inputs-02.json` | Frozen inputs for the ongoing expanded native rerun; not a passing result |

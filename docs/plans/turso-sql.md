@@ -538,11 +538,24 @@ value/formatting controls and 128 existing C binding/callback/abort observations
 also match. The basic C assertion program passes. The final source also passes
 289 Rust tests, 1,025 trigger/foreign-key SQL cases, the PostgreSQL frontend
 check and strict C binding lint. Core lint retains 104 existing findings with
-none added. Native qualification first needs smaller fixture modes to stay
-within the test wrapper's catalog limit. Configurable lookaside, allocator
-pressure and remaining ownership/allocation paths also remain open. Runtime integration and the remaining compatibility
-and recovery gates are still open. Mainline fetch 35 confirms `ad12db5ee` is
-already included.
+none added. The two large trigger fixtures now have 99 modes; all partitions
+preserve the original 990 observations. Native qualification then exposes a
+missing Mako dialect delegation that recurses until the process exhausts its
+stack. The stopped run retains all 71 completed result rows and three failing
+histories. Explicit delegation removes those crashes in focused reruns.
+
+Five literal retry diagnostics expose unnecessary recompilation after data
+rollback. Reprepare counters confirm the cause. The draft now expires prepared
+programs only when a restored main, temp or attached schema changes. Two new
+regressions fail before the fix. The final draft passes all 186 logical-storage
+tests and 158 transaction/lifecycle/reset controls, with no new core lint
+findings. Native rerun 02 is in progress with 284 selected cases per engine.
+An independent metadata-length draft
+has 139 differences among 312 reference observations; its implementation is
+uncompiled and parked during native repair. Configurable lookaside, allocator
+pressure and remaining ownership/allocation paths also remain open. Runtime
+integration and the remaining compatibility and recovery gates are still open.
+Mainline fetch 36 confirms `ad12db5ee` is already included.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
