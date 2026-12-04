@@ -23,7 +23,7 @@ pub(super) struct Lookup {
     allow_disk: bool,
     cacheable: bool,
     cached: Option<Value>,
-    cache_input: bool,
+    correlated: Vec<bool>,
     input_cache: Option<super::source::LookupInputCache>,
 }
 
@@ -261,25 +261,17 @@ impl Lookup {
         }
         // Local variable references remain nonconstant during eager validation.
         // Actual values are bound separately for each input document.
-        let mut first_correlated = false;
-        let validated = Pipeline::parse_stages_observed(
+        let documents_correlated = reads.take_observed();
+        let mut correlated = Vec::new();
+        Pipeline::parse_stages_observed(
             &pipeline,
             &validation,
             allow_disk,
             documents.is_none(),
-            |index| {
-                if index == 0 {
-                    first_correlated = reads.observed();
-                }
-            },
+            |_| correlated.push(reads.take_observed()),
         )?;
-        let cacheable = local.is_none() && !reads.observed();
-        // A correlated nested pipeline cannot enter the collection query.
-        // Its preceding cursor can cache the unchanged foreign input rows.
-        let cache_input = local.is_none()
-            && documents.is_none()
-            && first_correlated
-            && matches!(validated.first(), Some(super::Stage::Lookup(_)));
+        let cacheable =
+            local.is_none() && !documents_correlated && !correlated.iter().any(|value| *value);
         Ok(Self {
             database,
             collection: collection.unwrap_or_default(),
@@ -293,7 +285,7 @@ impl Lookup {
             allow_disk,
             cacheable,
             cached: None,
-            cache_input,
+            correlated,
             input_cache: None,
         })
     }
@@ -303,12 +295,17 @@ impl Lookup {
         self.input_cache = None;
     }
 
+    pub fn preserves_path(&self, path: &[FieldName]) -> bool {
+        !path.starts_with(&self.output) && !self.output.starts_with(path)
+    }
+
     pub fn apply(
         &mut self,
         input: Value,
         tx: &mut DocumentTransaction<'_>,
         database: &str,
     ) -> Result<Value> {
+        crate::session_cache::check_interrupt()?;
         let database = self.database.as_deref().unwrap_or(database);
         let mut context = self.context.clone();
         for (name, expression) in &self.bindings {
@@ -373,6 +370,14 @@ impl Lookup {
         let mut document_index = 0;
         let mut pipeline = if self.documents.is_some() {
             Pipeline::parse_documents(&stages, &context, self.allow_disk)?
+        } else if self.local.is_none() && self.correlated.iter().any(|value| *value) {
+            Pipeline::parse_lookup(
+                &stages,
+                &context,
+                self.allow_disk,
+                self.correlated.clone(),
+                self.input_cache.take().unwrap_or_default(),
+            )?
         } else {
             Pipeline::parse(&stages, &context, self.allow_disk, &Hint::None)?
         };
@@ -391,11 +396,6 @@ impl Lookup {
                 &Hint::None,
                 generation.is_some(),
             )?;
-        }
-        if self.cache_input && pipeline.source_end == 0 {
-            let mut cache = self.input_cache.take().unwrap_or_default();
-            cache.start();
-            pipeline.lookup_input_cache = Some(cache);
         }
         let mut matches = Vec::new();
         let mut bytes = 0usize;

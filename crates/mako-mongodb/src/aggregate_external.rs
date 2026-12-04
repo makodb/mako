@@ -96,6 +96,65 @@ mod tests {
     use std::collections::VecDeque;
 
     #[test]
+    fn foreign_cache_distinguishes_prefix_eof_from_suffix_disposal() {
+        for (values, correlated, complete) in [
+            (
+                vec![
+                    doc! {"$limit":1}.into(),
+                    doc! {"$project":{"x":1,"outer":{"$literal":7}}}.into(),
+                ],
+                vec![false, true],
+                true,
+            ),
+            (
+                vec![
+                    doc! {"$set":{"extra":42}}.into(),
+                    doc! {"$match":{"$expr":{"$eq":["$extra",42]}}}.into(),
+                    doc! {"$limit":1}.into(),
+                ],
+                vec![false, true, false],
+                false,
+            ),
+        ] {
+            let mut cache = source::LookupInputCache::default();
+            for iteration in 0..2 {
+                let stages =
+                    Pipeline::parse_stages(&values, &Context::default(), true, false).unwrap();
+                let mut pipeline = Pipeline::from_stages_cached(
+                    stages,
+                    &Hint::None,
+                    false,
+                    0,
+                    Some((correlated.clone(), cache)),
+                )
+                .unwrap();
+                let mut reads = 0;
+                let mut outputs = 0;
+                loop {
+                    let (rows, more) = pipeline
+                        .page_external_values(
+                            || {
+                                reads += 1;
+                                Ok(Some(Value::from_document(doc! {"x":iteration}).unwrap()))
+                            },
+                            None,
+                        )
+                        .unwrap();
+                    outputs += rows.len();
+                    if !more {
+                        break;
+                    }
+                }
+                assert_eq!(outputs, 1);
+                assert_eq!(reads, usize::from(iteration == 0 || !complete));
+                cache = pipeline.lookup_input_cache.take().unwrap();
+                assert_eq!(cache.ready(), complete);
+                assert_eq!(cache.abandoned(), !complete);
+            }
+        }
+    }
+
+    #[test]
     fn foreign_output_keeps_large_shared_values_until_client_serialization() {
         let payload = Value::from_bson(Bson::String("x".repeat(1024 * 1024))).unwrap();
         let value = Value::object(

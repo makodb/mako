@@ -32,8 +32,8 @@ pub(crate) struct LocalReads {
 }
 
 impl LocalReads {
-    pub(crate) fn observed(&self) -> bool {
-        self.observed.load(Ordering::Relaxed)
+    pub(crate) fn take_observed(&self) -> bool {
+        self.observed.swap(false, Ordering::Relaxed)
     }
 }
 

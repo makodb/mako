@@ -1,0 +1,430 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "c0adfc77a6cab65489df835a140defbc272be622",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-lookup-prefix-v1",
+  "candidate_sha256": "80328a952b7a86d23e1abeedd488ac20870613459805316158d592d0a949c055",
+  "validation": {
+    "rust_tests": 325,
+    "duplicate_focused_native_checks_excluded": 3,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 160,
+    "runtime": {
+      "exit": 0,
+      "checks": 40817,
+      "results": {
+        "protocol_cases": 14,
+        "lookup_cache_prefix": 160,
+        "lookup_uncorrelated_cache": 32,
+        "lookup_cache_scope": 80,
+        "lookup_intermediates": 192,
+        "source_memory": 138,
+        "source_memory_types": 66,
+        "source_values": 833,
+        "source_empty": 504,
+        "source_large": 28,
+        "source_zero_skip": 208,
+        "lookup_envelopes": 2412,
+        "lookup_equality": 432,
+        "lookup_pipelines": 693,
+        "aggregate_cases": 3448,
+        "aggregate_transform_cases": 6331,
+        "aggregate_unwind_cases": 2286,
+        "aggregate_sort_cases": 2481,
+        "array_expression_cases": 16221,
+        "aggregate_point_rewrites": 1440,
+        "aggregate_point_values": 2592,
+        "group_execution_cursors": 96,
+        "group_counts": 130
+      }
+    },
+    "distinct_targeted_python": 40817,
+    "node_scenarios": 69,
+    "focused_python_repeated_in_runtime": 286
+  },
+  "source_binding": {
+    "native_manifest": "lookup-prefix-native-v1-inputs.json",
+    "runtime_manifests": [
+      "lookup-prefix-focused-v1-inputs.json",
+      "lookup-prefix-runtime-v1-inputs.json",
+      "lookup-prefix-node-all-v1_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/lookup_prefix_observations_provenance.json"
+    ]
+  },
+  "retained_attempts": {
+    "baseline_v1": "Stopped before database startup: stale pre-finalizer README digest check. Precondition failure receipt and script retained. No comparisons ran.",
+    "baseline_v2": "Immutable parent binary verified against committed receipt. Protocol passes; 160-case cache group fails with 61 differences. Captures and frozen source retained; failed group is not a pass.",
+    "candidate_v1": "Native, focused runtime, complete targeted runtime matrix and Node validation pass."
+  },
+  "comparison": "Retain full request/reply BSON. Compare returned documents as complete BSON in order, cursor namespace/liveness and decoded error objects. No foreign-array normalization in the new 160 cases.",
+  "reference_probe": {
+    "name": "lookup-cache-prefix-reference-v2",
+    "cases": 160,
+    "mongod_sha256": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2"
+  },
+  "followup_probe_not_a_pass": {
+    "cases": 96,
+    "differences": 19,
+    "reference": "lookup-cache-dependencies-reference-v1",
+    "candidate": "lookup-dependencies-baseline-v1"
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1250732,
+    "node_scenarios": 69
+  },
+  "limitations": [
+    "Basic hash/index/nested-loop join plans, selected index and collection incarnation dependencies and query-prefix buffering remain incomplete. Uncorrelated whole results and initial deterministic pipeline prefixes have cache support; broader optimizer interactions and dependency audits remain open.",
+    "Lookup/unwind coalescing, exact memory/output diagnostics and accounting, spills and broader resource/cancellation audits remain incomplete; 36 reference resource probes are not candidate passes.",
+    "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
+    "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines.",
+    "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",
+    "Equality-key construction still materializes local values into BSON; large shared local intermediates need bounded construction and reference resource diagnostics.",
+    "Exact cache memory boundaries, dependency pruning, incomplete-cache and cancellation behavior beyond the captured shapes remain unaudited; nondeterministic stages/expressions need cache eligibility handling when implemented.",
+    "Split match clauses retain conservative stage-level correlation flags; exact clause-level dependency tracking and foreign $documents prefix caches remain incomplete. The previous first-correlated-nested-lookup input cache has been replaced by a boundary after stage reordering; unsorted nested joins reread their foreign input."
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "closed-evidence-relocation-v9.json": {
+      "sha256": "4a91755ebe1546ffab3a2ad0e5089f18272a17e82e37985be185f129aaa1c9e5",
+      "bytes": 664
+    },
+    "finalize_lookup_prefix_v1.py": {
+      "sha256": "65cef4e2382890ee7df69a594df42bb02505004e2590c1573d344b413f1c4277",
+      "bytes": 10561
+    },
+    "freeze_lookup_prefix_final_source_v1.py": {
+      "sha256": "d6b5ff2f2e4db3f94392cccbc22548762af4bf8a37138d06e2e11aeb81bf88bc",
+      "bytes": 1828
+    },
+    "inspect_lookup_prefix_reference_v2.py": {
+      "sha256": "60babf84e4bea09b6d8665c2e2cbc6e368b20e23669b079b17b1b232b63a1847",
+      "bytes": 435
+    },
+    "lookup-cache-commit-v1.json": {
+      "sha256": "8263bb758e0846143101d3a75ae348d19cd9ff6e67004b1311d144ea1c377305",
+      "bytes": 766
+    },
+    "lookup-cache-dependencies-reference-v1-inputs.json": {
+      "sha256": "9291fb6f493652274c979ee14eb7f1c516316b56932aa9cbdb0bf97fafc1e09c",
+      "bytes": 52629
+    },
+    "lookup-cache-dependencies-reference-v1-observations.json": {
+      "sha256": "359b3f2c04e4882a7ed1f6b8ada154caa3cf6e25829ba40ecbebf66e3d8d335a",
+      "bytes": 494863
+    },
+    "lookup-cache-dependencies-reference-v1-result.json": {
+      "sha256": "a1799ebca2347844426bfb6fc9bdb57ec46e4961a0e53cdd9903af6af4d6144f",
+      "bytes": 31
+    },
+    "lookup-cache-dependencies-reference-v1-server.log": {
+      "sha256": "ccbe6fbedcefdf67b2e4d80f848541129ae3d07688a9b8ba05c797e02f72352c",
+      "bytes": 912642
+    },
+    "lookup-cache-prefix-reference-v2-inputs.json": {
+      "sha256": "63179403099d1e33dac3693b72607432fb9432849c9147a95af61ff6ba3e8e6e",
+      "bytes": 52629
+    },
+    "lookup-cache-prefix-reference-v2-observations.json": {
+      "sha256": "61a50b35623361965862f5e87f7b7348f6b886915ecd33975e3b88737207276e",
+      "bytes": 745415
+    },
+    "lookup-cache-prefix-reference-v2-result.json": {
+      "sha256": "f94524ad617e7a4ea741cabc35d1d3bbaac6119bbed8feb0472e5c989cb571ea",
+      "bytes": 32
+    },
+    "lookup-cache-prefix-reference-v2-server.log": {
+      "sha256": "2e9f089dc57d4349d7fe59bce81ea5d6b178e5095141bcdd625dcf35d9865760",
+      "bytes": 1476547
+    },
+    "lookup-dependencies-baseline-v1-analysis.json": {
+      "sha256": "6dc2f00dc2f8d204b571efe189041b667a64f9e48087adf332427aa531dc098b",
+      "bytes": 1475
+    },
+    "lookup-dependencies-baseline-v1-inputs.json": {
+      "sha256": "0448025288cb8acd0d300145fd861434f97667e703ea3eaaf44a44ee48b7a682",
+      "bytes": 113569
+    },
+    "lookup-dependencies-baseline-v1-lookup_cache_dependencies-failure.txt": {
+      "sha256": "c2c667034155ab9930b1f09472d4b8f95c5c972459dbfdc215bc07ee67b623a1",
+      "bytes": 1197
+    },
+    "lookup-dependencies-baseline-v1-lookup_cache_dependencies-observations.json": {
+      "sha256": "5a96afb805d4409ab59774f37e3a81640cafde289cc7b29494e58aa0c99cca3b",
+      "bytes": 896268
+    },
+    "lookup-dependencies-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-dependencies-baseline-v1-reference.log": {
+      "sha256": "0dfbb1d8e3492f24b16b26759f948f4bee09315a6ec856323b188f624895947d",
+      "bytes": 924322
+    },
+    "lookup-dependencies-baseline-v1-result.json": {
+      "sha256": "c453b23864c42cbb59e082c7c35a1270723b44f69fffcce0eb5b6bfbc0d892ed",
+      "bytes": 116
+    },
+    "lookup-dependencies-baseline-v1-results.json": {
+      "sha256": "58fd6618fda7f027f75df52388e7fb369a6e01ebe5401f3f3d7b06649f7076f1",
+      "bytes": 64
+    },
+    "lookup-dependencies-baseline-v1-source.zip": {
+      "sha256": "78be7522a28d59e8e175d9a4774c45ec6f752f6cd8553ff53d6283152839be3d",
+      "bytes": 1176939
+    },
+    "lookup-prefix-baseline-v1-precondition-failure.json": {
+      "sha256": "0b3ceaa1c13d05736294ccedcf20ceb46ecc84bd4ae95e9f1b42a95182f1e5d5",
+      "bytes": 410
+    },
+    "lookup-prefix-baseline-v2-analysis.json": {
+      "sha256": "3bafaca1e1ba6a40b73b07b2bd597154f87252138a1a7af4ae5dc930f5fa6b9a",
+      "bytes": 4358
+    },
+    "lookup-prefix-baseline-v2-inputs.json": {
+      "sha256": "9fddbb5587062813cca35808e4dd68162c473cae26e301bff21ee200c17492ab",
+      "bytes": 113381
+    },
+    "lookup-prefix-baseline-v2-lookup_cache_prefix-failure.txt": {
+      "sha256": "d58a3491b1f639dcee8ed874421b2500392e0dde53769cee0f7b6d59044400e8",
+      "bytes": 1222
+    },
+    "lookup-prefix-baseline-v2-lookup_cache_prefix-observations.json": {
+      "sha256": "dcf803d3a228e9a342b612704225ee5130ad905fef831020089178d54122be4f",
+      "bytes": 1349976
+    },
+    "lookup-prefix-baseline-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-prefix-baseline-v2-reference.log": {
+      "sha256": "930a0127b677c67524d8429d30acbc31ffdeae6a20c9d47329cd56ec13152553",
+      "bytes": 1488367
+    },
+    "lookup-prefix-baseline-v2-result.json": {
+      "sha256": "bfa5f5b3b8fd445bff022a73e0f2c041f98404f69b9a7522b28b67956d5229fc",
+      "bytes": 110
+    },
+    "lookup-prefix-baseline-v2-results.json": {
+      "sha256": "d97cfe6c61abdf5a948779e32fbb15636752a3dcd45ad289f09a53e51d98d252",
+      "bytes": 58
+    },
+    "lookup-prefix-baseline-v2-source.zip": {
+      "sha256": "4ff2b12bd401580a33e8f8ccab85a3c4f53c58a7fb8e295a9378f97c34bfcfda",
+      "bytes": 1175328
+    },
+    "lookup-prefix-baseline-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "lookup-prefix-focused-v1-inputs.json": {
+      "sha256": "ea07a7be01f055d4c0e53f95bfa04cafc45fac589e5b4215ba785d9a9beb9754",
+      "bytes": 113445
+    },
+    "lookup-prefix-focused-v1-lookup_cache_prefix-observations.json": {
+      "sha256": "5782cd264b92c69526ab5488a4ac218d7205722f202f6de25de01dc2272902ec",
+      "bytes": 1369352
+    },
+    "lookup-prefix-focused-v1-lookup_cache_scope-observations.json": {
+      "sha256": "6d3075a49104116e08588f0851fc0c96392dc383114f7002c21b2bdb1bf6adf0",
+      "bytes": 606430
+    },
+    "lookup-prefix-focused-v1-lookup_uncorrelated_cache-observations.json": {
+      "sha256": "4d1688820e58b0ee4357bfca83f5ac440881220ee79f2714f97c8ea44ef7a22c",
+      "bytes": 1184956
+    },
+    "lookup-prefix-focused-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-prefix-focused-v1-reference.log": {
+      "sha256": "9a67c29b68d4b5ea1562290bc42726b22bc9e7b3bf27a16bf19b86731f452297",
+      "bytes": 2549996
+    },
+    "lookup-prefix-focused-v1-result.json": {
+      "sha256": "30d30533d16afe77d17ee15fd09a520bc18c4859daf21989f6458c9ba045e846",
+      "bytes": 177
+    },
+    "lookup-prefix-focused-v1-results.json": {
+      "sha256": "6de72c3b19505a1b08b069d510ce876815d9d50cdd66ac7223d07bcce000181d",
+      "bytes": 120
+    },
+    "lookup-prefix-focused-v1-source.zip": {
+      "sha256": "c129dbfbfc2da6d7979b979ae49c7437d721de57287c25aafba9af3185d9a70d",
+      "bytes": 1175348
+    },
+    "lookup-prefix-focused-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup-prefix-native-v1-inputs.json": {
+      "sha256": "0ea2121877c19a82f68c005925c9cb8a72db6b21e4c3e4722c15404fee502073",
+      "bytes": 57695
+    },
+    "lookup-prefix-native-v1-result.json": {
+      "sha256": "5e9806aae95543682c703a33b1e98c8d1f933ef49dbaf1a3f3c714e0b5e547ad",
+      "bytes": 1906
+    },
+    "lookup-prefix-native-v1-source.zip": {
+      "sha256": "c528aee313b13a96aa50954990bc6f82fef04c2b8affcca6d304e7b7fb704875",
+      "bytes": 2806141
+    },
+    "lookup-prefix-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup-prefix-native-v1.log": {
+      "sha256": "b46f1fdc443e7248f5414488eb4b1858e0fdb7932030550b5b9e3b8d4186fb96",
+      "bytes": 55393
+    },
+    "lookup-prefix-node-all-v1-frozen.zip": {
+      "sha256": "e2a7f9237b4f2b33e9dc861444bd12bda496424aea28e5bcdb5268da44bc4060",
+      "bytes": 1163264
+    },
+    "lookup-prefix-node-all-v1-native-binding.json": {
+      "sha256": "4df5c350dee0a13d1f53c1e9ec2e9e6c1dc03a3ddc9df6a516af3a4f3d775566",
+      "bytes": 60819
+    },
+    "lookup-prefix-node-all-v1_inputs.json": {
+      "sha256": "451e4a3ca0dd3feb4b6ba4bd0edd5335ce78fd6090f91be76798c045fb3278d2",
+      "bytes": 52590
+    },
+    "lookup-prefix-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-prefix-node-all-v1_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "lookup-prefix-runtime-v1-aggregate_point_rewrites-observations.json": {
+      "sha256": "df9ef916c0d063c18702ab511f9366f4874ae3e882b71d7dfccae3fea0ea8fa0",
+      "bytes": 2866178
+    },
+    "lookup-prefix-runtime-v1-aggregate_point_values-observations.json": {
+      "sha256": "0e4cf131e6d73c99d34474b64c691a2e0e7b803e6811a53ceb21e24b4ae67a81",
+      "bytes": 5165422
+    },
+    "lookup-prefix-runtime-v1-inputs.json": {
+      "sha256": "ea07a7be01f055d4c0e53f95bfa04cafc45fac589e5b4215ba785d9a9beb9754",
+      "bytes": 113445
+    },
+    "lookup-prefix-runtime-v1-lookup_cache_prefix-observations.json": {
+      "sha256": "1830e23334f2d2d7d429f4520efab8649f6f57447d0387b5385a592c85f9191e",
+      "bytes": 1369352
+    },
+    "lookup-prefix-runtime-v1-lookup_cache_scope-observations.json": {
+      "sha256": "431205746b52aea389376883b3bb6d4c042c9414011bc99157a03bf5e8a9b1e5",
+      "bytes": 606430
+    },
+    "lookup-prefix-runtime-v1-lookup_envelopes-observations.json": {
+      "sha256": "dad6daae50e943c0d392dcf294f85693dad78d971348b7c2d77f56caa669ec48",
+      "bytes": 4874792
+    },
+    "lookup-prefix-runtime-v1-lookup_equality-observations.json": {
+      "sha256": "2e9060993a274fe77d9f95b13ae31b990379cf529bae56bfc24565792f0ca48f",
+      "bytes": 175292472
+    },
+    "lookup-prefix-runtime-v1-lookup_intermediates-observations.json": {
+      "sha256": "ea4d5c25b2935632994d434f69adff2954bc5bd720c924604bebea0816ecef0c",
+      "bytes": 499190
+    },
+    "lookup-prefix-runtime-v1-lookup_pipelines-observations.json": {
+      "sha256": "52788ff2c2eaff957a0f264cd5904b2ccd41cf19395df8956cdd86b1c2eac8d4",
+      "bytes": 2246490
+    },
+    "lookup-prefix-runtime-v1-lookup_uncorrelated_cache-observations.json": {
+      "sha256": "bde0682860ee2ccd6ac6e6a8f262e0390b20b38e9ab09be3c18b8c3526601cf3",
+      "bytes": 1184956
+    },
+    "lookup-prefix-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-prefix-runtime-v1-reference.log": {
+      "sha256": "e225b5c9e0ed33f047a76bcb1d1fa58c26c6ddaa5bcac64ba844b73040716ebb",
+      "bytes": 27913695
+    },
+    "lookup-prefix-runtime-v1-result.json": {
+      "sha256": "4014ad3e88a6f831a3a7f5c1c1807d648a6b6eccb8960785470b8804de5bba91",
+      "bytes": 769
+    },
+    "lookup-prefix-runtime-v1-results.json": {
+      "sha256": "34cb9c3d6aad2f65a3ea0911ccf66c15d938aec629909fb79f8445cec0a563d7",
+      "bytes": 672
+    },
+    "lookup-prefix-runtime-v1-source.zip": {
+      "sha256": "c129dbfbfc2da6d7979b979ae49c7437d721de57287c25aafba9af3185d9a70d",
+      "bytes": 1175348
+    },
+    "lookup-prefix-runtime-v1-source_memory-observations.json": {
+      "sha256": "76d61a7596a33669030b04260186b177c6deb19227976fee45b3fc755d96621a",
+      "bytes": 161255
+    },
+    "lookup-prefix-runtime-v1-source_memory_types-observations.json": {
+      "sha256": "c3a4391233bed9fbea9b14e44719792f93586b7498d6486717ad79c1c9064b64",
+      "bytes": 74363
+    },
+    "lookup-prefix-runtime-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "lookup_cache_dependencies_probe_cases_v1.py": {
+      "sha256": "bb5e6ba5695a2b590d5bf320eadb0dec11c7e31425163fbce31191f83f00de77",
+      "bytes": 4347
+    },
+    "lookup_cache_prefix_probe_cases_v2.py": {
+      "sha256": "d960e67f6b129985b41753acfbb499a967d932f43dfe199b39f7089af793147d",
+      "bytes": 4471
+    },
+    "mako-mongodb-lookup-prefix-v1": {
+      "sha256": "80328a952b7a86d23e1abeedd488ac20870613459805316158d592d0a949c055",
+      "bytes": 83978832
+    },
+    "probe_lookup_cache_dependencies_v1.py": {
+      "sha256": "2e0d40e019b31c0c52a0f1c5fd7a3241737c4d5c3463fb0f0a574d1024bf24ff",
+      "bytes": 2356
+    },
+    "probe_lookup_cache_prefix_v2.py": {
+      "sha256": "2ccf1ae38ce3b2dd6081bcd3282a23bf41794ee2932c555eb61674f07c804ecb",
+      "bytes": 2344
+    },
+    "record_lookup_prefix_commit_v1.py": {
+      "sha256": "451f0dce7565c6c5c240b2f44afdec0c77304bd65c8c310f9c82692e5b2b968e",
+      "bytes": 1435
+    },
+    "run_lookup_dependencies_baseline_v1.py": {
+      "sha256": "a433dde8438cc3d714c9e55397a05cd1d3c7b5bff101619671271ef7836ece15",
+      "bytes": 4694
+    },
+    "run_lookup_prefix_baseline_v1.py": {
+      "sha256": "c858314b0b5a0982acf48224ee2e5d2678dc8cf1690baa178355017530f6bcf4",
+      "bytes": 4454
+    },
+    "run_lookup_prefix_baseline_v2.py": {
+      "sha256": "34f28fe682a2471fd89d32c992a1799c93f5052423d118c3f349ccd8c7b4d362",
+      "bytes": 4528
+    },
+    "run_lookup_prefix_focused_v1.py": {
+      "sha256": "31998d72d46452b03c4299f2047f665791bbd1b7f6d9b5010189e40e2c070c68",
+      "bytes": 4556
+    },
+    "run_lookup_prefix_native_v1.py": {
+      "sha256": "27a4810b18ce200d74b18f6e81333940506ce8626823101cc53d10e508660be0",
+      "bytes": 3094
+    },
+    "run_lookup_prefix_node_all_v1.py": {
+      "sha256": "a4fa3dcd4b1866bb497f96383ece93d98dbf3384232ff0c33ff692e0bea4e089",
+      "bytes": 3044
+    },
+    "run_lookup_prefix_runtime_v1.py": {
+      "sha256": "c2c1be04dff485b56ac5520a9c985f64338988adfe67357ccb547280f03d0f24",
+      "bytes": 5444
+    }
+  }
+}

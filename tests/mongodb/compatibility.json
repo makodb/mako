@@ -232,7 +232,9 @@
         "tests/mongodb/lookup_intermediates_provenance.json",
         "tests/mongodb/lookup_cache_cases.py",
         "tests/mongodb/lookup_cache_scope_cases.py",
-        "tests/mongodb/lookup_cache_observations_provenance.json"
+        "tests/mongodb/lookup_cache_observations_provenance.json",
+        "tests/mongodb/lookup_cache_prefix_cases.py",
+        "tests/mongodb/lookup_prefix_observations_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -5110,7 +5112,8 @@
     "listCommands now exposes 40 canonical implemented handlers, or 41 with test commands enabled, with exact reference descriptors. Validation passes 647 new cases within 3325 distinct targeted Python checks, 318 Rust tests and 69 Node scenarios. The four positive integer deadline cases accept only the verified catalog or exact MaxTimeMSExpired reply after reference timing variation was observed and repeated. Full expectation 1246731 includes 24 safety checks and is not a full-suite pass. The preceding aggregate-point full snapshot is separate evidence. See tests/mongodb/list_commands_observations_provenance.json.",
     "$lookup equality and foreign pipelines, correlated let and nested joins pass 3537 new comparisons within 40353 targeted Python checks, 321 distinct Rust tests and 69 Node scenarios. Foreign $documents sources are limited to lookup subpipelines. Unsorted equality join arrays alone use complete BSON multiset comparison after observed reference plan-dependent order. Lifetime/cache/resource probes remain reference-only and are not counted as passes. Full expectation 1250268 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_observations_provenance.json.",
     "Shared foreign intermediate values and lazy $documents pass 192 new exact comparisons within 40545 targeted Python checks, 323 distinct Rust tests and 69 Node scenarios. Another 88 cache-prefix reference probes are exploratory and not candidate passes. Full expectation 1250460 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_intermediates_provenance.json.",
-    "Uncorrelated foreign results and cursor input before a first correlated nested lookup pass 112 new cache comparisons, resolving all 34 parent-binary differences. Validation passes 40657 targeted Python checks, 324 distinct Rust tests and 69 Node scenarios. General prefix caches and basic join plans/dependencies remain incomplete. Full expectation 1250572 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_cache_observations_provenance.json."
+    "Uncorrelated foreign results and cursor input before a first correlated nested lookup pass 112 new cache comparisons, resolving all 34 parent-binary differences. Validation passes 40657 targeted Python checks, 324 distinct Rust tests and 69 Node scenarios. General prefix caches and basic join plans/dependencies remain incomplete. Full expectation 1250572 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_cache_observations_provenance.json.",
+    "Foreign pipeline prefix caches resolve all 61 parent-binary differences in 160 new comparisons. Validation passes 40817 targeted Python checks, 325 distinct native tests and 69 Node scenarios. Full expectation 1250732 includes 24 safety checks and is not a full-suite pass. Basic join plans/dependencies and remaining cache/resource/optimizer audits are open. See tests/mongodb/lookup_prefix_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5332,16 +5335,19 @@
         "crates/mako-mongodb/src/aggregate_external.rs",
         "tests/mongodb/lookup_cache_cases.py",
         "tests/mongodb/lookup_cache_scope_cases.py",
-        "tests/mongodb/lookup_cache_observations_provenance.json"
+        "tests/mongodb/lookup_cache_observations_provenance.json",
+        "tests/mongodb/lookup_cache_prefix_cases.py",
+        "tests/mongodb/lookup_prefix_observations_provenance.json"
       ],
       "gaps": [
-        "General foreign-pipeline prefix caches, basic hash/index/nested-loop join plans, selected index and collection incarnation dependencies and query-prefix buffering remain incomplete. Deterministic uncorrelated results and cursor input before a first correlated nested lookup now have initial cache support.",
+        "Basic hash/index/nested-loop join plans, selected index and collection incarnation dependencies and query-prefix buffering remain incomplete. Uncorrelated whole results and initial deterministic pipeline prefixes have cache support; broader optimizer interactions and dependency audits remain open.",
         "Lookup/unwind coalescing, exact memory/output diagnostics and accounting, spills and broader resource/cancellation audits remain incomplete; 36 reference resource probes are not candidate passes.",
         "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
         "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines.",
         "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",
         "Equality-key construction still materializes local values into BSON; large shared local intermediates need bounded construction and reference resource diagnostics.",
-        "Exact cache memory boundaries, dependency pruning, incomplete-cache and cancellation behavior beyond the captured shapes remain unaudited; nondeterministic stages/expressions need cache eligibility handling when implemented."
+        "Exact cache memory boundaries, dependency pruning, incomplete-cache and cancellation behavior beyond the captured shapes remain unaudited; nondeterministic stages/expressions need cache eligibility handling when implemented.",
+        "Split match clauses retain conservative stage-level correlation flags; exact clause-level dependency tracking and foreign $documents prefix caches remain incomplete. The previous first-correlated-nested-lookup input cache has been replaced by a boundary after stage reordering; unsorted nested joins reread their foreign input."
       ]
     },
     "$match": {
@@ -5511,7 +5517,9 @@
         "tests/mongodb/identifier_index_cases.py",
         "tests/mongodb/index_hint_cases.py",
         "tests/mongodb/point_plan_cases.py",
-        "tests/mongodb/identifier_range_cases.py"
+        "tests/mongodb/identifier_range_cases.py",
+        "tests/mongodb/lookup_cache_prefix_cases.py",
+        "tests/mongodb/lookup_prefix_observations_provenance.json"
       ]
     },
     "$sortByCount": {

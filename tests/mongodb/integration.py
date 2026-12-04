@@ -33,6 +33,7 @@ from list_commands_cases import list_commands_envelopes, list_commands_wire
 from lookup_cases import lookup_envelopes, lookup_equality, lookup_pipelines, lookup_intermediates
 from lookup_cache_cases import lookup_uncorrelated_cache
 from lookup_cache_scope_cases import lookup_cache_scope
+from lookup_cache_prefix_cases import lookup_cache_prefix
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1394,6 +1395,7 @@ def main():
                                     + lookup_intermediates(addresses, client)
                                     + lookup_uncorrelated_cache(addresses, client)
                                     + lookup_cache_scope(addresses, client)
+                                    + lookup_cache_prefix(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
                                     + aggregate_let_pipeline(addresses, client)

@@ -111,9 +111,10 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 unwind.dependencies(dependencies);
                 false
             }
-            Stage::Lookup(_) => {
-                // Keep the complete input until join dependency rewriting is
-                // supported, including fields overwritten by the output path.
+            Stage::Lookup(_) | Stage::LookupCache => {
+                // A prefix cache must retain fields needed by later outer
+                // bindings, including branches folded away for this row.
+                // Join dependency rewriting also requires the whole input.
                 dependencies.whole = true;
                 false
             }

@@ -74,6 +74,7 @@ enum Stage {
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
     Lookup(Box<lookup::Lookup>),
+    LookupCache,
 }
 
 struct Batch {
@@ -123,12 +124,10 @@ fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()
     // executor implements their result with one stateful stage.
     let count: usize = stages
         .iter()
-        .map(|stage| {
-            if matches!(stage, Stage::Count { .. }) {
-                2
-            } else {
-                1
-            }
+        .map(|stage| match stage {
+            Stage::Count { .. } => 2,
+            Stage::LookupCache => 0,
+            _ => 1,
         })
         .sum();
     if count + source_stages > 1000 {
@@ -144,7 +143,8 @@ fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()
 
 /// Move independent matches and cardinality stages before transforms. Parsing
 /// has already visited every operand; expression folding happens afterward.
-fn reorder(stages: &mut Vec<Stage>) {
+fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>) {
+    debug_assert_eq!(stages.len(), correlated.len());
     let mut index = 0;
     while index + 1 < stages.len() {
         if matches!(stages[index], Stage::Sort(_)) {
@@ -173,6 +173,7 @@ fn reorder(stages: &mut Vec<Stage>) {
                         };
                         sort.top = Some(sort.top.map_or(limit, |old| old.min(limit)));
                         stages.remove(next);
+                        correlated.remove(next);
                         continue;
                     }
                     Stage::Transform(_) => (),
@@ -186,6 +187,7 @@ fn reorder(stages: &mut Vec<Stage>) {
             if matches!((&stages[index], &stages[index + 1]), (Stage::Sort(sort), Stage::Match(_)) if sort.top.is_none())
             {
                 stages.swap(index, index + 1);
+                correlated.swap(index, index + 1);
                 index = index.saturating_sub(1);
                 continue;
             }
@@ -194,6 +196,7 @@ fn reorder(stages: &mut Vec<Stage>) {
                 if previous.top.is_none() || previous.same_pattern(next) {
                     let top = previous.top;
                     stages.remove(index);
+                    correlated.remove(index);
                     if let (Some(top), Stage::Sort(next)) = (top, &mut stages[index]) {
                         next.top = Some(next.top.map_or(top, |old| old.min(top)));
                     }
@@ -202,14 +205,24 @@ fn reorder(stages: &mut Vec<Stage>) {
                 }
             }
         }
+        if let (Stage::Lookup(lookup), Stage::Sort(sort)) = (&stages[index], &stages[index + 1]) {
+            if sort.paths().all(|path| lookup.preserves_path(path)) {
+                stages.swap(index, index + 1);
+                correlated.swap(index, index + 1);
+                index = index.saturating_sub(1);
+                continue;
+            }
+        }
         if let (Stage::Unwind(unwind), Stage::Sort(sort)) = (&stages[index], &stages[index + 1]) {
             if (sort.top.is_none() || unwind.preserves())
                 && sort.paths().all(|path| unwind.input_path(path).is_some())
             {
                 let top = sort.top;
                 stages.swap(index, index + 1);
+                correlated.swap(index, index + 1);
                 if let Some(top) = top {
                     stages.insert(index + 2, Stage::Limit(top));
+                    correlated.insert(index + 2, false);
                 }
                 index = index.saturating_sub(1);
                 continue;
@@ -218,6 +231,7 @@ fn reorder(stages: &mut Vec<Stage>) {
         if let (Stage::Limit(previous), Stage::Limit(next)) = (&stages[index], &stages[index + 1]) {
             stages[index] = Stage::Limit((*previous).min(*next));
             stages.remove(index + 1);
+            correlated.remove(index + 1);
             continue;
         }
         if let Stage::Limit(count) = stages[index + 1] {
@@ -227,6 +241,7 @@ fn reorder(stages: &mut Vec<Stage>) {
             };
             if push {
                 stages.insert(index, Stage::Limit(count));
+                correlated.insert(index, false);
                 index = index.saturating_sub(1);
                 continue;
             }
@@ -235,6 +250,7 @@ fn reorder(stages: &mut Vec<Stage>) {
             && matches!(&stages[index + 1], Stage::Skip(_) | Stage::Limit(_))
         {
             stages.swap(index, index + 1);
+            correlated.swap(index, index + 1);
             index = index.saturating_sub(1);
             continue;
         }
@@ -248,6 +264,8 @@ fn reorder(stages: &mut Vec<Stage>) {
                 unreachable!()
             };
             stages.insert(index, Stage::Match(previous.and(next)));
+            let next = correlated.remove(index + 1);
+            correlated[index] |= next;
             index = index.saturating_sub(1);
             continue;
         }
@@ -258,6 +276,7 @@ fn reorder(stages: &mut Vec<Stage>) {
             let Stage::Match(query) = stages.remove(index + 1) else {
                 unreachable!()
             };
+            let query_correlated = correlated.remove(index + 1);
             let renames =
                 matches!(&stages[index], Stage::Transform(transform) if transform.renames_fields());
             let (before, after) = query.split_for_transform(
@@ -273,9 +292,11 @@ fn reorder(stages: &mut Vec<Stage>) {
             );
             if let Some(after) = after {
                 stages.insert(index + 1, Stage::Match(after));
+                correlated.insert(index + 1, query_correlated);
             }
             if let Some(before) = before {
                 stages.insert(index, Stage::Match(before));
+                correlated.insert(index, query_correlated);
                 index = index.saturating_sub(1);
                 continue;
             }
@@ -474,15 +495,59 @@ impl Pipeline {
         Self::from_stages(stages, &Hint::None, false, 3)
     }
 
+    fn parse_lookup(
+        values: &[Bson],
+        context: &Context,
+        allow_disk: bool,
+        correlated: Vec<bool>,
+        cache: source::LookupInputCache,
+    ) -> Result<Self> {
+        let stages = Self::parse_stages(values, context, allow_disk, true)?;
+        Self::from_stages_cached(stages, &Hint::None, true, 0, Some((correlated, cache)))
+    }
+
     fn from_stages(
-        mut stages: Vec<Stage>,
+        stages: Vec<Stage>,
         hint: &Hint,
         collection_source: bool,
         source_stages: usize,
     ) -> Result<Self> {
+        Self::from_stages_cached(stages, hint, collection_source, source_stages, None)
+    }
+
+    fn from_stages_cached(
+        mut stages: Vec<Stage>,
+        hint: &Hint,
+        collection_source: bool,
+        source_stages: usize,
+        cache: Option<(Vec<bool>, source::LookupInputCache)>,
+    ) -> Result<Self> {
         validate_expanded_length(&stages, source_stages)?;
+        let mut lookup_input_cache = None;
+        if let Some((mut correlated, mut cache)) = cache {
+            // Place the cache after stage movement but before expression
+            // folding removes references, empty matches or zero skips.
+            reorder(&mut stages, &mut correlated);
+            cache.start();
+            let split = correlated
+                .iter()
+                .position(|value| *value)
+                .unwrap_or(stages.len());
+            if split == 0 || cache.abandoned() {
+                cache.abandon_build();
+            } else {
+                stages.insert(split, Stage::LookupCache);
+                if cache.ready() {
+                    stages.drain(..split);
+                }
+            }
+            lookup_input_cache = Some(cache);
+        } else {
+            stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
+            let mut correlated = vec![false; stages.len()];
+            reorder(&mut stages, &mut correlated);
+        }
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
-        reorder(&mut stages);
         let mut elided_query_classic = false;
         let optimization_error = |error: Error| error.with_context("Failed to optimize pipeline");
         for stage in &mut stages {
@@ -497,7 +562,8 @@ impl Pipeline {
             }
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
-        reorder(&mut stages);
+        let mut correlated = vec![false; stages.len()];
+        reorder(&mut stages, &mut correlated);
         for stage in &mut stages {
             if let Stage::Match(query) = stage {
                 query.optimize().map_err(optimization_error)?;
@@ -548,7 +614,9 @@ impl Pipeline {
                     source_restriction = true;
                 }
                 Stage::Skip(_) | Stage::Limit(_) => source_restriction = true,
-                Stage::Unwind(_) | Stage::Count { .. } | Stage::Lookup(_) => classic = true,
+                Stage::Unwind(_) | Stage::Count { .. } | Stage::Lookup(_) | Stage::LookupCache => {
+                    classic = true
+                }
             }
         }
         let mut source_order = hint.order()?;
@@ -705,7 +773,10 @@ impl Pipeline {
             }
             None
         });
-        Ok(Self {
+        let replaying = lookup_input_cache
+            .as_ref()
+            .is_some_and(source::LookupInputCache::ready);
+        let mut pipeline = Self {
             stages,
             after: None,
             pending: None,
@@ -733,10 +804,14 @@ impl Pipeline {
             source_materialized: source_plan.materialized,
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
-            lookup_input_cache: None,
+            lookup_input_cache,
             group_replay,
             classic_group_input,
-        })
+        };
+        if replaying {
+            pipeline.close_source(0);
+        }
+        Ok(pipeline)
     }
 
     fn apply(&mut self, value: Value, start: usize) -> Result<Option<Value>> {
@@ -752,8 +827,13 @@ impl Pipeline {
         let output = self.apply_range_with_storage(value, start, self.stages.len(), storage)?;
         if !self.query_plan {
             if let Some(cutoff) = self.cutoff.filter(|index| *index >= self.source_end) {
-                if let Some(cache) = &mut self.lookup_input_cache {
-                    cache.abandon_build();
+                if self.stages[..=cutoff]
+                    .iter()
+                    .any(|stage| matches!(stage, Stage::LookupCache))
+                {
+                    if let Some(cache) = &mut self.lookup_input_cache {
+                        cache.abandon_build();
+                    }
                 }
                 self.source_batch.clear();
                 for stage in &mut self.stages[..=cutoff] {
@@ -778,6 +858,11 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::Sort(sort) if index >= self.source_end => sort.next()?,
+                Stage::LookupCache => self
+                    .lookup_input_cache
+                    .as_mut()
+                    .filter(|cache| cache.ready())
+                    .and_then(source::LookupInputCache::next),
                 _ => None,
             };
             if let Some(value) = next {
@@ -803,6 +888,7 @@ impl Pipeline {
                 value.validate_classic_strings()?;
             }
             match stage {
+                Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().record(&value),
                 Stage::Lookup(lookup) => {
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")
@@ -1146,6 +1232,7 @@ impl Pipeline {
                 Stage::Sort(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
                 Stage::Lookup(lookup) => lookup.clear(),
+                Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().complete(),
                 _ => (),
             }
             if let Stage::Count { field, count } = &self.stages[index] {

@@ -6310,3 +6310,51 @@ and 69 Node scenarios, not a full-suite pass. Frozen older full runs remain
 attributed to their own sources. Inventory counts are unchanged: 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Foreign pipeline prefix caches
+
+Correlated `$lookup` pipelines now retain an uncorrelated prefix after stage
+movement and before expression folding. Parsed variable references follow stage
+movement and match merging. An internal cache boundary retains consumed shared
+values, completes only when its upstream stages reach EOF, and replays those
+values for later outer rows. Correlated suffixes rerun with the current bindings.
+Cache input keeps fields required by later bindings, including conditional
+branches that were unused for the first row. A prefix limit can complete the
+cache; a suffix limit that stops consumption abandons an incomplete cache.
+
+Independent sorts can move before a lookup when none of their paths intersect
+its output path. This replaces the previous narrow input-cache rule. New probes
+show that the earlier sorted nested-lookup cases cached because their sort could
+move ahead of the join; a first correlated nested lookup without that movable
+sort must reread foreign rows. The new implementation handles both behaviors.
+A cached whole-result lookup also checks interruption before returning a hit.
+
+The new 160 comparisons cover sorts, filters, limits, projections, sets, groups,
+unwinds, dead variable branches, empty matches, zero skips, conditional field
+dependencies and nested joins. Inserts, updates, drops and recreation occur
+between zero/one-document initial batches and subsequent cursor reads. All 61
+parent-binary differences are resolved. Full request/reply BSON is retained;
+result BSON/order, cursor namespace/liveness and decoded error objects are
+compared without normalizing foreign arrays.
+
+Validation passes 40,817 targeted Python checks, 325 distinct native tests,
+formatting, strict Clippy/build and 69 Node scenarios. The 286-check focused run
+and three repeated native checks are excluded from distinct totals. The native
+EOF/disposal test also verifies that replay avoids requesting more source rows.
+Evidence is in `tests/mongodb/lookup_prefix_observations_provenance.json`.
+
+Basic join plans, query-prefix buffering and collection/index dependencies,
+lookup/unwind coalescing, exact resource boundaries and wider cancellation
+coverage remain open. Correlation flags for split match clauses are conservative;
+clause-level dependency tracking and foreign `$documents` prefix caches need
+further work. A separate 96-case exploratory matrix retains 19 differences in
+these areas; it is excluded from passing and registered-check totals. Views,
+nonbinary collation, distributed execution and the wider
+compatibility inventory are also incomplete.
+
+The registered full-suite expectation is 1,250,732 Python checks including 24
+safety checks and 69 Node scenarios. This is not a full-suite pass. Older frozen
+runs remain attributed to their own commits. Inventory counts remain 39 partial
+and 121 pending commands, 16 partial and 31 pending aggregation stages; complete
+and inventory_audited remain false.
