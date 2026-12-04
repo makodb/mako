@@ -72,6 +72,15 @@ from power_integer_cases import power_integers
 from power_signal_cases import power_signals
 from power_order_cases import power_orders
 from exponential_update_cases import exponential_updates
+from trigonometric_value_cases import trigonometric_values
+from trigonometric_parser_cases import trigonometric_parser
+from atan2_base_cases import atan2_bases
+from trigonometric_precision_cases import trigonometric_precision
+from trigonometric_context_cases import trigonometric_contexts
+from atan2_signal_cases import atan2_signals
+from atan2_order_cases import atan2_orders
+from trigonometric_update_cases import trigonometric_updates
+from atan2_null_context_cases import atan2_null_contexts
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
 from facet_rotation_cases import facet_rotation
@@ -1472,6 +1481,15 @@ def main():
                                     + power_signals(addresses, client)
                                     + power_orders(addresses, client)
                                     + exponential_updates(addresses, client)
+                                    + trigonometric_values(addresses, client)
+                                    + trigonometric_parser(addresses, client)
+                                    + atan2_bases(addresses, client)
+                                    + trigonometric_precision(addresses, client)
+                                    + trigonometric_contexts(addresses, client)
+                                    + atan2_signals(addresses, client)
+                                    + atan2_orders(addresses, client)
+                                    + trigonometric_updates(addresses, client)
+                                    + atan2_null_contexts(addresses, client)
                                     + facet_memory(addresses, client)
                                     + replace_diagnostics(addresses, client)
                                     + facet_rotation(addresses, client)
@@ -1735,7 +1753,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

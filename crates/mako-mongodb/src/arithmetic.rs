@@ -40,6 +40,12 @@ mod logarithm;
 #[path = "arithmetic_exponential.rs"]
 mod exponential;
 
+#[path = "arithmetic_trigonometric.rs"]
+mod trigonometric;
+pub(crate) use trigonometric::{
+    parse_trigonometric, trigonometric_bounded, trigonometric_name, Trigonometric,
+};
+
 pub(crate) fn cast_decimal(value: &Bson) -> Decimal128 {
     Decimal::from_bson(value).encode()
 }

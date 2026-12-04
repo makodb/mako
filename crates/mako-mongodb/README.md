@@ -2529,3 +2529,50 @@ and 121 pending; stages remain 19 partial and 28 pending. Expressions now have
 113 partial and 40 pending entries. Full raw-BSON, optimizer, collation,
 resource/lifecycle, platform and distributed audits remain open. Completion
 and inventory audit remain false.
+
+
+## Trigonometric and angle expressions
+
+The twelve unary trigonometric/hyperbolic expressions, `$atan2`,
+`$degreesToRadians` and `$radiansToDegrees` now execute with the observed
+MongoDB 8.0 numeric promotion, domain validation, null propagation and errors.
+Seven bounded functions preserve raw NaN input bytes, including signaling
+payloads. Other functions calculate through the existing pinned decimal
+library or floating-point operations. Decimal angle conversions retain the
+reference's rounded factor and final coefficient/exponent. `$atan2` validates
+its left operand immediately in classic execution; native groups retain their
+observed evaluation and null-folding order.
+
+Validation passes 101,364 newly registered comparisons, 256,424 distinct
+targeted Python checks, 355 native tests, formatting, strict Clippy/build and
+73 Node scenarios. The focused run has 101,378 checks including 14 protocol
+checks. The 155,060-check regression run covers the previous arithmetic,
+logarithm, power, aggregation, facet and string behavior on the same binary; the
+repeated 14 protocol checks are excluded from the distinct total. Exact BSON
+comparisons cover decimal cohorts, floating-point bits, non-finite payloads,
+parser and competing-operand errors, read/group contexts, cursor batches and
+pipeline writes. All new cases differ against retained pre-trigonometric
+binaries. A 194-row native fixture and 1,812-output standalone decimal prototype
+also match captured reference bytes.
+
+The first candidate retained 36 differences in null folding. A supplemental
+9,216-case nesting matrix found another 396 folding differences and 12 classic
+`$concat` diagnostic differences. Native `$atan2` now recognizes a known-null
+first operand, or a known-null second operand after a constant first operand,
+and exposes that result to parent expressions. Classic `$concat` diagnostics
+now include the BSON operand type. All failed captures remain recorded, and
+14,090 existing string regression checks pass on the corrected binary.
+
+After focused and regression validation, only the nine test registrations and the already
+validated Node scenario were added to the suite. All native inputs and
+focused test bodies remained identical. Their source hashes, reference
+captures, baseline failures and final runs are recorded in
+`tests/mongodb/trigonometric_provenance.json`.
+
+The registered full expectation is 1,425,864 Python checks including 24 safety
+checks and 73 Node scenarios. This is not a full-suite pass. The independent
+full run from 4f6b1cfe3 retains its own frozen source. Commands remain 39 partial
+and 121 pending; stages remain 19 partial and 28 pending. Expressions now have
+128 partial and 25 pending entries. Full raw-BSON, optimizer, collation,
+resource/lifecycle, platform and distributed audits remain open. Completion
+and inventory audit remain false.

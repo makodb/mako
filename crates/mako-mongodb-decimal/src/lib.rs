@@ -47,6 +47,33 @@ pub fn pow(input: [u8; 16], exponent: [u8; 16]) -> [u8; 16] {
     evaluate(5, input, exponent)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Trigonometric {
+    Acos,
+    Acosh,
+    Asin,
+    Asinh,
+    Atan,
+    Atanh,
+    Cos,
+    Cosh,
+    Sin,
+    Sinh,
+    Tan,
+    Tanh,
+    DegreesToRadians,
+    RadiansToDegrees,
+}
+
+pub fn trigonometric(operation: Trigonometric, input: [u8; 16]) -> [u8; 16] {
+    evaluate(6 + operation as u32, input, [0; 16])
+}
+
+pub fn atan2(y: [u8; 16], x: [u8; 16]) -> [u8; 16] {
+    evaluate(20, y, x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +120,42 @@ mod tests {
                 "0" => exp(input),
                 "1" => pow(input, bytes(fields[2])),
                 _ => panic!("unknown fixture operation"),
+            };
+            assert_eq!(actual, bytes(fields[3]), "fixture {index}");
+        }
+    }
+
+    #[test]
+    fn trigonometric_functions_match_captured_decimal_bytes() {
+        use Trigonometric::*;
+        let operations = [
+            Acos,
+            Acosh,
+            Asin,
+            Asinh,
+            Atan,
+            Atanh,
+            Cos,
+            Cosh,
+            Sin,
+            Sinh,
+            Tan,
+            Tanh,
+            DegreesToRadians,
+            RadiansToDegrees,
+        ];
+        for (index, line) in include_str!("../tests/fixtures/trigonometric.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .enumerate()
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let operation = fields[0].parse::<usize>().unwrap();
+            let input = bytes(fields[1]);
+            let actual = if operation == 14 {
+                atan2(input, bytes(fields[2]))
+            } else {
+                trigonometric(operations[operation], input)
             };
             assert_eq!(actual, bytes(fields[3]), "fixture {index}");
         }

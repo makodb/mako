@@ -158,10 +158,15 @@ impl Function {
         let mut text = Vec::new();
         let mut append = |value: &Value| -> Result<()> {
             let Some(value) = value.scalar().and_then(Bson::as_string_bytes) else {
-                return Err(error(
-                    if self.classic { 16702 } else { 7158201 },
-                    "$concat requires strings",
-                ));
+                let message = if self.classic {
+                    format!(
+                        "$concat only supports strings, not {}",
+                        super::inspection::type_name(Some(value))
+                    )
+                } else {
+                    "$concat requires strings".into()
+                };
+                return Err(error(if self.classic { 16702 } else { 7158201 }, &message));
             };
             if text.len().saturating_add(value.len()) > 125 * 1024 * 1024 {
                 return Err(error(13548, "string exceeds buffer size limit"));

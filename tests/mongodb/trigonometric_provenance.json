@@ -1,0 +1,1485 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-trigonometric-v2",
+  "candidate_sha256": "91ce940b6002b4a55f2422514d16bbd6f1e9d4124440047ee4f46e1a27b7db20",
+  "validation": {
+    "rust_tests": 355,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 101364,
+    "focused_runtime": {
+      "exit": 0,
+      "checks": 101378,
+      "results": {
+        "protocol_cases": 14,
+        "trigonometric_values": 5280,
+        "trigonometric_parser": 4500,
+        "atan2_bases": 5400,
+        "trigonometric_precision": 21120,
+        "trigonometric_contexts": 46440,
+        "atan2_signals": 4608,
+        "atan2_orders": 3840,
+        "trigonometric_updates": 960,
+        "atan2_null_contexts": 9216
+      }
+    },
+    "regression_runtime": {
+      "exit": 0,
+      "checks": 155060,
+      "results": {
+        "protocol_cases": 14,
+        "exponential_values": 990,
+        "exponential_parser": 600,
+        "power_bases": 5400,
+        "exponential_precision": 3960,
+        "exponential_contexts": 9000,
+        "power_integers": 6864,
+        "power_signals": 4608,
+        "exponential_updates": 192,
+        "logarithm_values": 1320,
+        "logarithm_parser": 900,
+        "facet_logarithm_rotation": 72,
+        "logarithm_bases": 5400,
+        "logarithm_precision": 7920,
+        "logarithm_contexts": 11880,
+        "logarithm_signaling": 1280,
+        "logarithm_updates": 192,
+        "expression_binary_parser": 1008,
+        "expression_binary_values": 14700,
+        "expression_binary_precision": 2784,
+        "expression_binary_nan_payloads": 3072,
+        "expression_binary_order": 1116,
+        "expression_binary_optimization": 1080,
+        "expression_binary_updates": 40,
+        "expression_binary_composition": 120,
+        "expression_binary_variables": 12,
+        "expression_unary_parser": 1350,
+        "expression_unary_values": 1458,
+        "expression_unary_groups": 1458,
+        "expression_unary_precision": 3072,
+        "expression_unary_optimization": 1782,
+        "expression_unary_group_composition": 1536,
+        "expression_unary_updates": 60,
+        "expression_unary_composition": 135,
+        "expression_unary_variables": 18,
+        "expression_unary_shared_intermediates": 24,
+        "expression_sqrt_parser": 1350,
+        "expression_sqrt_values": 1458,
+        "expression_sqrt_precision": 7563,
+        "expression_sqrt_optimization": 10368,
+        "expression_sqrt_legacy": 36,
+        "expression_sqrt_updates": 40,
+        "expression_sqrt_unary_nulls": 2916,
+        "expression_sqrt_regex_bindings": 5184,
+        "facet_memory": 16,
+        "replace_diagnostics": 192,
+        "facet_rotation": 72,
+        "facet_pause": 42,
+        "facet_stage_cases": 492,
+        "facet_contexts": 288,
+        "facet_length": 144,
+        "facet_validation_cases": 272,
+        "cardinality_validation": 288,
+        "group_context_execution": 72,
+        "aggregate_cases": 3448,
+        "aggregate_transform_cases": 6331,
+        "group_counts": 130,
+        "operation_validation": 987,
+        "operation_pipeline": 24,
+        "power_orders": 3840,
+        "expression_string_parser": 2520,
+        "expression_string_values": 5040,
+        "expression_string_order": 1800,
+        "expression_string_optimization": 1872,
+        "expression_string_bindings": 891,
+        "expression_string_pruning": 675,
+        "expression_string_arity": 720,
+        "expression_string_raw": 180,
+        "expression_string_scopes": 180,
+        "expression_string_updates": 32,
+        "expression_string_composition": 180
+      }
+    },
+    "distinct_targeted_python": 256424,
+    "repeated_protocol_checks": 14,
+    "node_scenarios": 73
+  },
+  "source_binding": {
+    "native_manifest": "trigonometric-native-v2-inputs.json",
+    "focused_manifest": "trigonometric-focused-v2-inputs.json",
+    "runtime_manifests": [
+      "trigonometric-runtime-v2-inputs.json",
+      "trigonometric-node-all-v2_inputs.json"
+    ],
+    "registration": "trigonometric-registration-v2.json",
+    "native_reuse": "Only Python test registration and the already validated Node scenario were added after focused and regression validation. Native inputs and every test body remain identical.",
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/trigonometric_provenance.json"
+    ]
+  },
+  "retained_baselines": [
+    {
+      "label": "trigonometric-value-baseline-v1",
+      "cases": 5280,
+      "differences": 5280,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "trigonometric-parser-baseline-v1",
+      "cases": 4500,
+      "differences": 4500,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "atan2-base-baseline-v1",
+      "cases": 5400,
+      "differences": 5400,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "trigonometric-precision-baseline-v1",
+      "cases": 21120,
+      "differences": 21120,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "trigonometric-context-baseline-v1",
+      "cases": 46440,
+      "differences": 46440,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "atan2-signal-baseline-v1",
+      "cases": 4608,
+      "differences": 4608,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "atan2-order-baseline-v1",
+      "cases": 3840,
+      "differences": 3840,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "trigonometric-update-baseline-v1",
+      "cases": 960,
+      "differences": 960,
+      "binary_sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "source_commit": "554b4e371bfbe98c767b7257560c0d48fd6d4509"
+    },
+    {
+      "label": "atan2-null-context-baseline-v1",
+      "cases": 9216,
+      "differences": 9216,
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff",
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106"
+    }
+  ],
+  "failed_candidate_attempts": [
+    {
+      "label": "trigonometric-focused-v1",
+      "cases": 92148,
+      "differences": 36,
+      "exit": 1
+    },
+    {
+      "label": "atan2-null-context-candidate-v1",
+      "cases": 9216,
+      "differences": 408,
+      "null_folding_differences": 396,
+      "concat_diagnostic_differences": 12,
+      "exit": 1
+    }
+  ],
+  "decimal_kernel": {
+    "fixture_rows": 194,
+    "prototype_checks": 1812,
+    "bounded_nan_passthroughs": 140,
+    "library_calls": 1672,
+    "fixture_sha256": "888efbdf4e677e5360c2ae2a6109bd453f2d1ae56fd5b2f44a0d86d9b9f60a1e",
+    "upstream_library_unchanged_from_parent": true
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1425864,
+    "node_scenarios": 73
+  },
+  "limitations": [
+    "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+    "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_trigonometric_focused_v1.py": {
+      "sha256": "4eae3be93336e50b9f2ddd2b754788dcdddbb61280953855ec397002789f2dfa",
+      "bytes": 2346
+    },
+    "analyze_trigonometric_focused_v2.py": {
+      "sha256": "199827c825360478085950d56536d12d369ed0cf355bfde5a288d5a5f64031b1",
+      "bytes": 2406
+    },
+    "atan2-base-baseline-v1-analysis.json": {
+      "sha256": "ed0d629a11b8c272690186384155c836510ac73875c59dcf110d9a3dc25f9a35",
+      "bytes": 3548429
+    },
+    "atan2-base-baseline-v1-inputs.json": {
+      "sha256": "d66e13358d8e49a1ce13d0cbcccbaeb89cbcf171b27198cbe88692c40607c8d4",
+      "bytes": 167632
+    },
+    "atan2-base-baseline-v1-observations.json": {
+      "sha256": "ee649c4f9de9bba62726e3a39e2c4c04f7e127714fb78244a9be9245214dcda9",
+      "bytes": 5349963
+    },
+    "atan2-base-baseline-v1-result.json": {
+      "sha256": "faa392bd26c3ce30c8169447a63b68299b2107d96c09b93eb3ddaf31ee1d7994",
+      "bytes": 33
+    },
+    "atan2-base-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "atan2-base-baseline-v1-source.zip": {
+      "sha256": "eb2a1d2d707aba30fec81dc06038f238df30daa82af093bd7a58405087d43348",
+      "bytes": 1435071
+    },
+    "atan2-base-reference-v1-inputs.json": {
+      "sha256": "8ce789eb3a871311149feb5e34ef6d043913d2d400e458d6a29679bbb6a31f78",
+      "bytes": 61003
+    },
+    "atan2-base-reference-v1-observations.json": {
+      "sha256": "81fc614fef489de72146f6e5278b1a29d92ba7f1565681b232d7c087381c6392",
+      "bytes": 7023179
+    },
+    "atan2-base-reference-v1-result.json": {
+      "sha256": "ff32b5bce684f66dba5d4951779b4656e3432a9325e5a694972618b4e4a46946",
+      "bytes": 33
+    },
+    "atan2-base-reference-v1-server.log": {
+      "sha256": "06dc94d5cabc392c4c8b3b5d6e924b2e62ab60a517b6b64ad1b6d30ef0a983e2",
+      "bytes": 10005026
+    },
+    "atan2-null-context-baseline-v1-analysis.json": {
+      "sha256": "412f3623671cc0f3898b5dbc6bad7dcb08b0c806db0bab001410209fb891e383",
+      "bytes": 5929036
+    },
+    "atan2-null-context-baseline-v1-inputs.json": {
+      "sha256": "75c832fa2cf32e2d3863e70bbc2a9811db03cac6fef1d3839e2e804d522aafa6",
+      "bytes": 169161
+    },
+    "atan2-null-context-baseline-v1-observations.json": {
+      "sha256": "c4066e66f3ae3a5d00be83fa1ca5ca5557bd3d60c52201b269d58b8a3834ee5d",
+      "bytes": 9932427
+    },
+    "atan2-null-context-baseline-v1-result.json": {
+      "sha256": "47e020623ed8107798be6ace474ed6693e6960a89ac2d17cd5567f30a5e9381d",
+      "bytes": 33
+    },
+    "atan2-null-context-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "atan2-null-context-baseline-v1-source.zip": {
+      "sha256": "d63fabc4065e2ef1672b6abb6511cac1cb7da1b0a4344ce3dce429fc18079d3d",
+      "bytes": 1471209
+    },
+    "atan2-null-context-candidate-v1-analysis.json": {
+      "sha256": "03dca404f203e06b18e5561366328862d8342fbc0082d417fe9fadb41fe66ff7",
+      "bytes": 334733
+    },
+    "atan2-null-context-candidate-v1-inputs.json": {
+      "sha256": "fc58aa3eb5faedeeb4ec42743eefecae3cbea968d9b5202596f9d626b2534eef",
+      "bytes": 169534
+    },
+    "atan2-null-context-candidate-v1-observations.json": {
+      "sha256": "62b534208ca1da24caa14d4ddc94c435aca45a38c38ec2fa2ff5708d179e6368",
+      "bytes": 12304680
+    },
+    "atan2-null-context-candidate-v1-result.json": {
+      "sha256": "47e020623ed8107798be6ace474ed6693e6960a89ac2d17cd5567f30a5e9381d",
+      "bytes": 33
+    },
+    "atan2-null-context-candidate-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "atan2-null-context-candidate-v1-source.zip": {
+      "sha256": "4107eae6b21e266d05986e657f83236a18672a02952b9ba4eeed6889f0b2a540",
+      "bytes": 1471209
+    },
+    "atan2-null-context-reference-v1-inputs.json": {
+      "sha256": "2049be1471f3d47442cb242422a6db92a5d78be58feceae8b9ac5f7e53e7126e",
+      "bytes": 62270
+    },
+    "atan2-null-context-reference-v1-observations.json": {
+      "sha256": "a7c7705d295691343da258f3d0a0f5b8b8d373bd710f5a35db94cfc19eecf48b",
+      "bytes": 12218036
+    },
+    "atan2-null-context-reference-v1-result.json": {
+      "sha256": "f301c572913d67c154c8473a56ffdaea661b9d99ed6a7bf12352e1e265e9719b",
+      "bytes": 33
+    },
+    "atan2-null-context-reference-v1-server.log": {
+      "sha256": "076b4c73fc17f13e596e93bc2ceb20eb63db153bb8dec02a627294f803d6904a",
+      "bytes": 18543182
+    },
+    "atan2-order-baseline-v1-analysis.json": {
+      "sha256": "52e55a3b51d9efab34865cba84af6d37dab0de10ff44754ab79caed08208fe11",
+      "bytes": 2320244
+    },
+    "atan2-order-baseline-v1-inputs.json": {
+      "sha256": "fae5800c28f8497dcebc3707eb2fda00bcfa0c52b3c264ca7a25bf3008e85563",
+      "bytes": 167633
+    },
+    "atan2-order-baseline-v1-observations.json": {
+      "sha256": "5e35889ef152f05d0bf1282003fd3327b51a0294b42432ea0ec8dc9b4ed1d107",
+      "bytes": 3548587
+    },
+    "atan2-order-baseline-v1-result.json": {
+      "sha256": "8031b3b8bf7af561ff7508de4974bdb67b2d2aa27295960ee223d013f6992a09",
+      "bytes": 33
+    },
+    "atan2-order-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "atan2-order-baseline-v1-source.zip": {
+      "sha256": "6917a423311ed52728258386aed79c0b77e923f43ab1b0bb1b3559256206b74b",
+      "bytes": 1435030
+    },
+    "atan2-order-reference-v1-inputs.json": {
+      "sha256": "82f696689dda41f49ff6d5d3adf70851240b4800f0e08fc2341473cf36df93f7",
+      "bytes": 61004
+    },
+    "atan2-order-reference-v1-observations.json": {
+      "sha256": "0126b4c4121e59f2d63910912e281ca09275de7de204455f81cf0a01ef446225",
+      "bytes": 4311438
+    },
+    "atan2-order-reference-v1-result.json": {
+      "sha256": "0847c61ba132e36fea43fd0b23ae85953f5840dbaa86529339e22f3a567055a5",
+      "bytes": 33
+    },
+    "atan2-order-reference-v1-server.log": {
+      "sha256": "f4d5f7f39e3ca2be689ad11e5526c366bd3e063a40386409e57bfb8c7c1f28c0",
+      "bytes": 6617407
+    },
+    "atan2-signal-baseline-v1-analysis.json": {
+      "sha256": "c0b530a91b97960020aa1f87de55f15a739ca81441c90ca569f94d15f34aa6c4",
+      "bytes": 2918797
+    },
+    "atan2-signal-baseline-v1-inputs.json": {
+      "sha256": "265cf2150f1a02867a850b99292214477114519f0be44cf25edd1dbf52d4cdba",
+      "bytes": 167634
+    },
+    "atan2-signal-baseline-v1-observations.json": {
+      "sha256": "024b32ce01a748dae5612ee68bc848bf94f6b905c774a015420f46bf38f6a043",
+      "bytes": 4529667
+    },
+    "atan2-signal-baseline-v1-result.json": {
+      "sha256": "98ae6d630362a33bf83b4a57a1932d8726a434a44174d15b7f39b90855231686",
+      "bytes": 33
+    },
+    "atan2-signal-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "atan2-signal-baseline-v1-source.zip": {
+      "sha256": "669605a88e16b96be7bf656a6b1fc4c95381ad4283b9e562c76c9f5c7afa92d9",
+      "bytes": 1435160
+    },
+    "atan2-signal-reference-v1-inputs.json": {
+      "sha256": "a5113c223a755ee6358089dca8c13e41caa52dab13a0cf0c31edd6d96e0862b6",
+      "bytes": 61005
+    },
+    "atan2-signal-reference-v1-observations.json": {
+      "sha256": "5b9c287182ad50a02611d6881d685d1a9a8026e35207ff10fee42ca79c735e83",
+      "bytes": 6031619
+    },
+    "atan2-signal-reference-v1-result.json": {
+      "sha256": "814ebdf94684769e850e336603c889b9b1c48c5b054ae3b23076e84c07d9c84d",
+      "bytes": 33
+    },
+    "atan2-signal-reference-v1-server.log": {
+      "sha256": "640f5efb01fe7278979de83aa6c341bc0b31c93272ef72fdba37e4cfdf6c4a4b",
+      "bytes": 8466010
+    },
+    "atan2_base_probe_v1.py": {
+      "sha256": "6343b6692adb828675f4ccd469f558706e312fb460737cf66490dad31e580c13",
+      "bytes": 3866
+    },
+    "atan2_null_context_probe_v1.py": {
+      "sha256": "1fcc51390475a910ea2db480fa32da58893ce4e057d0008333c80069348cf296",
+      "bytes": 4057
+    },
+    "atan2_order_probe_v1.py": {
+      "sha256": "dcda0b0505bf35bb6b17a1c258fe571c032043e45ef3e4c8322ec2b8567c1b46",
+      "bytes": 3858
+    },
+    "atan2_signal_probe_v1.py": {
+      "sha256": "289296a532ef82023e205ca791e308515b0b08a43f2d3aa462e329e5d278dff4",
+      "bytes": 4283
+    },
+    "build_trigonometric_library_experiment_v1.py": {
+      "sha256": "f50fadb9468ff66f07e5548132fb38a43c53f098b9e3c84a94560edbee4aa7a9",
+      "bytes": 3428
+    },
+    "check_trigonometric_decimal_evaluation_v1.py": {
+      "sha256": "f038816ea48e7fa1e7d3571a749f30af9b0d425209f7448ddd332bd45c446b1e",
+      "bytes": 2800
+    },
+    "check_trigonometric_library_experiment_v1.py": {
+      "sha256": "f05e448b7a281be4455aa915115d3bebe3fd4ffda731d9c9ceaf603ea8694fd8",
+      "bytes": 2422
+    },
+    "closed-evidence-relocation-v24.json": {
+      "sha256": "0f2ef7c84409066c9fc0af69023e566c04be333b584209f7056552fe76a65be4",
+      "bytes": 18779
+    },
+    "closed-evidence-relocation-v25.json": {
+      "sha256": "5bcbdecc92d86a80beafb17b1bc9414ed261061e5ac060dc6b6f24a3eb472d6f",
+      "bytes": 38209
+    },
+    "commit_trigonometric_host_v1.py": {
+      "sha256": "9f55c2f87e2e67e8ab5c5131adb0efcea43d764f74b04fe9effb2f7d5a36b8d5",
+      "bytes": 2425
+    },
+    "commit_trigonometric_host_v2.py": {
+      "sha256": "4704f54918ffeae801072ce030c9f02585bba086cb5efe4eb91dcb00dc506361",
+      "bytes": 2539
+    },
+    "decimal-library-experiment-v2-inputs.json": {
+      "sha256": "e6485c9fa30cccf7ff63f1fabe12af0e05b98904dab95cc48a5f727ccf6bd3cf",
+      "bytes": 66201
+    },
+    "exponential-commit-v4.json": {
+      "sha256": "b3ee78584603c843451918db2312e51a6376b6568b946d78e582e11662e5442f",
+      "bytes": 1170
+    },
+    "exponential-final-source-v4.json": {
+      "sha256": "af54f4fb79f30f34fb0f1c268598f8bf0c4fcea54f2f5f824be93823ca74341c",
+      "bytes": 164336
+    },
+    "exponential-final-source-v4.zip": {
+      "sha256": "6dc5f23ff87533967d0ad80f598faffc860165effcfe8993a899286b1a2d3d57",
+      "bytes": 9697231
+    },
+    "exponential-order-v4-result.json": {
+      "sha256": "47ec20e19801010ddf8310387d8982af75b6bfa369c255a3a80e526564add1aa",
+      "bytes": 105
+    },
+    "exponential-runtime-v3-result.json": {
+      "sha256": "c1f1e602b935e79c503d0b4584cc1985a7a1ac8247f5cd590ab5014dd6d2568b",
+      "bytes": 2100
+    },
+    "fetch_trigonometric_reference_v1.py": {
+      "sha256": "6b6c9975eb6a0184b191b4401ce1e7c8e00672851adfa273071172c333f13aa9",
+      "bytes": 929
+    },
+    "fetch_trigonometric_reference_v2.py": {
+      "sha256": "5f5c84f8be5769185fe532806059b8d1c5a30fd5ad0207c4d9da03c1413c78bd",
+      "bytes": 858
+    },
+    "finalize_trigonometric_v1.py": {
+      "sha256": "f986353e3bf3fc88d4fd886e60c253950490c7ff7f09228fa55efc9c38127d98",
+      "bytes": 11631
+    },
+    "finalize_trigonometric_v2.py": {
+      "sha256": "453c40d11c1d45478340eebcf579dbfa6c0082738210ceb143ea1be07766edec",
+      "bytes": 13860
+    },
+    "freeze_trigonometric_final_source_v1.py": {
+      "sha256": "a2ac8e007af59fb2e7f904dacfb8c404fa38c82b16548d50ad9bd250db7d9b10",
+      "bytes": 1926
+    },
+    "freeze_trigonometric_final_source_v2.py": {
+      "sha256": "2500918503671a901a0ff43a06be78d808088d14ec6ea3cf3950fb784e5864f6",
+      "bytes": 1926
+    },
+    "generate_trigonometric_fixture_v1.py": {
+      "sha256": "de34db3005dde8947ab5c1af498a5de16562d28aa6af05e9ee8373e7ce3917f7",
+      "bytes": 1071
+    },
+    "inspect_atan2_order_v1.py": {
+      "sha256": "57491593bc311b11ffcc278a6fda78bc303a42f38f80c1512bb77f8c223eaddf",
+      "bytes": 367
+    },
+    "inspect_trigonometric_errors_v1.py": {
+      "sha256": "e5ec7ceb396a977b9548044979760089f45f1ad55146868d98bd8d2a5128071b",
+      "bytes": 441
+    },
+    "inspect_trigonometric_precision_v1.py": {
+      "sha256": "5984c836b987b3f3d38b8b404715126b285f17f70ecaedea6052343f4fd4c226",
+      "bytes": 362
+    },
+    "logarithm-commit-v4.json": {
+      "sha256": "5c9f5a5b94b8bae750290a5e5b241365a5fadb8d35834349b0ff2bd734344a73",
+      "bytes": 768
+    },
+    "logarithm-final-source-v4.json": {
+      "sha256": "8fff30e801108c54da0b178b30ccb7d7a4404e3141a5f60797d7884a50f20149",
+      "bytes": 162843
+    },
+    "logarithm-final-source-v4.zip": {
+      "sha256": "c65a0aa47dd6c3e01172a6967dbb5cb364663615b01fd500950d760562928d1f",
+      "bytes": 9656765
+    },
+    "logarithm-native-v3-inputs.json": {
+      "sha256": "9b9c19640a56334a9cefdc0ff4b4ce7422aaeb03b60522e1cc9b76c4880d92bd",
+      "bytes": 103028
+    },
+    "logarithm-native-v3-result.json": {
+      "sha256": "cbee22280ed61dd267845175602567f208ef32827711ac23c1f46048b06b634d",
+      "bytes": 1540
+    },
+    "logarithm-native-v3-source.zip": {
+      "sha256": "7fef41eaba6a6c16965a13f41bdc1806adcff7f8258deb5a7ed3b4646b44d4a7",
+      "bytes": 8082235
+    },
+    "mako-mongodb-logarithm-v3": {
+      "sha256": "1933ac3d3822b707e2dc562c87add81b850962f5a59c7faf45f371acb908927b",
+      "bytes": 86177848
+    },
+    "mako-mongodb-trigonometric-v1": {
+      "sha256": "84463946d276ca93fc88e4fc75128827ba2bd3f8d9d3d2b73f08bace474d8765",
+      "bytes": 87226096
+    },
+    "mako-mongodb-trigonometric-v2": {
+      "sha256": "91ce940b6002b4a55f2422514d16bbd6f1e9d4124440047ee4f46e1a27b7db20",
+      "bytes": 87229360
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    },
+    "prepare_atan2_null_context_v1.py": {
+      "sha256": "476a92fba486e7b1e1c7a395048872d1f671d1d4bd8546871390b77be46cdb9f",
+      "bytes": 1920
+    },
+    "prepare_trigonometric_commit_v1.py": {
+      "sha256": "ecc36c67b4044eb4e0f8dd815213df4b96ba9083a1386e3559c7059de4ae14c4",
+      "bytes": 1856
+    },
+    "prepare_trigonometric_finalize_v2.py": {
+      "sha256": "d4a4ce209a4691d17ad4a5a4ff4a1d4bcbf94a50319c4129f50ffbdd48e80774",
+      "bytes": 5490
+    },
+    "prepare_trigonometric_validation_v1.py": {
+      "sha256": "acc13f216817271c1bcbffd6f45d0af28b6787bc4011ad0b5d5f22c0d2b6aacb",
+      "bytes": 5846
+    },
+    "prepare_trigonometric_validation_v2.py": {
+      "sha256": "290c1fc5431a17a71ca53b1fbcd6ab80e375fabfb2fa8fcb809fe21865762ff5",
+      "bytes": 2949
+    },
+    "probe_atan2_base_baseline_v1.py": {
+      "sha256": "72f44a7016db5235387dd0f9041c2dbdf5d43b441f8d88ec43929c2cb6e41d2d",
+      "bytes": 3651
+    },
+    "probe_atan2_base_reference_v1.py": {
+      "sha256": "03a87b3bf518fe0e8a214a7c51f17beabd5f1df54ad7a25a39870f6a9baf33e3",
+      "bytes": 2352
+    },
+    "probe_atan2_null_context_baseline_v1.py": {
+      "sha256": "9181119974086a9420bb8abb01ec400576c7b028f9d6cdb3466989077a435481",
+      "bytes": 3717
+    },
+    "probe_atan2_null_context_candidate_v1.py": {
+      "sha256": "fa2e5ed14878a0b3f145d106eda6528eddc0509559e84092f2b915fe434089a7",
+      "bytes": 3807
+    },
+    "probe_atan2_null_context_reference_v1.py": {
+      "sha256": "eb5bd085ada8e353b782cc3da77c71fba23091cfa7f4a662f65674c508d5c1da",
+      "bytes": 2388
+    },
+    "probe_atan2_order_baseline_v1.py": {
+      "sha256": "b608e7a5989050237c2e92702c4d832f5d3ba9e56ac012a1dc1c2fc332015645",
+      "bytes": 3658
+    },
+    "probe_atan2_order_reference_v1.py": {
+      "sha256": "f87b1dc5006a48607197657e81bf5e4d63ec2df12641eb18d7b30fe1d4219473",
+      "bytes": 2356
+    },
+    "probe_atan2_signal_baseline_v1.py": {
+      "sha256": "6706b76ef0508517c7ed563df90cc313e5d11232f6a445a39309987dc20c3f5f",
+      "bytes": 3665
+    },
+    "probe_atan2_signal_reference_v1.py": {
+      "sha256": "236644884a273bfd5f80a28cbd420c829d02d68f61371740831184f18bd96836",
+      "bytes": 2360
+    },
+    "probe_trigonometric_context_baseline_v1.py": {
+      "sha256": "22303892b7f042070e002f984a1abb8ddc7027c692213c675b861b00c68854b6",
+      "bytes": 3730
+    },
+    "probe_trigonometric_context_reference_v1.py": {
+      "sha256": "f2ffb0cfa2fc0300716ea2053b1d1ed2f76fc393fe20f759a71f5ced99d210d7",
+      "bytes": 2397
+    },
+    "probe_trigonometric_parser_baseline_v1.py": {
+      "sha256": "a99bf2c214c481de0553171c1feb0be0e79618ab52521e5f0956d9cae0aab9ce",
+      "bytes": 3721
+    },
+    "probe_trigonometric_parser_reference_v1.py": {
+      "sha256": "ee0f1e30cce07eb5ecfecc628a89c168615df4646bb43106b91f1eb810dccc78",
+      "bytes": 2392
+    },
+    "probe_trigonometric_precision_baseline_v1.py": {
+      "sha256": "04ffb6c77a30dcc4c2c98ec6a48b4649c674ebc9556ccf20d79b787cabd8904b",
+      "bytes": 3744
+    },
+    "probe_trigonometric_precision_reference_v1.py": {
+      "sha256": "04f8a622e7f085b855471657b165244bbf642e1a1e8e39f2f16b74bd9f782665",
+      "bytes": 2405
+    },
+    "probe_trigonometric_update_baseline_v1.py": {
+      "sha256": "62914294ad52b6b627434d6a86064c9b990bcd40307e853d399fe96c948bdc47",
+      "bytes": 3719
+    },
+    "probe_trigonometric_update_reference_v1.py": {
+      "sha256": "360f90b2c38de96470f441a464d29271e664a7311c1202c0a48378395de1fb9d",
+      "bytes": 2391
+    },
+    "probe_trigonometric_value_baseline_v1.py": {
+      "sha256": "e14cd4e06799f45a031abad9fd29e03ff11fcbd70b7b7f0f351ecec727544fca",
+      "bytes": 3714
+    },
+    "probe_trigonometric_value_reference_v1.py": {
+      "sha256": "b1b6d9c8a14b57ed160078d17999f3c4205e9c052a80232f2f33f4fa03fd66d0",
+      "bytes": 2388
+    },
+    "record_trigonometric_commit_host_v1.py": {
+      "sha256": "daf2a1c0044d639f6157b69bbdeb15a86f2e16a823b4b5585ed59a400f4852cb",
+      "bytes": 2580
+    },
+    "record_trigonometric_commit_host_v2.py": {
+      "sha256": "0abda54c2df633c9bb216b6bf5cd4de550f7321a8a1ed78e71fe2850864e6b87",
+      "bytes": 2580
+    },
+    "register_trigonometric_v1.py": {
+      "sha256": "14bf2430c9e544e0811e54bb1358a571e684fe8df075a3058fee91e4fe6ee81a",
+      "bytes": 4723
+    },
+    "register_trigonometric_v2.py": {
+      "sha256": "180a5a08181ba690049ca59a0ed0891a7020b054c7bf03f63f17d842bf0d90f5",
+      "bytes": 4952
+    },
+    "run_trigonometric_focused_v1.py": {
+      "sha256": "f117952bf91e0fdcb70e7fcb657743c147a5c712248bd991ea48c37a3aedff7f",
+      "bytes": 5586
+    },
+    "run_trigonometric_focused_v2.py": {
+      "sha256": "8c35bc69f29fc465c6a5c1e34af65ddcf57881aaea494b8863637ed29a6d9607",
+      "bytes": 5639
+    },
+    "run_trigonometric_native_v1.py": {
+      "sha256": "f64d6e9d356404f46acebea20264e735b26eabcea73e8daaffa4c951fde9db48",
+      "bytes": 2969
+    },
+    "run_trigonometric_native_v2.py": {
+      "sha256": "3d79951c7b5d9073db16b090a2e254b3562a0f897cc8865c033bf4ee52279c5f",
+      "bytes": 2969
+    },
+    "run_trigonometric_node_all_v1.py": {
+      "sha256": "d91468421fd7e197247c5d22b41f015198d72375a7973dfeefcaa4faa3ed3042",
+      "bytes": 3403
+    },
+    "run_trigonometric_node_all_v2.py": {
+      "sha256": "f1b7a1b39bb40be7b977f32542d9209a12fb1cffef751d2878d747a0be5b32b4",
+      "bytes": 3403
+    },
+    "run_trigonometric_node_probe_v1.py": {
+      "sha256": "e648f9008b6d64480bdae86c66c1d37ee93e47d8cef0f5e3085b68b827f68f71",
+      "bytes": 2619
+    },
+    "run_trigonometric_node_probe_v2.py": {
+      "sha256": "5fd1018fa634065d48d6cbd5b162ffb3220f7826decc931905f37386189b6787",
+      "bytes": 2619
+    },
+    "run_trigonometric_node_reference_v1.py": {
+      "sha256": "f04fb75d9e60a8fb09d74e78aa4e702699e351cf6b15386d24c3a7eecec989a7",
+      "bytes": 2635
+    },
+    "run_trigonometric_runtime_v1.py": {
+      "sha256": "e90047adac9014d6714d2bf6f26dd5fc7b49b4d1d9b9b5e30c495bf0bf5171c9",
+      "bytes": 8314
+    },
+    "run_trigonometric_runtime_v2.py": {
+      "sha256": "7761f2271107b860188c8d811e491adcb4e9b9123da4539ef4d4e52c0e7c8d83",
+      "bytes": 8980
+    },
+    "trigonometric-context-baseline-v1-analysis.json": {
+      "sha256": "12d3e341f8d693274130ee28ac63281c6d886347219d6055b3e1e909b99c3f83",
+      "bytes": 28236773
+    },
+    "trigonometric-context-baseline-v1-inputs.json": {
+      "sha256": "e507f0bfbbb060b1c77d2c763121827af590ad49c1021a68b5114ec64167a4a9",
+      "bytes": 167643
+    },
+    "trigonometric-context-baseline-v1-observations.json": {
+      "sha256": "6b28839a1292d10ea671438ecbc2407770dc93b78fdf207d2327ded9a50b0876",
+      "bytes": 43471467
+    },
+    "trigonometric-context-baseline-v1-result.json": {
+      "sha256": "b62f7c623f0c92a66b5318f1ab7af1511831ec81f7fb210d02f4ab251ec31855",
+      "bytes": 34
+    },
+    "trigonometric-context-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-context-baseline-v1-source.zip": {
+      "sha256": "0d41661ec92d4127023a07629119e0e7984b9619f32aba05dda8e0f40a9698d6",
+      "bytes": 1435254
+    },
+    "trigonometric-context-reference-v1-inputs.json": {
+      "sha256": "64a003008dc4decc8729867f7e06bfa0fe6145acd4032f776216f570aabac1ad",
+      "bytes": 61014
+    },
+    "trigonometric-context-reference-v1-observations.json": {
+      "sha256": "8b7eacf797d9a4912a41d3e9c384db1d4d5adb630ff4b196e5a308afc40e9031",
+      "bytes": 54095570
+    },
+    "trigonometric-context-reference-v1-result.json": {
+      "sha256": "a875aeeb93a8e9f6f4d1646063565f2604b55c39a6bc3b8504b06ae1647115be",
+      "bytes": 34
+    },
+    "trigonometric-context-reference-v1-server.log": {
+      "sha256": "7d0bdb40aa048809616db444a6cbcb1a879f6409b05be6f2b97cd1dda4d4e25d",
+      "bytes": 79448238
+    },
+    "trigonometric-decimal-evaluation-v1-check.json": {
+      "sha256": "390821bdf9566afeba83065054a981498ab883b57c5e1330579a280714069834",
+      "bytes": 697274
+    },
+    "trigonometric-decimal-fixture-v1.json": {
+      "sha256": "00ed871d5acbe7141036b434ff594948ea139f739c372d1b9e74deb3232b4d92",
+      "bytes": 227
+    },
+    "trigonometric-focused-v1-analysis.json": {
+      "sha256": "65169fbf0b6288594a6232be30e9af9f97dd03b82d69e8e720f0803736707871",
+      "bytes": 38526
+    },
+    "trigonometric-focused-v1-atan2_bases-observations.json": {
+      "sha256": "8bfcdafdf2de950f3fe4ff8b32745287590bb5c2c0d14dcd6428c937da2658ff",
+      "bytes": 11945740
+    },
+    "trigonometric-focused-v1-atan2_orders-failure.txt": {
+      "sha256": "fc2aaf3a9b14f52232e65b960367df70bd2c36adff26791cb98ecd5c1f35555a",
+      "bytes": 879
+    },
+    "trigonometric-focused-v1-atan2_orders-observations.json": {
+      "sha256": "5111e210558894c427f5c616b31dd22f26811747252aec3f36e861da9e1c15bc",
+      "bytes": 7252156
+    },
+    "trigonometric-focused-v1-atan2_signals-observations.json": {
+      "sha256": "89f718e506d33470bf8cebe26df0876d5435551ce1dc5fc6a9f84ddea5cc0a9d",
+      "bytes": 10312308
+    },
+    "trigonometric-focused-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "trigonometric-focused-v1-inputs.json": {
+      "sha256": "ea319177ae83bbbebb045f9605e011d8ae25d6448d1a54a16c838208c791ee55",
+      "bytes": 170180
+    },
+    "trigonometric-focused-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-focused-v1-reference-binding.json": {
+      "sha256": "9f9ceaa0fdb147c33e810f14a953c02cf72ef0ebaf228410a820ec40f31cef6b",
+      "bytes": 180
+    },
+    "trigonometric-focused-v1-reference.log": {
+      "sha256": "0a6af875cf9416f41b265badca66a2fa709929fa51826b1ec72884bfc40345f6",
+      "bytes": 161107620
+    },
+    "trigonometric-focused-v1-result.json": {
+      "sha256": "35e4ac2203690abf7386170f588cbe58447a26a585030246dea5ffac38a07453",
+      "bytes": 334
+    },
+    "trigonometric-focused-v1-results.json": {
+      "sha256": "99a00ba7a223db1e6329843be19d81107bc042af5a6ad3f1877f93bf72eeaa13",
+      "bytes": 265
+    },
+    "trigonometric-focused-v1-source.zip": {
+      "sha256": "3ac5ef75a15218f9551c318bf046f030c769701b58eebb4a40d1d1835ca174ca",
+      "bytes": 1513373
+    },
+    "trigonometric-focused-v1-trigonometric_contexts-failure.txt": {
+      "sha256": "8d4e9e734f19608b7bd2abd5f608555f4dd07618d623a048f3b1f2de8f7a8fe6",
+      "bytes": 1211
+    },
+    "trigonometric-focused-v1-trigonometric_contexts-observations.json": {
+      "sha256": "e285be80c3d7ba7af3dd18fdb9808edad690ba4c278e124e96a9d5b70b9608cb",
+      "bytes": 91790580
+    },
+    "trigonometric-focused-v1-trigonometric_parser-observations.json": {
+      "sha256": "7e4840f8b09eb895366649c9c20eb2aacf660821ea0fc33526cb1dcfe6433978",
+      "bytes": 7747992
+    },
+    "trigonometric-focused-v1-trigonometric_precision-observations.json": {
+      "sha256": "4aff9830f3ec5a5ee3a148d736a23953134163b6e1c384e6551fac30903e71c6",
+      "bytes": 48653336
+    },
+    "trigonometric-focused-v1-trigonometric_updates-observations.json": {
+      "sha256": "33b973e78219c71481372cd6065f965e3131887d3e032896cf7571ab237c6d42",
+      "bytes": 3709956
+    },
+    "trigonometric-focused-v1-trigonometric_values-observations.json": {
+      "sha256": "a67acf4c3ed67fe3777af702347b7552352625468686b962cd83169dca3f7df6",
+      "bytes": 12120498
+    },
+    "trigonometric-focused-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "trigonometric-focused-v2-analysis.json": {
+      "sha256": "59bb9b728b99c7e90dfb517dd2148ad1d6a7a1a27e66af151d260a3d45a01ae3",
+      "bytes": 3494
+    },
+    "trigonometric-focused-v2-atan2_bases-observations.json": {
+      "sha256": "38c3906ff5417bf992bf211d5c543a766e1c06996ca27299c02d40bb19c3dc8c",
+      "bytes": 11945728
+    },
+    "trigonometric-focused-v2-atan2_null_contexts-observations.json": {
+      "sha256": "4e355c4df656c2bc5dff6ad4045b80e7fe5437ea0abac60e594e721d9cbd3a6b",
+      "bytes": 21007254
+    },
+    "trigonometric-focused-v2-atan2_orders-observations.json": {
+      "sha256": "b5c67699b7351d4cb0d95d89c84c2853c69a7bc8cd3c0233f2958621a8fad719",
+      "bytes": 7249648
+    },
+    "trigonometric-focused-v2-atan2_signals-observations.json": {
+      "sha256": "2bd33d4fb5c6ddbb7eb0e48863b04af2d8243c9a72701e2df9ffb26fed61a8aa",
+      "bytes": 10312308
+    },
+    "trigonometric-focused-v2-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "trigonometric-focused-v2-inputs.json": {
+      "sha256": "0044fb2eb7a80e9bf6f6a13a1f624b2e7610a1b145553d4de4464d6db328715d",
+      "bytes": 170297
+    },
+    "trigonometric-focused-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-focused-v2-reference-binding.json": {
+      "sha256": "e86f827efb2f99318d1e8107cc95fe272664c1db7f32a7395b0442071a18ea47",
+      "bytes": 180
+    },
+    "trigonometric-focused-v2-reference.log": {
+      "sha256": "566ea979f9046123a1e2c6b5243bc0a26e81520d088a7db2a027b58674d0adb6",
+      "bytes": 179732608
+    },
+    "trigonometric-focused-v2-result.json": {
+      "sha256": "385d8d54a2781ba9fe279f3c978620b33857eb26a0b5272c275c0ce2e31bc4ee",
+      "bytes": 369
+    },
+    "trigonometric-focused-v2-results.json": {
+      "sha256": "9495017fabd59a08f3cc7fcfddcf077741b0091efc20c431bf1d39627e130840",
+      "bytes": 297
+    },
+    "trigonometric-focused-v2-source.zip": {
+      "sha256": "c8780b5ecf28b4b2d32302191f0bfb554f023afc7c6e5b04d088049a75955b6d",
+      "bytes": 1514958
+    },
+    "trigonometric-focused-v2-trigonometric_contexts-observations.json": {
+      "sha256": "92b094906e490a16103cd5f7c99b07a23ae020ba99edc46ac9936abd8a8d9d64",
+      "bytes": 91786628
+    },
+    "trigonometric-focused-v2-trigonometric_parser-observations.json": {
+      "sha256": "9a8977af1c21a1fc84f9bc85b864888c85dcf3df46dc411887cda20ba90fded7",
+      "bytes": 7748000
+    },
+    "trigonometric-focused-v2-trigonometric_precision-observations.json": {
+      "sha256": "0db83e55417614ac066aae0fdadac70fd7ed317385ed87d6657821771bae6b55",
+      "bytes": 48653324
+    },
+    "trigonometric-focused-v2-trigonometric_updates-observations.json": {
+      "sha256": "33b973e78219c71481372cd6065f965e3131887d3e032896cf7571ab237c6d42",
+      "bytes": 3709956
+    },
+    "trigonometric-focused-v2-trigonometric_values-observations.json": {
+      "sha256": "ad9a4f985eb9ace9f29968b5c98884598e61698210450f6d8dd73c48cccc936d",
+      "bytes": 12120452
+    },
+    "trigonometric-focused-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "trigonometric-library-experiment-v1-check.json": {
+      "sha256": "b96d6950d664dbe033d59658cffcd6de992824e38003008d5b665a8c413993e0",
+      "bytes": 74946
+    },
+    "trigonometric-library-experiment-v1-inputs.json": {
+      "sha256": "34d085d35e3a76829072e86bebf785479d46ca1b7767b9eac3f48215e1a4493a",
+      "bytes": 66108
+    },
+    "trigonometric-library-experiment-v1-result.json": {
+      "sha256": "2e04e29b4b7880f9b6e387b3d2104f3c94229634d11f736a043a2502dc07ef10",
+      "bytes": 298
+    },
+    "trigonometric-library-experiment-v1/libmako_trigonometric.so": {
+      "sha256": "cd0b115e9f7071c3653710eb1894e4396bb6dd1e5b52b7bfa6c36d72ff6f8fb7",
+      "bytes": 4036536
+    },
+    "trigonometric-library-experiment-v1/link.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-library-experiment-v1/wrapper.c": {
+      "sha256": "0cca735ed9bc64d69aac5126222b57b35b5caaca32a88bf9a5782f684c02631e",
+      "bytes": 1793
+    },
+    "trigonometric-library-experiment-v1/wrapper.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-library-experiment-v1/wrapper.o": {
+      "sha256": "3f7b131cba5a30b2dac6fef1cf47ca5dcd7a8bd81d7c4d1ef6f0c97ea387d8b0",
+      "bytes": 3912
+    },
+    "trigonometric-native-v1-inputs.json": {
+      "sha256": "8c64a5326f1812ffe5e0da3233fd31fb5b2b464ad9f8d0789dfa47727ddd1bb6",
+      "bytes": 103543
+    },
+    "trigonometric-native-v1-result.json": {
+      "sha256": "0bb133cca4e471c6f7167dfd48e60fa751eac6d82c080a320a52eab97e8122db",
+      "bytes": 1544
+    },
+    "trigonometric-native-v1-source.zip": {
+      "sha256": "e5409a1946a3a8c720387941b106732655fc3f7ad3cac833e4288f207ca825b7",
+      "bytes": 8092242
+    },
+    "trigonometric-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "trigonometric-native-v1.log": {
+      "sha256": "32efb1efa8e4a46b46cc819b1062bf37e164b9765aca17f763d55f43aea810d0",
+      "bytes": 48585
+    },
+    "trigonometric-native-v2-inputs.json": {
+      "sha256": "c16b1361d21e436bf67427432ba41274db0fc42181a338def2d40203dda5bb8d",
+      "bytes": 103543
+    },
+    "trigonometric-native-v2-result.json": {
+      "sha256": "3281a648ce0353ff1270697803f440a6c83e46fd7e11d0e57ac4b65e20761769",
+      "bytes": 1544
+    },
+    "trigonometric-native-v2-source.zip": {
+      "sha256": "2f9e6608e03ec4f3cc25f857d013c64c485b11c94da1dd67175057c7cec83361",
+      "bytes": 8092382
+    },
+    "trigonometric-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "trigonometric-native-v2.log": {
+      "sha256": "7d02f03802b032f8e1382c77da76e47cdaf51915a2aff9eabe1d0ea7f169f0fe",
+      "bytes": 48377
+    },
+    "trigonometric-node-all-v2-frozen.zip": {
+      "sha256": "20b9c33504eb828e18111289ccba4b3d2d0978f241edcc67ec69d163e493d921",
+      "bytes": 1485541
+    },
+    "trigonometric-node-all-v2-native-binding.json": {
+      "sha256": "513155ea1fbcfe04168ce77db0b568457c16562a499be1cbefd1286d5fe5ee3b",
+      "bytes": 106957
+    },
+    "trigonometric-node-all-v2-reference-binding.json": {
+      "sha256": "9b0dd580e2bf6fa60b1a91f88b9b1b0f11a2161042bdec3b50b311bfa400cbe7",
+      "bytes": 180
+    },
+    "trigonometric-node-all-v2_inputs.json": {
+      "sha256": "738aac62065dcfc6c3d285bc0bd4167796d5b70e132b3469dafc4e01dd818cdd",
+      "bytes": 63152
+    },
+    "trigonometric-node-all-v2_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-node-all-v2_results.json": {
+      "sha256": "b7faedc2042e0f11713c9cf8795151e0be99846a737d285711e8bd2a6bac6cd6",
+      "bytes": 27
+    },
+    "trigonometric-node-probe-v1-inputs.json": {
+      "sha256": "13496e8bd152ce4a323a58a6d5a3f4b8f7e5a6457bf3657b56f8e05f57fac981",
+      "bytes": 2075
+    },
+    "trigonometric-node-probe-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-node-probe-v1-reference.log": {
+      "sha256": "07de9da8d49442e60367a4577591869dc9b060bc008ac9425b4ad2cce47da19c",
+      "bytes": 47329
+    },
+    "trigonometric-node-probe-v1-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "trigonometric-node-probe-v1.log": {
+      "sha256": "737c727c776bf1afe89f6cab554fc4e521d61b9b1e270883df7f3f74629bd79f",
+      "bytes": 82
+    },
+    "trigonometric-node-probe-v2-inputs.json": {
+      "sha256": "c646c98652923b7530d5af4e0013f499f0db2f24dcb530d3f99437ffaeb063a9",
+      "bytes": 2075
+    },
+    "trigonometric-node-probe-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-node-probe-v2-reference.log": {
+      "sha256": "11a043be1777bfc7eefd617c04bd398db5b9a50f8876d26ea10b87a5606e9908",
+      "bytes": 45572
+    },
+    "trigonometric-node-probe-v2-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "trigonometric-node-probe-v2.log": {
+      "sha256": "737c727c776bf1afe89f6cab554fc4e521d61b9b1e270883df7f3f74629bd79f",
+      "bytes": 82
+    },
+    "trigonometric-node-reference-v1-inputs.json": {
+      "sha256": "439144cd19d8597af7abe6278ea53d5398deaecd9c011b74ce911c70e2872da4",
+      "bytes": 2073
+    },
+    "trigonometric-node-reference-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-node-reference-v1-reference.log": {
+      "sha256": "f5f69f0ea0c06c09208e5b976f6683cb950b3b9500087fc03c9bcaa487617c1c",
+      "bytes": 54274
+    },
+    "trigonometric-node-reference-v1-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "trigonometric-node-reference-v1.log": {
+      "sha256": "737c727c776bf1afe89f6cab554fc4e521d61b9b1e270883df7f3f74629bd79f",
+      "bytes": 82
+    },
+    "trigonometric-parser-baseline-v1-analysis.json": {
+      "sha256": "80e9bb62612694606b7646960f4494a74ef9462efbeaab0018bb9cc4ade91990",
+      "bytes": 2880145
+    },
+    "trigonometric-parser-baseline-v1-inputs.json": {
+      "sha256": "b1efb5a9237bf868763a617c22a03a032349892b7747942272b78d063214814f",
+      "bytes": 167642
+    },
+    "trigonometric-parser-baseline-v1-observations.json": {
+      "sha256": "534bd593e687cb2c08f54e7107e47df22da4bd63c5a5a613de2f6157c69dd352",
+      "bytes": 4215873
+    },
+    "trigonometric-parser-baseline-v1-result.json": {
+      "sha256": "23c151a1a6f9b112d1dfad8ddc3c2006675216e0fb3a155dd5736d77911ec2fb",
+      "bytes": 33
+    },
+    "trigonometric-parser-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-parser-baseline-v1-source.zip": {
+      "sha256": "995bae5112c2aef9961ee101372943058726abc29d442b221c4a6d76f527bbb7",
+      "bytes": 1434921
+    },
+    "trigonometric-parser-reference-v1-inputs.json": {
+      "sha256": "78066e583fc36e4fd9d123ff31e6634e3628932e8e6c32c9de0e6a84a112cb82",
+      "bytes": 61013
+    },
+    "trigonometric-parser-reference-v1-observations.json": {
+      "sha256": "a26ea098f905c6eada250a3c04711ab0905e86b795433f730038ba40bc88a465",
+      "bytes": 4634387
+    },
+    "trigonometric-parser-reference-v1-result.json": {
+      "sha256": "dba1a08abeccccefb638114860d3be057f1089ade05ce98cba3484e33aa40b7c",
+      "bytes": 33
+    },
+    "trigonometric-parser-reference-v1-server.log": {
+      "sha256": "5165f6976ee62e5fa3f30a817f54b64ead0f26366cab6a36c7ab91c344f54312",
+      "bytes": 5400255
+    },
+    "trigonometric-precision-baseline-v1-analysis.json": {
+      "sha256": "e928160a2f977c9d2ed8a2aba5372e53634e064204193fa956f4a5dc261ee26a",
+      "bytes": 14124148
+    },
+    "trigonometric-precision-baseline-v1-inputs.json": {
+      "sha256": "1ea06a746892c84bffd3feb6a274d4e9dd19118a71359ef05131fa547b54e29f",
+      "bytes": 167645
+    },
+    "trigonometric-precision-baseline-v1-observations.json": {
+      "sha256": "3b36beabb1c0ebdc56c393a1530119b9ed91093e465e82494289ca91b6ab2319",
+      "bytes": 19939683
+    },
+    "trigonometric-precision-baseline-v1-result.json": {
+      "sha256": "e6a121677ee2289984e9bc1997d213cc69898432197c05ebb425f8cd0251e6ce",
+      "bytes": 34
+    },
+    "trigonometric-precision-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-precision-baseline-v1-source.zip": {
+      "sha256": "133fcd629d458e4eebe2e79f74b9160a5c33e1a29a5cf2c2baaa41266fcc040b",
+      "bytes": 1435480
+    },
+    "trigonometric-precision-reference-v1-inputs.json": {
+      "sha256": "aeacdf8171c9417bdeb299b2c42ad2062425748b47c06b54b307be7f79d06579",
+      "bytes": 61016
+    },
+    "trigonometric-precision-reference-v1-observations.json": {
+      "sha256": "10dafa26843eb6b5ae9d9f486816f90311534c5d0ab84c4012d4bb79894e39cf",
+      "bytes": 28396979
+    },
+    "trigonometric-precision-reference-v1-result.json": {
+      "sha256": "562450d984ddbdbbf3e8f5d9bd30a1e3d3c175683df4e480ebaf27dd2b246511",
+      "bytes": 34
+    },
+    "trigonometric-precision-reference-v1-server.log": {
+      "sha256": "62d6172d611de5b8036d9b1c1ed9240c221047d25b904f0f14626ad820282379",
+      "bytes": 39157193
+    },
+    "trigonometric-reference-v1-expression_trigonometric.cpp": {
+      "sha256": "46de039973352b7178384e87edd5959407e2da6a2f8ac35f000a1dc7ceacec8f",
+      "bytes": 2839
+    },
+    "trigonometric-reference-v1-expression_trigonometric.h": {
+      "sha256": "519fb9bd2250e20a841367f060e4928262bce7c3f6d5053c2c6abc7e9d9ea45f",
+      "bytes": 21098
+    },
+    "trigonometric-reference-v1.json": {
+      "sha256": "bf3fae9f81c73834daa8701cf54c197ec0681d494480a6c5fdab7823da31aeb8",
+      "bytes": 852
+    },
+    "trigonometric-reference-v2-expression.h": {
+      "sha256": "320a050cbebcd82b7d7aa690477135c62c5d5b87d59eb1ace4d6fec85d5cd3f4",
+      "bytes": 196767
+    },
+    "trigonometric-reference-v2-sbe_stage_builder_expression.cpp": {
+      "sha256": "2079573e06406da6decabebfdc6afe25ca47c9022a396d235dd7d6e10c853861",
+      "bytes": 223664
+    },
+    "trigonometric-reference-v2.json": {
+      "sha256": "e847f78ed635f0169695b27b14d68b087a1272c81c3d1061e8a86c8bd5a5a19d",
+      "bytes": 667
+    },
+    "trigonometric-registration-before-v2.py": {
+      "sha256": "7bb325e3489de74f13473ec36aeb50e451860e418424e6d97bd124b64c3d5952",
+      "bytes": 132378
+    },
+    "trigonometric-registration-v2.json": {
+      "sha256": "a0d46d74b51e354d6a6e10057337be040b816e86e0d260b420a1cc70de87ef15",
+      "bytes": 5157
+    },
+    "trigonometric-runtime-v2-cardinality_validation-observations.json": {
+      "sha256": "22d2c7b639e6d947ec8bed1a42fedfca759da21424c9a6ac69694720bef93d1f",
+      "bytes": 509296
+    },
+    "trigonometric-runtime-v2-exponential_contexts-observations.json": {
+      "sha256": "dbd66ab39ca72bb2d148581a58f9a4ce821b80580202614b082cfb9ae8c07711",
+      "bytes": 17897094
+    },
+    "trigonometric-runtime-v2-exponential_parser-observations.json": {
+      "sha256": "ede28e17a8284d654a89f0be0ae3c515f4f4710ca121e28211c99dbd75aaf710",
+      "bytes": 994084
+    },
+    "trigonometric-runtime-v2-exponential_precision-observations.json": {
+      "sha256": "267588c66a681c0c32e50149dbfe678433c90a356746ffef3d5fbc612a36dde0",
+      "bytes": 9017892
+    },
+    "trigonometric-runtime-v2-exponential_updates-observations.json": {
+      "sha256": "393766f3a3e60c69bec816e0dca0635b69310d68383946f13337bff08e61ee5f",
+      "bytes": 724672
+    },
+    "trigonometric-runtime-v2-exponential_values-observations.json": {
+      "sha256": "944396ef7e8f8d6462e598b7ebbf8f2985e9c8a09870fff7a6ce3f96890a7de0",
+      "bytes": 2238584
+    },
+    "trigonometric-runtime-v2-facet_contexts-observations.json": {
+      "sha256": "4112c2cc0e2fcaa5196c8ef79b6fe1b60b111224ec830a627a1388195e315197",
+      "bytes": 1789656
+    },
+    "trigonometric-runtime-v2-facet_length-observations.json": {
+      "sha256": "c3d96953cd6f5a1dc3bf9680790e571fa092bea8df2627935fee458ea1874e7f",
+      "bytes": 18157498
+    },
+    "trigonometric-runtime-v2-facet_logarithm_rotation-observations.json": {
+      "sha256": "9e4aea6907d75c6be6b147fcc420bad70ba3eaf94d1b55c82b447f8fcd68419f",
+      "bytes": 274502
+    },
+    "trigonometric-runtime-v2-facet_memory-observations.json": {
+      "sha256": "cf417e49596083ae32d7e2953e4fa3c817570eb58a0674ba0fb0fd7d5f43dcfb",
+      "bytes": 108034
+    },
+    "trigonometric-runtime-v2-facet_pause-observations.json": {
+      "sha256": "589f5b58a565b1468efea2d4716080daf11c3e1e1e6d0bfc67150bee5a006d18",
+      "bytes": 131776
+    },
+    "trigonometric-runtime-v2-facet_rotation-observations.json": {
+      "sha256": "581db6f8b8f8359ec5641d772df728e56ce63cec1d8755aa69b2248094e95991",
+      "bytes": 274338
+    },
+    "trigonometric-runtime-v2-facet_stage_cases-observations.json": {
+      "sha256": "82668d4a7f5ffc686f7fdb048d9c7a5449774f9e9043cadbd6611f6e0334d10d",
+      "bytes": 958262
+    },
+    "trigonometric-runtime-v2-facet_validation_cases-observations.json": {
+      "sha256": "1bb4da8dfd5a3f0a870b07cbaf73418724cfbda83c6524ca4921221364b8c3d9",
+      "bytes": 514078
+    },
+    "trigonometric-runtime-v2-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "trigonometric-runtime-v2-group_context_execution-observations.json": {
+      "sha256": "1779f6252e360132a3570f0f916ff1431a3f4f3b80fdd2b36cedffbda639c984",
+      "bytes": 231114
+    },
+    "trigonometric-runtime-v2-inputs.json": {
+      "sha256": "0044fb2eb7a80e9bf6f6a13a1f624b2e7610a1b145553d4de4464d6db328715d",
+      "bytes": 170297
+    },
+    "trigonometric-runtime-v2-logarithm_bases-observations.json": {
+      "sha256": "ab575d5ba3895fa2fb5c4a48a00c638301a3131517bca6be7b87ae0462d82485",
+      "bytes": 12471098
+    },
+    "trigonometric-runtime-v2-logarithm_contexts-observations.json": {
+      "sha256": "523e7c0bb51672cb3b9a05f85e0269c1d974d7624c9926919a3a4f3c52076d0a",
+      "bytes": 22845694
+    },
+    "trigonometric-runtime-v2-logarithm_parser-observations.json": {
+      "sha256": "ad6e7b026b8befa9b0f46d51846fa8fbc3d2b27daa7012ca34d17ec1a88b8427",
+      "bytes": 1501444
+    },
+    "trigonometric-runtime-v2-logarithm_precision-observations.json": {
+      "sha256": "74c75277aae7599ea031b99ef0056c0d9dd554fc6968c00999fa44af58394da6",
+      "bytes": 18559260
+    },
+    "trigonometric-runtime-v2-logarithm_signaling-observations.json": {
+      "sha256": "ec4ddadcd96cdfb996fe70532d286d9e99b8abe7319c782c51d93f2ecf0ce933",
+      "bytes": 2867968
+    },
+    "trigonometric-runtime-v2-logarithm_updates-observations.json": {
+      "sha256": "6c16d773b76ee2f32cbd21377513fd552024d76d971da3244689d359a6ea00f1",
+      "bytes": 747932
+    },
+    "trigonometric-runtime-v2-logarithm_values-observations.json": {
+      "sha256": "68c4428ede3c4cf6bb420435a8bebfc15ac426cb1628242135f6ec3e09a81958",
+      "bytes": 3030838
+    },
+    "trigonometric-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-runtime-v2-operation_pipeline-observations.json": {
+      "sha256": "b2495ee21bb50d5927db7f3027148af18a4bd131bc41591b5f0af6fdc2f6f34c",
+      "bytes": 78876
+    },
+    "trigonometric-runtime-v2-operation_validation-observations.json": {
+      "sha256": "5dd3edb19bb675dddd70edfec3d3526bcee4a3496a6a46e96eb3ca695b3edef5",
+      "bytes": 1003678
+    },
+    "trigonometric-runtime-v2-power_bases-observations.json": {
+      "sha256": "654e2dd478d19b4e41e8d8cf74f38d3fe49371d789dfeeca7cadf1a75114291b",
+      "bytes": 11876610
+    },
+    "trigonometric-runtime-v2-power_integers-observations.json": {
+      "sha256": "1c91820c0d5d1895f48e1eedca60f5a163817b6ef2f156bdc0839490c26e1d26",
+      "bytes": 14857210
+    },
+    "trigonometric-runtime-v2-power_orders-observations.json": {
+      "sha256": "7161f16acb544df6b0df4b65a46232287384fb21638b835193283481e6b14c76",
+      "bytes": 7328586
+    },
+    "trigonometric-runtime-v2-power_signals-observations.json": {
+      "sha256": "5a7211e6fc57d83d374ed5aeb666be803eca6154a0631803f401e4388c110a74",
+      "bytes": 10321598
+    },
+    "trigonometric-runtime-v2-reference-binding.json": {
+      "sha256": "20b6a2427136490e754a4f1f8489d1cd6d2338d4053e84963f9ed98ddbd43eee",
+      "bytes": 180
+    },
+    "trigonometric-runtime-v2-reference.log": {
+      "sha256": "bde4bd502eea2aa48e63f547d39543e5309774115dc4aa70a39b3d5ceb71bad5",
+      "bytes": 144038710
+    },
+    "trigonometric-runtime-v2-replace_diagnostics-observations.json": {
+      "sha256": "aa0901c8ddfc3181567379b8dc1a5cd9d1e258b8e75518bb6041be14baf94215",
+      "bytes": 624854
+    },
+    "trigonometric-runtime-v2-result.json": {
+      "sha256": "0eddeca8d72049254c9e0f9087610604b4e6ba34164ecc0cc9def41e8de3395d",
+      "bytes": 2546
+    },
+    "trigonometric-runtime-v2-results.json": {
+      "sha256": "4ea084af118ac195e51bd47765275df53b28112c4a019fa5ea3fcd740db6dbbf",
+      "bytes": 2352
+    },
+    "trigonometric-runtime-v2-source.zip": {
+      "sha256": "c8780b5ecf28b4b2d32302191f0bfb554f023afc7c6e5b04d088049a75955b6d",
+      "bytes": 1514958
+    },
+    "trigonometric-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "trigonometric-update-baseline-v1-analysis.json": {
+      "sha256": "1d2faf9490f2c0ce87a50cb5f1f19d3565cfac1de5c83af6d2dfcf6ec79cad0c",
+      "bytes": 2113180
+    },
+    "trigonometric-update-baseline-v1-inputs.json": {
+      "sha256": "c80865b514e82aab8827bb0bc01c7fbdd124c64010025e6c660f3cfb627e5ecd",
+      "bytes": 167642
+    },
+    "trigonometric-update-baseline-v1-observations.json": {
+      "sha256": "ba651ee486cae9d6183ca44fb5821836e00181e0981406dea72f4c541c5fe99b",
+      "bytes": 2502883
+    },
+    "trigonometric-update-baseline-v1-result.json": {
+      "sha256": "3eba100ce8f378ad129634f4b668668960be8bf09d3f16a7c6d0d02fd0d0cb4c",
+      "bytes": 32
+    },
+    "trigonometric-update-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-update-baseline-v1-source.zip": {
+      "sha256": "cecccae976b5433224826ae4f2ab623492f3659703453cf17d120f180a18336c",
+      "bytes": 1434839
+    },
+    "trigonometric-update-reference-v1-inputs.json": {
+      "sha256": "cdcecfcf69281dc01338fd80e568700e94e87cd8663cf1f50d1bc078c170d8ac",
+      "bytes": 61013
+    },
+    "trigonometric-update-reference-v1-observations.json": {
+      "sha256": "101debe6f28aa245df1063e373e58b6e203607c2920505a4cad66b649f0d7808",
+      "bytes": 2032387
+    },
+    "trigonometric-update-reference-v1-result.json": {
+      "sha256": "c60a6f558d34e16b3595e49de89c5000974b1875e80d1f282ebbe010afdaddf2",
+      "bytes": 32
+    },
+    "trigonometric-update-reference-v1-server.log": {
+      "sha256": "86b68f904b7997b937bf9db57c8dda72a5de59f0156194431a3f22de1eb0ef59",
+      "bytes": 1799101
+    },
+    "trigonometric-v1-closed-before-fix.json": {
+      "sha256": "b9346f4bf9bad85e3dc565682da0e29a0bee596897a5a215f538a38aa0fd578d",
+      "bytes": 326
+    },
+    "trigonometric-value-baseline-v1-analysis.json": {
+      "sha256": "1c3a315785e3f95d6f9aabec5807e6dc7176cd7110663708b52918716f5db627",
+      "bytes": 3603273
+    },
+    "trigonometric-value-baseline-v1-inputs.json": {
+      "sha256": "6bd5f4dacdf322c81ed37611f2d42d01c3dc7b6a1c7abc76dbd06296ae981f06",
+      "bytes": 167641
+    },
+    "trigonometric-value-baseline-v1-observations.json": {
+      "sha256": "b8f82c17b0736645d5b01836bab6e7a68620c768eca8f7b9ff1a6c9b978b98b2",
+      "bytes": 5040363
+    },
+    "trigonometric-value-baseline-v1-result.json": {
+      "sha256": "ae34252eec6724c43421af5b1bbfc1f25d1e4f2900c650d640b51a7ef0b58500",
+      "bytes": 33
+    },
+    "trigonometric-value-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "trigonometric-value-baseline-v1-source.zip": {
+      "sha256": "20af7c12330c43903db158d6c6f11d6de51c3b8af36f2b164e88667c886eca74",
+      "bytes": 1435254
+    },
+    "trigonometric-value-reference-v1-inputs.json": {
+      "sha256": "0424b79ededee0150c252ab933e6d58ec4081e886ead992ffed9063270660daf",
+      "bytes": 61012
+    },
+    "trigonometric-value-reference-v1-observations.json": {
+      "sha256": "12cba87f03f0753071572ad92cc52b7bbf5412fab59168bdd75e4f2fa6784fc6",
+      "bytes": 7099107
+    },
+    "trigonometric-value-reference-v1-result.json": {
+      "sha256": "590b1335493b76af86be437e664ae1bbc475efccf53c1006c09acf470f4744a4",
+      "bytes": 33
+    },
+    "trigonometric-value-reference-v1-server.log": {
+      "sha256": "8591c01c3f3a2c706cacb43eeca1ef9997a554e64784ae279bad664d907528fa",
+      "bytes": 9951758
+    },
+    "trigonometric_context_probe_v1.py": {
+      "sha256": "4b65ea2972a6282ef8485aad63228a560983e86fbc24d5ba317b35bb5687988e",
+      "bytes": 4433
+    },
+    "trigonometric_decimal_fixture_v1.tsv": {
+      "sha256": "888efbdf4e677e5360c2ae2a6109bd453f2d1ae56fd5b2f44a0d86d9b9f60a1e",
+      "bytes": 23558
+    },
+    "trigonometric_design_v1.txt": {
+      "sha256": "45046bb84f36d244070873220266ebbcef8eb840be267257bd085477892baffd",
+      "bytes": 5446
+    },
+    "trigonometric_design_v2.txt": {
+      "sha256": "c1ccb813313b58e4baf09661eb55b1756d5d6b7f0462e3f9843a2e38e9463fcd",
+      "bytes": 5993
+    },
+    "trigonometric_design_v3.txt": {
+      "sha256": "fdb4509dc9925e1b42b4ee53e0bff8ac1c5e8966a7f9467615c37f6edfa800db",
+      "bytes": 7731
+    },
+    "trigonometric_design_v4.txt": {
+      "sha256": "7af69896de012fe10083e580ef525e032a6babfb23f593dcedcee4598c492519",
+      "bytes": 8325
+    },
+    "trigonometric_design_v5.txt": {
+      "sha256": "4d2c00085b18fd8a97e89dd8e2bbba5e8f0c045d5bfb211529e6d6c98cadf630",
+      "bytes": 9896
+    },
+    "trigonometric_design_v6.txt": {
+      "sha256": "f9d25e6dabec1eba8ad640115e503386ff79b1ff15aefdf1cfb0c4f08b364e38",
+      "bytes": 11285
+    },
+    "trigonometric_design_v7.txt": {
+      "sha256": "487650eed2fe16532dfa2cc3e518e4954b45c89f6f5316bddf945b4c1d6af00c",
+      "bytes": 11989
+    },
+    "trigonometric_driver_v1.mjs": {
+      "sha256": "929a53aa0c29d8d81339fdae686cca41e513dd92bf51b7fb60be837cd26fa2cb",
+      "bytes": 3611
+    },
+    "trigonometric_parser_probe_v1.py": {
+      "sha256": "9cd584dd80dc0f2491e3ab12c3ce620787289f1913b4b5e169c11bfec1b6ffbd",
+      "bytes": 3403
+    },
+    "trigonometric_precision_probe_v1.py": {
+      "sha256": "002f5d45fad57227bf212dd0dfd2299d07fe012b7dfc4ccf0103a3c328a60c53",
+      "bytes": 5217
+    },
+    "trigonometric_update_probe_v1.py": {
+      "sha256": "8b6b408deb2cefe993631fc5a2cbf4191f3561df125eb3762cad062156537d41",
+      "bytes": 2737
+    },
+    "trigonometric_value_probe_v1.py": {
+      "sha256": "177cfa2389b77419db1b3ee1eacfe4c5a14018a58259875a7bb0027740cda5b3",
+      "bytes": 4466
+    }
+  }
+}

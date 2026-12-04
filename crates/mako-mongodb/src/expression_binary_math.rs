@@ -23,6 +23,7 @@ impl Function {
             Binary::Modulo => "$mod",
             Binary::Log => "$log",
             Binary::Pow => "$pow",
+            Binary::Atan2 => "$atan2",
         }
     }
 
@@ -37,7 +38,7 @@ impl Function {
             .collect::<Result<Vec<_>>>()?
             .try_into()
             .map_err(|_| {
-                let message = if matches!(operator, "$log" | "$pow") {
+                let message = if matches!(operator, "$log" | "$pow" | "$atan2") {
                     format!(
                         "Expression {operator} takes exactly 2 arguments. {} were passed in.",
                         values.len()
@@ -54,6 +55,7 @@ impl Function {
                 "$mod" => Binary::Modulo,
                 "$log" => Binary::Log,
                 "$pow" => Binary::Pow,
+                "$atan2" => Binary::Atan2,
                 _ => unreachable!("binary arithmetic operators are dispatched explicitly"),
             },
             operands: Box::new(operands),
@@ -82,6 +84,23 @@ impl Function {
         if !self.classic && self.known_missing_initializer() {
             return Ok(Value::null());
         }
+        if self.classic && self.operation == Binary::Atan2 {
+            let Some(left) = self.operands[0]
+                .eval(root, None)?
+                .filter(|value| !value.is_nullish())
+            else {
+                return Ok(Value::null());
+            };
+            let left = self.atan2_number(&left, false)?;
+            let Some(right) = self.operands[1]
+                .eval(root, None)?
+                .filter(|value| !value.is_nullish())
+            else {
+                return Ok(Value::null());
+            };
+            let right = self.atan2_number(&right, true)?;
+            return Value::from_bson(self.operation.apply(left, right, true)?);
+        }
         let (left, right) =
             if self.classic && matches!(self.operation, Binary::Subtract | Binary::Divide) {
                 let right = self.operands[1].eval(root, None)?;
@@ -96,6 +115,13 @@ impl Function {
         let Some(right) = right.filter(|value| !value.is_nullish()) else {
             return Ok(Value::null());
         };
+        if self.operation == Binary::Atan2 {
+            return Value::from_bson(self.operation.apply(
+                self.atan2_number(&left, false)?,
+                self.atan2_number(&right, true)?,
+                self.classic,
+            )?);
+        }
         let numeric = |value: &Bson| {
             matches!(
                 value,
@@ -187,6 +213,9 @@ impl Function {
     }
 
     pub fn known_missing_initializer(&self) -> bool {
+        if self.operation == Binary::Atan2 {
+            return self.known_atan2_null_result();
+        }
         if matches!(self.operation, Binary::Log | Binary::Pow) {
             return false;
         }
@@ -196,5 +225,42 @@ impl Function {
             || matches!(&self.operands[0], Expression::Replace(function) if function.known_null_result())
             || matches!(&self.operands[0], Expression::Regex(function) if function.known_null_result())
             || matches!(&self.operands[0], Expression::UnaryMath(function) if function.known_null_result())
+    }
+
+    pub fn known_atan2_null_result(&self) -> bool {
+        self.operation == Binary::Atan2
+            && (super::strings::known_null(&self.operands[0])
+                || (matches!(&self.operands[0], Expression::Constant(_))
+                    && super::strings::known_null(&self.operands[1])))
+    }
+
+    fn atan2_number<'a>(&self, value: &'a Value, second: bool) -> Result<&'a Bson> {
+        if let Some(
+            number @ (Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)),
+        ) = value.scalar()
+        {
+            return Ok(number);
+        }
+        Err(if self.classic {
+            let (code, name) = if second {
+                (51045, "Location51045")
+            } else {
+                (51044, "Location51044")
+            };
+            Error::new(
+                code,
+                name,
+                format!(
+                    "$atan2 only supports numeric types, not {}",
+                    super::inspection::type_name(Some(value))
+                ),
+            )
+        } else {
+            Error::new(
+                7157801,
+                "Location7157801",
+                "$atan2 supports only numeric types",
+            )
+        })
     }
 }

@@ -221,6 +221,7 @@ impl Function {
                 || matches!(operand, Expression::Replace(function) if function.known_null_result())
                 || matches!(operand, Expression::Regex(function) if function.known_null_result())
                 || matches!(operand, Expression::UnaryMath(function) if function.known_null_result())
+                || matches!(operand, Expression::BinaryMath(function) if function.known_atan2_null_result())
         })
     }
 }

@@ -317,7 +317,19 @@
         "tests/mongodb/power_order_cases.py",
         "tests/mongodb/exponential_driver.mjs",
         "tests/mongodb/exponential_provenance.json",
-        "crates/mako-mongodb/src/arithmetic_exponential.rs"
+        "crates/mako-mongodb/src/arithmetic_exponential.rs",
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs"
       ]
     },
     "analyzeShardKey": {
@@ -1307,7 +1319,19 @@
         "tests/mongodb/power_order_cases.py",
         "tests/mongodb/exponential_driver.mjs",
         "tests/mongodb/exponential_provenance.json",
-        "crates/mako-mongodb/src/arithmetic_exponential.rs"
+        "crates/mako-mongodb/src/arithmetic_exponential.rs",
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs"
       ]
     },
     "findAndModify": {
@@ -2155,7 +2179,19 @@
         "tests/mongodb/power_order_cases.py",
         "tests/mongodb/exponential_driver.mjs",
         "tests/mongodb/exponential_provenance.json",
-        "crates/mako-mongodb/src/arithmetic_exponential.rs"
+        "crates/mako-mongodb/src/arithmetic_exponential.rs",
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs"
       ]
     },
     "updateRole": {
@@ -2690,12 +2726,50 @@
       ]
     },
     "$acos": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acos/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acos/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$acosh": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acosh/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/acosh/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$add": {
       "status": "partial",
@@ -2712,7 +2786,11 @@
         "tests/mongodb/expression_math_cases.py",
         "tests/mongodb/expression_math_driver.mjs",
         "tests/mongodb/group_context_execution_cases.py",
-        "tests/mongodb/sort_by_count_provenance.json"
+        "tests/mongodb/sort_by_count_provenance.json",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/expression_binary_math.rs",
+        "crates/mako-mongodb/src/expression_strings.rs"
       ]
     },
     "$allElementsTrue": {
@@ -2794,24 +2872,119 @@
       ]
     },
     "$asin": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/asin/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/asin/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$asinh": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/asinh/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/asinh/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$atan": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$atan2": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan2/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atan2/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$atanh": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atanh/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/atanh/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$avg": {
       "status": "partial",
@@ -2974,7 +3147,11 @@
         "tests/mongodb/expression_string_driver.mjs",
         "crates/mako-mongodb/src/codec_raw.rs",
         "tests/mongodb/raw_bson_string_cases.py",
-        "tests/mongodb/raw_string_observations.jsonl"
+        "tests/mongodb/raw_string_observations.jsonl",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/expression_binary_math.rs",
+        "crates/mako-mongodb/src/expression_math.rs"
       ],
       "gaps": [
         "remaining expression and variable dependencies",
@@ -3061,12 +3238,50 @@
       ]
     },
     "$cos": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cos/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cos/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$cosh": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cosh/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/cosh/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$dateAdd": {
       "status": "pending",
@@ -3113,8 +3328,27 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofyear/"
     },
     "$degreesToRadians": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/degreestoradians/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/degreestoradians/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$divide": {
       "status": "partial",
@@ -3785,7 +4019,11 @@
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/expression_math_cases.py",
-        "tests/mongodb/expression_math_driver.mjs"
+        "tests/mongodb/expression_math_driver.mjs",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/expression_binary_math.rs",
+        "crates/mako-mongodb/src/expression_strings.rs"
       ]
     },
     "$ne": {
@@ -3894,8 +4132,27 @@
       ]
     },
     "$radiansToDegrees": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/radianstodegrees/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/radianstodegrees/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$rand": {
       "status": "pending",
@@ -4243,12 +4500,50 @@
       ]
     },
     "$sin": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sin/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sin/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$sinh": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sinh/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sinh/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$size": {
       "status": "partial",
@@ -4566,12 +4861,50 @@
       ]
     },
     "$tan": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tan/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tan/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$tanh": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tanh/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/tanh/",
+      "evidence": [
+        "tests/mongodb/trigonometric_value_cases.py",
+        "tests/mongodb/trigonometric_parser_cases.py",
+        "tests/mongodb/atan2_base_cases.py",
+        "tests/mongodb/trigonometric_precision_cases.py",
+        "tests/mongodb/trigonometric_context_cases.py",
+        "tests/mongodb/atan2_signal_cases.py",
+        "tests/mongodb/atan2_order_cases.py",
+        "tests/mongodb/trigonometric_update_cases.py",
+        "tests/mongodb/atan2_null_context_cases.py",
+        "tests/mongodb/trigonometric_driver.mjs",
+        "tests/mongodb/trigonometric_provenance.json",
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "crates/mako-mongodb-decimal/src/lib.rs"
+      ],
+      "gaps": [
+        "Complete BSON/legacy-type, optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The decimal bridge is validated on the current Linux 64-bit little-endian build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$toBool": {
       "status": "partial",
@@ -5393,7 +5726,8 @@
     "Bucket aggregation and foreign scan trials pass 1742 newly registered comparisons, 23478 targeted Python checks, 352 native tests and 69 Node scenarios. The 96 previously supplemental document lifetime comparisons are now registered. Failed candidate and baseline evidence is retained in tests/mongodb/bucket_provenance.json. Full expectation 1258276 includes 24 safety checks and is not a full-suite pass.",
     "Facet branches and shared stage diagnostics pass 1806 newly registered comparisons, 25284 targeted Python checks, 352 native tests and 70 Node scenarios. Failed attempts and the scheduling probe revision remain in tests/mongodb/facet_provenance.json. Full expectation 1260082 includes 24 safety checks and is not a full-suite pass.",
     "Logarithms pass 28964 newly registered comparisons, 105516 targeted Python checks, 353 native tests and 71 Node scenarios. Pinned decimal library, failed attempts and update comparator audit are recorded in tests/mongodb/logarithm_provenance.json. Full expectation 1289046 includes 24 safety checks and is not a full-suite pass.",
-    "Exponentials pass 35454 newly registered comparisons, 140970 targeted Python checks, 354 native tests and 72 Node scenarios. Exact integer widths, Decimal128 signaling NaNs and operand evaluation are covered. Full runner driver discovery now includes the previously standalone facet and logarithm files. Full expectation 1324500 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/exponential_provenance.json."
+    "Exponentials pass 35454 newly registered comparisons, 140970 targeted Python checks, 354 native tests and 72 Node scenarios. Exact integer widths, Decimal128 signaling NaNs and operand evaluation are covered. Full runner driver discovery now includes the previously standalone facet and logarithm files. Full expectation 1324500 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/exponential_provenance.json.",
+    "Fifteen trigonometric and angle expressions pass 101364 newly registered comparisons, 256424 distinct targeted Python checks, 355 native tests and 73 Node scenarios. Bounded NaN payloads, Decimal128 cohorts, domain errors and atan2 operand order are covered. Full expectation 1425864 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/trigonometric_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

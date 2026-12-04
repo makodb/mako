@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 113 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 128 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -6949,5 +6949,52 @@ checks and 72 Node scenarios. This is not a full-suite pass. The independent
 full run from 4f6b1cfe3 retains its own frozen source. Commands remain 39 partial
 and 121 pending; stages remain 19 partial and 28 pending. Expressions now have
 113 partial and 40 pending entries. Full raw-BSON, optimizer, collation,
+resource/lifecycle, platform and distributed audits remain open. Completion
+and inventory audit remain false.
+
+
+## Trigonometric and angle expressions
+
+The twelve unary trigonometric/hyperbolic expressions, `$atan2`,
+`$degreesToRadians` and `$radiansToDegrees` now execute with the observed
+MongoDB 8.0 numeric promotion, domain validation, null propagation and errors.
+Seven bounded functions preserve raw NaN input bytes, including signaling
+payloads. Other functions calculate through the existing pinned decimal
+library or floating-point operations. Decimal angle conversions retain the
+reference's rounded factor and final coefficient/exponent. `$atan2` validates
+its left operand immediately in classic execution; native groups retain their
+observed evaluation and null-folding order.
+
+Validation passes 101,364 newly registered comparisons, 256,424 distinct
+targeted Python checks, 355 native tests, formatting, strict Clippy/build and
+73 Node scenarios. The focused run has 101,378 checks including 14 protocol
+checks. The 155,060-check regression run covers the previous arithmetic,
+logarithm, power, aggregation, facet and string behavior on the same binary; the
+repeated 14 protocol checks are excluded from the distinct total. Exact BSON
+comparisons cover decimal cohorts, floating-point bits, non-finite payloads,
+parser and competing-operand errors, read/group contexts, cursor batches and
+pipeline writes. All new cases differ against retained pre-trigonometric
+binaries. A 194-row native fixture and 1,812-output standalone decimal prototype
+also match captured reference bytes.
+
+The first candidate retained 36 differences in null folding. A supplemental
+9,216-case nesting matrix found another 396 folding differences and 12 classic
+`$concat` diagnostic differences. Native `$atan2` now recognizes a known-null
+first operand, or a known-null second operand after a constant first operand,
+and exposes that result to parent expressions. Classic `$concat` diagnostics
+now include the BSON operand type. All failed captures remain recorded, and
+14,090 existing string regression checks pass on the corrected binary.
+
+After focused and regression validation, only the nine test registrations and the already
+validated Node scenario were added to the suite. All native inputs and
+focused test bodies remained identical. Their source hashes, reference
+captures, baseline failures and final runs are recorded in
+`tests/mongodb/trigonometric_provenance.json`.
+
+The registered full expectation is 1,425,864 Python checks including 24 safety
+checks and 73 Node scenarios. This is not a full-suite pass. The independent
+full run from 4f6b1cfe3 retains its own frozen source. Commands remain 39 partial
+and 121 pending; stages remain 19 partial and 28 pending. Expressions now have
+128 partial and 25 pending entries. Full raw-BSON, optimizer, collation,
 resource/lifecycle, platform and distributed audits remain open. Completion
 and inventory audit remain false.

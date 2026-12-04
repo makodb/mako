@@ -514,12 +514,17 @@ impl Expression {
                         "$round" | "$trunc" => Ok(Self::Rounding(rounding::Function::parse(
                             operator, value, context,
                         )?)),
-                        "$abs" | "$ceil" | "$floor" | "$sqrt" | "$ln" | "$log10" | "$exp" => Ok(
-                            Self::UnaryMath(unary_math::Function::parse(operator, value, context)?),
-                        ),
-                        "$subtract" | "$divide" | "$mod" | "$log" | "$pow" => Ok(Self::BinaryMath(
-                            binary_math::Function::parse(operator, value, context)?,
-                        )),
+                        "$abs" | "$ceil" | "$floor" | "$sqrt" | "$ln" | "$log10" | "$exp"
+                        | "$acos" | "$acosh" | "$asin" | "$asinh" | "$atan" | "$atanh" | "$cos"
+                        | "$cosh" | "$sin" | "$sinh" | "$tan" | "$tanh" | "$degreesToRadians"
+                        | "$radiansToDegrees" => Ok(Self::UnaryMath(unary_math::Function::parse(
+                            operator, value, context,
+                        )?)),
+                        "$subtract" | "$divide" | "$mod" | "$log" | "$pow" | "$atan2" => {
+                            Ok(Self::BinaryMath(binary_math::Function::parse(
+                                operator, value, context,
+                            )?))
+                        }
                         "$add" | "$multiply" => {
                             Ok(Self::Math(math::Function::parse(operator, value, context)?))
                         }

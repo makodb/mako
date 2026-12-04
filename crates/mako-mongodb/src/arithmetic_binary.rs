@@ -11,10 +11,14 @@ pub(crate) enum Binary {
     Modulo,
     Log,
     Pow,
+    Atan2,
 }
 
 impl Binary {
     pub fn apply(self, left: &Bson, right: &Bson, classic: bool) -> Result<Bson> {
+        if self == Self::Atan2 {
+            return Ok(super::trigonometric::atan2(left, right));
+        }
         if self == Self::Pow {
             return super::exponential::power(left, right, classic);
         }
@@ -43,7 +47,7 @@ impl Binary {
             let right = Decimal::from_bson(right);
             let value = match self {
                 Self::Subtract => left.subtract(right),
-                Self::Log | Self::Pow => {
+                Self::Log | Self::Pow | Self::Atan2 => {
                     unreachable!("nonlinear arithmetic is evaluated separately")
                 }
                 Self::Divide | Self::Modulo => {
@@ -106,7 +110,9 @@ impl Binary {
             Self::Subtract => left - right,
             Self::Divide => left / right,
             Self::Modulo => left % right,
-            Self::Log | Self::Pow => unreachable!("nonlinear arithmetic is evaluated separately"),
+            Self::Log | Self::Pow | Self::Atan2 => {
+                unreachable!("nonlinear arithmetic is evaluated separately")
+            }
         };
         if value.is_nan() {
             f64::from_bits(0xfff8_0000_0000_0000)
