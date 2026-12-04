@@ -2197,3 +2197,50 @@ The registered full-suite expectation is 1,252,164 Python checks including 24
 safety checks and 69 Node scenarios, not a full-suite pass. Inventory counts
 remain 39 partial and 121 pending commands, 16 partial and 31 pending aggregation
 stages. Completion and inventory audit remain false.
+
+
+## Streaming lookup/unwind and retained foreign read views
+
+Adjacent lookup/unwind stages now emit joined rows with one foreign result of
+lookahead. A later foreign error therefore occurs before the current output,
+while an early limit can dispose of the remaining foreign execution. Empty
+preservation, nested output fields and array-index writes use ordinary unwind
+field ordering. Streaming does not construct or cap a complete joined array.
+Eager joins share foreign construction, cache accounting and EOF handling.
+
+Foreign source queries retain their ordinary source buffers. Coalesced local/
+foreign joins select supported ordered indexes before preparing the foreign
+pipeline, retaining the selected index until its source reaches EOF. Foreign
+data keeps its read view across client batches; current catalog checks still
+detect collection or selected-index drops at source restoration. Later outer
+rows see later data. The underlying ReadSnapshot can move between workers,
+selects only read-only point/stream APIs, and rejects incompatible histories.
+Ordinary transactional/catalog reads keep the command's begin view. Identifier
+point and large-key bucket reads honor the selected data view. Three new storage
+tests cover retention, restoration, invalid use and checkpoint replacement.
+
+The 688 new comparisons resolve 77 differences retained against 85620a108.
+Validation passes 43,226 targeted Python checks, 352 distinct native tests,
+formatting, strict Clippy/build and 69 Node scenarios. The 702 repeated focused
+checks and six repeated native tests are excluded from distinct totals. Native
+coverage now includes the complete default sto-rocksdb suite. Failed compile v1
+and runtime v2 attempts remain in the evidence archive; v2 retained 25 differences.
+See `tests/mongodb/lookup_unwind_provenance.json`.
+
+Post-unwind match absorption remains incomplete: a separate 360-case probe
+retains 48 differences against this binary and is excluded from passing totals.
+An expanded 1,872-case filter probe retains another 284 differences, including
+72 unsupported constant-false predicate cases. These probes are not registered
+or included in passing totals. The older full-suite run on 6591954 closed with
+a TTL definition failure after 684 passing groups. A separate current-binary
+reproduction finds the same 108 extra error-context prefixes in 220 TTL cases;
+that failed group is also excluded from passing totals.
+Broader optimizer, nested source lifetime, resource/deadline and alternate
+query-framework audits remain open. Hash-table joins, shared local-key matching,
+spilling, the physical storage threshold, broader index planning, multiple native
+joins and outer selected-index retention after raw EOF also remain incomplete.
+
+The registered full-suite expectation is 1,252,852 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Inventory counts
+remain 39 partial and 121 pending commands, 16 partial and 31 pending aggregation
+stages. Completion and inventory audit remain false.

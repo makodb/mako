@@ -45,6 +45,11 @@ from lookup_index_pin_cases import lookup_index_pins
 from lookup_limit_cases import lookup_limits
 from lookup_output_boundary_cases import lookup_output_boundaries
 from lookup_array_limit_cases import lookup_array_limits
+from lookup_unwind_stream_cases import lookup_unwind_stream
+from lookup_unwind_shape_cases import lookup_unwind_shapes
+from lookup_unwind_resource_cases import lookup_unwind_resources
+from lookup_unwind_pin_cases import lookup_unwind_pins
+from lookup_unwind_visibility_cases import lookup_unwind_visibility
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1418,6 +1423,11 @@ def main():
                                     + lookup_limits(addresses, client)
                                     + lookup_output_boundaries(addresses, client)
                                     + lookup_array_limits(addresses, client)
+                                    + lookup_unwind_stream(addresses, client)
+                                    + lookup_unwind_shapes(addresses, client)
+                                    + lookup_unwind_resources(addresses, client)
+                                    + lookup_unwind_pins(addresses, client)
+                                    + lookup_unwind_visibility(addresses, client)
                                     + aggregate_let_parser(addresses, client)
                                     + aggregate_let_precedence(addresses, client)
                                     + aggregate_let_pipeline(addresses, client)

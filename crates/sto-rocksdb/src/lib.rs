@@ -18,7 +18,7 @@ pub use database::ApplyFault;
 pub use database::{Database, Table};
 pub use disk_usage::{DiskUsage, FileSystemUsage};
 pub use mrx_rocks::BlockLayout;
-pub use transaction::{Prepared, Transaction, Worker};
+pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]

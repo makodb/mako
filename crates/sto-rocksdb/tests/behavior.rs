@@ -193,6 +193,153 @@ fn snapshot_read_certifies_its_original_position_across_commits() {
 }
 
 #[test]
+fn retained_read_snapshot_moves_between_workers_and_keeps_current_catalog_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let view = on_worker(&db, |worker| {
+        let mut seed = worker.begin().unwrap();
+        seed.put(table, b"a", b"old-a").unwrap();
+        seed.put(table, b"c", b"old-c").unwrap();
+        commit(&db, seed, 2, 2);
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    on_worker(&db, |worker| {
+        let mut change = worker.begin().unwrap();
+        change.put(table, b"a", b"new-a").unwrap();
+        change.put(table, b"b", b"new-b").unwrap();
+        change.delete(table, b"c").unwrap();
+        commit(&db, change, 3, 3);
+    });
+    on_worker(&db, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let fresh = read.capture_read_snapshot().unwrap();
+        assert!(read
+            .replace_read_snapshot(Some(view.clone()))
+            .unwrap()
+            .is_none());
+        assert_eq!(read.get(table, b"a").unwrap(), Some(b"new-a".to_vec()));
+        assert_eq!(
+            read.get_read_only(table, b"a").unwrap(),
+            Some(b"old-a".to_vec())
+        );
+        assert_eq!(read.get_read_only(table, b"b").unwrap(), None);
+        for reverse in [false, true] {
+            let mut rows = Vec::new();
+            read.visit_read_only(table, b"", None, reverse, |key, value| {
+                rows.push((key.to_vec(), value.to_vec()));
+                true
+            })
+            .unwrap();
+            let mut expected = vec![
+                (b"a".to_vec(), b"old-a".to_vec()),
+                (b"c".to_vec(), b"old-c".to_vec()),
+            ];
+            if reverse {
+                expected.reverse();
+            }
+            assert_eq!(rows, expected);
+        }
+        let prior = read.replace_read_snapshot(Some(fresh)).unwrap();
+        assert_eq!(
+            read.get_read_only(table, b"b").unwrap(),
+            Some(b"new-b".to_vec())
+        );
+        read.replace_read_snapshot(prior).unwrap();
+        assert_eq!(
+            read.get_read_only(table, b"c").unwrap(),
+            Some(b"old-c".to_vec())
+        );
+        read.replace_read_snapshot(None).unwrap();
+        assert_eq!(read.get_read_only(table, b"c").unwrap(), None);
+        let mut prepared = read.prepare(request(90)).unwrap();
+        prepared.certify().unwrap();
+        assert_eq!(prepared.complete_read_only().unwrap(), position(3));
+    });
+    assert_eq!(db.applied().unwrap(), position(3));
+}
+
+#[test]
+fn retained_read_snapshot_rejects_writers_other_databases_and_future_views() {
+    let directory = tempfile::tempdir().unwrap();
+    let other_directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let other = Database::open(other_directory.path(), 7, true).unwrap();
+    let (table_id, _) = table(&db, 1, "rows");
+    table(&other, 1, "rows");
+    let foreign = on_worker(&other, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    let mut worker = db.attach_worker().unwrap();
+    let mut write = worker.begin().unwrap();
+    assert!(write.capture_read_snapshot().is_err());
+    assert!(write.prepare(request(90)).is_err());
+    let mut read = worker.begin_snapshot_read().unwrap();
+    assert!(read.replace_read_snapshot(Some(foreign)).is_err());
+    assert!(read.prepare(request(91)).is_err());
+    let mut old = worker.begin_snapshot_read().unwrap();
+    let future = on_worker(&db, |writer| {
+        let mut write = writer.begin().unwrap();
+        write.put(table_id, b"a", b"new").unwrap();
+        commit(&db, write, 2, 2);
+        let mut read = writer.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    assert!(old.replace_read_snapshot(Some(future.clone())).is_err());
+    assert!(old.prepare(request(92)).is_err());
+    let mut read = worker.begin_snapshot_read().unwrap();
+    read.replace_read_snapshot(Some(future)).unwrap();
+    assert!(read.put(table_id, b"a", b"forbidden").is_err());
+    read.replace_read_snapshot(None).unwrap();
+    assert!(read.prepare(request(93)).is_err());
+    let mut verify = worker.begin_snapshot_read().unwrap();
+    assert_eq!(verify.get(table_id, b"a").unwrap(), Some(b"new".to_vec()));
+    verify.rollback();
+}
+
+#[test]
+fn retained_read_snapshot_pins_files_and_rejects_checkpoint_replacement() {
+    let source_directory = tempfile::tempdir().unwrap();
+    let target_directory = tempfile::tempdir().unwrap();
+    let artifact = tempfile::tempdir().unwrap();
+    let source = Database::open(source_directory.path(), 7, true).unwrap();
+    let target = Database::open(target_directory.path(), 7, true).unwrap();
+    let (table, catalog) = table(&source, 1, "rows");
+    target.apply(position(1), &catalog).unwrap();
+    let view = on_worker(&target, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    on_worker(&source, |worker| {
+        let mut write = worker.begin().unwrap();
+        write.put(table, b"a", b"checkpoint").unwrap();
+        commit(&source, write, 2, 2);
+    });
+    let checkpoint = artifact.path().join("snapshot");
+    source.create_checkpoint(&checkpoint, position(2)).unwrap();
+    target.publish_checkpoint(&checkpoint, position(2)).unwrap();
+    assert_eq!(target.reclaim_generations().unwrap(), 0);
+    on_worker(&target, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        assert!(read.replace_read_snapshot(Some(view.clone())).is_err());
+        assert!(read.prepare(request(90)).is_err());
+    });
+    drop(view);
+    assert_eq!(target.reclaim_generations().unwrap(), 1);
+    assert_eq!(read(&target, table, b"a"), Some(b"checkpoint".to_vec()));
+}
+
+#[test]
 fn snapshot_read_rejects_every_mutation_and_poison_cannot_be_prepared() {
     let directory = tempfile::tempdir().unwrap();
     let db = Database::open(directory.path(), 7, true).unwrap();

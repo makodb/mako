@@ -685,17 +685,18 @@ impl Pipeline {
                     self.close_source(cutoff + 1);
                 }
             }
-            let (start, value) = if let Some(expansion) = self.next_expansion()? {
-                expansion
-            } else {
-                if self.source_batch.is_empty() && !self.source_done {
-                    self.load_source(tx, database, collection, generation)?;
-                }
-                let Some(value) = self.source_batch.pop_front() else {
-                    return Ok(());
+            let (start, value) =
+                if let Some(expansion) = self.next_expansion(Some((tx, database)))? {
+                    expansion
+                } else {
+                    if self.source_batch.is_empty() && !self.source_done {
+                        self.load_source(tx, database, collection, generation)?;
+                    }
+                    let Some(value) = self.source_batch.pop_front() else {
+                        return Ok(());
+                    };
+                    (self.source_end, value)
                 };
-                (self.source_end, value)
-            };
             if let Some(output) = self.apply_with_storage(value, start, Some((tx, database)))? {
                 self.emit(output, batch)?;
             }

@@ -251,7 +251,13 @@
         "tests/mongodb/lookup_limit_cases.py",
         "tests/mongodb/lookup_output_boundary_cases.py",
         "tests/mongodb/lookup_array_limit_cases.py",
-        "tests/mongodb/lookup_limits_provenance.json"
+        "tests/mongodb/lookup_limits_provenance.json",
+        "tests/mongodb/lookup_unwind_stream_cases.py",
+        "tests/mongodb/lookup_unwind_shape_cases.py",
+        "tests/mongodb/lookup_unwind_resource_cases.py",
+        "tests/mongodb/lookup_unwind_pin_cases.py",
+        "tests/mongodb/lookup_unwind_visibility_cases.py",
+        "tests/mongodb/lookup_unwind_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -5136,7 +5142,9 @@
     "Missing foreign sources for eligible basic lookups remain empty after later collection/index creation, including batchSize0. All 30 new comparisons pass, resolving eight retained b6a8941bf baseline differences. Validation passes 4239 targeted lookup/protocol checks, 326 distinct native tests and 69 Node scenarios; the prior 41011 broad pass remains bound to 5bbac840f. Full expectation 1250956 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_missing_provenance.json.",
     "Lookup query-prefix streaming, joined-output buffering and outer UUID lifetimes resolve all 144 parent differences in 300 new comparisons. A first candidate eight-case limit-exhaustion regression is corrected and retained. Validation passes 41341 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate unregistered foreign-mutation matrix retains 105 differences. Full expectation 1251256 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_outer_provenance.json.",
     "Foreign lookup snapshots, selected index plans and foreign dependencies resolve 227 parent-binary differences in 756 new comparisons. Validation passes 42097 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 36-case resource followup retains 16 differences. Full expectation 1252012 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_foreign_provenance.json.",
-    "Lookup resource accounting, classic string diagnostics and output/cursor limits resolve 64 parent-binary differences in 152 new comparisons. Validation passes 42538 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 128-case lookup/unwind probe retains 52 differences. Full expectation 1252164 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_limits_provenance.json."
+    "Lookup resource accounting, classic string diagnostics and output/cursor limits resolve 64 parent-binary differences in 152 new comparisons. Validation passes 42538 targeted Python checks, 326 distinct native tests and 69 Node scenarios. A separate 128-case lookup/unwind probe retains 52 differences. Full expectation 1252164 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_limits_provenance.json.",
+    "Streaming lookup/unwind and retained foreign read views resolve 77 parent-binary differences in 688 new comparisons. Validation passes 43226 targeted Python checks, 352 distinct native tests and 69 Node scenarios. A separate 360-case match-absorption probe retains 48 differences. Full expectation 1252852 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/lookup_unwind_provenance.json.",
+    "Additional current-binary follow-ups remain failing: 1872 filter-guard cases retain 284 differences including 72 unsupported constant-false predicates; 220 TTL definition cases reproduce 108 extra error-context prefixes from the older 6591954 full run, which closed after 684 passing groups. These failed groups are excluded from passing totals."
   ],
   "deployment": {
     "local_durable_storage": "partial",
@@ -5379,11 +5387,17 @@
         "tests/mongodb/lookup_limit_cases.py",
         "tests/mongodb/lookup_output_boundary_cases.py",
         "tests/mongodb/lookup_array_limit_cases.py",
-        "tests/mongodb/lookup_limits_provenance.json"
+        "tests/mongodb/lookup_limits_provenance.json",
+        "tests/mongodb/lookup_unwind_stream_cases.py",
+        "tests/mongodb/lookup_unwind_shape_cases.py",
+        "tests/mongodb/lookup_unwind_resource_cases.py",
+        "tests/mongodb/lookup_unwind_pin_cases.py",
+        "tests/mongodb/lookup_unwind_visibility_cases.py",
+        "tests/mongodb/lookup_unwind_provenance.json"
       ],
       "gaps": [
         "Basic lookup has retained foreign snapshots, selected ordered/identifier scans and ordinary scans with foreign collection/index dependencies. Snapshot matching uses the ordinary matcher; hash-table execution, shared local-key matching, spilling and the physical storage threshold remain incomplete. Broader multikey/index-order/deadline audits, multiple-join extraction and outer selected-index retention after scan EOF remain open.",
-        "Native array accounting, classic previous-total allocation checks and final BSON/message limits pass targeted boundary comparisons. Lookup/unwind coalescing remains incomplete: four large-join differences, 52 differences in a 128-case streaming probe and 21 differences in a 120-case buffered-cursor probe remain open and are excluded from passing totals. Broader resource/cancellation audits remain open.",
+        "Adjacent lookup/unwind streams with one-result lookahead, ordinary source buffering, retained foreign data views and selected-index dependencies. Post-unwind match absorption remains incomplete: a separate 360-case probe retains 48 differences, excluded from passing totals. Broader optimizer, nested source lifetime, resource/cancellation and alternate query-framework audits remain open.",
         "Remaining optimizer rewrites and source/foreign plan selection, full variable/namespace/duplicate-field/raw-BSON/error-order auditing, views, nonbinary collation and distributed execution remain incomplete.",
         "Outer collectionless aggregation with lookup still lacks a storage context; foreign $documents support is limited to lookup subpipelines.",
         "Shared large foreign intermediates and lazy document elements have initial coverage; broader depth, spill, cancellation, diagnostic and memory-boundary audits remain open.",

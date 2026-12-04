@@ -58,22 +58,23 @@ impl Pipeline {
         }
         while !self.source_done {
             crate::session_cache::check_interrupt()?;
-            let (start, value) = match self.next_expansion()? {
-                Some(expansion) => expansion,
-                None => {
-                    if let Some(cutoff) = self.cutoff {
-                        self.close_source(cutoff + 1);
-                        break;
-                    }
-                    match next()? {
-                        Some(value) => (0, value),
-                        None => {
-                            self.close_source(0);
+            let (start, value) =
+                match self.next_expansion(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))? {
+                    Some(expansion) => expansion,
+                    None => {
+                        if let Some(cutoff) = self.cutoff {
+                            self.close_source(cutoff + 1);
                             break;
                         }
+                        match next()? {
+                            Some(value) => (0, value),
+                            None => {
+                                self.close_source(0);
+                                break;
+                            }
+                        }
                     }
-                }
-            };
+                };
             if let Some(value) = self.apply_with_storage(
                 value,
                 start,

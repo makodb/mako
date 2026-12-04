@@ -156,6 +156,14 @@ impl Unwind {
         self.next()
     }
 
+    pub fn start_joined(&mut self, input: Value, position: i64) -> Result<Option<Value>> {
+        let mut output = self.start(input)?;
+        if let (Some(output), Some(path)) = (&mut output, &self.index_path) {
+            *output = write(output, path, Some(Value::from_bson(Bson::Int64(position))?));
+        }
+        Ok(output)
+    }
+
     pub fn next(&mut self) -> Result<Option<Value>> {
         crate::session_cache::check_interrupt()?;
         let Some(mut pending) = self.pending.take() else {

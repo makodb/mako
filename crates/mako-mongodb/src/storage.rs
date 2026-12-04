@@ -375,6 +375,29 @@ pub struct DocumentTransaction<'worker> {
     database_changes: BTreeMap<String, bool>,
 }
 
+impl DocumentTransaction<'_> {
+    pub(crate) fn capture_read_snapshot(&mut self) -> Result<sto_rocksdb::ReadSnapshot> {
+        self.inner.capture_read_snapshot().map_err(Into::into)
+    }
+
+    pub(crate) fn with_read_snapshot<T>(
+        &mut self,
+        snapshot: &sto_rocksdb::ReadSnapshot,
+        operation: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let previous = self.inner.replace_read_snapshot(Some(snapshot.clone()))?;
+        let result = operation(self);
+        let restored = self.inner.replace_read_snapshot(previous);
+        match result {
+            Ok(value) => {
+                restored?;
+                Ok(value)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
 pub struct ScanBatch {
     pub rows: Vec<(Vec<u8>, Document)>,
     pub has_more: bool,
@@ -1349,14 +1372,37 @@ impl DocumentTransaction<'_> {
     fn locate(&mut self, namespace: &[u8; 12], id: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
         if id.len() <= MAX_KEY_BYTES - 13 {
             let key = document_key(namespace, id);
-            let value = self.inner.get(self.table, &key)?;
+            let value = if self.inner.has_read_snapshot() {
+                self.inner.get_read_only(self.table, &key)?
+            } else {
+                self.inner.get(self.table, &key)?
+            };
             return Ok((key, value));
         }
         let prefix = large_identifier_prefix(namespace, id);
         let upper = prefix_successor(&prefix);
         let mut start = prefix.clone();
         let mut next_slot = 0u64;
-        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+        loop {
+            let next = if self.inner.has_read_snapshot() {
+                let mut next = None;
+                self.inner.visit_read_only(
+                    self.table,
+                    &start,
+                    Some(&upper),
+                    false,
+                    |key, value| {
+                        next = Some((key.to_vec(), value.to_vec()));
+                        false
+                    },
+                )?;
+                next
+            } else {
+                self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
+            };
+            let Some((key, value)) = next else {
+                break;
+            };
             crate::session_cache::check_interrupt()?;
             if key.len() != prefix.len() + 8 {
                 return Err(Error::new(

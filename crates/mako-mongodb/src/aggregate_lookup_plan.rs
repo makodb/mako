@@ -78,6 +78,15 @@ impl Plan {
         self.identity.is_none()
     }
 
+    pub fn selected_hint(&self) -> crate::hint::Hint {
+        match &self.access {
+            Access::Secondary(index) => {
+                crate::hint::Hint::Index(index.spec.get("name").expect("normalized index").clone())
+            }
+            _ => crate::hint::Hint::None,
+        }
+    }
+
     pub fn clear(&mut self) {
         if let Access::Snapshot(rows) = &mut self.access {
             *rows = None;

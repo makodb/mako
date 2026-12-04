@@ -10,8 +10,12 @@ use crate::{
 };
 use bson::{doc, Bson, Document, FieldName};
 
+#[path = "aggregate_lookup_foreign.rs"]
+mod foreign;
 #[path = "aggregate_lookup_plan.rs"]
 mod plan;
+#[path = "aggregate_lookup_stream.rs"]
+mod stream;
 
 pub(super) struct Lookup {
     database: Option<String>,
@@ -32,6 +36,8 @@ pub(super) struct Lookup {
     basic: bool,
     classic_keys: bool,
     foreign_plan: Option<plan::Plan>,
+    unwind: Option<Box<super::unwind::Unwind>>,
+    pending: Option<stream::Pending>,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -309,10 +315,16 @@ impl Lookup {
             basic,
             classic_keys: true,
             foreign_plan: None,
+            unwind: None,
+            pending: None,
         })
     }
 
     pub fn clear(&mut self) {
+        self.pending = None;
+        if let Some(unwind) = &mut self.unwind {
+            unwind.clear();
+        }
         self.cached = None;
         self.input_cache = None;
         if let Some(plan) = &mut self.foreign_plan {
@@ -321,7 +333,12 @@ impl Lookup {
     }
 
     pub fn preserves_path(&self, path: &[FieldName]) -> bool {
-        !path.starts_with(&self.output) && !self.output.starts_with(path)
+        !path.starts_with(&self.output)
+            && !self.output.starts_with(path)
+            && self
+                .unwind
+                .as_ref()
+                .is_none_or(|unwind| unwind.input_path(path).is_some())
     }
 
     pub fn output_path(&self) -> &[FieldName] {
@@ -331,7 +348,7 @@ impl Lookup {
     // Key construction and query-prefix eligibility share this classification.
     // Foreign hash/index/nested-loop strategies are tracked separately.
     pub fn set_classic_keys(&mut self, classic: bool) {
-        self.classic_keys = classic || !self.basic;
+        self.classic_keys = classic || !self.basic || self.unwind.is_some();
     }
 
     pub fn basic_query(&self) -> bool {
@@ -368,184 +385,31 @@ impl Lookup {
         input: Value,
         tx: &mut DocumentTransaction<'_>,
         database: &str,
-    ) -> Result<Value> {
-        crate::session_cache::check_interrupt()?;
-        // A basic join resolves a missing foreign source at cursor creation,
-        // including an empty initial batch. Later creates cannot supply rows.
-        if self.foreign_plan.as_ref().is_some_and(plan::Plan::missing) {
-            return Ok(write(&input, &self.output, Value::array(Vec::new())));
+    ) -> Result<Option<Value>> {
+        if self.unwind.is_some() {
+            return self.start_unwind(input, tx, database);
         }
-        let database = self.database.as_deref().unwrap_or(database);
-        let mut context = self.context.clone();
-        for (name, expression) in &self.bindings {
-            context.bind_lookup(name, expression.evaluate(&input, None)?);
-        }
-        // Bindings still evaluate for every outer row, even if the foreign
-        // pipeline never reads them and its result has already been cached.
-        if let Some(cached) = &self.cached {
-            return Ok(write(&input, &self.output, cached.clone()));
-        }
-        let mut stages = self.pipeline.clone();
-        if let (Some(local), Some(foreign)) = (&self.local, &self.foreign) {
-            let mut values = Vec::new();
-            collect(&input, local, &mut values);
-            if values.is_empty() {
-                values.push(Value::null());
+        let mut foreign = match self.begin_foreign(&input, tx, database, false)? {
+            foreign::Foreign::Rows { rows, .. } => {
+                return Ok(Some(write(&input, &self.output, rows)))
             }
-            if self.classic_keys {
-                Value::array(values.clone()).validate_planned_document()?;
-            }
-            let values: Vec<_> = values
-                .iter()
-                .map(|value| value.materialize(usize::MAX))
-                .collect::<Result<_>>()?;
-            let query = if values.len() == 1 {
-                Document::from_iter([(
-                    foreign.clone(),
-                    Bson::Document(doc! {"$eq":values[0].clone()}),
-                )])
-            } else if values
-                .iter()
-                .any(|value| matches!(value, Bson::RegularExpression(_)))
-            {
-                let alternatives: Vec<_> = values
-                    .into_iter()
-                    .map(|value| {
-                        Bson::Document(Document::from_iter([(
-                            foreign.clone(),
-                            Bson::Document(doc! {"$eq":value}),
-                        )]))
-                    })
-                    .collect();
-                doc! {"$or":alternatives}
-            } else {
-                Document::from_iter([(foreign.clone(), Bson::Document(doc! {"$in":values}))])
-            };
-            if let Some(plan) = &mut self.foreign_plan {
-                let query = crate::query::Query::parse(&query)?;
-                let matches = plan.execute(tx, database, &self.collection, &query)?;
-                return Ok(write(&input, &self.output, Value::array(matches)));
-            }
-            stages.insert(0, Bson::Document(doc! {"$match":query}));
-        }
-        let replaying = self.prefix_cache
-            && self
-                .input_cache
-                .as_ref()
-                .is_some_and(super::source::LookupInputCache::ready);
-        let documents = if let Some(source) = self.documents.as_ref().filter(|_| !replaying) {
-            let value =
-                Expression::parse(source, &context)?.evaluate(&Value::object(Vec::new()), None)?;
-            match value.as_ref().map(Value::data) {
-                Some(Data::Array(_)) => value,
-                _ => {
-                    return Err(Error::new(
-                        5858203,
-                        "Location5858203",
-                        "an array is expected",
-                    ))
-                }
-            }
-        } else {
-            None
+            execution => execution,
         };
-        let mut document_index = 0;
-        let binding_names: Vec<_> = self.bindings.iter().map(|(name, _)| name.clone()).collect();
-        let mut pipeline = if self.documents.is_some() {
-            if self.prefix_cache {
-                Pipeline::parse_documents_cached(
-                    &stages,
-                    &context,
-                    self.allow_disk,
-                    Some((
-                        self.correlated.clone(),
-                        self.input_cache.take().unwrap_or_default(),
-                    )),
-                    &binding_names,
-                )?
-            } else {
-                Pipeline::parse_documents(&stages, &context, self.allow_disk)?
-            }
-        } else if self.prefix_cache {
-            Pipeline::parse_lookup(
-                &stages,
-                &context,
-                self.allow_disk,
-                self.correlated.clone(),
-                self.input_cache.take().unwrap_or_default(),
-                &binding_names,
-            )?
-        } else {
-            Pipeline::parse(&stages, &context, self.allow_disk, &Hint::None)?
-        };
-        pipeline.set_api_strict(context.api_strict());
-        let generation = if self.documents.is_some() {
-            None
-        } else {
-            tx.collection_read_identity(database, &self.collection)?
-                .map(|identity| identity.0)
-        };
-        if self.documents.is_none() {
-            pipeline.resolve_hint(
-                tx,
-                database,
-                &self.collection,
-                &Hint::None,
-                generation.is_some(),
-            )?;
-        }
         let mut matches = Vec::new();
         let mut bytes = 0usize;
-        let mut cache_bytes = 0usize;
-        loop {
-            crate::session_cache::check_interrupt()?;
-            let (batch, more) = if self.documents.is_some() {
-                pipeline.page_external_values(
-                    || {
-                        let Data::Array(values) = documents.as_ref().unwrap().data() else {
-                            unreachable!()
-                        };
-                        let value = values.get(document_index).map(|value| {
-                            Value::object(vec![("_tempDocumentsField".into(), value.clone())])
-                        });
-                        document_index += usize::from(value.is_some());
-                        Ok(value)
-                    },
-                    Some((tx, database)),
-                )?
-            } else {
-                pipeline.page_values(tx, database, &self.collection, generation)?
-            };
-            for value in batch {
-                // The classic builder checks its previous total only after
-                // pulling another document. EOF permits a final overshoot.
-                let next_bytes = bytes.checked_add(value.cursor_bytes());
-                if bytes > 100 * 1024 * 1024 || next_bytes.is_none() {
-                    return Err(Error::new(4568, "Location4568", format!(
-                        "Total size of documents in {} matching pipeline's $lookup stage exceeds 104857600 bytes", self.collection
-                    )));
-                }
-                bytes = next_bytes.unwrap();
-                if self.cacheable {
-                    cache_bytes = cache_bytes.saturating_add(value.cursor_bytes());
-                    if cache_bytes > 100 * 1024 * 1024 {
-                        // Cache exhaustion abandons future caching; it does
-                        // not change the current foreign pipeline's result.
-                        self.cacheable = false;
-                    }
-                }
-                matches.push(value);
+        while let Some(value) = foreign.next(self, tx)? {
+            // The classic builder checks its previous total only after
+            // pulling another document. EOF permits a final overshoot.
+            let next_bytes = bytes.checked_add(value.cursor_bytes());
+            if bytes > 100 * 1024 * 1024 || next_bytes.is_none() {
+                return Err(Error::new(4568, "Location4568", format!(
+                    "Total size of documents in {} matching pipeline's $lookup stage exceeds 104857600 bytes", self.collection
+                )));
             }
-            if !more {
-                break;
-            }
+            bytes = next_bytes.unwrap();
+            matches.push(value);
         }
-        let matches = Value::array(matches);
-        self.input_cache = pipeline.lookup_input_cache.take();
-        if self.cacheable {
-            self.cached = Some(matches.clone());
-        }
-        Ok(write(&input, &self.output, matches))
+        Ok(Some(write(&input, &self.output, Value::array(matches))))
     }
 }
 

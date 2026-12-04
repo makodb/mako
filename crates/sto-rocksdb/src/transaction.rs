@@ -407,9 +407,21 @@ impl Worker {
             writes: false,
             failed: false,
             snapshot_read,
+            read_snapshot: None,
         })
     }
 }
+
+/// A committed read view that can outlive its worker and be used by later
+/// read-only transactions from the same database generation.
+#[derive(Clone)]
+pub struct ReadSnapshot {
+    db: Arc<Database>,
+    snapshot: Arc<Snapshot>,
+    position: Position,
+    epoch: u64,
+}
+
 pub struct Transaction<'worker> {
     db: Arc<Database>,
     core: sto_core::Transaction<'worker, Active>,
@@ -420,10 +432,71 @@ pub struct Transaction<'worker> {
     writes: bool,
     failed: bool,
     snapshot_read: bool,
+    read_snapshot: Option<ReadSnapshot>,
 }
 impl<'worker> Transaction<'worker> {
     pub fn position(&self) -> Position {
         self.position
+    }
+
+    pub fn capture_read_snapshot(&mut self) -> Result<ReadSnapshot> {
+        if self.failed || !self.snapshot_read || self.writes {
+            self.failed = true;
+            return Err(Error::InvalidState(
+                "retained snapshots require a read-only transaction",
+            ));
+        }
+        Ok(self.read_snapshot.clone().unwrap_or_else(|| ReadSnapshot {
+            db: Arc::clone(&self.db),
+            snapshot: Arc::clone(&self.snapshot),
+            position: self.position,
+            epoch: self.epoch,
+        }))
+    }
+
+    /// Select the view for get_read_only and visit_read_only. Ordinary get/scan
+    /// still observe this transaction's begin position, allowing callers to
+    /// validate current metadata while consuming a retained data cursor.
+    /// The returned prior selection supports nested readers and restoration.
+    pub fn replace_read_snapshot(
+        &mut self,
+        selected: Option<ReadSnapshot>,
+    ) -> Result<Option<ReadSnapshot>> {
+        let result = (|| {
+            if !self.snapshot_read || self.writes {
+                return Err(Error::InvalidState(
+                    "retained snapshots require a read-only transaction",
+                ));
+            }
+            if let Some(snapshot) = &selected {
+                self.db.ensure_serving()?;
+                if !Arc::ptr_eq(&snapshot.db, &self.db)
+                    || snapshot.epoch != self.epoch
+                    || snapshot.position.index > self.position.index
+                {
+                    return Err(Error::InvalidState(
+                        "retained snapshot belongs to a different read history",
+                    ));
+                }
+            }
+            Ok(std::mem::replace(&mut self.read_snapshot, selected))
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
+    pub fn has_read_snapshot(&self) -> bool {
+        self.read_snapshot.is_some()
+    }
+
+    fn streaming_snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(
+            self.read_snapshot
+                .as_ref()
+                .map_or(&self.snapshot, |view| &view.snapshot),
+        )
     }
     fn ensure_row(&mut self, table: u64, key: &[u8]) -> Result<Key> {
         let result = self.load_row(table, key);
@@ -598,11 +671,12 @@ impl<'worker> Transaction<'worker> {
             if key.len() > MAX_KEY_BYTES {
                 return Err(Error::TooLarge);
             }
-            if self.snapshot.get(&table_key(table))?.is_none() {
+            let snapshot = self.streaming_snapshot();
+            if snapshot.get(&table_key(table))?.is_none() {
                 return Err(Error::UnknownTable(table));
             }
             self.range(true, false)?;
-            self.snapshot.get(&data_key(table, key)).map_err(Into::into)
+            snapshot.get(&data_key(table, key)).map_err(Into::into)
         })();
         if result.is_err() {
             self.failed = true;
@@ -631,7 +705,8 @@ impl<'worker> Transaction<'worker> {
             if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
                 return Err(Error::TooLarge);
             }
-            if self.snapshot.get(&table_key(table))?.is_none() {
+            let snapshot = self.streaming_snapshot();
+            if snapshot.get(&table_key(table))?.is_none() {
                 return Err(Error::UnknownTable(table));
             }
             self.range(true, false)?;
@@ -646,10 +721,9 @@ impl<'worker> Transaction<'worker> {
                     data_key(table + 1, b"")
                 }
             });
-            self.snapshot
-                .scan(&from, Some(&to), reverse, usize::MAX, &mut |key, value| {
-                    Ok(visitor(&key[9..], value))
-                })?;
+            snapshot.scan(&from, Some(&to), reverse, usize::MAX, &mut |key, value| {
+                Ok(visitor(&key[9..], value))
+            })?;
             Ok(())
         })();
         if result.is_err() {

@@ -151,6 +151,21 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
     debug_assert_eq!(stages.len(), correlated.len());
     let mut index = 0;
     while index + 1 < stages.len() {
+        if matches!((&stages[index], &stages[index + 1]),
+            (Stage::Lookup(lookup), Stage::Unwind(unwind))
+                if !lookup.unwinding() && lookup.output_path() == unwind.path())
+        {
+            let Stage::Unwind(unwind) = stages.remove(index + 1) else {
+                unreachable!()
+            };
+            let Stage::Lookup(lookup) = &mut stages[index] else {
+                unreachable!()
+            };
+            lookup.absorb_unwind(unwind);
+            let next = correlated.remove(index + 1);
+            correlated[index] |= next;
+            continue;
+        }
         if matches!(stages[index], Stage::Sort(_)) {
             let mut offset = 0u64;
             let mut next = index + 1;
@@ -210,7 +225,7 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
             }
         }
         if let (Stage::Lookup(lookup), Stage::Sort(sort)) = (&stages[index], &stages[index + 1]) {
-            if sort.paths().all(|path| lookup.preserves_path(path)) {
+            if !lookup.unwinding() && sort.paths().all(|path| lookup.preserves_path(path)) {
                 stages.swap(index, index + 1);
                 correlated.swap(index, index + 1);
                 index = index.saturating_sub(1);
@@ -627,15 +642,7 @@ impl Pipeline {
         let mut transformed = false;
         let mut source_restriction = false;
         let mut grouped = false;
-        let joined_unwinds: Vec<_> = stages
-            .windows(2)
-            .map(|pair| {
-                matches!((&pair[0], &pair[1]),
-                (Stage::Lookup(lookup), Stage::Unwind(unwind))
-                    if lookup.output_path() == unwind.path())
-            })
-            .collect();
-        for (index, stage) in stages.iter_mut().enumerate() {
+        for stage in &mut stages {
             // Adjacent groups can remain in the newer executor. A residual
             // pipeline stage between them ends that executable prefix. A basic
             // lookup can also consume a group's values without BSON cloning.
@@ -662,9 +669,7 @@ impl Pipeline {
                 }
                 Stage::Skip(_) | Stage::Limit(_) => source_restriction = true,
                 Stage::Lookup(lookup) => {
-                    lookup.set_classic_keys(
-                        classic || joined_unwinds.get(index).copied().unwrap_or(false),
-                    );
+                    lookup.set_classic_keys(classic);
                     classic = true;
                 }
                 Stage::Unwind(_) | Stage::Count { .. } | Stage::LookupCache => classic = true,
@@ -950,9 +955,18 @@ impl Pipeline {
         Ok(output)
     }
 
-    fn next_expansion(&mut self) -> Result<Option<(usize, Value)>> {
+    fn next_expansion(
+        &mut self,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
+    ) -> Result<Option<(usize, Value)>> {
         for (index, stage) in self.stages.iter_mut().enumerate().rev() {
             let next = match stage {
+                Stage::Lookup(lookup) if lookup.unwinding() => {
+                    let (tx, _) = storage.as_mut().ok_or_else(|| {
+                        Error::unsupported("$lookup requires an aggregation storage context")
+                    })?;
+                    lookup.next_unwind(tx)?
+                }
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::Sort(sort) if index >= self.source_end => sort.next()?,
@@ -993,7 +1007,10 @@ impl Pipeline {
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")
                     })?;
-                    value = lookup.apply(value, tx, database)?;
+                    match lookup.apply(value, tx, database)? {
+                        Some(output) => value = output,
+                        None => return Ok(None),
+                    }
                 }
                 Stage::Group(group) => {
                     group.push(value)?;
@@ -1348,7 +1365,9 @@ impl Pipeline {
     ) -> Result<(Rows, bool)> {
         loop {
             crate::session_cache::check_interrupt()?;
-            if let Some((start, value)) = self.next_expansion()? {
+            if let Some((start, value)) =
+                self.next_expansion(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
+            {
                 if let Some(value) = self.apply_with_storage(
                     value,
                     start,
