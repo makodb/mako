@@ -22,27 +22,31 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend draft merges sorted compound-query inputs and transfers
-selected scalar results into their owning registers. LIMIT stops input
-evaluation, and an empty left side of EXCEPT or INTERSECT skips the right side.
-Materialized queries keep input and output buffers in separate register scopes.
-ORDER BY reuses a result expression even when the key adds COLLATE.
+The current frontend draft adds `sqlite3_result_error_code` and
+`sqlite3_result_value`. Callback values retain their SQLite type, raw bytes and
+JSON subtype when copied. Error codes and messages remain separate, and
+callback schema errors trigger statement recompilation with parameter bindings
+and rollback behavior preserved.
 
-All 20,188 selected C observations match SQLite, including the 2,592 scalar
-histories that previously retained 288 destructor-order differences. The latest
-regression selection passes 421 Rust tests, 24,455 frontend SQL tests with 873
-existing skips, and 24 PostgreSQL scalar-subquery cases. FTS and PostgreSQL
-compile, strict C binding lint passes, and core lint adds no findings to its
-104 existing findings. The scalar C fixture passes ASan/UBSan and leak checks
-with linked database libraries uninstrumented.
+All 30,985 selected C observations match SQLite. These include 10,797 new
+observations for error codes, value copying and schema retries, plus the prior
+20,188 callback ownership and length controls. Release and debug SQLite agree
+on the new fixtures. Their C sanitizer checks pass with the linked database
+libraries uninstrumented. Both new API declarations compile and link under
+C11 and C++17 with either project's header. Regression qualification passes
+2,302 Rust tests, all 24,455 frontend SQL tests with 873 existing skips, and
+24 PostgreSQL scalar-subquery cases. FTS and PostgreSQL compile, strict C
+binding lint passes, and core lint adds no findings to its 104 existing ones.
 
 Native Mako qualification remains pending. The last completed native checkpoint
 covers metadata, binding and hooks, with 291 selected checks and 29,743 C
 observations per engine. Original disk-full and participant-timeout histories
-remain preserved and unresolved. A fresh inventory of the merge checkpoint
-still finds 159 missing reference functions, three missing globals and eight
-aborting stubs. The next callback APIs are `sqlite3_result_error_code` and
-`sqlite3_result_value`.
+remain preserved and unresolved. The merge checkpoint has finished its
+RocksDB selection and is running Masstree, where one initialization failed
+after a saved Commit with a participant completion timeout. That run does not
+cover the later scalar or result API changes. The new frontend inventory finds
+157 missing reference functions, three missing globals and eight aborting
+stubs. Further result API coverage and the connection-wide allocation-failure lifecycle remain open.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
 Full compatibility is incomplete. The

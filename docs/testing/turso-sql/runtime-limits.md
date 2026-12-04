@@ -1271,6 +1271,53 @@ ABI or behavioral compatibility. Native Mako qualification of scalar
 ownership remains pending. Mainline fetch 48 again found `ad12db5ee` already
 included; no merge was required.
 
+## Result API draft
+
+The independent `turso-result-api-draft` starts from scalar checkpoint
+`2f1ff3064cd404528f50092a15d519017293dce5`. Its new checkpoint is
+`5247707acf02f54e3e46ae83427dbd79bee5eed5`, tree
+`b2c52c6cdd69ed1566916ade71645b8a47117972`. It adds
+`sqlite3_result_error_code` and `sqlite3_result_value`, preserves raw callback
+diagnostics and JSON text through FFI, and retries callback schema errors.
+The reprepare observer carries the earlier diagnostic without retaining the
+C connection. A retry clears the visible error code, while a successful step
+can expose the retained message again, matching SQLite.
+
+All 30,985 C observations match the release oracle. The new fixtures contribute
+2,641 error-code observations, 8,101 value-copy observations and 55 schema-retry
+observations. Debug SQLite agrees with release for all three. The retry cases
+check parameter bindings, partial statement rollback, prior explicit transaction
+writes, callback-visible diagnostics and successful retry messages. The value
+cases cover raw TEXT and JSON bytes, conversions, independent copied values,
+length limits and destructor counts.
+
+All six C fixture ASan/UBSan and leak-detection runs pass. The linked database
+libraries are uninstrumented. Four C11/C++17 checks compile and link the new
+typed declarations against both headers. Only those declarations changed after
+the C behavioral run; the header record verifies unchanged production Rust.
+The export inventory has 121 functions, with 157 reference functions and three
+globals still missing. Eight aborting stubs and 42 declaration differences
+remain. Export presence does not qualify behavior or ABI compatibility.
+
+Regression qualification passes 2,302 Rust tests, all 24,455 frontend SQL tests
+with 873 existing skips, FTS/PostgreSQL compilation, strict C binding lint and
+24 PostgreSQL scalar-subquery cases. The selected PostgreSQL pattern and bytea
+suite retains its 70 recorded expectations and seven existing bytea gaps.
+Core lint adds no findings to its 104 existing findings; its strict run still
+returns 101. This draft has not been integrated or qualified on native Mako.
+The concurrent native run uses the earlier merge checkpoint. An independent
+provider now registers all four later C fixtures, including scalar compounds.
+Its 85 suites contain 429 modes and 430 native fixture tests. It has not run
+yet. The local
+callback allocation-failure flag does not yet establish the complete nested,
+connection-wide OOM lifecycle.
+
+The records retain the initial missing exports, behavioral differences and
+intermediate build failures. An edit-driver retry duplicated a field, and a
+later build referenced a private subtype enum. Both compile failures were fixed
+before the passing C run. The original invalid-byte and schema-diagnostic
+differences remain available for comparison.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1738,3 +1785,17 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-compound-scalar-checkpoint-01.json` | Committed scalar source, hashes and patch archives |
 | `sql-compound-merge-capi-inventory-01.json` | Refreshed declarations, dynamic exports and stub inventory |
 | `sql-limits-mainline-48.json` | Mainline already included; no merge required |
+
+| `sql-result-api-error-code-before-01.json`, `sql-result-api-value-before-01.json` | Missing exports before implementation; release/debug reference agreement |
+| `sql-result-api-value-before-02.json`, `sql-result-api-schema-before-02.json` | Raw JSON copying and callback-visible retry diagnostic comparisons |
+| `sql-result-api-c-after-01.json` | All 30,985 selected C observations match SQLite |
+| `sql-result-api-header-01.json` | Four C11/C++17 declaration and link checks; production source unchanged from C run |
+| `sql-result-api-c-sanitizer-01.json` | Six C fixture sanitizer runs pass; linked libraries uninstrumented |
+| `sql-result-api-capi-inventory-01.json` | 121 exports, 157 missing reference functions and three globals, eight stubs and 42 declaration differences |
+| `sql-result-api-qualification-01.json`, `sql-limits-core-clippy-audit-46.json` | Full frontend regression checks pass; no new core lint findings |
+| `sql-result-api-checkpoint-01.json` | Committed result API source, hashes and patch archives |
+| `sql-compound-merge-native-failure-01.json` | Masstree callback-length fixture initialization reports saved Commit with participant completion timeout; original run continues |
+| `sql-compound-merge-native-failure-archive-01.json` | Verified archive of the 52 original failed-history files; original retained untouched |
+| `sql-limits-mainline-49.json`, `sql-limits-mainline-50.json` | Mainline already included; no merge required |
+
+| `sql-result-api-provider-preparation-01.json` | Independent provider prepared with 85 suites, 429 modes and 430 native fixture tests; native run not started |
