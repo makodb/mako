@@ -77,7 +77,14 @@ fn document_sequences_decode_and_cannot_overwrite_body_fields() {
     duplicate.extend(sequence);
     let length = duplicate.len() as i32;
     duplicate[..4].copy_from_slice(&length.to_le_bytes());
-    assert!(wire::decode(&duplicate).is_err());
+    assert_eq!(
+        wire::decode(&duplicate)
+            .unwrap()
+            .command_error
+            .unwrap()
+            .code,
+        40433
+    );
 }
 
 #[test]
@@ -164,7 +171,14 @@ fn truncations_oversized_lengths_and_empty_bodies_are_rejected() {
             "truncation {length}"
         );
     }
-    assert!(wire::decode(&frame(OP_MSG, &0i32.to_le_bytes())).is_err());
+    assert_eq!(
+        wire::decode(&frame(OP_MSG, &0i32.to_le_bytes()))
+            .unwrap()
+            .command_error
+            .unwrap()
+            .code,
+        40587
+    );
     let oversized = (MAX_MESSAGE_BYTES as i32 + 1).to_le_bytes();
     assert!(wire::read_request(&mut Cursor::new(oversized)).is_err());
     assert!(wire::read_request(&mut Cursor::new(Vec::<u8>::new()))
@@ -242,7 +256,14 @@ fn command_metadata_allowance_has_a_separate_bounded_size() {
     command.insert("padding", "x".repeat(padding));
     assert!(wire::decode(&message(command.clone(), 0)).is_ok());
     command.insert("padding", "x".repeat(padding + 1));
-    assert!(wire::decode(&message(command, 0)).is_err());
+    assert_eq!(
+        wire::decode(&message(command, 0))
+            .unwrap()
+            .command_error
+            .unwrap()
+            .code,
+        10334
+    );
 }
 
 #[test]

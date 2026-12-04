@@ -125,9 +125,13 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             format!("no such command: '{name}'"),
         ));
     }
-    let session = crate::session::Metadata::parse(command)?;
-    validate_api(command)?;
-    crate::session::routing(command)?;
+    let request =
+        crate::request_metadata::parse(&crate::request_fields::Fields::borrowed(command))?;
+    let command = &request.command;
+    crate::request_metadata::api(command)?;
+    if let Some(preference) = command.get("$readPreference") {
+        crate::read_metadata::read_preference(preference)?;
+    }
     if name == "ping" {
         for key in command.keys() {
             crate::ddl_request::field(
@@ -137,23 +141,12 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             )?;
         }
     }
-    session.validate(name)?;
+    request.session.validate(name)?;
+    crate::request_metadata::validate_database(&request.database)?;
     match name.as_str() {
         "hello" | "isMaster" | "ismaster" => {
-            validate_fields(
-                command,
-                &[
-                    name,
-                    "helloOk",
-                    "client",
-                    "compression",
-                    "saslSupportedMechs",
-                    "speculativeAuthenticate",
-                    "loadBalanced",
-                    "backpressure",
-                ],
-            )?;
             let compressors = crate::compression::requested(command)?;
+            crate::request_metadata::comment_size(command)?;
             if command.get_bool("loadBalanced").unwrap_or(false) {
                 return Err(Error::unsupported(
                     "load-balanced topology is not implemented",
@@ -186,7 +179,7 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             Ok(response)
         }
         "ping" => {
-            validate_fields(command, &["ping"])?;
+            crate::request_metadata::comment_size(command)?;
             Ok(doc! { "ok": 1.0 })
         }
         _ => Err(Error::new(

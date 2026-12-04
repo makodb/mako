@@ -40,7 +40,7 @@ def corrupted_messages():
 
 
 def compression_corrupt_payloads_pending(addresses, client):
-    """Unfiltered differential probe; 119 inherited parser gaps remain open."""
+    """Unfiltered differential probe, including the retained parser gaps."""
     cases = corrupted_messages()
     expected = None
     for address in reversed(addresses):

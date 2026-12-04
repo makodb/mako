@@ -62,6 +62,24 @@ fn response(frame: &[u8]) -> Document {
 fn captured_compressed_and_legacy_exchanges_preserve_connection_behavior() {
     let rows = include_str!("../tests/fixtures/compression.tsv");
     assert_eq!(rows.lines().count(), 383);
+    assert_histories(rows);
+}
+
+#[test]
+fn structural_bson_errors_preserve_diagnostics_and_connection_behavior() {
+    let rows = include_str!("../tests/fixtures/wire_bson.tsv");
+    assert_eq!(rows.lines().count(), 384);
+    assert_histories(rows);
+}
+
+#[test]
+fn malformed_message_sections_preserve_reply_and_close_behavior() {
+    let rows = include_str!("../tests/fixtures/wire_bson_envelopes.tsv");
+    assert_eq!(rows.lines().count(), 228);
+    assert_histories(rows);
+}
+
+fn assert_histories(rows: &str) {
     let mut differences = Vec::new();
     for row in rows.lines() {
         let bytes = row

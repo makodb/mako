@@ -159,15 +159,22 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
             if flags & 0xffff & !3 != 0 {
                 return Err(invalid("unknown required OP_MSG flag"));
             }
+            let mut checksum_matches = true;
             if flags & 1 != 0 {
-                if input.0.len() < 4 {
-                    return Err(invalid("missing OP_MSG checksum"));
+                if input.0.len() <= 4 {
+                    return Ok(message_failure(
+                        id,
+                        flags,
+                        Error::new(
+                            51252,
+                            "Location51252",
+                            "Invalid message size for an OpMsg containing a checksum",
+                        ),
+                    ));
                 }
                 let split = frame.len() - 4;
                 let expected = u32::from_le_bytes(frame[split..].try_into().unwrap());
-                if crc32c::crc32c(&frame[..split]) != expected {
-                    return Err(invalid("OP_MSG checksum mismatch"));
-                }
+                checksum_matches = crc32c::crc32c(&frame[..split]) == expected;
                 input.0 = &input.0[..input.0.len() - 4];
             }
             let mut body = None;
@@ -178,20 +185,47 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                 match input.take(1)?[0] {
                     0 => {
                         if body.is_some() {
-                            return Err(invalid("multiple OP_MSG bodies"));
+                            return Ok(message_failure(
+                                id,
+                                flags,
+                                Error::new(
+                                    40430,
+                                    "Location40430",
+                                    "Multiple body sections in message",
+                                ),
+                            ));
                         }
                         body =
                             Some(input.document(&mut command_error, Some(&mut ordered_command))?);
+                        if let Some(error) = command_error {
+                            return Ok(message_failure(id, flags, error));
+                        }
                     }
                     1 => {
-                        let length = input.i32()?;
-                        if length < 5 {
-                            return Err(invalid("invalid sequence length"));
+                        if sequences.len() >= 2 {
+                            return Err(invalid("too many OP_MSG document sequences"));
                         }
-                        let mut sequence = Input(input.take(length as usize - 4)?);
-                        let name = sequence.cstring()?.to_owned();
-                        if name.is_empty() || name.contains('.') || !names.insert(name.clone()) {
-                            return Err(invalid("invalid or duplicate sequence identifier"));
+                        if input.0.len() < 4 {
+                            return Ok(message_failure(id, flags, Error::new(15, "Overflow", format!("buffer size too small to read (4) bytes out of buffer[{}] at offset: 0", input.0.len()))));
+                        }
+                        let length = input.i32()?;
+                        let remaining = length.wrapping_sub(4) as u32 as usize;
+                        if remaining > input.0.len() {
+                            return Ok(message_failure(id, flags, Error::new(15, "Overflow", format!("Invalid advance ({remaining}) past end of buffer[{}] at offset: 0", input.0.len()))));
+                        }
+                        let mut sequence = Input(input.take(remaining)?);
+                        if !sequence.0.contains(&0) {
+                            return Ok(message_failure(id, flags, Error::new(15, "Overflow", format!("couldn't locate terminal char (\\u0000) in buffer[{}] at offset: 0", sequence.0.len()))));
+                        }
+                        let name = sequence.cstring_bytes()?.to_vec();
+                        if !names.insert(name.clone()) {
+                            let mut message = b"Duplicate document sequence: ".to_vec();
+                            message.extend_from_slice(&name);
+                            return Ok(message_failure(
+                                id,
+                                flags,
+                                Error::from_bytes(40431, "Location40431", message),
+                            ));
                         }
                         let mut documents = Vec::new();
                         while !sequence.0.is_empty() {
@@ -200,23 +234,62 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                             }
                             documents
                                 .push(Bson::Document(sequence.document(&mut command_error, None)?));
+                            if let Some(error) = command_error {
+                                return Ok(message_failure(id, flags, error));
+                            }
                         }
                         sequences.push((name, documents));
                     }
-                    _ => return Err(invalid("unknown OP_MSG section kind")),
+                    2 => {
+                        return Ok(message_failure(
+                            id,
+                            flags,
+                            Error::new(13, "Unauthorized", "Unsupported Security Token provided"),
+                        ))
+                    }
+                    kind => {
+                        return Ok(message_failure(
+                            id,
+                            flags,
+                            Error::new(
+                                40432,
+                                "Location40432",
+                                format!("Unknown section kind {kind}"),
+                            ),
+                        ))
+                    }
                 }
             }
-            let mut command = body.ok_or_else(|| invalid("missing OP_MSG body"))?;
+            let Some(mut command) = body else {
+                return Ok(message_failure(
+                    id,
+                    flags,
+                    Error::new(40587, "Location40587", "OP_MSG messages must have a body"),
+                ));
+            };
             let has_document_sequences = !sequences.is_empty();
             for (name, documents) in sequences {
-                if command.contains_key(&name) {
-                    return Err(invalid("sequence conflicts with body field"));
+                if std::str::from_utf8(&name).is_ok_and(|name| command.contains_key(name)) {
+                    let mut message =
+                        b"Duplicate field between body and document sequence ".to_vec();
+                    message.extend_from_slice(&name);
+                    return Ok(message_failure(
+                        id,
+                        flags,
+                        Error::from_bytes(40433, "Location40433", message),
+                    ));
                 }
                 // These commands parse the body without document-sequence fields.
-                if ordered_command.is_some() {
+                if ordered_command.is_some()
+                    || command.keys().next().is_some_and(|name| name == "ping")
+                {
                     continue;
                 }
+                let name = String::from_utf8(name).map_err(|error| invalid(error.to_string()))?;
                 command.insert(name, documents);
+            }
+            if !checksum_matches {
+                return Err(invalid("OP_MSG checksum mismatch"));
             }
             Ok(Request {
                 id,
@@ -240,18 +313,38 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                 return Err(invalid("invalid legacy handshake query"));
             }
             let mut command = input.document(&mut command_error, None)?;
-            if !input.0.is_empty() {
+            if command_error.is_none() && !input.0.is_empty() {
                 return Err(invalid("trailing legacy query data"));
             }
             if flags & !4 != 0 {
                 return Err(invalid("unsupported legacy query flags"));
             }
             command.insert("$db", database);
+            if command_error.is_none() {
+                let size = crate::codec::encode(&command)
+                    .map_err(|error| invalid(error.to_string()))?
+                    .len();
+                if size > MAX_BSON_BYTES + 16 * 1024 {
+                    command_error = Some(crate::wire_bson::oversized(
+                        size,
+                        MAX_BSON_BYTES + 16 * 1024,
+                        command
+                            .iter()
+                            .next()
+                            .map(|(key, value)| (key.as_str(), value)),
+                    ));
+                }
+            }
             // Legacy query conversion reports BSON validation failures under
             // InvalidBSON instead of preserving OP_MSG's Overflow status.
             if let Some(error) = &mut command_error {
-                error.code = 22;
-                error.name = "InvalidBSON";
+                if matches!(error.code, 15 | 22) {
+                    error.code = 22;
+                    error.name = "InvalidBSON";
+                    let mut message = b"Client Error: bad object in message: ".to_vec();
+                    message.append(&mut error.message);
+                    error.message = message;
+                }
             } else if !matches!(
                 command.keys().next().map(String::as_str),
                 Some("hello" | "isMaster" | "ismaster")
@@ -277,6 +370,20 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
             Ok(legacy_failure(id, "OP_GET_MORE"))
         }
         _ => Err(invalid(format!("unsupported opcode {opcode}"))),
+    }
+}
+
+fn message_failure(id: i32, flags: u32, error: Error) -> Request {
+    Request {
+        id,
+        command: Document::new(),
+        reply: ReplyKind::Message,
+        more_to_come: flags & 2 != 0,
+        checksum: flags & 1 != 0,
+        compressor: None,
+        command_error: Some(error),
+        ordered_command: None,
+        has_document_sequences: false,
     }
 }
 
@@ -413,14 +520,25 @@ impl<'a> Input<'a> {
         command_error: &mut Option<Error>,
         ordered: Option<&mut Option<Vec<u8>>>,
     ) -> io::Result<Document> {
-        if self.0.len() < 4 {
-            return Err(invalid("truncated BSON length"));
+        let length = match crate::wire_bson::validate(self.0) {
+            Ok(length) => length,
+            Err(error) => {
+                *command_error = Some(error);
+                self.0 = &[];
+                return Ok(Document::new());
+            }
+        };
+        let bytes = self.take(length)?;
+        let maximum = if ordered.is_some() {
+            MAX_WIRE_BSON_BYTES
+        } else {
+            MAX_BSON_BYTES + 16 * 1024
+        };
+        if length > maximum {
+            *command_error = Some(crate::wire_bson::oversized_bytes(bytes, maximum));
+            self.0 = &[];
+            return Ok(Document::new());
         }
-        let length = i32::from_le_bytes(self.0[..4].try_into().unwrap());
-        if !(5..=MAX_WIRE_BSON_BYTES as i32).contains(&length) {
-            return Err(invalid("invalid BSON length"));
-        }
-        let bytes = self.take(length as usize)?;
         let raw =
             bson::RawDocument::from_bytes(bytes).map_err(|error| invalid(error.to_string()))?;
         let preserve_duplicates = ordered.is_some()

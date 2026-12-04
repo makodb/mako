@@ -270,3 +270,36 @@ pub(crate) fn validate_database(database: &[u8]) -> Result<()> {
     }
     Ok(())
 }
+
+/// The command envelope has extra room, but an owned comment is a separate
+/// internal BSON object with its own size limit. Run after typed validation.
+pub(crate) fn comment_size(command: &Document) -> Result<()> {
+    let Some(value) = command.get("comment") else {
+        return Ok(());
+    };
+    let bytes = match value {
+        Bson::String(value) => value.len() + 5,
+        Bson::RawString(value) => value.len() + 5,
+        Bson::Binary(value) => {
+            value.bytes.len()
+                + 5
+                + if value.subtype == BinarySubtype::BinaryOld {
+                    4
+                } else {
+                    0
+                }
+        }
+        _ => crate::codec::value_size(value)?,
+    };
+    // BSON document header/EOO and the type, key and key terminator.
+    let size = 14 + bytes;
+    let maximum = crate::MAX_BSON_BYTES + 16 * 1024;
+    if size > maximum {
+        return Err(crate::wire_bson::oversized(
+            size,
+            maximum,
+            Some(("comment", value)),
+        ));
+    }
+    Ok(())
+}

@@ -1816,6 +1816,7 @@ impl Context {
         }
         let deadline = crate::read_metadata::deadline(command)?;
         crate::session::validate(command)?;
+        crate::request_metadata::comment_size(command)?;
         if crate::distinct::help_requested(command)? {
             return Ok(doc! {"help":"help for: find query for documents","ok":1.0});
         }

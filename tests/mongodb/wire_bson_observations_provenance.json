@@ -1,0 +1,845 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "cae867d25cab368699124fa7c2c8236e9486a158",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-wire-bson-v5",
+  "candidate_sha256": "b46ea9a02ea78a6267929565f5062cefd9fcc4bba5b02360d5650340988ddfe3",
+  "validation": {
+    "rust_tests": 275,
+    "new_native_captured_histories": 612,
+    "existing_compression_histories": 383,
+    "fmt_clippy_build": "passed",
+    "targeted_python": 3144,
+    "breakdown": {
+      "protocol_cases": 14,
+      "compression_captured_frames": 383,
+      "compression_negotiation": 876,
+      "compression_pymongo": 4,
+      "compression_malformed_transport": 578,
+      "compression_limits": 9,
+      "compression_operations": 24,
+      "compression_large_batches": 3,
+      "wire_depth_cases": 244,
+      "wire_depth_envelopes": 99,
+      "read_preference_wire": 80,
+      "read_concern_wire": 80,
+      "wire_bson_structure": 384,
+      "wire_bson_envelopes": 228,
+      "wire_bson_limits": 54,
+      "wire_bson_comments": 84,
+      "compression_node": 1
+    },
+    "session_python": 10204,
+    "overlap_python": 0,
+    "distinct_python": 13348,
+    "new_registered_wire_python": 750,
+    "resolved_registered_corruption_python": 91,
+    "total_new_registered_python": 841,
+    "node_scenarios": 68,
+    "malformed_transport_invariants": 606,
+    "excluded_corruption_gaps": 28,
+    "excluded_legacy_value_gaps": 6
+  },
+  "failed_attempts": {
+    "native_v1": "The 390-case structure fixture exposed six accepted legacy value encodings unsupported by the owned BSON model. The exact differences remain pending; the 384 passing histories form the native fixture.",
+    "native_v3": "The full run failed an obsolete assertion expecting an I/O error for an oversized command. Captured reference behavior returns command error 10334. The assertion was corrected before V4/V5.",
+    "runtime_v1": "Six size-boundary cases exposed the separate internal comment-object limit. Reference probing established its ordering before the V4 fix.",
+    "runtime_v2": "All 750 wire checks passed, then the old 119-gap assertion failed because 91 gaps were fixed. The derivation verified the strict subset and unchanged remaining replies before updating the pending list.",
+    "session_runner_v1": "The frozen session runner omitted native operation diagnostic fixtures and stopped at operation_validation. V2 freezes and hashes those fixtures before rerunning the complete session suite.",
+    "native_v2_v4_scope": "Both passed focused captured-wire tests, Clippy and build; only V5 establishes the final complete native suite pass."
+  },
+  "source_binding": {
+    "native_manifest": "wire-bson-native-v5-inputs.json",
+    "runtime_manifest": "wire-bson-regressions-v1-inputs.json",
+    "runtime_build_alias": "wire-bson-native-v4-result.json",
+    "v4_v5_native_inputs_equal": true,
+    "v4_v5_binary_equal": true,
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "tests/mongodb/compatibility.json",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/wire_bson_observations_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1221344,
+    "node_scenarios": 68
+  },
+  "limitations": "36 partial and 124 pending commands. 28 corruption parser gaps and six legacy BSON representation gaps remain. Raw field names, duplicate fields, dotted sequence conflicts, other command comment limits and complete protocol audits remain pending. Security, replication, distributed execution and other command/operator work remain unfinished.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "derive_wire_bson_gaps_v1.py": {
+      "sha256": "839b86f852837a965db93aec7dac2c5e8696013b93dee00c34a199c3c7b45bdf",
+      "bytes": 2163
+    },
+    "finalize_wire_bson_docs_v1.py": {
+      "sha256": "c207b841bb1ddd4fc45cb0f07f3148f37bcae386bb45669b604e9e1c4028118c",
+      "bytes": 12110
+    },
+    "freeze_wire_bson_final_source_v1.py": {
+      "sha256": "f11c068969c37c5b21609421637a1cee10b225eb2d7d6a9542ec3bedf87fcb40",
+      "bytes": 1834
+    },
+    "inspect_wire_bson_comments_reference_v1.py": {
+      "sha256": "c98b6593ff7b412f2a87aca43abe8579c975d2b0ffa99d00c17ce48587d1cb4e",
+      "bytes": 793
+    },
+    "inspect_wire_bson_envelopes_reference_v1.py": {
+      "sha256": "ea3f730faad27db1c03a2bd0f0d3ab2e2ba9d8373dae66ee3d726d22284ae01f",
+      "bytes": 896
+    },
+    "inspect_wire_bson_reference_v1.py": {
+      "sha256": "88ab5bf3aff538606ce5f285310518728514b3835531495160e806d1e701eb57",
+      "bytes": 796
+    },
+    "instrument_full_wire_bson_v1.py": {
+      "sha256": "04dd7bfd0748924c024df7331c89f6b5a1fd8c5e12fe46a427d2283e6f30c2fa",
+      "bytes": 8613
+    },
+    "make_wire_bson_fixtures_v1.py": {
+      "sha256": "b42a3b250b38b4cd7ee28c9aa339524d4b92ce314b486aa2d134bd3b6c13232d",
+      "bytes": 724
+    },
+    "make_wire_bson_fixtures_v2.py": {
+      "sha256": "428d57ddfca605a7a8b2fffcf860ef1f00c0a4f33bbe34a82d718cdf13eff58f",
+      "bytes": 1367
+    },
+    "mako-mongodb-wire-bson-v2": {
+      "sha256": "3da3e98d7eb08db78111be7e9151193076cce64131d863594a23418025d223e3",
+      "bytes": 79643024
+    },
+    "mako-mongodb-wire-bson-v4": {
+      "sha256": "b46ea9a02ea78a6267929565f5062cefd9fcc4bba5b02360d5650340988ddfe3",
+      "bytes": 79655528
+    },
+    "mako-mongodb-wire-bson-v5": {
+      "sha256": "b46ea9a02ea78a6267929565f5062cefd9fcc4bba5b02360d5650340988ddfe3",
+      "bytes": 79655528
+    },
+    "probe_wire_bson_comment_reference_v1.py": {
+      "sha256": "5652f5cca82a599db9f14aadcba879c6cadd50c54fa34726b1454697b457b145",
+      "bytes": 1839
+    },
+    "probe_wire_bson_envelopes_reference_v1.py": {
+      "sha256": "5293e7d2e14c205638697565767cd9e7380baf129730e33c36d201d3d5e237b4",
+      "bytes": 1875
+    },
+    "probe_wire_bson_structure_reference_v1.py": {
+      "sha256": "f98e0df3f448274c5d802a48016041fe96c411d6421a0a5e945b0207a4f2d89f",
+      "bytes": 1842
+    },
+    "record_wire_bson_commit_v1.py": {
+      "sha256": "7d878fe9840d71398a1ed7a0fed620b28ba2d7a817e630b495de1deb1fb40748",
+      "bytes": 1423
+    },
+    "run_full_wire_bson_v1.py": {
+      "sha256": "ed3a8e32b120bf50da1dd488b325abf0c62a91cebe853aa00fed5abb21f2416b",
+      "bytes": 4009
+    },
+    "run_wire_bson_checks_v1.py": {
+      "sha256": "8573988a6f531bd8fe9450b3904d0fc402dd5ade27714a1dbdb3088d9fe50bfd",
+      "bytes": 3709
+    },
+    "run_wire_bson_checks_v2.py": {
+      "sha256": "8f39ab5deced96c26e615d28ae0643278423b64b80f22f50212315ac27e25b62",
+      "bytes": 3730
+    },
+    "run_wire_bson_native_v1.py": {
+      "sha256": "99335458e7610427bd89e70053dc8630808def4dbba35b2a46ce65effcab64fb",
+      "bytes": 2418
+    },
+    "run_wire_bson_native_v2.py": {
+      "sha256": "2b1154d11b58a98cb377e123eaf4bd5075d26ad6b2a0186bcc79be1366373f5b",
+      "bytes": 2399
+    },
+    "run_wire_bson_native_v3.py": {
+      "sha256": "39f85a0d677e479750700ff859178192a9ae1946431024133d91c4a642e9e8f7",
+      "bytes": 2418
+    },
+    "run_wire_bson_native_v4.py": {
+      "sha256": "73d3246b38d0c927a41ae820d7e30fc840b7cd77f0b452b3fbe0ed417efd4da6",
+      "bytes": 2399
+    },
+    "run_wire_bson_native_v5.py": {
+      "sha256": "c431c91b21ed29cb8505ad2a75d8062fe9048cee9637195850a8b4d43a0a5a53",
+      "bytes": 2418
+    },
+    "run_wire_bson_node_all_v1.py": {
+      "sha256": "23ec1331f67c26e118b63d69c62aadc7b97513545dd5b4ae61ca13d95eb824d1",
+      "bytes": 2977
+    },
+    "run_wire_bson_regressions_v1.py": {
+      "sha256": "fd82f668f028d6518ea75b9170341a67336e9ac4aa4de5bab48ea7700347e615",
+      "bytes": 5162
+    },
+    "run_wire_bson_sessions_v1.py": {
+      "sha256": "0af6c89c657be2cb1db54ae9b36d61e1b4e7eb57f14e58ea254efd4f3fa2146d",
+      "bytes": 3637
+    },
+    "run_wire_bson_sessions_v2.py": {
+      "sha256": "7e1e312a8bbd0392b0f0a7cb9c727aa1d2b48b9fffd2250c48c3c024850f0ca0",
+      "bytes": 4232
+    },
+    "verify_full_wire_bson_v1.py": {
+      "sha256": "d50b1fcd3923d909be31a9067d974be871a25a3d4e03236af8a005109e928a3b",
+      "bytes": 2156
+    },
+    "wire-bson-checks-v1-failure.txt": {
+      "sha256": "e9d422852d8b97244a93b95a25d913a52cf8beddd9cba0515a32a4ba1c060281",
+      "bytes": 5325
+    },
+    "wire-bson-checks-v1-inputs.json": {
+      "sha256": "933dba00e782ce5e643bfd65d3036785f224c60f25df79c6ee300314de6220cf",
+      "bytes": 102651
+    },
+    "wire-bson-checks-v1-mako.log": {
+      "sha256": "e94df2c7f094291038e952693e88c0ca98ce3e8a806a2131f23b79e8765e20db",
+      "bytes": 985
+    },
+    "wire-bson-checks-v1-reference.log": {
+      "sha256": "eb94217f772f9bfcf26de187d3a89d1868afc9bed7a633bc26016367bb539b53",
+      "bytes": 675828
+    },
+    "wire-bson-checks-v1-result.json": {
+      "sha256": "c38027df9db946dd947a8455fdf0d76c9b3071792e616f027e20d367c65b1aad",
+      "bytes": 142
+    },
+    "wire-bson-checks-v1-results.json": {
+      "sha256": "e203d22ace91dd38f928b5790bd5aa8240d55cca574737b1cb0d79faebebda99",
+      "bytes": 87
+    },
+    "wire-bson-checks-v1-source.zip": {
+      "sha256": "c20d39fcf82385ed43fc1784e1299bbb5cad4a1fd9fd142cdca97f09b7604ddb",
+      "bytes": 976611
+    },
+    "wire-bson-checks-v1-wire_bson_envelopes-observations.json": {
+      "sha256": "ddc6e95aa60c80f8c21db1d11939555de5c09f75ad2147552fd8df7930d30003",
+      "bytes": 1455110
+    },
+    "wire-bson-checks-v1-wire_bson_limits-observations.json": {
+      "sha256": "baf657d0427367a440f9c941cd09866dbc97641efbee288d3b9b5cbd2597db12",
+      "bytes": 58120030
+    },
+    "wire-bson-checks-v1-wire_bson_structure-observations.json": {
+      "sha256": "b3cbedb49a032ca6515bfada71bac16b1f30b395abbbaf70d2665773e8373954",
+      "bytes": 1154438
+    },
+    "wire-bson-checks-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "wire-bson-checks-v1.log": {
+      "sha256": "d966ad73695e99dc01d0d258d2b56c8805a5db3153c6a11b5f7fd7ce3986aa5c",
+      "bytes": 5456
+    },
+    "wire-bson-checks-v2-compression_malformed_transport-observations.json": {
+      "sha256": "086d2e94366b7b6faa8268105a96d7c68d929129a99f30d4fad59ea03d247d14",
+      "bytes": 1005774
+    },
+    "wire-bson-checks-v2-failure.txt": {
+      "sha256": "bb06f1bf5d449b34247b40ddd7de19727ba11fd1116bee9deb840b1aa7536b95",
+      "bytes": 520
+    },
+    "wire-bson-checks-v2-inputs.json": {
+      "sha256": "67621dc358c7cdfdc88c7cf6458145d4406ed08989f52d051a524227565f63a0",
+      "bytes": 102651
+    },
+    "wire-bson-checks-v2-launch.log": {
+      "sha256": "194c3698a87d82ec873c53fc43431e0c9e4d80f6957a0fb7cdad34894f9f20be",
+      "bytes": 766
+    },
+    "wire-bson-checks-v2-mako.log": {
+      "sha256": "ca53bf2077f8f4f7ffa1039c565b351600098d8e70418ab870d89c6110ec2294",
+      "bytes": 28726
+    },
+    "wire-bson-checks-v2-reference.log": {
+      "sha256": "bdbd9c2c566e3a574cad9a32afabf29ccea219eeb917a9f4a5a7f3075e7d3b17",
+      "bytes": 1433456
+    },
+    "wire-bson-checks-v2-result.json": {
+      "sha256": "83dd2b68de315b800adaff3c8b6318a5612f20aea61707a9a01f2b3b78aecce5",
+      "bytes": 200
+    },
+    "wire-bson-checks-v2-results.json": {
+      "sha256": "a8d68c76f4235039c7f098b3a9c24286ab1666bae304ba6114fc367589137d8f",
+      "bytes": 141
+    },
+    "wire-bson-checks-v2-source.zip": {
+      "sha256": "398d7288e60d869b8ed35dfc4f0dc9d14c5ca782fe847cdff696793627d1c61e",
+      "bytes": 977004
+    },
+    "wire-bson-checks-v2-wire_bson_comments-observations.json": {
+      "sha256": "f3547d9a0c69918d8e2ffdfad81f1005e4cb5bae62a9941f019b4c21c8419501",
+      "bytes": 446780
+    },
+    "wire-bson-checks-v2-wire_bson_envelopes-observations.json": {
+      "sha256": "8a01b0de056c36344326d9b36bcf08c4e502cf2b79731494db2047b3feb867a6",
+      "bytes": 1455110
+    },
+    "wire-bson-checks-v2-wire_bson_limits-observations.json": {
+      "sha256": "025ca2e480db673885bfb707239b110f2a0ee8c28596d4ca37a9d48064fbd04e",
+      "bytes": 58129834
+    },
+    "wire-bson-checks-v2-wire_bson_structure-observations.json": {
+      "sha256": "54e9069157819e7f2b8e256e3f3ca384b68527c4db39f3dd07fcfd4f666b7667",
+      "bytes": 1154438
+    },
+    "wire-bson-checks-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "wire-bson-comment-inspection-v1.log": {
+      "sha256": "7f7005c062c637b8d3dfab878a7ee10fa12723e5492454c0a564501511470711",
+      "bytes": 20897
+    },
+    "wire-bson-comment-reference-v1-inputs.json": {
+      "sha256": "addb0eec7b48afb33e6018fdeef3bd017281677e915ac5541aca65d2aee91c1e",
+      "bytes": 45900
+    },
+    "wire-bson-comment-reference-v1-mongod.log": {
+      "sha256": "3b8cc8775fdf6385cb778bafb5d6527598f2aec910ec9c2d8e444792f4d3259c",
+      "bytes": 124890
+    },
+    "wire-bson-comment-reference-v1-result.json": {
+      "sha256": "e531df510ec6180dd6526466c13023598a17ece46c099aed2d77f1449eccf3ee",
+      "bytes": 78
+    },
+    "wire-bson-comment-reference-v1-source.zip": {
+      "sha256": "8d0ad357ce5ad9cd71a1970bdf1793aa673da1273bd6279d15c1d9276a70eddb",
+      "bytes": 964920
+    },
+    "wire-bson-comment-reference-v1-wire_bson_comments-observations.json": {
+      "sha256": "4c90f56c62dff1f11ea1f1cde13440502416c0def10d3ca01b98af372ea32e0d",
+      "bytes": 246442
+    },
+    "wire-bson-comment-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-comment-reference-v1.log": {
+      "sha256": "3582ffed556414490e5ff8b70a92135c610370ac72779472a94e8378d5028592",
+      "bytes": 57
+    },
+    "wire-bson-envelopes-inspection-v1.log": {
+      "sha256": "0667972586ee775b8763cbe29f2a9e663d84368a525652e64ed752708888186d",
+      "bytes": 81468
+    },
+    "wire-bson-envelopes-reference-v1-inputs.json": {
+      "sha256": "6c058761eec7ed605e448c4d0b7dfae3d555970acba321d0bd64e295e888e5bd",
+      "bytes": 45790
+    },
+    "wire-bson-envelopes-reference-v1-mongod.log": {
+      "sha256": "ab8893aa7cf27123ef565cc0455e00cf4b9f2de2719308d8167122944d36cddd",
+      "bytes": 311534
+    },
+    "wire-bson-envelopes-reference-v1-result.json": {
+      "sha256": "e4b037ddf70e5c5d37a881388fb30d3d9d1c8b2798f066a16e5b8bd58961bb35",
+      "bytes": 105
+    },
+    "wire-bson-envelopes-reference-v1-source.zip": {
+      "sha256": "1a0ffbaa4ed1eae3abce2a1b90303d444e30ee056db1092a4506a601cc2cdee9",
+      "bytes": 963965
+    },
+    "wire-bson-envelopes-reference-v1-wire_bson_envelopes-observations.json": {
+      "sha256": "9a3f545983f772f8f85bb699f5ed405c9694a42b0ec077f7d30e06e2d57c5e57",
+      "bytes": 781224
+    },
+    "wire-bson-envelopes-reference-v1-wire_bson_limits-observations.json": {
+      "sha256": "36a4a855913691c3f11275ff0285665f141f6e0b2d275da0190002f60a54633f",
+      "bytes": 29079439
+    },
+    "wire-bson-envelopes-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-envelopes-reference-v1.log": {
+      "sha256": "b72737331085f3e4938838dc396a5777ab4e8540ab7ac136911d559cc97f8dc3",
+      "bytes": 102
+    },
+    "wire-bson-fixture-v1.log": {
+      "sha256": "0ec3529fa82ed555a9ed1fa6ff182551ce11a6f049eb922a6d8bd5a51a1d6d3a",
+      "bytes": 33
+    },
+    "wire-bson-fixture-v2.log": {
+      "sha256": "9921b956a348f8114918dcf34c20b666c2b741e059136d0a1f7a2129696839e7",
+      "bytes": 116
+    },
+    "wire-bson-gap-analysis-v1-pending.json": {
+      "sha256": "4cb0a940ffb9ef181093938dcb2f3b71335a3fec73928eb63783ee4696ae5741",
+      "bytes": 16875
+    },
+    "wire-bson-gap-analysis-v1.json": {
+      "sha256": "815c7bbc72cb79508ce3967fcd71b53d3aef82b1c3dccc5f87dd99e30c5f805a",
+      "bytes": 7225
+    },
+    "wire-bson-gap-analysis-v1.log": {
+      "sha256": "c06b757941ea488d23ef6560f704bd54cc05aaf2708468b3e0a454f7eba1eaa4",
+      "bytes": 2327
+    },
+    "wire-bson-native-v1-inputs.json": {
+      "sha256": "44784e647d9840c11fb1c0e60b6541fae0873f89386dd7d406115596c7159632",
+      "bytes": 53539
+    },
+    "wire-bson-native-v1-launch.log": {
+      "sha256": "d7545f7fd519c2f9274d6182da5e2a4db704ceaabc780706febf4bb7cd52403a",
+      "bytes": 209
+    },
+    "wire-bson-native-v1-result.json": {
+      "sha256": "a6c30e9be575e1b49134afb45ff0e89e5195de91bfc20826c84f516c948920eb",
+      "bytes": 331
+    },
+    "wire-bson-native-v1-source.zip": {
+      "sha256": "eecd7c974c932b29c1a243c0d02977660d6c6c3b4a7ae64e5492a275554d96f0",
+      "bytes": 2646727
+    },
+    "wire-bson-native-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "wire-bson-native-v1.log": {
+      "sha256": "4e0bbd13fd75fb36d935567192c7e621fd87b93991c0c9f215613d36434947ad",
+      "bytes": 31027
+    },
+    "wire-bson-native-v2-inputs.json": {
+      "sha256": "e0df7e93dd6421962a796f36335f9eece4be1a5a60640ee6e3776e13d972b7d6",
+      "bytes": 53671
+    },
+    "wire-bson-native-v2-launch.log": {
+      "sha256": "f56a03020da0fe0386e87bb92640880ded31ff7d6787d55bd566f8da047845d5",
+      "bytes": 692
+    },
+    "wire-bson-native-v2-result.json": {
+      "sha256": "02b0e45188907d8ce4cd5b3a6402097d76973adea3ebf30cb46747be02e3bd5a",
+      "bytes": 1086
+    },
+    "wire-bson-native-v2-source.zip": {
+      "sha256": "5fabc9f860d8b02ae06a8ba9cd5003dbbd94cd8ee47be05091313d6b25b32da4",
+      "bytes": 2662931
+    },
+    "wire-bson-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-native-v2.log": {
+      "sha256": "ae27e73ffe72797cfe59c7ec79c4c6dbd553d1a106152d90346caa99ea285a4e",
+      "bytes": 14839
+    },
+    "wire-bson-native-v3-inputs.json": {
+      "sha256": "e0df7e93dd6421962a796f36335f9eece4be1a5a60640ee6e3776e13d972b7d6",
+      "bytes": 53671
+    },
+    "wire-bson-native-v3-launch.log": {
+      "sha256": "97bef465886cbaadea80a088bf892f71ba347bd4a9293e430b0e507c772ae997",
+      "bytes": 209
+    },
+    "wire-bson-native-v3-result.json": {
+      "sha256": "8724ba16ead6f5dbdaaf957391cc06ac1301f51b9492b5f5a2b0bc92c41c5546",
+      "bytes": 331
+    },
+    "wire-bson-native-v3-source.zip": {
+      "sha256": "5fabc9f860d8b02ae06a8ba9cd5003dbbd94cd8ee47be05091313d6b25b32da4",
+      "bytes": 2662931
+    },
+    "wire-bson-native-v3.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "wire-bson-native-v3.log": {
+      "sha256": "a7819f4e7905d54417829ca22460e1c6076c442c122fe2eeb35a2e8118b89d13",
+      "bytes": 31926
+    },
+    "wire-bson-native-v4-inputs.json": {
+      "sha256": "cc58cb357d46475a2f31dd81149facb2f23054703f4e70ffca40613f480d8f48",
+      "bytes": 53671
+    },
+    "wire-bson-native-v4-launch.log": {
+      "sha256": "442d416cdfbdd5acce9f0225c98b6a8d8822567502f65582a04664ad33741596",
+      "bytes": 692
+    },
+    "wire-bson-native-v4-result.json": {
+      "sha256": "f6d65f2db7a651004b2839cd3685de5b5889a04e1d2bc04b0fb96105d23ae382",
+      "bytes": 1086
+    },
+    "wire-bson-native-v4-source.zip": {
+      "sha256": "3bb50065cf61bb399cd88b844d5ff27f48c8629c21a82b9b51350dad93efcacf",
+      "bytes": 2663296
+    },
+    "wire-bson-native-v4.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-native-v4.log": {
+      "sha256": "fe53be74bbbe5a37c0fcbb922b1ccb433e64243dc7d6929dd30604a3d6007535",
+      "bytes": 14839
+    },
+    "wire-bson-native-v5-inputs.json": {
+      "sha256": "cc58cb357d46475a2f31dd81149facb2f23054703f4e70ffca40613f480d8f48",
+      "bytes": 53671
+    },
+    "wire-bson-native-v5-launch.log": {
+      "sha256": "5088e13ef747f00612401156b7dfe0351ff8528dfd7596e82cb98c1b3bd61f75",
+      "bytes": 712
+    },
+    "wire-bson-native-v5-result.json": {
+      "sha256": "cd79b5599154e1b5e573c88cf3aefd6ce600b5fd67e3757f17bedf86cb0b2ded",
+      "bytes": 1114
+    },
+    "wire-bson-native-v5-source.zip": {
+      "sha256": "3bb50065cf61bb399cd88b844d5ff27f48c8629c21a82b9b51350dad93efcacf",
+      "bytes": 2663296
+    },
+    "wire-bson-native-v5.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-native-v5.log": {
+      "sha256": "4688ebb74f6d5f763e2d06a41eb0c7ae0efce118f38d635100416eb8964f3e41",
+      "bytes": 41181
+    },
+    "wire-bson-node-all-v1-frozen.zip": {
+      "sha256": "dd0dfe9af83d3a7162ea62e5186de70b4c1fa0ac3de9dced2e96560668a86e79",
+      "bytes": 962985
+    },
+    "wire-bson-node-all-v1-launch.log": {
+      "sha256": "50c3b37ff2954b84a383ef50e6325cd6ed1e1ecbba2a0087491df46d4a16b8ab",
+      "bytes": 4627
+    },
+    "wire-bson-node-all-v1-native-binding.json": {
+      "sha256": "567c5bfec32b0eaafae79d5cf0119be7816224717dba54f0a1d2162c28558889",
+      "bytes": 55821
+    },
+    "wire-bson-node-all-v1_inputs.json": {
+      "sha256": "e77890e593b99353e2e1a7f5b08e699de46a4b1651512718205cd22766b4faa9",
+      "bytes": 46794
+    },
+    "wire-bson-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-node-all-v1_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "wire-bson-reference-v1-source-index.json": {
+      "sha256": "b47275e1ca7146bb6025d028855e1ff31fd2024d84389e9fe8d281276de2ed55",
+      "bytes": 2959
+    },
+    "wire-bson-reference-v1-src_mongo_base_data_type_validated.h": {
+      "sha256": "111f3d39f8cbcec72ed910c8247f570dfdab64b921be401a7d2781352f7e8344",
+      "bytes": 4819
+    },
+    "wire-bson-reference-v1-src_mongo_bson_bson_validate.cpp": {
+      "sha256": "f32fd081135dca4ffa8eb3ccfd7f37332a131545b3f46f1ef5264ddbd401e618",
+      "bytes": 40185
+    },
+    "wire-bson-reference-v1-src_mongo_bson_bson_validate.h": {
+      "sha256": "78740783038923745366e5cb118edd290c0fcd51524885269b4496fed75fabd5",
+      "bytes": 4103
+    },
+    "wire-bson-reference-v1-src_mongo_bson_bsonobj.cpp": {
+      "sha256": "6b56a52b2334e708f33848f27c67dac11c5537dfe2772110b7e8a5b77b59b7de",
+      "bytes": 32608
+    },
+    "wire-bson-reference-v1-src_mongo_bson_bsonobj.h": {
+      "sha256": "548429d2abb367ea1d83e11debb4857aad5c0697fe2176905e060b9eeb5b730b",
+      "bytes": 36318
+    },
+    "wire-bson-reference-v1-src_mongo_rpc_object_check.cpp": {
+      "sha256": "b09d3e4f953f73e11a3b6452f73811b9b1525d82e3c5df7e3cd3c24561af6338",
+      "bytes": 1762
+    },
+    "wire-bson-reference-v1-src_mongo_rpc_object_check.h": {
+      "sha256": "c3f1bbdd23c6315b7ca8c4e1a3ec7b9942a3da2ac71a846b824f8a75e4f5119f",
+      "bytes": 4398
+    },
+    "wire-bson-reference-v1-src_mongo_rpc_op_msg.cpp": {
+      "sha256": "6e4aceb992c1a1dbfb371ae34d47b4b434196ac549a148dd5618dfb71fa0d653",
+      "bytes": 19241
+    },
+    "wire-bson-reference-v1-src_mongo_rpc_wire_message_payload.h": {
+      "sha256": "19c1d85e9afeeb92bb2ba7b9bffa7f28cab1f1b699ded9ada510d46a33681efd",
+      "bytes": 3607
+    },
+    "wire-bson-reference-v1-src_mongo_util_str.cpp": {
+      "sha256": "61cb9dee078c6f1c67f516a5189ed127efe8fadf007edefc6935696d090fc988",
+      "bytes": 7472
+    },
+    "wire-bson-reference-v1-src_mongo_util_str.h": {
+      "sha256": "50c57cc39ecbb0f447e4bd0d6e2e6117f583aa5fcd9831ccc6777aecdce29bd7",
+      "bytes": 14943
+    },
+    "wire-bson-reference-v1-src_mongo_util_str_escape.cpp": {
+      "sha256": "5aeccd9438f9f238d17075ec537e40087dfd598998f348a0b1599f2b275ac8be",
+      "bytes": 18366
+    },
+    "wire-bson-reference-v1-src_mongo_util_str_escape.h": {
+      "sha256": "050fab249d3108865d703ad07c9796967e9cb021d975604962ebb29a3a473cc3",
+      "bytes": 5100
+    },
+    "wire-bson-reference-v2-source-index.json": {
+      "sha256": "a3e883323ec31aebcd3e9c6df90744a8f5394cdd8a8c50cbeb9e61d6b29d4305",
+      "bytes": 3201
+    },
+    "wire-bson-regressions-v1-compression_captured_frames-observations.json": {
+      "sha256": "4c26780066f07bbeb41303803a21e993b5693a58eab7cdc8f22f98fd8d420fc1",
+      "bytes": 910850
+    },
+    "wire-bson-regressions-v1-compression_large_batches-observations.json": {
+      "sha256": "f94044ad5edd887ae8a4f7efb2d69c3001329a7fa12ebdc6253f6f5de9c60674",
+      "bytes": 14494920
+    },
+    "wire-bson-regressions-v1-compression_limits-observations.json": {
+      "sha256": "81d9765fc626e872b3f316b4ccdfb4bbc363ca3ea9f0d4f837749737f4db546e",
+      "bytes": 27599928
+    },
+    "wire-bson-regressions-v1-compression_malformed_transport-observations.json": {
+      "sha256": "d95a2ce4faebfd55b70c1c4e4cb99ee961cfc17354008bae04edb6f90ee97851",
+      "bytes": 1005774
+    },
+    "wire-bson-regressions-v1-compression_negotiation-observations.json": {
+      "sha256": "3f0bc7899389e9093eb081ab44f7ac4052077d662b4a358d978d8d6648e8e586",
+      "bytes": 7583148
+    },
+    "wire-bson-regressions-v1-compression_node-observations.json": {
+      "sha256": "67a734f6e71121f85fc4a064ca887f797ce56047d3ed0e6a980033b707333039",
+      "bytes": 117024
+    },
+    "wire-bson-regressions-v1-compression_operations-observations.json": {
+      "sha256": "ee3b8e09d4c67a6814bf506cc539f2033b63e8d7a41609fa92a95ff695c26fce",
+      "bytes": 7007332
+    },
+    "wire-bson-regressions-v1-compression_pymongo-observations.json": {
+      "sha256": "4fb85a2a3f65bc19c77dc858071dc43d7324c462b11310a25a92495367bfc222",
+      "bytes": 3349212
+    },
+    "wire-bson-regressions-v1-inputs.json": {
+      "sha256": "c1503aded9d378c7448dd2a4026e262e1d3c9917985f09425bd8bf017bf46003",
+      "bytes": 102651
+    },
+    "wire-bson-regressions-v1-launch.log": {
+      "sha256": "449cba43cc32f9554e69df022e36a06567b7aa67f2729144657965434e540231",
+      "bytes": 958
+    },
+    "wire-bson-regressions-v1-mako.log": {
+      "sha256": "769bfb1765feeba8f7f50924ee8529a134be4a6d4b780998eda3667f65423947",
+      "bytes": 38672
+    },
+    "wire-bson-regressions-v1-read_concern_wire-observations.json": {
+      "sha256": "2739434dabc1705f41e6e5769a207663a1e90b774113de640c31beae2e2275f4",
+      "bytes": 92628
+    },
+    "wire-bson-regressions-v1-read_preference_wire-observations.json": {
+      "sha256": "ac601419063342b0b3ec7e90b1f22fc67331c74de46e707c857f50c9ff8a497d",
+      "bytes": 97954
+    },
+    "wire-bson-regressions-v1-reference.log": {
+      "sha256": "3058e6245d7fdb8c908c2a127ff5373f9041473bae31e96af2b341b7322939bf",
+      "bytes": 3527764
+    },
+    "wire-bson-regressions-v1-result.json": {
+      "sha256": "93a11ce4942b6326e6ff2c19f4f109c561fe6aa97fdfc79d756cbc270097c41b",
+      "bytes": 599
+    },
+    "wire-bson-regressions-v1-results.json": {
+      "sha256": "c06859876a6bc131e3851580105456307ff85ff018397f0406f022421dc76feb",
+      "bytes": 490
+    },
+    "wire-bson-regressions-v1-source.zip": {
+      "sha256": "45db198f16f0f11d9d83c8dde33b089a3e9686d1895ffd831c8a486ded877d04",
+      "bytes": 975069
+    },
+    "wire-bson-regressions-v1-wire_bson_comments-observations.json": {
+      "sha256": "49cd58e9876a7310c007f32eff7631f698664a129501f40d4c8a0dbe1352c5aa",
+      "bytes": 446780
+    },
+    "wire-bson-regressions-v1-wire_bson_envelopes-observations.json": {
+      "sha256": "9594051fd3b08a1eef7fb769d71a12821adfaabacc13fd9ef3155dc105188c8f",
+      "bytes": 1455110
+    },
+    "wire-bson-regressions-v1-wire_bson_limits-observations.json": {
+      "sha256": "9121d92ff8cf98b637910d1d404747370d139580ef5617c780726b2035c93b91",
+      "bytes": 58129834
+    },
+    "wire-bson-regressions-v1-wire_bson_structure-observations.json": {
+      "sha256": "0d5a12d89f4bbb4099437049fce8582893b0fb131dd080346152abb7a4b652ea",
+      "bytes": 1154428
+    },
+    "wire-bson-regressions-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-sessions-v1-exit.json": {
+      "sha256": "bba6eb247c8b4a1f15ff40ee9db68b504bd097f30320c9ee134dcaeb10a9fb59",
+      "bytes": 119
+    },
+    "wire-bson-sessions-v1-frozen.zip": {
+      "sha256": "dd0dfe9af83d3a7162ea62e5186de70b4c1fa0ac3de9dced2e96560668a86e79",
+      "bytes": 962985
+    },
+    "wire-bson-sessions-v1-inputs.json": {
+      "sha256": "1f4865987db11666cb92b3b67bc9d33d67eb84dabf745b57ccc5b8dd9f101722",
+      "bytes": 47921
+    },
+    "wire-bson-sessions-v1-launch.log": {
+      "sha256": "7a5362227c1dc8d21f0c69434749acb484d7492c6c62e06bfd4fde734f79d55b",
+      "bytes": 1305
+    },
+    "wire-bson-sessions-v1-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v1-logs/session-manual-reference.log": {
+      "sha256": "41e847c2d8232cba19fe2bff4f4faddf9888666179b0c51b8726a21c568e75a6",
+      "bytes": 8246058
+    },
+    "wire-bson-sessions-v1-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v1-logs/session-startup-reference.log": {
+      "sha256": "115d21466b31d00b5f438d6d45feeadea88286808eb4fa5506bae47552c8077a",
+      "bytes": 44824
+    },
+    "wire-bson-sessions-v1-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v1-logs/session-timeout0-reference.log": {
+      "sha256": "340d9d14e12e4432996818d9570dee35561b01764f9d8a0b090da676b9934f58",
+      "bytes": 43342
+    },
+    "wire-bson-sessions-v1-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v1-logs/session-timeout2-reference.log": {
+      "sha256": "41fb364566e0596958ee2c776fa1ed7e45a5cecf427f57a601f05a08b91cbaf7",
+      "bytes": 46377
+    },
+    "wire-bson-sessions-v1-native-binding.json": {
+      "sha256": "567c5bfec32b0eaafae79d5cf0119be7816224717dba54f0a1d2162c28558889",
+      "bytes": 55821
+    },
+    "wire-bson-sessions-v1-observations.json": {
+      "sha256": "b3c54e70d9768c82c1cf71667c8bdeeb5682a8caf6ceccf8121168c9e60a20d0",
+      "bytes": 16323764
+    },
+    "wire-bson-sessions-v1-source.zip": {
+      "sha256": "dd0dfe9af83d3a7162ea62e5186de70b4c1fa0ac3de9dced2e96560668a86e79",
+      "bytes": 962985
+    },
+    "wire-bson-sessions-v2-frozen.zip": {
+      "sha256": "780268fc0db2abd3fd5a88b13213c5f4abdc220c9fdfb59acc050abdad14a757",
+      "bytes": 2353994
+    },
+    "wire-bson-sessions-v2-inputs.json": {
+      "sha256": "7420d6804b872723bc8ca98120a8eb4a1736fc3505b417d3697b05ad1b6858a3",
+      "bytes": 55865
+    },
+    "wire-bson-sessions-v2-launch.log": {
+      "sha256": "0e00b80cbe610256d38bcb98a84ac3bc54f50bd437f96347893628e9abe19ef6",
+      "bytes": 2229
+    },
+    "wire-bson-sessions-v2-logs/session-background-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v2-logs/session-background-reference.log": {
+      "sha256": "136afa96f7d00910d526cf4e3fc8bbe821713983b7d49fbd52bec442ba714fdc",
+      "bytes": 70443
+    },
+    "wire-bson-sessions-v2-logs/session-capacity-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v2-logs/session-capacity-reference.log": {
+      "sha256": "54c064de55508016f007ef87be8b8bd329a4c267dece75d06c5a437ca834acd7",
+      "bytes": 55659
+    },
+    "wire-bson-sessions-v2-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v2-logs/session-manual-reference.log": {
+      "sha256": "ca504f3aa753ec0b4e25001f3ab3051425aa07fbc6ea8256d49c0032ac1404a0",
+      "bytes": 9416832
+    },
+    "wire-bson-sessions-v2-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v2-logs/session-startup-reference.log": {
+      "sha256": "1d2ff6c4ea080939f24761d1ca008d413168049709404d8c2a81610e1a5eb6ec",
+      "bytes": 43048
+    },
+    "wire-bson-sessions-v2-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v2-logs/session-timeout0-reference.log": {
+      "sha256": "7236e6466d94f409c82a2480f24a077925e0324c420941f94a6f63897cb1ffe7",
+      "bytes": 45117
+    },
+    "wire-bson-sessions-v2-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "wire-bson-sessions-v2-logs/session-timeout2-reference.log": {
+      "sha256": "e17f2f6ea3f9362993a0462f61c49ccc2a13ff882673c903edd2bb6dc8f280ea",
+      "bytes": 46381
+    },
+    "wire-bson-sessions-v2-native-binding.json": {
+      "sha256": "567c5bfec32b0eaafae79d5cf0119be7816224717dba54f0a1d2162c28558889",
+      "bytes": 55821
+    },
+    "wire-bson-sessions-v2-observations.json": {
+      "sha256": "f637491ddb97d636e0e0be675286c8ceeb5a75ca585f62293c5824ae9c003580",
+      "bytes": 18804311
+    },
+    "wire-bson-sessions-v2-result.json": {
+      "sha256": "e119987c955b551f4ba1c57df7914488e0030675c952cc40f6906232c2ea5ff4",
+      "bytes": 34
+    },
+    "wire-bson-sessions-v2-source.zip": {
+      "sha256": "780268fc0db2abd3fd5a88b13213c5f4abdc220c9fdfb59acc050abdad14a757",
+      "bytes": 2353994
+    },
+    "wire-bson-structure-inspection-v1.log": {
+      "sha256": "23272f648ce8f754cd30f30643f89ab333775b32051ce9c9592cd62d0c989c3a",
+      "bytes": 83546
+    },
+    "wire-bson-structure-reference-v1-inputs.json": {
+      "sha256": "e7772fc6aac037c86b77b142190d33cd0680df7988f0044233ba8292e2186483",
+      "bytes": 45790
+    },
+    "wire-bson-structure-reference-v1-mongod.log": {
+      "sha256": "e07518b6050925682031f5ea72caca843498ccdb2c35b2010b540782cea171e8",
+      "bytes": 393619
+    },
+    "wire-bson-structure-reference-v1-result.json": {
+      "sha256": "1da05cda8b2582ece6c76abf4f211f2b07a5fbc0dbd99b5f8b9c8f71994f06ce",
+      "bytes": 81
+    },
+    "wire-bson-structure-reference-v1-source.zip": {
+      "sha256": "2609539ee57aac2662042c21053761e764a62ab06c9f355783a40205debfec27",
+      "bytes": 963217
+    },
+    "wire-bson-structure-reference-v1-wire_bson_structure-observations.json": {
+      "sha256": "5a1f077a71ad7d0f097ba69ac00fb96b46a88b7e888f5091d9ba4c86953b78de",
+      "bytes": 681935
+    },
+    "wire-bson-structure-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "wire-bson-structure-reference-v1.log": {
+      "sha256": "c65f4df214113ae7d2a5e9e99ee3e7cd40276c36153c5b8c2620014312efd858",
+      "bytes": 61
+    },
+    "wire_bson_checkpoint_handoff_v1.py": {
+      "sha256": "7626450261fddd7f1307614dbb6b1495d60d0c7479105fb368f445acb73b2f84",
+      "bytes": 2813
+    }
+  }
+}

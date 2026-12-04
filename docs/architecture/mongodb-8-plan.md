@@ -5547,3 +5547,50 @@ stay at 36 partial and 124 pending, and completion/inventory-audit flags remain
 false. Compression configuration, metrics, full protocol/resource/concurrency
 audits and the retained parser gaps remain open, along with the security,
 replication and command/operator stages above.
+
+
+### Structural BSON validation and wire error precedence
+
+A bounded iterative validator now checks BSON before the owned decoder. It
+preserves reference error codes and byte-level diagnostic context across invalid
+lengths, truncation, booleans, nested documents/arrays, CodeWScope and legacy
+messages. Its fixed stack enforces the depth limit; nested encoded lengths do
+not drive reads or allocation. OP_MSG parsing now returns the observed command
+errors for section failures and checks the checksum after successful parsing.
+BSON errors retain their precedence over later sections and bad checksums.
+
+The body, sequence and converted legacy command limits now return the reference
+10334 error. Ping, hello and find also enforce the separate internal comment
+object limit after their observed argument-validation phases. Protocol commands
+share generic metadata/database validation. Hello accepts unknown fields as the
+reference does, while ping retains typed unknown-field errors.
+
+Validation passes all 275 Rust tests, formatting, strict Clippy and the build.
+The final executable passes 3,144 targeted Python comparisons, 10,204 independent
+session comparisons and all 68 Node scenarios. Native captured histories cover
+384 structural cases and 228 envelope cases in addition to the existing 383
+compression histories. Runtime checks add 54 size boundaries and 84 comment
+size/error-order cases. These four wire groups register 750 passing comparisons.
+
+The corruption corpus shrinks from 119 recorded differences to 28. Retained raw
+captures prove all 91 removed cases now match and all 28 remaining differences
+are unchanged. The 606-case corpus checks transport failures and compares
+compressed/plain behavior where decompression succeeds; 578 cases now count as
+passing API comparisons. The 28 remaining malformed-name cases stay explicit in
+`compression_parser_gaps.json`. Six new accepted legacy BSON representation gaps
+remain in `wire_bson_pending.json`, covering non-UTF-8 JavaScript, symbols and
+regex text and noncanonical old binary values. They are exercised and excluded
+from passing counts, with the original 390-case reference capture preserved.
+
+Earlier failed native assertions, size checks and the stale 119-gap assertion
+remain archived with their source and captures. Final source/executable bindings
+and artifact hashes are indexed in
+`tests/mongodb/wire_bson_observations_provenance.json`.
+
+Full-suite expectations become 1,221,344 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. The frozen
+read-preference and compression runs retain their own earlier sources. Command
+statuses stay at 36 partial and 124 pending; completion and inventory-audit flags
+remain false. Raw field names, legacy value representation, duplicate fields,
+dotted sequence/body collisions, other commands' comment limits and the complete
+protocol audit remain open alongside the earlier feature stages.

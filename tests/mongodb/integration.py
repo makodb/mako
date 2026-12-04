@@ -90,6 +90,7 @@ from read_preference_cursor_cases import read_preference_cursors
 from compression_cases import compression_captured_frames, compression_negotiation
 from compression_driver_cases import compression_pymongo
 from compression_runtime_cases import compression_limits, compression_operations, compression_malformed_transport, compression_large_batches
+from wire_bson_cases import wire_bson_structure, wire_bson_envelopes, wire_bson_limits, wire_bson_comments
 from read_deadline_cases import read_deadline_validation
 from read_deadline_runtime_cases import read_deadline_execution, read_deadline_batches, read_deadline_continuations, read_deadline_database_listing
 from bulk_multi_hint_cases import bulk_multi_hints
@@ -767,6 +768,10 @@ def main():
                                          + compression_operations(addresses, client)
                                          + compression_malformed_transport(addresses, client)
                                          + compression_large_batches(addresses, client))
+                    wire_bson_count = (wire_bson_structure(addresses, client)
+                                       + wire_bson_envelopes(addresses, client)
+                                       + wire_bson_limits(addresses, client)
+                                       + wire_bson_comments(addresses, client))
                     complex_identifiers = complex_identifier_cases(addresses)
                     large_identifiers = large_identifier_cases(addresses)
                     catalog_scenarios = catalog_cases(addresses, client)
@@ -1459,6 +1464,7 @@ def main():
                               "python_read_concern_cases": read_concern_count,
                               "python_read_preference_cases": read_preference_count,
                               "python_compression_cases": compression_count,
+                              "python_wire_bson_cases": wire_bson_count,
                               "python_query_constant_false_cases": constant_false,
                               "python_arithmetic_cases": arithmetic,
                               "python_field_update_cases": fields,

@@ -1235,9 +1235,39 @@ actual PyMongo/Node zlib frame captures. Evidence is indexed in
 `tests/mongodb/compression_observations_provenance.json`.
 
 Compression remains partial pending configuration, metrics, exhaustive protocol
-and resource/concurrency audits. A damaged-payload corpus retains 119 BSON/parser
+and resource/concurrency audits. A damaged-payload corpus retains 28 BSON/parser
 differences that also occur without compression. The transport test verifies
 compression transparency for those cases, preserves their exact differing
 replies in `compression_parser_gaps.json`, and excludes them from passing API
 comparison counts. Authentication, TLS, replicated topology and full support
 remain unfinished.
+
+
+## BSON structure and wire errors
+
+The listener validates BSON structure before decoding owned values. The validator
+uses a fixed nesting stack and bounds every read by the actual outer document.
+Nested declared lengths never control reads or allocation. Invalid BSON returns
+the reference error code, byte-preserving field context and connection behavior.
+Malformed bodies take precedence over later section and checksum errors. Sequence
+syntax, duplicate sequence names, missing bodies, security-token sections and
+legacy error conversion have captured reference coverage.
+
+Command bodies allow 16 MiB plus 32 KiB; sequence documents and converted legacy
+commands allow 16 MiB plus 16 KiB. A comment's internal BSON object has the latter
+limit even when its enclosing command fits. The comment check currently covers
+ping, hello and find, after the observed argument-validation phases.
+
+This increment adds 750 passing wire comparisons and resolves 91 previously
+recorded corruption cases. The 606-case corpus checks transport failures and
+compressed/plain equivalence wherever decompression succeeds. The remaining
+28 malformed-name cases are retained in
+`compression_parser_gaps.json`. Six additional accepted legacy-value cases in
+`wire_bson_pending.json` remain unsupported by the owned BSON representation:
+non-UTF-8 JavaScript, symbols and regex text, and noncanonical old binary values.
+They are exercised but excluded from passing comparison counts.
+
+Evidence is indexed in `tests/mongodb/wire_bson_observations_provenance.json`.
+Raw field names, duplicate-field behavior, dotted document-sequence collisions,
+other commands' comment limits and the broader protocol audit remain unfinished.
+These checks do not establish complete BSON or MongoDB compatibility.
