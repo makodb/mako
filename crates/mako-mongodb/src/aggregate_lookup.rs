@@ -26,6 +26,8 @@ pub(super) struct Lookup {
     cached: Option<Value>,
     correlated: Vec<bool>,
     input_cache: Option<super::source::LookupInputCache>,
+    basic: bool,
+    classic_keys: bool,
 }
 
 fn parse_error(message: impl Into<String>) -> Error {
@@ -210,6 +212,16 @@ impl Lookup {
             }
         }
         let reads = validation.track_locals(binding_ids);
+        let numeric = |part: &[u8]| {
+            !part.is_empty()
+                && (part.len() == 1 || part[0] != b'0')
+                && part.iter().all(u8::is_ascii_digit)
+        };
+        let basic = pipeline.is_none()
+            && local
+                .as_ref()
+                .is_some_and(|path| !path.iter().any(|part| numeric(part.as_bytes())))
+            && foreign.is_some_and(|path| !path.split(|byte| *byte == b'.').any(numeric));
         let mut pipeline = pipeline.unwrap_or_default();
         if pipeline
             .iter()
@@ -290,6 +302,8 @@ impl Lookup {
             cached: None,
             correlated,
             input_cache: None,
+            basic,
+            classic_keys: true,
         })
     }
 
@@ -300,6 +314,16 @@ impl Lookup {
 
     pub fn preserves_path(&self, path: &[FieldName]) -> bool {
         !path.starts_with(&self.output) && !self.output.starts_with(path)
+    }
+
+    pub fn output_path(&self) -> &[FieldName] {
+        &self.output
+    }
+
+    // This controls BSON construction limits, not foreign join plan execution.
+    // Native hash/index/nested-loop execution is tracked separately.
+    pub fn set_classic_keys(&mut self, classic: bool) {
+        self.classic_keys = classic || !self.basic;
     }
 
     pub fn apply(
@@ -325,6 +349,9 @@ impl Lookup {
             collect(&input, local, &mut values);
             if values.is_empty() {
                 values.push(Value::null());
+            }
+            if self.classic_keys {
+                Value::array(values.clone()).validate_planned_document()?;
             }
             let values: Vec<_> = values
                 .iter()

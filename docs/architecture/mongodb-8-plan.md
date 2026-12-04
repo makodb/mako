@@ -6408,3 +6408,53 @@ safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
 remain attributed to their own commits. Inventory counts remain 39 partial and
 121 pending commands, 16 partial and 31 pending aggregation stages. Completion
 and inventory audit remain false.
+
+
+## Lookup local-key construction and BSON diagnostics
+
+Lookup parsing now preserves the difference between an omitted pipeline and an
+explicit empty pipeline. Basic equality joins without numeric path components
+can consume local keys without the classic BSON construction limit. Residual
+stages before lookup, unwind on its joined path, and explicit foreign pipelines retain
+the classic limit. Direct native group output remains eligible; the captured
+sort, limit, projection, set, replacement, match and unwind variants are
+classified after stage movement and removal of empty operations.
+
+Classic equality-key arrays are validated before materialization, using shared
+values and their logical BSON sizes. Planner serialization errors now report
+the exact size, hexadecimal size, maximum and first element without materializing
+BSON copies of shared values. The 15/16 MiB cases pass all four captured forms.
+Eligible basic joins accept the captured repeated-value arrays of 17 through
+80 MiB; classic and explicit-pipeline
+forms reject those arrays with code 10334, and expression forms report their
+serialized expression size. Both initial batches and getMore error timing are
+compared against MongoDB 8.0.38.
+
+All 98 new comparisons pass, resolving 36 key-resource differences and 24
+stage-eligibility differences in the preceding binary. Captures retain full
+request/reply BSON and compare documents in order, cursor namespace/liveness
+and decoded errors. The failed baselines and their source/binary bindings are
+retained. Validation passes 41,011 targeted Python checks, 326 distinct native
+tests, formatting, strict Clippy/build and 69 Node scenarios. The 480-check
+focused run and three repeated native checks are excluded from distinct totals.
+See `tests/mongodb/lookup_local_key_provenance.json`.
+
+This adds key-construction eligibility and diagnostics. Basic hash/index/nested
+loop execution, collection/index dependencies, query-prefix buffering and
+actual lookup/unwind coalescing remain incomplete. Eligible basic keys still
+materialize for query matching, and exact threshold/depth/buffer/resource
+boundaries and broader optimizer interactions require further coverage.
+
+Separate unregistered baselines against the preceding committed binary retain
+117 differences across 336 foreign collection/index mutation cases and eight
+differences across 30 missing-foreign cases. They establish the next dependency
+and join-execution work; they are excluded from this candidate's passing totals.
+Dropped-collection UUIDs are checked against each endpoint's collection metadata
+before normalizing that UUID alone. Raw captures and baseline binaries remain
+bound to their source commits.
+
+The registered full-suite expectation is 1,250,926 Python checks including 24
+safety checks and 69 Node scenarios, not a full-suite pass. Older frozen runs
+remain attributed to their own commits. Inventory counts remain 39 partial and
+121 pending commands, 16 partial and 31 pending aggregation stages. Completion
+and inventory audit remain false.

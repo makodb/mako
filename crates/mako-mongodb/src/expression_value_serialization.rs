@@ -11,19 +11,30 @@ impl Value {
     pub fn validate_planned_expression(&self) -> Result<()> {
         let mut writer = Writer::new(5);
         writer.append(self, 2, 0)?;
-        writer.finish()
+        writer.finish(Some((b"", self)))
     }
 
     pub fn validate_planned_field(&self) -> Result<()> {
         let mut writer = Writer::new(5);
         writer.append(self, 2, 1)?;
-        writer.finish()
+        writer.finish(Some((b"", self)))
     }
 
     pub fn validate_planned_document(&self) -> Result<()> {
         let mut writer = Writer::new(0);
         writer.append(self, 0, 0)?;
-        writer.finish()
+        let first = match self.data() {
+            Data::Object { fields, .. } => fields
+                .iter()
+                .find(|(_, value)| !value.is_missing())
+                .map(|(name, value)| (name.as_bytes(), value)),
+            Data::Array(values) => values
+                .iter()
+                .find(|value| !value.is_missing())
+                .map(|value| (b"0".as_slice(), value)),
+            _ => None,
+        };
+        writer.finish(first)
     }
 }
 
@@ -103,12 +114,12 @@ impl Writer {
         Ok(())
     }
 
-    fn finish(self) -> Result<()> {
+    fn finish(self, first: Option<(&[u8], &Value)>) -> Result<()> {
         if self.bytes > crate::expression::MAX_RESULT_BYTES {
-            Err(Error::new(
-                10334,
-                "BSONObjectTooLarge",
-                "planned BSON exceeds the object size limit",
+            Err(crate::wire_bson::oversized_shared(
+                self.bytes,
+                crate::expression::MAX_RESULT_BYTES,
+                first,
             ))
         } else {
             Ok(())

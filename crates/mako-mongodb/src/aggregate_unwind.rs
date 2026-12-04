@@ -111,6 +111,10 @@ impl Unwind {
         dependencies.insert(&self.path);
     }
 
+    pub fn path(&self) -> &[bson::FieldName] {
+        &self.path
+    }
+
     pub fn input_path(&self, path: &[bson::FieldName]) -> Option<Vec<bson::FieldName>> {
         let intersects =
             |modified: &[bson::FieldName]| path.starts_with(modified) || modified.starts_with(path);

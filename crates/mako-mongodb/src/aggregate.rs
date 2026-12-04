@@ -620,10 +620,19 @@ impl Pipeline {
         let mut transformed = false;
         let mut source_restriction = false;
         let mut grouped = false;
-        for stage in &mut stages {
+        let joined_unwinds: Vec<_> = stages
+            .windows(2)
+            .map(|pair| {
+                matches!((&pair[0], &pair[1]),
+                (Stage::Lookup(lookup), Stage::Unwind(unwind))
+                    if lookup.output_path() == unwind.path())
+            })
+            .collect();
+        for (index, stage) in stages.iter_mut().enumerate() {
             // Adjacent groups can remain in the newer executor. A residual
-            // pipeline stage between them ends that executable prefix.
-            if grouped && !matches!(stage, Stage::Group(_)) {
+            // pipeline stage between them ends that executable prefix. A basic
+            // lookup can also consume a group's values without BSON cloning.
+            if grouped && !matches!(stage, Stage::Group(_) | Stage::Lookup(_)) {
                 classic = true;
             }
             match stage {
@@ -645,9 +654,13 @@ impl Pipeline {
                     source_restriction = true;
                 }
                 Stage::Skip(_) | Stage::Limit(_) => source_restriction = true,
-                Stage::Unwind(_) | Stage::Count { .. } | Stage::Lookup(_) | Stage::LookupCache => {
-                    classic = true
+                Stage::Lookup(lookup) => {
+                    lookup.set_classic_keys(
+                        classic || joined_unwinds.get(index).copied().unwrap_or(false),
+                    );
+                    classic = true;
                 }
+                Stage::Unwind(_) | Stage::Count { .. } | Stage::LookupCache => classic = true,
             }
         }
         let mut source_order = hint.order()?;
@@ -676,9 +689,15 @@ impl Pipeline {
             && matches!(stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some()
                 && (query.literal_id || !stages.iter().any(|stage| matches!(stage, Stage::Transform(_)))));
         if point_group {
+            let mut after_group = false;
             for stage in &mut stages {
-                if let Stage::Group(group) = stage {
-                    group.set_classic(true);
+                match stage {
+                    Stage::Group(group) => {
+                        group.set_classic(true);
+                        after_group = true;
+                    }
+                    Stage::Lookup(lookup) if after_group => lookup.set_classic_keys(true),
+                    _ => (),
                 }
             }
             group_replay = false;

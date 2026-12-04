@@ -265,6 +265,25 @@ pub(crate) fn oversized(size: usize, maximum: usize, first: Option<(&[u8], &bson
     Error::from_bytes(10334, "BSONObjectTooLarge", message)
 }
 
+pub(crate) fn oversized_shared(
+    size: usize,
+    maximum: usize,
+    first: Option<(&[u8], &crate::expression_value::Value)>,
+) -> Error {
+    let mut message = format!(
+        "BSONObj size: {size} (0x{size:X}) is invalid. Size must be between 0 and {maximum}({}MB)",
+        maximum / (1024 * 1024)
+    )
+    .into_bytes();
+    if let Some((name, value)) = first {
+        message.extend_from_slice(b" First element: ");
+        message.extend_from_slice(name);
+        message.extend_from_slice(b": ");
+        let _ = crate::bson_diagnostic::shared_element(&mut message, value);
+    }
+    Error::from_bytes(10334, "BSONObjectTooLarge", message)
+}
+
 pub(crate) fn oversized_bytes(bytes: &[u8], maximum: usize) -> Error {
     let first = (|| {
         let raw = bson::RawDocument::from_bytes(bytes).ok()?;
