@@ -1409,6 +1409,35 @@ per engine, including all twenty new reader groups and transaction, callback,
 savepoint, schema and BLOB controls. Mainline fetch 54 still finds `ad12db5ee`
 already included.
 
+## Zero-filled result APIs
+
+Checkpoint `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728`, tree
+`1c7687292050d072dae357c58da79c6ed673a1a0`, adds
+`sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64` to the reader checkpoint.
+The 32-bit API clamps negative lengths to zero. Both check the connection's
+length limit before allocating, release a previous owned result, and preserve
+an earlier callback error. Allocation failure uses the existing NOMEM path.
+
+Before implementation, both exports were missing. The pinned SQLite release
+and debug builds agree on all 321 observations. The candidate now matches those
+observations and all 13,374 selected C controls. Eighteen binding tests, strict
+binding lint and four C11/C++17 header checks pass. Two C fixture sanitizer runs
+pass with the linked database libraries uninstrumented. Sixteen group checks
+prove that the eight numeric native modes preserve all scenarios.
+
+The core, SQL frontend and dependencies are byte-identical to the reader
+checkpoint. Its regression evidence and explicit-io_uring environment failure
+remain applicable without repeating those checks. The new provider has 90
+suites and 476 modes. Native qualification selects 11 checks and 1,702 C
+observations per engine after the reader run finishes using the shared build
+directory. Those checks have not passed yet.
+
+The implementation eagerly materializes zero bytes. SQLite can represent a
+zero-BLOB without allocating all its bytes, so memory behavior is still
+incomplete. The compatibility documents mark both APIs partial. The refreshed
+inventory reports 123 exports, 155 missing functions, three missing globals,
+eight aborting stubs and 42 declaration differences.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1917,3 +1946,8 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-sibling-qualification-03.json`, `sql-result-sibling-checkpoint-01.json` | Remaining frontend checks and committed reader-fix source, with the earlier environment failure retained |
 | `sql-result-sibling-provider-preparation-01.json` | Separate provider prepared for native after-fix qualification |
 | `sql-limits-mainline-54.json` | Mainline already included; no merge required |
+| `sql-result-zeroblob-before-01.json`, `sql-result-zeroblob-after-01.json`, `sql-result-zeroblob-after-02.json` | Missing exports, then all 321 comparisons pass before and after fixture connection reuse |
+| `sql-result-zeroblob-c-after-01.json`, `sql-result-zeroblob-qualification-01.json` | All 13,374 C observations match; binding tests and strict lint pass; SQL core unchanged |
+| `sql-result-zeroblob-header-01.json`, `sql-result-zeroblob-c-sanitizer-01.json`, `sql-result-zeroblob-groups-01.json` | Header checks, C fixture sanitizer checks and complete numeric group coverage |
+| `sql-result-zeroblob-capi-inventory-01.json`, `sql-result-zeroblob-checkpoint-01.json` | Export inventory, committed source and patch archives |
+| `sql-result-zeroblob-provider-preparation-01.json`, `sql-result-zeroblob-native-follow-01.json` | Independent provider and serialized native queue; not passing native evidence |

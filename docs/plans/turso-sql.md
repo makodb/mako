@@ -22,8 +22,17 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend checkpoint, `f6a1b088ed9a2e37090c19e9537666b7ea1807a4`,
-preserves Mako readers' views and saves local table/index cursor positions
+The current frontend checkpoint, `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728`,
+adds `sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`. All 13,374
+selected C observations match SQLite, including 321 new zero-BLOB observations.
+Binding tests, strict binding lint, C/C++ headers and C fixture sanitizer checks
+pass. The database libraries remain uninstrumented. This addition leaves the
+SQL core unchanged. It materializes BLOB bytes, so SQLite's deferred allocation
+behavior remains a compatibility gap. Native checks are queued after the
+reader checkpoint.
+
+Its parent, `f6a1b088ed9a2e37090c19e9537666b7ea1807a4`, preserves Mako readers'
+views and saves local table/index cursor positions
 before rollback restores pages. It builds on `20e7a1ee0`, which fixes callback
 error rollback, failed DML change counts, named-savepoint cleanup and
 `SQLITE_IOERR_NOMEM` reporting. It includes the preceding
@@ -56,7 +65,7 @@ native selection is 115 checks and 4,230 C observations per engine. That build
 waits for the parent to finish using the shared target directory.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
-The frontend inventory still has 157
+The frontend inventory still has 155
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
 54 found `ad12db5ee` already included; no merge was required.
