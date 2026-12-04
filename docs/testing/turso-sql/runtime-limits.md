@@ -1184,6 +1184,32 @@ match the SQLite oracle. They cover all four compound operators, subquery and
 text limits, skipping OFFSET subqueries, and validating invalid bounds before
 query-arm errors. These failures remain open in this checkpoint.
 
+The compound-limit checkpoint is `81285c36c149d622fe5eeca62f6e624979e0570d`, tree
+`fa0704aea06da86b9fadd0cbf3e74c42233a26bb`. Compound SELECT statements now evaluate
+and validate LIMIT before their query arms. A zero limit jumps past OFFSET,
+including its subqueries. Ordered compounds keep those counters on the final
+sorted output. This fixes errors and callbacks from work SQLite skips.
+
+All nine new SQL regressions pass, along with 300 existing compound and
+recursive-CTE controls. The expanded C fixture now has 468 differences in
+1,620 histories, down from 576. All 108 LIMIT-zero differences are fixed. The
+11,980 earlier C observations retain their 36 ordered-compound differences
+and add none. Broader regression checks pass 2,302 Rust tests, 24,448 SQL tests
+with 873 existing skips, FTS/PostgreSQL compilation and strict C binding lint.
+Core lint retains 104 findings and adds none. The 70 PostgreSQL recorded
+expectations pass, including seven existing bytea compatibility gaps.
+
+Seven further SQL regressions pass in SQLite and fail in this checkpoint.
+An empty left side of ordered EXCEPT or INTERSECT should skip the right side.
+An indexed ordered UNION ALL or EXCEPT can stop after satisfying LIMIT and
+OFFSET, without evaluating later rows that would raise an error. Recorded
+EXPLAIN plans show SQLite's sorted-arm merge and the draft's collection and
+sort. The next implementation replaces that eager collection where SQLite
+uses merging. A further 2,700-history C fixture also covers VALUES arms,
+explicit collations and balanced four-arm queries. Release and debug SQLite
+agree, while this checkpoint retains 936 differences. Native Mako
+qualification remains pending.
+
 ## Source and records
 
 The draft is `/build/turso-limits-draft` in the development container. Its base
@@ -1624,3 +1650,10 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-ordered-compound-owner-before-01.json` | Expanded ordered-compound discovery, 576 differences in 1,620 histories |
 | `sql-ordered-limit-before-01.json`, `sql-ordered-limit-before-02.json` | Initial oracle driver expected the wrong error code; corrected driver confirms all nine SQL failures |
 | `sql-limits-mainline-45.json` | Mainline fetch; ad12db5ee was already an ancestor |
+
+| `sql-compound-limit-edit-01.json`, `sql-compound-limit-format-01.json`, `sql-compound-limit-format-02.json` | Bound evaluation change; corrected a partial formatting edit before any build |
+| `sql-compound-limit-after-01.json`, `sql-compound-limit-c-after-01.json` | Nine SQL regressions, 300 controls and 13,600 C observations |
+| `sql-compound-limit-qualification-01.json`, `sql-limits-core-clippy-audit-42.json`, `sql-compound-limit-checkpoint-01.json` | Broader regression checks, lint comparison and saved source/patches |
+| `sql-ordered-merge-before-01.json`, `sql-ordered-merge-explain-01.json` | Seven SQL failures and SQLite/frontend plans for sorted-arm merging |
+| `sql-result-ordered-compound-expanded-before-01.json` | Wider 2,700-history fixture; 936 remaining differences |
+| `sql-limits-mainline-46.json` | Mainline fetch; ad12db5ee was already an ancestor |
