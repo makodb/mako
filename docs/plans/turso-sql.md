@@ -366,6 +366,27 @@ then address the remaining depth cases. Runtime API integration and full SQLite
 compatibility remain open. Mainline fetch 22 confirms `ad12db5ee` is already
 included; no merge is needed.
 
+The third window prototype fixes the original nineteen callback cases. It
+keeps scalar-key windows separate, preserves call identities through rewrites,
+evaluates window output scalars after inner layers, and sorts direct output
+aliases by their selected values. Fifteen Rust regressions failed before the
+change; all nineteen now pass, as do their C comparisons. All 49 depth/stack
+and 35 metadata tests pass. The full frontend corpus passes 24,283 cases with
+873 existing skips, including 2,496 window cases. The 17,873 existing C controls,
+PostgreSQL compilation and strict AST Clippy also pass.
+
+`sql-window-codegen-prototype-03.json` archives this incomplete draft. Core
+Clippy finds two introduced cleanup issues; an existing UPDATE diagnostic also
+has changed source text because of the new metadata field. The expanded
+callback matrix retains eight differences in 37 cases, covering aliases inside
+expressions, wrapped aliases, correlated sort keys and empty inputs. Eighteen
+additional Rust regressions are registered. The next pass fixes these cases and
+the lint issues before further native qualification. The named-window depth
+probe now retains 30 differences, down from 97; the separate depth-edge probe
+still retains 65. There is no new native Mako qualification for this prototype,
+and runtime API integration remains open. Mainline fetch 23 again finds
+`ad12db5ee` already included.
+
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
 Instruction and value limits remain incomplete. The independent stack guard
