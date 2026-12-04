@@ -1463,7 +1463,8 @@ the preceding checkpoint, so its regression evidence and retained io_uring
 environment failure remain applicable.
 
 The separate native provider has 93 suites and 548 modes. Its queued selection
-contains 83 checks and 3,166 C observations per engine. Those checks have not
+contains 85 checks and 4,134 C observations per engine. It now includes the cold
+and primed view modes that match on the current frontend. Those checks have not
 passed yet. The inventory now reports 124 exports, 154 missing functions, three
 missing globals, eight aborting stubs and 42 declaration differences. BLOB values
 still use the frontend's copied representation. Full compatibility remains open.
@@ -1482,6 +1483,33 @@ This passing selection does not explain the earlier saved-Commit completion
 timeout or the error-code fixture deadline failure. Their original records,
 partial output and histories remain retained. Five known runtime-limit modes
 remain excluded from this selected native gate and are still unimplemented.
+
+## VALUES syntax checkpoint
+
+Checkpoint `2cfc23fb3f3275be656abac91b52cb111aedb564` rejects ORDER BY and
+LIMIT immediately after a final VALUES term. This includes compound queries
+whose last term is VALUES. Previously, some compounds accepted these clauses,
+and other queries reported a different error after parsing the clause's
+expression. An unexpected closing bracket now reports an unrecognized token
+with the correct C API tail offset. Valid bracket identifiers remain supported.
+
+Six new SQL regression cases fail against the archived parent; all nine cases,
+including three valid controls, pass after the fix and match pinned SQLite.
+The existing 92-observation syntax fixture previously had 13 differences.
+All now match both SQLite reference builds. Broader checks match all 4,473 C
+observations across 23 modes, including SQL-length, variable, expression-depth
+and VALUES controls. The full frontend suite passes 24,464 SQL cases with 873
+existing skips. Fifty parser, 187 logical-storage and 54 depth-limit tests pass.
+Strict parser/frontend/C binding lint and PostgreSQL compilation pass.
+
+Its provider retains all 93 suites and 548 fixture modes. The selected native
+gate has 24 checks and 4,473 observations per engine, including the manifest
+check. It waits for the preceding BLOB64 gate; no native pass is claimed yet.
+The instruction-budget and schema-tail differences remain open. Revalidation
+on its parent already matched the original value-length probe and both
+484-observation view modes, so those earlier failures are no longer current.
+SQLite's release and debug builds disagree in two instruction-limit
+observations because their instruction allocation thresholds differ.
 
 ## Source and records
 
@@ -2005,3 +2033,14 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-limits-mainline-55.json` | Mainline already included; no merge required |
 | `sql-result-transaction-native-result-01.json`, `sql-result-transaction-native-audit-01.json` | All 325 selected checks and 59,729 observations pass per engine; source and captured binary identities verified |
 | `sql-runtime-integration-stage-01.json` | Isolated 112-patch series reconstructs the current frontend tree; four provider files staged; feature branch and active native inputs unchanged |
+| `sql-remaining-limits-current-01.json` | Retained discovery interruption when release/debug SQLite instruction thresholds differ |
+| `sql-remaining-limits-current-02.json` | Current value-length and both view modes match; four instruction, 24 schema-tail and 13 VALUES syntax differences remain |
+| `sql-result-blob64-native-selection-02.json` | Two revalidated view modes added to the queued native gate before it starts |
+| `sql-values-diagnostics-draft-01.json`, `sql-values-diagnostics-after-01.json` | Separate parser draft fixes all 13 VALUES differences; all 92 observations match both reference builds |
+| `sql-limits-mainline-56.json` | Mainline already included; no merge required |
+| `sql-values-diagnostics-controls-01.json` | Six new SQL regressions fail on the archived parent; all 4,473 selected C observations match after the fix |
+| `sql-values-diagnostics-qualification-01.json` | Full frontend SQL, parser, logical-storage and depth-limit tests, strict lint and PostgreSQL compilation pass |
+| `sql-values-diagnostics-checkpoint-01.json` | Committed parser fix, exact source identity and archived patches |
+| `sql-values-diagnostics-provider-preparation-01.json`, `sql-values-diagnostics-native-follow-01.json` | Separate provider and queued 24-check native selection; native qualification pending |
+| `sql-limits-mainline-57.json` | Mainline already included; no merge required |
+| `sql-runtime-integration-stage-02.json` | Updated 113-patch series reconstructs the VALUES checkpoint tree; feature-branch source and native inputs remain unchanged |

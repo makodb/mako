@@ -22,12 +22,20 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend checkpoint, `ff493c1ca28dbde1dbdc9e8f2292e9ecd89794b1`,
+The current frontend checkpoint, `2cfc23fb3f3275be656abac91b52cb111aedb564`,
+fixes VALUES syntax diagnostics. All 4,473 selected C observations match SQLite.
+The full frontend SQL suite passes 24,464 cases with 873 existing skips; 50
+parser, 187 logical-storage and 54 depth-limit tests pass. Strict parser,
+frontend and C binding lint and PostgreSQL compilation pass. Its native
+selection has 24 checks and 4,473 observations per engine and waits for the
+preceding queued runs.
+
+Parent `ff493c1ca28dbde1dbdc9e8f2292e9ecd89794b1`
 adds `sqlite3_result_blob64` and fixes the existing text/BLOB setters' destructor
 order when they reject an oversized input. All 14,769 selected C observations
 match, including 1,395 new observations. Binding tests, strict binding lint,
 C/C++ headers and six C fixture sanitizer runs pass. The SQL core is unchanged.
-Its native selection has 83 checks and 3,166 C observations per engine and waits
+Its native selection has 85 checks and 4,134 C observations per engine and waits
 for the preceding queued runs.
 
 Parent `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728` adds
@@ -71,25 +79,41 @@ record has 658 passing rows, and the audit verifies source, library and binary
 identities. Smaller fixture groups preserve every original scenario with the
 same deadline per group. The reader
 checkpoint has a separate provider with 89 suites and 468 modes. Its planned
-native selection is 115 checks and 4,230 C observations per engine. That build
-has started after the parent audit.
+native selection is 115 checks and 4,230 C observations per engine. All selected
+RocksDB checks and strict owned lint pass; Masstree qualification is running.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
 The frontend inventory still has 154
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-55 found `ad12db5ee` already included; no merge was required.
+57 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
-After the queued native gates pass, export their 23 frontend commits and the
+After the queued native gates pass, export their 24 frontend commits and the
 four provider changes into the maintained series. Verify the reconstructed
 tree before updating the feature branch's checkout. Keep the unresolved runtime
 categories and historical failures explicit; integration will not close those
 compatibility gates.
-The isolated integration stage now verifies all 112 patches against frontend
-tree `674cba1de59dbfc2fab60cc623ec65e7f3d5a8cf`. It includes the four provider
+The isolated integration stage now verifies all 113 patches against frontend
+tree `45fbf46d34034cc9fee404f29aba0bffcff2e883`. It includes the four provider
 files without changing this branch's prepared source or the active native
 inputs. The stage is ready for the remaining integration checks.
+
+Revalidation on `ff493c1ca` matches all 484 cold-view and 484 primed-view
+observations; their previously recorded failures were stale. Both modes are
+now included in the queued native selection. The original value-length probe
+also matches. The remaining schema probe has 24 diagnostic-tail differences.
+SQLite's own release/debug builds differ in two instruction-limit observations,
+so their allocation thresholds need separate accounting.
+
+The VALUES parser checkpoint fixes all 13 differences in the 92-case
+syntax probe. It rejects ORDER BY/LIMIT at the keyword after a final VALUES term
+and reports a stray closing bracket at the correct byte. Both SQLite reference
+builds agree on all 92 observations. Six new SQL regressions fail against the
+archived parent and pass after the fix; three valid controls pass throughout.
+Native qualification remains pending. This checkpoint does not close the
+instruction-budget or schema-error-position gaps.
+
 Full compatibility is incomplete. The
 [runtime-limit record](../testing/turso-sql/runtime-limits.md) records source
 identities, regression failures and remaining gaps.
