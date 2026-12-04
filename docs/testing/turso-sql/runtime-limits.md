@@ -757,8 +757,8 @@ reserving their buffers. Other allocation paths still need earlier checks.
 The first implementation reduces the alias-isolated probe to 13 differences;
 record and column enforcement reduces it to seven. All 34 observations finish.
 The remaining cases cover printf, hex, quote, group_concat and blob literals.
-Unit checks for record overlap and opcode dispatch are pending. Binding and
-callback ownership, metadata, reset behavior, wider SQL tests and native
+The existing record-overlap and large-record decoding unit tests pass. Binding
+and callback ownership, metadata, reset behavior, wider SQL tests and native
 qualification remain open for this draft.
 
 ## Source and records
@@ -1106,3 +1106,4 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-value-limits-checkout-01.json`, `sql-value-limits-edit-01.json`, `sql-value-records-edit-01.json` | Independent value-limit source and initial enforcement changes |
 | `sql-value-limits-after-01.json`, `sql-value-limits-after-02.json` | 34 cases complete; differences decrease from 25 to 13, then seven |
 | `sql-limits-mainline-32.json` | Mainline already included; no merge required |
+| `sql-value-record-units-01.json`, `sql-value-record-units-02.json` | Record overlap and large-record decoding pass; an obsolete opcode-table filter selects zero tests and supplies no coverage |
