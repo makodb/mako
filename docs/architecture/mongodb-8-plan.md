@@ -5743,3 +5743,35 @@ earlier frozen full runs retain their original sources. Command statuses remain
 Remaining plan-cache work includes nested query duplicates, broader generic and
 namespace validation, comment bounds, nonbinary collations, complete plan
 families, resource/failure audits, security, replication and distributed execution.
+
+
+### Plan-cache namespace validation phases
+
+Added 1,116 reference histories covering database and collection names, byte
+length boundaries for Unicode names, reserved/dollar names, help, Stable API,
+read/write concerns, deadlines and transaction/session errors. The baseline
+matched 981 and differed on 135. Earlier exploratory probes covered 354 and
+1,062 cases; the final probe also distinguishes leading-dot errors from embedded
+null errors when both occur. The registered case generator matches that final
+probe, and all captures and scripts remain preserved.
+
+PlanCacheClear now validates database names and collection prefixes after shared
+session validation, before help and run-time options. Empty collection names
+remain a later validation step. The command returns exact reference diagnostics.
+Read lookups for dollar-containing database names return an absent namespace
+without invoking catalog creation's stricter checks.
+
+All new histories pass. Validation passes 281 Rust tests, formatting, strict
+Clippy/build, 3,763 targeted runtime checks, 10,228 registered session checks and
+68 Node scenarios. The distinct targeted Python total is 13,991. This increment
+does not recount the preceding binary's 240 cache-lifetime histories; the native
+deadline and cache-preservation test remains in the current passing Rust suite.
+Evidence is indexed in
+`tests/mongodb/plan_cache_namespace_observations_provenance.json`.
+
+Full-suite expectations become 1,229,064 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. Command
+statuses remain 36 partial and 124 pending, with completion and inventory-audit
+flags false. Arbitrary-byte namespaces and remaining namespace lifecycle audits,
+nested query duplicates, comment bounds, collations, plan families, security,
+replication and distributed execution remain unfinished.

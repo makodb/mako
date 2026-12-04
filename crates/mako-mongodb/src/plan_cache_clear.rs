@@ -23,6 +23,34 @@ pub(crate) fn help_requested(command: &Document) -> Result<bool> {
     }
 }
 
+// BasicCommand constructs its namespace after session validation, before help
+// and run-time options. Empty collection names are rejected later by run().
+pub(crate) fn validate_namespace_prefix(command: &Document) -> Result<()> {
+    let database = command
+        .get("$db")
+        .and_then(Bson::as_string_bytes)
+        .expect("generic metadata parser validated the database");
+    crate::request_metadata::validate_database(database)?;
+    let collection = match command.get("planCacheClear") {
+        Some(Bson::String(value) | Bson::Symbol(value)) => value.as_bytes(),
+        Some(Bson::RawString(value)) => value.as_slice(),
+        _ => return Ok(()),
+    };
+    if collection.starts_with(b".") {
+        let mut message = b"Collection names cannot start with '.': ".to_vec();
+        message.extend_from_slice(collection);
+        return Err(Error::from_bytes(73, "InvalidNamespace", message));
+    }
+    if collection.contains(&0) {
+        return Err(Error::new(
+            73,
+            "InvalidNamespace",
+            "namespaces cannot have embedded null characters",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) struct Request<'a> {
     pub database: &'a str,
     pub collection: &'a str,
@@ -62,7 +90,10 @@ impl<'a> Request<'a> {
                 return Err(Error::new(
                     73,
                     "InvalidNamespace",
-                    "invalid collection name",
+                    format!(
+                        "Invalid namespace specified '{}'",
+                        command.get_str("$db").unwrap()
+                    ),
                 ))
             }
         };

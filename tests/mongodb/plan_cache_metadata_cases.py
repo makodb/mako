@@ -88,7 +88,7 @@ def duplicate_requests():
                 ('planCacheClear', 'rows'), (outer, nested), ('$db', 'plan_cache_metadata')]).raw
 
 
-def compare_requests(addresses, requests):
+def compare_requests(addresses, requests, observer=None):
     cases = list(requests())
     expected = None
     for address in reversed(addresses):
@@ -102,7 +102,7 @@ def compare_requests(addresses, requests):
                 actual.append(normalize(result))
                 row['result'] = result
         finally:
-            observe(rows, expected is None)
+            (observe if observer is None else observer)(rows, expected is None)
             raw_command(address, 'plan_cache_metadata', {'dropDatabase': 1})
         compare(actual, expected, [label for label, _ in cases])
         expected = actual

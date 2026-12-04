@@ -525,6 +525,11 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
     ) -> Result<Option<crate::plan_cache::Namespace>> {
+        // These database names are accepted for reads but cannot be created.
+        // Avoid applying the catalog writer's stricter namespace validation.
+        if database.contains('$') {
+            return Ok(None);
+        }
         Ok(self
             .lookup_collection(database, collection)?
             .map(|metadata| crate::plan_cache::Namespace {

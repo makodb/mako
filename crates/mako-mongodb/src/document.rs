@@ -734,6 +734,9 @@ impl Context {
                 | "create" | "drop" | "dropDatabase") {
                 session.validate(name)?;
             }
+            if name == "planCacheClear" {
+                crate::plan_cache_clear::validate_namespace_prefix(command)?;
+            }
             if help {
                 if matches!(name, "findAndModify" | "findandmodify") {
                     return Ok(crate::find_modify::help());

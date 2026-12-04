@@ -347,6 +347,7 @@ from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_session_cases import plan_cache_session_metadata
 from plan_cache_metadata_cases import (plan_cache_deadline_validation, plan_cache_generic_metadata,
                                        plan_cache_duplicate_fields)
+from plan_cache_namespace_cases import plan_cache_namespace_cases
 from identifier_index_cases import identifier_index_cases
 from index_hint_cases import index_hint_cases
 from point_plan_cases import point_plan_cases
@@ -1378,6 +1379,7 @@ def main():
                     cache_clears += (plan_cache_deadline_validation(addresses, client)
                                      + plan_cache_generic_metadata(addresses, client)
                                      + plan_cache_duplicate_fields(addresses, client))
+                    cache_clears += plan_cache_namespace_cases(addresses, client)
                     identifier_indexes = identifier_index_cases(addresses, client)
                     index_hints = index_hint_cases(addresses, client)
                     point_plans = point_plan_cases(addresses, client)

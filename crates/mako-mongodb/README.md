@@ -1379,3 +1379,22 @@ generic options, namespaces, comment bounds, nonbinary collation, plan families,
 resource limits, replicated transactions and distributed execution remain under
 audit. The full-suite expectation is 1,227,948 Python checks including 24 safety
 checks and 68 Node scenarios; it is not a full-suite pass.
+
+
+## Plan-cache namespace validation
+
+`planCacheClear` now validates database names and collection prefixes after
+session validation and before help or run-time options. Empty collection names
+are rejected later, matching MongoDB's error order. Names with a leading dot or
+embedded null return the reference diagnostic, including when both are present.
+Cache lookups for database names containing `$` return no entry; those names
+cannot be created through the catalog writer.
+
+All 1,116 new namespace histories pass, resolving 135 baseline differences.
+Validation passes 281 Rust tests, formatting, strict Clippy/build, 13,991 distinct
+targeted Python checks and 68 Node scenarios. Evidence is indexed in
+`tests/mongodb/plan_cache_namespace_observations_provenance.json`. The full-suite
+expectation is now 1,229,064 Python checks including 24 safety checks and 68 Node
+scenarios, not a full-suite pass. Arbitrary-byte namespace handling, nested query
+duplicates, comment bounds, nonbinary collations, complete plan families,
+security, replication and distributed execution remain unfinished.
