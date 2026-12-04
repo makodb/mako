@@ -1352,6 +1352,30 @@ Rust tests, formatting, strict Clippy/build, 11,723 distinct targeted Python che
 and all 68 Node scenarios. Evidence is indexed in
 `tests/mongodb/plan_cache_session_observations_provenance.json`.
 
-Plan-cache support remains partial. Positive command deadlines, other generic
-options, duplicate-field behavior, nonbinary collations, complete plan families,
-replicated transactions and distributed cache administration remain unfinished.
+Plan-cache support remains partial. The update below adds deadlines and ordered
+metadata parsing. Nonbinary collations, complete plan families, replicated
+transactions and distributed cache administration remain unfinished.
+
+
+## Plan-cache deadlines and ordered metadata
+
+`planCacheClear` now honors positive `maxTimeMS` budgets, including time spent
+waiting for the storage gate. An expired request leaves the plan cache intact.
+Generic metadata follows MongoDB's validation order and duplicate-field rules;
+the command's own options use their first occurrence. The wire decoder retains
+those fields for command parsing. Clock metadata, read preferences, nested
+concerns, help requests and error precedence are covered by reference cases.
+
+All 1,536 new cases pass: 342 deadline, 814 generic metadata and 380 duplicate-field
+histories. The previous binary differed on 1,114 cases, including 380 connection
+closures. Validation passes 281 Rust tests, formatting, strict Clippy/build,
+13,115 distinct targeted Python checks and all 68 Node scenarios. Existing
+cache/cursor lifetime cases and the explicit-session driver check now exercise
+positive deadlines. Evidence is indexed in
+`tests/mongodb/plan_cache_metadata_observations_provenance.json`.
+
+This coverage does not complete the command. Nested query duplicates, remaining
+generic options, namespaces, comment bounds, nonbinary collation, plan families,
+resource limits, replicated transactions and distributed execution remain under
+audit. The full-suite expectation is 1,227,948 Python checks including 24 safety
+checks and 68 Node scenarios; it is not a full-suite pass.

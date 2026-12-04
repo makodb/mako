@@ -560,6 +560,7 @@ impl<'a> Input<'a> {
                         | b"connectionStatus"
                         | b"currentOp"
                         | b"killOp"
+                        | b"planCacheClear"
                 )
             );
         let ordered_documents = if ordered.is_some()

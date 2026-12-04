@@ -9,7 +9,7 @@ from identifier_or_cases import command
 
 
 def clear_command(mode, predicate, sort):
-    result = {'planCacheClear': 'rows'}
+    result = {'planCacheClear': 'rows', 'maxTimeMS': 60000}
     if mode in ['none', 'all']:
         return result
     result |= {'query': predicate, 'projection': {'value': 1}}

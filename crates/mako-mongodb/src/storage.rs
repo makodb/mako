@@ -2884,6 +2884,77 @@ mod tests {
     }
 
     #[test]
+    fn cache_clear_deadline_expires_while_waiting_for_the_gate_without_clearing_plans() {
+        use crate::document::{Context, Engine};
+        use crate::plan_cache::{Key, Plan};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let namespace = store
+            .transaction(&mut worker, |tx| {
+                tx.create_collection("deadline_cache", "rows")?;
+                Ok(tx.plan_cache_namespace("deadline_cache", "rows")?.unwrap())
+            })
+            .unwrap();
+        drop(worker);
+        let key = Key::new(&Query::parse(&doc! {}).unwrap(), vec![], None, false).unwrap();
+        for _ in 0..2 {
+            store.plan_cache.lock().unwrap().record(
+                namespace.clone(),
+                key.clone(),
+                Plan { index: 0, works: 1 },
+            );
+        }
+        let engine = Engine::new(Arc::clone(&store));
+        std::thread::scope(|scope| {
+            let (ready_tx, ready_rx) = mpsc::sync_channel(0);
+            let (go_tx, go_rx) = mpsc::sync_channel(0);
+            let (reply_tx, reply_rx) = mpsc::channel();
+            let engine = Arc::clone(&engine);
+            scope.spawn(move || {
+                let mut context = Context::new(engine).unwrap();
+                ready_tx.send(()).unwrap();
+                go_rx.recv().unwrap();
+                let response = context.execute(
+                    &doc! {"planCacheClear": "rows", "maxTimeMS": 10, "$db": "deadline_cache"},
+                    1,
+                );
+                let _ = reply_tx.send(response);
+            });
+            ready_rx.recv().unwrap();
+            let gate = store.gate.lock().unwrap();
+            go_tx.send(()).unwrap();
+            let reply = reply_rx.recv_timeout(Duration::from_secs(2));
+            // Release even after a failed timeout assertion so the worker can exit.
+            drop(gate);
+            let reply = reply.expect("cache clear must expire while the gate is still held");
+            assert_eq!(reply.get_i32("code"), Ok(50), "{reply:?}");
+            assert_eq!(reply.get_str("errmsg"), Ok("operation exceeded time limit"));
+        });
+        assert!(store
+            .plan_cache
+            .lock()
+            .unwrap()
+            .get(&namespace, &key)
+            .is_some());
+        let mut context = Context::new(engine).unwrap();
+        let reply = context.execute(
+            &doc! {"planCacheClear": "rows", "maxTimeMS": 60_000, "$db": "deadline_cache"},
+            1,
+        );
+        assert_eq!(reply.get_f64("ok"), Ok(1.0), "{reply:?}");
+        assert!(store
+            .plan_cache
+            .lock()
+            .unwrap()
+            .get(&namespace, &key)
+            .is_none());
+    }
+
+    #[test]
     fn clear_command_removes_warmed_choices_without_writing_or_affecting_other_namespaces() {
         use crate::document::{Context, Engine};
         use crate::plan_cache::Key;

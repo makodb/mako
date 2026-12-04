@@ -37,7 +37,48 @@ pub(crate) struct Request {
     pub database: Vec<u8>,
 }
 
+/// BasicCommand reads the first occurrence of its own options. Generic fields
+/// still use ordered IDL validation, including their null and duplicate rules.
+pub(crate) fn parse_legacy(fields: &Fields<'_>) -> Result<Request> {
+    let mut request = parse_fields(fields, true)?;
+    // IDL skips null optional occurrences, but BasicCommand subsequently reads
+    // the first original database element after generic validation succeeds.
+    if let Some(field) = fields.0.iter().find(|field| field.name == "$db") {
+        if field.is_null() {
+            return Err(Error::new(
+                13111,
+                "Location13111",
+                format!(
+                    "wrong type for field ($db) {} != string",
+                    crate::command::bson_type_name(&field.value)
+                ),
+            ));
+        }
+    }
+    let mut seen = HashSet::new();
+    for field in &fields.0 {
+        if (field.name == "stmtId" || !known_field(field.name.as_str(), true))
+            && seen.insert(&field.name)
+        {
+            request
+                .command
+                .insert(&field.name, field.value.as_ref().clone());
+        }
+    }
+    Ok(request)
+}
+
 pub(crate) fn parse(fields: &Fields<'_>) -> Result<Request> {
+    parse_fields(fields, false)
+}
+
+fn known_field(name: Option<&str>, legacy: bool) -> bool {
+    name.is_some_and(|name| {
+        FIELDS.contains(&name) || (legacy && matches!(name, "$configTime" | "$topologyTime"))
+    })
+}
+
+fn parse_fields(fields: &Fields<'_>, legacy: bool) -> Result<Request> {
     let mut session = Metadata::default();
     let mut seen = HashSet::new();
     let mut command = Document::new();
@@ -45,7 +86,7 @@ pub(crate) fn parse(fields: &Fields<'_>) -> Result<Request> {
     for field in &fields.0 {
         let key = field.name.as_str();
         let value = field.value.as_ref();
-        if !key.is_some_and(|key| FIELDS.contains(&key)) || key == Some("stmtId") {
+        if !known_field(key, legacy) || key == Some("stmtId") {
             command.insert(&field.name, value.clone());
             continue;
         }
@@ -76,6 +117,9 @@ pub(crate) fn parse(fields: &Fields<'_>) -> Result<Request> {
                 if !matches!(value, Bson::Document(_)) {
                     return Err(wrong_type(&path, value, "object"));
                 }
+            }
+            Some("$configTime" | "$topologyTime") if !matches!(value, Bson::Timestamp(_)) => {
+                return Err(wrong_type(&path, value, "timestamp"));
             }
             _ => session.parse_field(key.expect("recognized metadata field"), value, true)?,
         }

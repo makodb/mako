@@ -26,43 +26,15 @@ pub(crate) fn help_requested(command: &Document) -> Result<bool> {
 pub(crate) struct Request<'a> {
     pub database: &'a str,
     pub collection: &'a str,
+    pub deadline: Option<std::time::Instant>,
 }
 
 impl<'a> Request<'a> {
-    pub fn parse(command: &'a Document) -> Result<Self> {
-        crate::command::validate_generic_fields(command)?;
-        // The dispatcher has already validated and attached session metadata.
-        // These other generic options still require separate implementation.
-        for field in [
-            "stmtId",
-            "stmtIds",
-            "$clusterTime",
-            "$configTime",
-            "$topologyTime",
-            "encryptionInformation",
-        ] {
-            if command.contains_key(field) {
-                return Err(Error::unsupported(format!("{field} is not implemented")));
-            }
-        }
-        if let Some(value) = command.get("maxTimeMS") {
-            let count = crate::key::numeric_i64(value)?
-                .ok_or_else(|| Error::bad_value("maxTimeMS must be a number"))?;
-            if !(0..=i64::from(i32::MAX)).contains(&count) {
-                return Err(Error::bad_value(format!(
-                    "{count} value for maxTimeMS is out of range [0, 2147483647]"
-                )));
-            }
-            if crate::compare::compare(value, &Bson::Int64(count))? != Ordering::Equal {
-                return Err(Error::bad_value(
-                    "maxTimeMS must be an integer in [0, 2147483647]",
-                ));
-            }
-            if count != 0 {
-                return Err(Error::unsupported("command deadlines are not implemented"));
-            }
-        }
-        crate::read_metadata::local_concern(command, "planCacheClear", None)?;
+    pub fn parse(command: &'a Document, raw: Option<&[u8]>) -> Result<Self> {
+        // Generic metadata, routing and session attachment precede this parser.
+        crate::command::validate_database_field(command)?;
+        let deadline = crate::read_metadata::deadline(command)?;
+        crate::read_metadata::local_concern(command, "planCacheClear", raw)?;
         if command.contains_key("writeConcern") {
             return Err(Error::new(
                 72,
@@ -97,6 +69,7 @@ impl<'a> Request<'a> {
         Ok(Self {
             database: command.get_str("$db").unwrap(),
             collection,
+            deadline,
         })
     }
 }
@@ -173,6 +146,9 @@ fn object(command: &Document, field: &str) -> Result<Document> {
             .enumerate()
             .map(|(index, value)| (index.to_string(), value.clone()))
             .collect()),
-        _ => Err(Error::bad_value(format!("field {field} must be an object"))),
+        _ => Err(Error::bad_value(format!(
+            "{}field {field} must be an object",
+            if field == "query" { "required " } else { "" }
+        ))),
     }
 }

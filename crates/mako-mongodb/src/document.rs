@@ -668,7 +668,8 @@ impl Context {
             name,
             "find" | "aggregate" | "count" | "distinct" | "getMore"
         );
-        let prepared = if collection_read {
+        let prepared_metadata = collection_read || name == "planCacheClear";
+        let prepared = if prepared_metadata {
             let parse = || {
                 let fields = match raw {
                     Some(raw) => crate::request_fields::Fields::raw(
@@ -677,7 +678,11 @@ impl Context {
                     )?,
                     None => crate::request_fields::Fields::borrowed(command),
                 };
-                crate::request_metadata::parse(&fields)
+                if name == "planCacheClear" {
+                    crate::request_metadata::parse_legacy(&fields)
+                } else {
+                    crate::request_metadata::parse(&fields)
+                }
             };
             match parse() {
                 Ok(request) => Some(request),
@@ -697,7 +702,7 @@ impl Context {
             .as_ref()
             .filter(|_| name != "distinct")
             .unwrap_or(command);
-        if collection_read {
+        if prepared_metadata {
             let validation = crate::request_metadata::api(command)
                 .and_then(|_| validate_api(command))
                 .and_then(|_| crate::read_metadata::command_preference(command, raw));
@@ -718,7 +723,7 @@ impl Context {
             } else {
                 validate_api(command)?;
             }
-            if !collection_read {
+            if !prepared_metadata {
                 crate::session::routing(command)?;
             }
             // Typed commands initialize session semantics after their IDL
@@ -875,7 +880,7 @@ impl Context {
                     )
                 })?
             }
-            "planCacheClear" => self.clear_plan_cache(command),
+            "planCacheClear" => self.clear_plan_cache(command, raw),
             "drop" => self.drop_collection(command),
             "dropDatabase" => self.drop_database(command),
             "renameCollection" => self.rename_collection(command),
@@ -943,9 +948,11 @@ impl Context {
         Ok(doc! {"n": count, "ok": 1.0})
     }
 
-    fn clear_plan_cache(&mut self, command: &Document) -> Result<Document> {
+    fn clear_plan_cache(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
         use crate::plan_cache_clear::{Request, Selection};
-        let request = Request::parse(command)?;
+        let request = Request::parse(command, raw)?;
+        crate::operation::set_deadline(request.deadline);
+        crate::session_cache::check_interrupt()?;
         let context = self
             .engine
             .store
@@ -959,7 +966,9 @@ impl Context {
             };
             // Collection lookup precedes shape parsing. The gate serializes
             // catalog changes; the cache epoch prevents old reads repopulating it.
-            match Selection::parse(command, &context)? {
+            let selection = Selection::parse(command, &context)?;
+            crate::session_cache::check_interrupt()?;
+            match selection {
                 Selection::All => tx.plan_cache()?.clear(&namespace, None),
                 Selection::Shape(key) => tx.plan_cache()?.clear(&namespace, Some(&key)),
                 Selection::Uncached => (),

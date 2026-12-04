@@ -5705,3 +5705,41 @@ frozen runs retain their original sources, including their session gap. Command
 statuses remain 36 partial and 124 pending, with completion and inventory-audit
 flags false. Other plan-cache options, deadlines, duplicate fields, complete plan
 families, security, replication and distributed execution remain unfinished.
+
+
+### Plan-cache deadlines, ordered metadata and duplicate fields
+
+PlanCacheClear now uses ordered generic metadata parsing before session
+attachment, while its BasicCommand options retain their first occurrences.
+The wire decoder preserves original duplicate fields for this command. Parsing
+matches null handling, type-before-duplicate errors, clock metadata, nested
+read concerns, read preferences, help precedence and the first original database
+field. Positive maxTimeMS uses the shared operation deadline and gate interruption.
+A native contention test verifies expiration without cache mutation, followed by
+a successful clear with a positive budget.
+
+All 1,536 new reference histories pass: 342 deadlines, 814 generic metadata and
+380 duplicate-field cases. The baseline matched 422 and differed on 1,114,
+including 380 connection closures. The first capture helper could not record
+closures; its failed attempt remains preserved. A generator correction keeps the
+command name first, and an extension adds 30 clock-duplicate cases. The first
+native attempt passed all tests but failed a Clippy style check. A later runtime
+attempt exposed 76 remaining errors; the final build resolves them. No comparator
+rules were relaxed to obtain passing results.
+
+Validation passes all 281 Rust tests, formatting, strict Clippy/build and 68 Node
+scenarios. The targeted runtime passes 2,647 checks, the registered session suite
+10,228 and the cache-lifetime run 254. Excluding 14 repeated protocol checks gives
+13,115 distinct targeted Python passes. All 240 cache/cursor lifetime histories
+now clear plans with positive maxTimeMS; the explicit-session Node scenario also
+uses a positive budget. Captures, failed attempts, executable/source bindings and
+closed artifacts are indexed in
+`tests/mongodb/plan_cache_metadata_observations_provenance.json`.
+
+Full-suite expectations become 1,227,948 Python checks including 24 safety checks
+and 68 Node scenarios. These are expectations, not a full-suite pass. The five
+earlier frozen full runs retain their original sources. Command statuses remain
+36 partial and 124 pending; completion and inventory-audit flags remain false.
+Remaining plan-cache work includes nested query duplicates, broader generic and
+namespace validation, comment bounds, nonbinary collations, complete plan
+families, resource/failure audits, security, replication and distributed execution.
