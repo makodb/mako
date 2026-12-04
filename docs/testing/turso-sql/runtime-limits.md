@@ -768,12 +768,9 @@ blob literal as NULL. A callback probe verifies that later row expressions still
 run after aggregate accumulation overflows. A later callback error takes
 precedence. The C API now preserves that error text without a Rust prefix.
 
-The 34-case suite now has two printf differences. All seven added callback
-observations match SQLite, including window rows, call counts and diagnostics.
-All 31 executor unit tests pass. Core Clippy introduces no diagnostics and
-retains 104 baseline findings; it is not a strict pass. Binding and callback
-ownership, metadata, reset behavior, checks before column allocation, wider SQL
-and native qualification remain open for the value-limit draft.
+The aggregate changes pass all seven added callback observations, including
+window rows, call counts and diagnostics. All 31 executor unit tests, 2,620
+window cases and 75 ordered-set cases pass before the formatter changes below.
 
 A wider 28-case printf probe exposes eleven differences. It includes field
 width, precision, multibyte characters, quoting, ignored conversions and results
@@ -782,8 +779,40 @@ built from several pieces. Instrumenting the pinned SQLite source preserves all
 For a 32-byte connection limit, a small first append obtains a 128-byte allocation;
 a subsequent append can fit that buffer even when a single append would fail.
 A large precision can also fail temporary allocation before trailing zeroes are
-removed. The next implementation must account for those behaviors and broader
-allocation settings; a final-output length comparison alone is insufficient.
+removed.
+
+The formatter now checks each buffer growth and conversion scratch size before
+allocation. Space padding, literal runs and repeated characters retain SQLite's
+append order. SQL formatting uses the pinned build's default 128/1200-byte
+lookaside classes; C formatting uses a separate heap policy. Configurable
+lookaside, pool exhaustion and platform heap rounding remain unqualified.
+
+A 146-case comparison across ten length limits initially has 101 differences.
+The accumulator changes leave ten, all caused by the previous precision or
+width caps. A separate ten-case probe exposes seven field-parsing differences.
+The follow-up removes those caps, parses decimal fields with SQLite's 32-bit
+wrap behavior, and treats the minimum signed star precision as unspecified.
+All 225 observations in the five focused C suites now match SQLite. All 176
+existing raw C formatting observations also match. The final tree is
+`a6c72483fe3a6c16bbfb79e3179ac2d3069c3f94`, with 13 changed files relative to
+the frozen source-expansion tree. It passes all 40 formatter unit tests and
+308 SQL cases. The new SQL file fails all 13 intended cases on the earlier
+binary, then passes after the fixes. Strict C binding lint passes. Core Clippy
+introduces no diagnostics and retains 104 baseline findings; it is not a strict
+pass. Five introduced diagnostics and an extra blank line at EOF were corrected
+before the final qualification.
+
+The next probe changes a prepared statement's length bound between executions.
+The first attempt requests eight bytes, which SQLite clamps to its minimum of
+30; it exposes three retained-message differences. The corrected probe uses
+64-byte literals with bounds of 256 and 32. Its 48 observations expose 11 result
+differences and ten retained-error-message differences. SQLite converts a
+successfully initialized String8 instruction to String, retaining that state
+across resets. The draft still checks each literal on every execution. The
+implementation must distinguish statement reset, reprepare, cached programs
+and trigger subprograms. Binding and callback ownership, metadata, checks before
+column allocation and native qualification also remain open. Mainline fetch 34
+confirms `ad12db5ee` is already included.
 
 ## Source and records
 
@@ -1138,3 +1167,14 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-value-accumulator-units-01.json`, `sql-limits-core-clippy-audit-28.json` | All 31 executor unit tests pass; no new core diagnostics, strict core lint still fails |
 | `sql-printf-lengths-before-01.json`, `sql-printf-length-trace-01.json` | 28 formatting cases, eleven differences; instrumented SQLite preserves the reference results and traces allocation checks |
 | `sql-limits-mainline-33.json` | Mainline already included; no merge required |
+| `sql-value-aggregate-sql-01.json` | Pre-formatter value draft passes 2,620 window cases and 75 ordered-set cases |
+| `sql-printf-limits-edit-01.json` through `sql-printf-limits-edit-04.json` | Bounded formatting, field parsing, cap removal and lint corrections; initial syntax/constant build errors retained |
+| `sql-value-limits-after-05.json` through `sql-value-limits-after-08.json` | Initial build error, focused improvements and final 225 matching C observations |
+| `sql-printf-growth-before-01.json`, `sql-printf-growth-after-01.json` | 146 allocation-boundary cases; 101 initial differences decrease to ten before cap removal |
+| `sql-printf-numeric-fields-before-01.json` | Ten field-parsing cases expose seven differences |
+| `sql-printf-caps-sql-before-01.json`, `sql-printf-limits-qualification-01.json` | All 13 new SQL cases fail before the fix; final 40 unit tests, 308 SQL cases and strict C binding lint pass |
+| `sql-printf-c-controls-01.json`, `sql-printf-c-controls-02.json` | All 176 existing C formatting observations match before and after lint corrections |
+| `sql-limits-core-clippy-audit-29.json`, `sql-limits-core-clippy-audit-30.json` | Five new findings corrected; final core audit has no new diagnostics, strict command still fails |
+| `sql-value-limits-review-03.json`, `sql-value-limits-review-04.json` | EOF whitespace failure retained; final source tree and passing diff check |
+| `sql-literal-limit-histories-before-01.json`, `sql-literal-limit-histories-before-02.json` | Minimum-bound control and 48 corrected lifecycle observations; 21 differences remain |
+| `sql-limits-mainline-34.json` | Mainline already included; no merge required |

@@ -511,22 +511,26 @@ rows across both engines. Each engine passes 55 selected checks and 26,887 C
 observations, with production/fixture builds and strict owned SQL/C API Clippy.
 Final source hashes match. The archived source-expansion checkpoint retains the
 full patch, provider files and evidence. The original qualified source and
-provider remain unchanged. Mainline fetch 33 confirms the latest commit is included.
+provider remain unchanged. Mainline fetch 34 confirms the latest commit is included.
 
 Value-length work uses an independent checkout. Its 34-case C baseline has
 25 differences after short aliases separate value limits from result names.
 Checks for literals, scalar results, concatenation, blob allocation, records,
-columns and aggregate output reduce that to two printf differences. All seven
-new callback observations match, preserving later input evaluation after an
-aggregate length failure and the exact callback error text. All 31 executor
-unit tests pass and core lint introduces no findings.
+columns, aggregate output and formatting now match all 225 focused C observations.
+The callback cases preserve later input evaluation after an aggregate length
+failure and the exact callback error text. Before the formatting changes, the
+value draft passes 31 executor tests, 2,620 window cases and 75 ordered-set cases.
 
-A wider printf probe retains eleven differences in 28 cases. A source trace
-shows SQLite checks buffer growth and temporary formatting allocations, which
-can differ from the final result length. Those formatting rules, broader
-allocation settings, API lifecycle and native value-limit checks remain before
-qualifying the length category. Runtime integration and the remaining
-compatibility/recovery gates are still open.
+Formatting now checks accumulator growth and conversion scratch buffers before
+allocation. It preserves append order and replaces the old width and precision
+caps with the connection bound. The final formatting draft passes 40 unit tests,
+308 SQL tests and 176 existing C formatting observations. Core lint introduces
+no diagnostics but retains 104 baseline findings; strict C binding lint passes.
+Configurable lookaside, allocator pressure, statement lifecycle and native
+value-limit qualification remain open. A 48-observation reset probe exposes
+11 result differences and ten retained-error-message differences. This is the
+next value-limit work. Runtime integration and the remaining compatibility and
+recovery gates are still open.
 
 The next work covers window expression depths, cold schema loading, VALUES
 syntax and row/schema diagnostics. Unnamed SELECT numbering also remains.
