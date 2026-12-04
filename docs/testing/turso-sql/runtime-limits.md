@@ -1363,7 +1363,31 @@ native run is in progress. A separate 61-observation sibling-statement probe
 finds seven remaining differences: six paused SELECT cases lose their remaining
 rows, and direct ROLLBACK returns BUSY with a paused RETURNING statement where
 SQLite permits rollback. Both direct ROLLBACK failures also reproduce on the
-parent checkpoint. These gaps remain open. No runtime draft is integrated yet.
+parent checkpoint. No runtime draft is integrated yet.
+
+The child `/build/turso-result-sibling-draft` addresses the reader failures.
+The native before-fix probe found ten main-table reader differences across its
+four groups. Its TEMP explicit-reader group found six differences in 16
+observations, including direct ROLLBACK. The logical model reproduced a missing
+transaction when the reader resumed. Retaining the read view fixes that model
+and passes all 187 logical-storage tests before the local-pager changes.
+
+The local pager now saves cursor positions before full or savepoint rollback
+restores pages. It finishes overflow-key reads before changing those pages.
+If a full rollback cannot save a cursor, rollback still releases its locks and
+the affected cursors keep reporting the error. The 120-case regression covers
+main/TEMP tables, table and index scans in both directions, five data changes,
+and both rollback forms. Release and debug SQLite agree on every case. Before
+the fix, 72 cases differed and 36 of those crashed. All 120 now match.
+
+The child passes 1,882 core tests with nine existing ignores, including the
+cursor-save failure and lock-release regression. The initial test assertion
+did not account for boxed errors; that compile failure is retained separately.
+All 32,106 selected C observations match. Each full 61-case callback probe now
+has one remaining difference, local-storage ROLLBACK with paused RETURNING.
+Broader frontend checks are running. Native after-fix qualification remains
+pending while the frozen parent completes. Mainline fetch 53 still finds
+`ad12db5ee` already included.
 
 ## Source and records
 
@@ -1860,3 +1884,10 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-result-transaction-qualification-01.json`, `sql-limits-core-clippy-audit-47.json` | Full frontend regression selection passes; no new core lint findings |
 | `sql-result-transaction-checkpoint-01.json` | Committed transaction source, hashes and patch archives |
 | `sql-result-transaction-provider-preparation-01.json` | Independent 86-suite provider prepared; native qualification running |
+| `sql-result-sibling-native-before-01.json`, `sql-result-sibling-temp-native-before-01.json` | Native reader failures before the child fix, including TEMP rollback |
+| `sql-result-sibling-model-before-01.json`, `sql-result-sibling-model-after-01.json`, `sql-result-sibling-logical-after-01.json` | Failing reader model, focused correction and 187 passing logical-storage controls |
+| `sql-rollback-reader-position-before-01.json`, `sql-rollback-reader-position-before-02.json`, `sql-rollback-reader-position-after-01.json` | Retained initial partial output; 120-case baseline with 72 failures and corrected full comparison |
+| `sql-result-sibling-after-01.json`, `sql-result-sibling-temp-after-01.json` | Main/TEMP callback probes each retain one local ROLLBACK/RETURNING difference |
+| `sql-result-sibling-core-after-01.json`, `sql-result-sibling-core-after-02.json` | Retained test compile failure; corrected suite passes 1,882 tests |
+| `sql-result-sibling-c-after-01.json` | All 32,106 selected C observations match |
+| `sql-limits-mainline-52.json`, `sql-limits-mainline-53.json` | Mainline already included; no merge required |

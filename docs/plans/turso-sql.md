@@ -46,13 +46,18 @@ in the error-code fixture. Its partial output and history are retained.
 
 Native qualification of the new transaction checkpoint is running through an
 independent provider on both engines. Smaller fixture groups preserve every
-original scenario while keeping the same deadline per group. A separate draft
-is investigating seven differences in 61 sibling-statement observations:
-paused readers lose rows after rollback, and direct ROLLBACK incorrectly returns
-BUSY with a paused RETURNING statement. The frontend inventory still has 157
+original scenario while keeping the same deadline per group. The separate
+`turso-result-sibling-draft` now preserves Mako readers' views and saves local
+cursor positions before rollback restores pages. Its expanded 120-case probe
+originally had 72 mismatches, including 36 crashes. All 120 now match SQLite,
+and all 32,106 selected C observations and 1,882 core tests pass. Broader frontend
+qualification is running; native qualification of this change is pending.
+The two full 61-case main/TEMP callback probes each retain one local-storage
+difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
+The frontend inventory still has 157
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-51 found `ad12db5ee` already included; no merge was required.
+53 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
 Full compatibility is incomplete. The
