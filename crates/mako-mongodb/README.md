@@ -1613,3 +1613,36 @@ An expanded 1,080-case probe found 300 reply differences across delete,
 update and find-and-modify, including diagnostic text. All probes use the preceding
 point binary. The failure captures and frozen database are preserved. The remaining frozen
 full runs are independent evidence for their own source snapshots.
+
+
+## Write-expression error order
+
+Delete and update scans now clear expression caches after optimizing their query.
+Delete also clears the original matcher before it is copied, so a staged row
+that changes across a transaction yield is rechecked without stale cached
+operands. These changes preserve evaluation order and errors in set expressions.
+The first-operand error for `$setIsSubset` now includes MongoDB's exact type
+diagnostic.
+
+The 1,080 new comparisons cover delete one/many, update one/many and find-and-modify
+remove/update across collection states, selectors and hints. Complete decoded
+BSON replies match MongoDB 8.0.38; raw command/reply bytes are retained. They fix
+the 300 differences found by the baseline probe. All 21 original regression cases
+also pass, including the three failures from the older read-preference full run.
+Tests verify failed writes preserve documents and collection existence. A native
+test changes a staged document across a real transaction boundary and checks
+that a recheck error preserves both the row and WAL position.
+
+Validation passes 74,313 distinct targeted Python checks, 316 Rust tests,
+formatting, strict Clippy/build and all 69 Node scenarios. The initial Python
+runner incorrectly replaced imported expression executors and a four-argument
+capture hook with a two-argument recorder. Its 11 failed groups were rerun on the
+same binary with corrected hooks; the failed attempt remains in the evidence.
+The 14 repeated protocol checks are counted only once. Source manifests and
+captures are recorded in `tests/mongodb/write_expression_cache_observations_provenance.json`.
+
+Full-suite expectations are 1,242,052 Python checks including 24 safety checks
+and 69 Node scenarios. This is not a full-suite pass. The aggregate empty-branch
+cursor-exhaustion difference remains open, as do the broader command, optimizer,
+error, resource, security, replication and distributed audits. Inventory status
+remains 38 partial and 122 pending commands; completion and inventory audit are false.

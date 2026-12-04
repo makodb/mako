@@ -27,6 +27,7 @@ from explain_sort_bounds_cases import explain_sort_bounds
 from explain_point_cases import explain_point_forms
 from explain_point_values_cases import explain_point_values
 from explain_identifier_cases import explain_index_points, explain_identifier_ranges, explain_identifier_values
+from expression_set_write_cases import expression_set_write_plans
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1242,6 +1243,7 @@ def main():
                                        + expression_set_execution(addresses, client)
                                        + expression_set_nested(addresses, client)
                                        + expression_set_matches(addresses, client)
+                                       + expression_set_write_plans(addresses, client)
                                        + expression_set_updates(addresses, client)
                                        + expression_set_variables(addresses, client)
                                        + expression_set_group_keys(addresses, client)

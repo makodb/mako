@@ -712,8 +712,7 @@
         "cancellation, timeouts and distributed delete execution",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
         "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
-        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
-        "Write-plan expression caches change setIsSubset errors and can skip a later setEquals operand error; the 1080-case write probe also identifies diagnostic text differences."
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -766,7 +765,9 @@
         "crates/mako-mongodb/src/storage/record_sequence.rs",
         "crates/mako-mongodb/tests/record_order.rs",
         "tests/mongodb/record_order_cases.py",
-        "tests/mongodb/record_sequence_observations_provenance.json"
+        "tests/mongodb/record_sequence_observations_provenance.json",
+        "tests/mongodb/expression_set_write_cases.py",
+        "tests/mongodb/write_expression_cache_observations_provenance.json"
       ]
     },
     "distinct": {
@@ -1188,8 +1189,7 @@
         "schema validation, document validation bypass and write concern variants",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
-        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
-        "setIsSubset first-operand diagnostic text is incomplete in the 1080-case write probe."
+        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -1214,7 +1214,9 @@
         "crates/mako-mongodb/src/storage/record_sequence.rs",
         "crates/mako-mongodb/tests/record_order.rs",
         "tests/mongodb/record_order_cases.py",
-        "tests/mongodb/record_sequence_observations_provenance.json"
+        "tests/mongodb/record_sequence_observations_provenance.json",
+        "tests/mongodb/expression_set_write_cases.py",
+        "tests/mongodb/write_expression_cache_observations_provenance.json"
       ]
     },
     "flushRouterConfig": {
@@ -1914,8 +1916,7 @@
         "ordinary and bulk writes share index-aware selection; remaining competing planner alternatives, cache/explain, yielding, interruption and concurrency/resource audits remain open",
         "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
-        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
-        "Multi-update write-plan expression caches change setIsSubset errors and can skip a later setEquals operand error; setIsSubset diagnostic text is incomplete."
+        "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -1983,7 +1984,9 @@
         "tests/mongodb/record_order_cases.py",
         "tests/mongodb/record_sequence_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/expression_set_write_cases.py",
+        "tests/mongodb/write_expression_cache_observations_provenance.json"
       ]
     },
     "updateRole": {
@@ -5074,7 +5077,8 @@
     "Find explain now includes blocking natural-scan sorts, limit absorption, measured per-stage counters and actual spill events. Field-only projections move before unbounded sorts when sort values are preserved, sharing the ordinary find path. All 3303 new checks pass within 8254 targeted Python checks, with 313 Rust tests, strict Clippy/build and 69 Node scenarios. Four valid envelope parsing budgets were enlarged after a captured legitimate reference timeout; all 389 recaptured reply BSON values match the prior fixture. Full-suite expectations are 1237228 Python checks including 24 safety checks, not a full-suite pass. The inventory remains 38 partial/122 pending and incomplete. See tests/mongodb/explain_sort_observations_provenance.json.",
     "Explain now recognizes equivalent single _id equality forms without sort/hint/skip, and projected nonliteral points report measured FETCH/IXSCAN stages with typed point bounds. All 558 new Python cases pass within 8812 targeted checks; 313 Rust tests, strict Clippy/build and 69 Node scenarios pass. Comparisons include index metadata/bounds, exact BSON command echo and stable exotic BSON scalars. Full-suite expectations are 1237786 Python checks including 24 safety checks, not a full-suite pass. The inventory remains 38 partial/122 pending and incomplete. See tests/mongodb/explain_point_observations_provenance.json.",
     "Identifier scan explain supports hinted/range/sorted/skipped plans with measured reads and exact-bound skip before fetch. All 3186 new cases pass within 29495 targeted Python checks, with 314 Rust tests and 69 Node scenarios. Full-suite expectation 1240972 includes 24 safety checks and is not a full pass. The earlier regex candidate also completed its 96 deferred resource comparisons. The older read-preference full run found three delete-expression differences, independently reproduced on point checkpoint 620f64707. See tests/mongodb/explain_identifier_observations_provenance.json.",
-    "The broader identifier_range_cases run failed on one aggregate empty-OR cursor exhaustion difference also reproduced by point checkpoint 620f64707. Main-run passed checks and separate pagination/large-key passes are counted; successful subgroups within the failed group are excluded. Overall runtime validation is not fully green."
+    "The broader identifier_range_cases run failed on one aggregate empty-OR cursor exhaustion difference also reproduced by point checkpoint 620f64707. Main-run passed checks and separate pagination/large-key passes are counted; successful subgroups within the failed group are excluded. Overall runtime validation is not fully green.",
+    "Write scans clear expression caches after optimization; delete rechecks also use an uncached original matcher. The 1080 complete write-reply comparisons and all 21 original cases pass, resolving the 300 baseline differences and three older read-preference full-run failures. Validation: 74313 distinct targeted Python checks, 316 Rust tests, 69 Node scenarios. Eleven runner-hook failures were retried on the same binary and passed. Full expectation 1242052 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/write_expression_cache_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

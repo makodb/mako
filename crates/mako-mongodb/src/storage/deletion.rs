@@ -41,9 +41,10 @@ pub(crate) struct DeleteProgress {
 }
 
 impl DeleteCursor {
-    pub fn new(query: Query, generation: Option<[u8; 12]>, one: bool) -> Result<Self> {
+    pub fn new(mut query: Query, generation: Option<[u8; 12]>, one: bool) -> Result<Self> {
+        // Both the scan and a later recheck use collection-query semantics.
+        query.clear_expression_caches();
         let mut scan = query.clone();
-        scan.clear_expression_caches();
         if scan.uses_expression() {
             scan.prepare_expression_constants(scan.identifier_bounds()?.is_some());
         }
@@ -583,6 +584,27 @@ mod tests {
         fn position(&self) -> u64 {
             self.store.database.applied().unwrap().index
         }
+    }
+
+    #[test]
+    fn yielded_deletes_preserve_expression_errors_after_a_row_changes() {
+        let mut fixture = Fixture::new([doc! {"_id":0,"v":[9],"den":1}]);
+        let mut cursor = fixture.cursor(
+            doc! {"$expr":{"$setEquals":["$v",[{"$divide":[9,"$den"]}],[9]]}},
+            false,
+        );
+        let staged = fixture.advance(&mut cursor).unwrap();
+        assert_eq!(staged.deleted, 0);
+        assert!(!staged.done);
+        fixture.update(0, doc! {"v":[1],"den":0});
+        let before = fixture.position();
+        let error = fixture
+            .advance(&mut cursor)
+            .err()
+            .expect("rechecked division error");
+        assert_eq!(error.code, 2);
+        assert_eq!(fixture.position(), before);
+        assert_eq!(fixture.rows(), vec![doc! {"_id":0,"v":[1],"den":0}]);
     }
 
     #[test]

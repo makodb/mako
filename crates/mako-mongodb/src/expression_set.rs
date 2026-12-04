@@ -310,6 +310,13 @@ fn constant(expression: &Expression) -> Option<Option<&Value>> {
 fn array(value: Option<&Value>, code: i32) -> Result<&[Value]> {
     match value.map(Value::data) {
         Some(Data::Array(values)) => Ok(values),
+        _ if code == 17046 => Err(error(
+            code,
+            &format!(
+                "both operands of $setIsSubset must be arrays. First argument is of type: {}",
+                super::inspection::type_name(value)
+            ),
+        )),
         _ => Err(error(code, "set expression requires array operands")),
     }
 }

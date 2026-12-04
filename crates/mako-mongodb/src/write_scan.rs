@@ -65,6 +65,9 @@ impl Cursor {
         let mut plan = Plan::Empty;
         if generation.is_some() {
             query.optimize().map_err(Error::before_execution)?;
+            // Optimizing a cloned query can rebuild private set/lookup caches.
+            // Query execution reparses these operators without those caches.
+            query.clear_expression_caches();
             let natural = hint.natural_direction()?;
             let mut indexes = Vec::new();
             if let Hint::Index(value) = hint {

@@ -47,6 +47,18 @@ for (const address of JSON.parse(process.argv[2])) {
         }).toArray();
         assert.deepEqual(boundFind, [{r: [1, 4]}]);
         await assert.rejects(rows.find({$expr: {$setIsSubset: ['$_id', []]}}).toArray(), e => e.code === 17046);
+        for (const operation of [
+            query => rows.deleteOne(query), query => rows.deleteMany(query),
+            query => rows.updateOne(query, {$set: {changed: true}}),
+            query => rows.updateMany(query, {$set: {changed: true}}),
+        ]) {
+            await assert.rejects(operation({$expr: {$setIsSubset: ['$missing', [1]]}}), e =>
+                e.code === 17046 && e.message === 'both operands of $setIsSubset must be arrays. First argument is of type: missing');
+            await assert.rejects(operation({$expr: {$setEquals: ['$a', {$divide: ['$n', 0]}, [9]]}}), e =>
+                e.code === 2 && e.message === "can't $divide by zero");
+        }
+        assert.equal(await rows.countDocuments(), 2);
+        assert.equal(await rows.countDocuments({changed: {$exists: true}}), 0);
         await assert.rejects(rows.aggregate([{$project: {r: {$setIsSubset: ['$_id', []]}}}]).toArray(), e => e.code === 17310);
         await assert.rejects(rows.aggregate([{$group: {_id: null, r: {$first: {$setIsSubset: ['$_id', []]}}}}]).toArray(), e => e.code === 7158100);
         const skipped = await rows.aggregate([{$group: {_id: null,

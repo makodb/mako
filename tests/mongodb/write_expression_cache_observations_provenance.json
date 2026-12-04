@@ -1,0 +1,475 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "a91487747ce50ab4eeca27644de71ca67b32be23",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-write-expression-cache-v1",
+  "candidate_sha256": "34929eebf4a8c6e95066d1726411f9243939910bf90020c3ec993eb14babec4e",
+  "validation": {
+    "rust_tests": 316,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 1080,
+    "runtime_v1": {
+      "exit": 1,
+      "checks": 24147,
+      "results": {
+        "protocol_cases": 14,
+        "expression_set_write_plans": 1080,
+        "expression_set_matches": 21,
+        "expression_set_parser": 2520,
+        "expression_set_values": null,
+        "expression_set_order": null,
+        "expression_set_folding": 12152,
+        "expression_set_execution": null,
+        "expression_set_nested": null,
+        "expression_lookup_parser": 2304,
+        "expression_lookup_truth": null,
+        "expression_lookup_membership": null,
+        "expression_lookup_bounds": null,
+        "expression_lookup_spans": null,
+        "expression_lookup_order": null,
+        "expression_lookup_folding": 3780,
+        "expression_lookup_raw": null,
+        "find_modify_commands": 296,
+        "find_modify_phases": 94,
+        "find_modify_selection": null,
+        "find_modify_diagnostics": 156,
+        "find_modify_field_order": 60,
+        "statement_scans": 672,
+        "statement_hints": 432,
+        "statement_options": 548,
+        "bulk_write_constant_queries": 18
+      }
+    },
+    "runtime_retry_v2": {
+      "exit": 0,
+      "checks": 50180,
+      "results": {
+        "protocol_cases": 14,
+        "expression_set_values": 2520,
+        "expression_set_order": 4500,
+        "expression_set_execution": 144,
+        "expression_set_nested": 3276,
+        "expression_lookup_truth": 9360,
+        "expression_lookup_membership": 16740,
+        "expression_lookup_bounds": 3132,
+        "expression_lookup_spans": 2646,
+        "expression_lookup_order": 2232,
+        "expression_lookup_raw": 432,
+        "find_modify_selection": 5184
+      }
+    },
+    "merged_results": {
+      "protocol_cases": 14,
+      "expression_set_write_plans": 1080,
+      "expression_set_matches": 21,
+      "expression_set_parser": 2520,
+      "expression_set_values": 2520,
+      "expression_set_order": 4500,
+      "expression_set_folding": 12152,
+      "expression_set_execution": 144,
+      "expression_set_nested": 3276,
+      "expression_lookup_parser": 2304,
+      "expression_lookup_truth": 9360,
+      "expression_lookup_membership": 16740,
+      "expression_lookup_bounds": 3132,
+      "expression_lookup_spans": 2646,
+      "expression_lookup_order": 2232,
+      "expression_lookup_folding": 3780,
+      "expression_lookup_raw": 432,
+      "find_modify_commands": 296,
+      "find_modify_phases": 94,
+      "find_modify_selection": 5184,
+      "find_modify_diagnostics": 156,
+      "find_modify_field_order": 60,
+      "statement_scans": 672,
+      "statement_hints": 432,
+      "statement_options": 548,
+      "bulk_write_constant_queries": 18
+    },
+    "duplicate_protocol_checks_excluded": 14,
+    "distinct_targeted_python": 74313,
+    "node_scenarios": 69,
+    "all_requested_runtime_groups_passed": true
+  },
+  "source_binding": {
+    "native_manifest": "write-expression-cache-native-v1-inputs.json",
+    "runtime_manifests": [
+      "write-expression-cache-runtime-v1-inputs.json",
+      "write-expression-cache-runtime-v2-inputs.json",
+      "write-expression-cache-node-all-v1_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/write_expression_cache_observations_provenance.json"
+    ]
+  },
+  "retained_attempts": {
+    "runtime_v1": "24,147 checks passed; eleven groups failed because the artifact runner replaced imported three-argument expression executors and a local four-argument capture hook with a two-argument hook. All eleven groups pass in retry v2 using the same native v1 binary."
+  },
+  "normalization": "New write matrix compares complete BSON-decoded replies and preserves raw command/reply BSON, with no excluded reply fields. Existing suites retain their established comparators. Retry comparison captures use BSON extended JSON.",
+  "resolved_failure": {
+    "run": "mongodb8-full-read-preference-20261203",
+    "source": "370d6d125df3f6c73928a0937b16109ac171b8fc",
+    "original_cases": 21,
+    "original_differences": 3,
+    "baseline_cases": 1080,
+    "baseline_reply_differences": 300,
+    "unfixed": false,
+    "historical_failed_run_remains_failed": true
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1242052,
+    "node_scenarios": 69
+  },
+  "limitations": "Aggregate empty-branch cursor exhaustion and broader command, error, optimizer, resource, security, replication and distributed audits remain open. This checkpoint is partial and does not establish a full-suite pass.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_expression_set_write_v1.py": {
+      "sha256": "417ca45c7240217a1caecb95609b93137d55e11ba3a600511737763210557a09",
+      "bytes": 1435
+    },
+    "explain-identifier-commit-v1.json": {
+      "sha256": "d9a76a2a5f68120efa6e6be5c8623c07f061573dfc14df23f05b702107b0c354",
+      "bytes": 766
+    },
+    "expression-set-delete-repro-v1-failure.txt": {
+      "sha256": "d8b93322ccaab5166be6529066636c4f3bda378b7fc27e0be3992db119abe208",
+      "bytes": 1202
+    },
+    "expression-set-delete-repro-v1-inputs.json": {
+      "sha256": "cb2d624e3df3bf84caa6c15420145b3e81a9d3883575bfc5e17ea6b9b17a80c8",
+      "bytes": 51723
+    },
+    "expression-set-delete-repro-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "expression-set-delete-repro-v1-observations.json": {
+      "sha256": "18ccd9129b531f32712cabe849a2501fb0dc1137e018296c9e5abe9e9680dc87",
+      "bytes": 5900
+    },
+    "expression-set-delete-repro-v1-reference.log": {
+      "sha256": "872f59cc2e8940e1fd867a28fe71b2fc7e8f492c132bdb96a1a7476d79a3728b",
+      "bytes": 52771
+    },
+    "expression-set-delete-repro-v1-result.json": {
+      "sha256": "cfd93c0333550208ad769931f2c7247bbced2ec02a9e6b362af3b82f875ac7f1",
+      "bytes": 49
+    },
+    "expression-set-write-baseline-v1-analysis.json": {
+      "sha256": "447ffe6c3973ebdc2974798c989edefdb604d5ee1e16dc72dabb7826e1784bd2",
+      "bytes": 185553
+    },
+    "expression-set-write-baseline-v1-inputs.json": {
+      "sha256": "a70aa63f42472f0c2c1ca4f071d02d4e6fca690d499d0cd31271f5da749bc606",
+      "bytes": 51896
+    },
+    "expression-set-write-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "expression-set-write-baseline-v1-observations.json": {
+      "sha256": "14675d22dfd2ae7c52811272d60c6742101432fe816cdd266b822c99f89633d7",
+      "bytes": 1287904
+    },
+    "expression-set-write-baseline-v1-reference.log": {
+      "sha256": "46af022411d9f984fda48f3e5a205e512631ce762fff2d84119349c8b4d2ffbe",
+      "bytes": 1171713
+    },
+    "expression-set-write-baseline-v1-result.json": {
+      "sha256": "81dddea5079dd6d5d13dd28708aff906c4963b402b4740f39143b131f2d60cc7",
+      "bytes": 95
+    },
+    "expression-set-write-baseline-v1-source.zip": {
+      "sha256": "8edbdb901b75f32647321665ec0a460529ddb1c950e133f2205eda35faa8b660",
+      "bytes": 1090040
+    },
+    "expression_set_write_cases_draft_v1.py": {
+      "sha256": "77d99a1095c40c7a3f8c4d8b0277629a1ca1cc077f43cafb9dc239499d335173",
+      "bytes": 2890
+    },
+    "expression_set_write_probe_cases_v1.py": {
+      "sha256": "55f7a8816876ebfed253a3058fe234ded8527ba8087f80312759e7eecc071df8",
+      "bytes": 1404
+    },
+    "finalize_write_expression_cache_docs_v1.py": {
+      "sha256": "f69bc0704c4160ddf611a60e908808162fbf7ea8db6dd860576a035c46e82e48",
+      "bytes": 9335
+    },
+    "freeze_write_expression_cache_final_source_v1.py": {
+      "sha256": "f4d591bfbd8ce64868a93f5dc3e94cb65b39a5149c012338703470f654568f07",
+      "bytes": 1879
+    },
+    "inspect_expression_set_write_errors_v1.py": {
+      "sha256": "c8c9d9dcad2344e7b761a0b13773a69eeb46899e6f57d5cb81e2e42aa2ca5dfa",
+      "bytes": 363
+    },
+    "mako-mongodb-write-expression-cache-v1": {
+      "sha256": "34929eebf4a8c6e95066d1726411f9243939910bf90020c3ec993eb14babec4e",
+      "bytes": 83258160
+    },
+    "prepare_expression_set_write_draft_v1.py": {
+      "sha256": "bb51edeafe9552ea6c19a792ee1704db30b0205a81046a5f3cd8b74883b2adfb",
+      "bytes": 1709
+    },
+    "prepare_expression_set_write_probe_v1.py": {
+      "sha256": "7ddf7b7cdccfcc6cc7c476da0483ba4999573cbfff73206ebce8a338c78d620e",
+      "bytes": 515
+    },
+    "prepare_write_expression_cache_checkpoint_v1.py": {
+      "sha256": "1df701a4d5e6e926e4c8e5df55ea1eb7e66e96771d021b457b97956b0f70f23b",
+      "bytes": 924
+    },
+    "prepare_write_expression_cache_retry_v2.py": {
+      "sha256": "64d65d246423b8b8aa61c36905821ca21c166d434fe9e9f2d1ab8c6520df1968",
+      "bytes": 1415
+    },
+    "prepare_write_expression_cache_runners_v1.py": {
+      "sha256": "8045a15298b26a1ec46439ac9d6a1237e78ac603cf06e241e4e2dd8d9b30d291",
+      "bytes": 1728
+    },
+    "probe_expression_set_write_baseline_v1.py": {
+      "sha256": "a86bbfe418cdd4acbe16caea7684c1962b6bc287796067bb1ba0d9a0ab156133",
+      "bytes": 4621
+    },
+    "read-preference-full-failure-source-verification-v1.json": {
+      "sha256": "d5713f3efe993d81ef2f54099bcc2755d296cd7d05baa43c12d8428e0d6175df",
+      "bytes": 359
+    },
+    "read-preference-full-failure-v1.json": {
+      "sha256": "ae36b707ff28858cb636746a0c2a6382db252216708d0a6f6cb4236171bd57c3",
+      "bytes": 2656
+    },
+    "record_write_expression_cache_commit_v1.py": {
+      "sha256": "d0caeb1cb7c521a39e6b7912a46170724e6d35a849abbf321cedaa2fec889cfe",
+      "bytes": 1462
+    },
+    "run_write_expression_cache_native_v1.py": {
+      "sha256": "45794c32e62cd2160a05c06b7e52a78615385b3fe400ffeaf626a8a8d3985f3f",
+      "bytes": 2771
+    },
+    "run_write_expression_cache_node_all_v1.py": {
+      "sha256": "e526d1c2539aebcf90835a11409933398f01b4a758effbfcee7616ea7393abe3",
+      "bytes": 3042
+    },
+    "run_write_expression_cache_runtime_v1.py": {
+      "sha256": "0264c4e175a9b0be54d4217290381971b2583741bc79638781a3525c02d3a7b7",
+      "bytes": 5173
+    },
+    "run_write_expression_cache_runtime_v2.py": {
+      "sha256": "2b69a8537c5505881644588c9efa85f042d3f6c65d033dfd55abcec1be7f5c4d",
+      "bytes": 5101
+    },
+    "write-expression-cache-native-v1-inputs.json": {
+      "sha256": "559766774161f734fb016ae9b007acc21b2bb680e2fd00e78fc21abc85239b4a",
+      "bytes": 56963
+    },
+    "write-expression-cache-native-v1-result.json": {
+      "sha256": "96dfbabad892920601be5025548bf8bea840d5123b1ea66bcc9a3f109071fd27",
+      "bytes": 1340
+    },
+    "write-expression-cache-native-v1-source.zip": {
+      "sha256": "ef7f8b6d2717aee6c3a735b1651c365d217cca8b30ba5e4637882199a6ec09a1",
+      "bytes": 2770334
+    },
+    "write-expression-cache-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "write-expression-cache-native-v1.log": {
+      "sha256": "fdf816f4850bce88d12cdf21ff0a76d38d3e286e0f045849fe9e9d40ffbec5cb",
+      "bytes": 44240
+    },
+    "write-expression-cache-node-all-v1-frozen.zip": {
+      "sha256": "426be601c92bbcd5ba36aba77e7813fddc682c799be84c4ed590ae9b42ce2b73",
+      "bytes": 1101081
+    },
+    "write-expression-cache-node-all-v1-native-binding.json": {
+      "sha256": "fa8bc220d4e5dd626c0056d2e9a63575ea95d20bb0d82f2833200f9d4605ca46",
+      "bytes": 59453
+    },
+    "write-expression-cache-node-all-v1_inputs.json": {
+      "sha256": "8aae2804a200c0790f857aa072472e738db7c8ecd4b015e132186cd76d0e96ed",
+      "bytes": 50549
+    },
+    "write-expression-cache-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "write-expression-cache-node-all-v1_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "write-expression-cache-runtime-v1-bulk_write_constant_queries-observations.json": {
+      "sha256": "e259bb6cd2319ae16d264646661b719c4ef2c6fc733153d6ef8aefe2e3a4aeb9",
+      "bytes": 56808
+    },
+    "write-expression-cache-runtime-v1-expression_lookup_bounds-failure.txt": {
+      "sha256": "8dbe6608db7556e7a40571cfcd1ec966286908acc4b72803585e1a1cbb000f4d",
+      "bytes": 559
+    },
+    "write-expression-cache-runtime-v1-expression_lookup_membership-failure.txt": {
+      "sha256": "ad02931b8da357b2346951a758031d2ed67af0afc1e95bd4bc9d49575ece0c37",
+      "bytes": 536
+    },
+    "write-expression-cache-runtime-v1-expression_lookup_order-failure.txt": {
+      "sha256": "b3dc3767ef98928d73cc0ab6745fd3d14f93075baa88676b2bd2a521de65a8f7",
+      "bytes": 528
+    },
+    "write-expression-cache-runtime-v1-expression_lookup_raw-failure.txt": {
+      "sha256": "405f0bbef4b8482d255bbb3095c5a2834b7b6a6761fd1973d9101653b0ae8d1b",
+      "bytes": 537
+    },
+    "write-expression-cache-runtime-v1-expression_lookup_spans-failure.txt": {
+      "sha256": "9ccddafbd88a6266b444e867c03528eda67838f31f4742d929eb6d5321cac90c",
+      "bytes": 598
+    },
+    "write-expression-cache-runtime-v1-expression_lookup_truth-failure.txt": {
+      "sha256": "ae130fd5b8bf3a20b7fb8e57c8ac2d3be299ae179978b51d892ca27d054a9fd7",
+      "bytes": 533
+    },
+    "write-expression-cache-runtime-v1-expression_set_execution-failure.txt": {
+      "sha256": "b20bbdb4299eecf8bd7be066a4c3bb2a02c72a376b81304a8fb460695caa11ee",
+      "bytes": 774
+    },
+    "write-expression-cache-runtime-v1-expression_set_nested-failure.txt": {
+      "sha256": "a28ec9e838bb5ad8419c5fca94523dbb1d0f151d594e75c59b2f9e4668ea04ac",
+      "bytes": 562
+    },
+    "write-expression-cache-runtime-v1-expression_set_order-failure.txt": {
+      "sha256": "66108cabd15f5a3a6ff229b43583372bb21585126310f21fc933440e5c339fae",
+      "bytes": 790
+    },
+    "write-expression-cache-runtime-v1-expression_set_values-failure.txt": {
+      "sha256": "412e2877b5d861d1e946962ae75c7c074276c011b0b9a4be633b463935b1e9f5",
+      "bytes": 766
+    },
+    "write-expression-cache-runtime-v1-expression_set_write_plans-observations.json": {
+      "sha256": "cf422d6801d34cd55642a97e5e12688f7e1f24ad7f2ac60449749163dad901f8",
+      "bytes": 1522678
+    },
+    "write-expression-cache-runtime-v1-find_modify_selection-failure.txt": {
+      "sha256": "04c7ff3feb4f497af9bdd5d2c656036eeb5069d4281f4a0f36c0503b52276807",
+      "bytes": 537
+    },
+    "write-expression-cache-runtime-v1-inputs.json": {
+      "sha256": "a453e7a22916faa7cc3b2dafa74f202bdb71d5248be562b689aa252dc684a83a",
+      "bytes": 110038
+    },
+    "write-expression-cache-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "write-expression-cache-runtime-v1-reference.log": {
+      "sha256": "fc7bb6f64fd3cea3b1680db665d2db0d2fa67a855bebd5502767fcbdd8994521",
+      "bytes": 56818327
+    },
+    "write-expression-cache-runtime-v1-result.json": {
+      "sha256": "4b62b560291dc11f6489042b0a8ebab8bbe51a6cdea9b728b2837649e58edb06",
+      "bytes": 965
+    },
+    "write-expression-cache-runtime-v1-results.json": {
+      "sha256": "f9372315d70b2228c90dbd49354df8563cdee88f1e21974818e4bad54cacef99",
+      "bytes": 862
+    },
+    "write-expression-cache-runtime-v1-source.zip": {
+      "sha256": "35bbfb784cb045a3979576ea8a0add22cafc30caa0f6d076127ab29710981a28",
+      "bytes": 1113165
+    },
+    "write-expression-cache-runtime-v1-statement_hints-observations.json": {
+      "sha256": "9af2373b14e50ba270dc16750e586d890e0385dbe129f6e8a5310b9b5d557dc2",
+      "bytes": 773240
+    },
+    "write-expression-cache-runtime-v1-statement_options-observations.json": {
+      "sha256": "62772c513e23643d563861d0a3776509f0261cf33c3a1da35b31f8c39e2c698c",
+      "bytes": 1040656
+    },
+    "write-expression-cache-runtime-v1-statement_scans-observations.json": {
+      "sha256": "94c329eeda686c67f45432525706a2a1753f891fb2d50bee4f571d62dad9a297",
+      "bytes": 3740252
+    },
+    "write-expression-cache-runtime-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "write-expression-cache-runtime-v2-expression_lookup_bounds-comparisons.json": {
+      "sha256": "3e2e3509db97ff2f51ec6a4f248479c2ca5c344bae41c286fee1806347df4b1c",
+      "bytes": 523600
+    },
+    "write-expression-cache-runtime-v2-expression_lookup_membership-comparisons.json": {
+      "sha256": "e01befcff89b93a9267d918079be819b0952f4c783e1e569ce15d455c2c39385",
+      "bytes": 3257872
+    },
+    "write-expression-cache-runtime-v2-expression_lookup_order-comparisons.json": {
+      "sha256": "900ffed39ff56521408a32b4b9645c89d80aee4d3430aa22d7933781b7d45a43",
+      "bytes": 488398
+    },
+    "write-expression-cache-runtime-v2-expression_lookup_raw-comparisons.json": {
+      "sha256": "f3673792d5ce43f671e701dbc6cbc320be2a705d131c1a3ff3c989bcbfc4e552",
+      "bytes": 51262
+    },
+    "write-expression-cache-runtime-v2-expression_lookup_spans-comparisons.json": {
+      "sha256": "dd812bbf706e7091c589ef52bb476d10aeefd5bd243f9409734a5ed9db1a06f1",
+      "bytes": 521880
+    },
+    "write-expression-cache-runtime-v2-expression_lookup_truth-comparisons.json": {
+      "sha256": "f4f9ab15f2926bdcf9cc74669a5ebf5e7f7498356699f547e6c73f6bf22e88ed",
+      "bytes": 1897850
+    },
+    "write-expression-cache-runtime-v2-expression_set_execution-comparisons.json": {
+      "sha256": "5c87ccb8ec82c58e0ced404463c0542a13fee2e649244a90e55fa5ff7a47e533",
+      "bytes": 197860
+    },
+    "write-expression-cache-runtime-v2-expression_set_nested-comparisons.json": {
+      "sha256": "49395822e6c661d6b167ead489b825effffe9fa24803660c38af995091685cc5",
+      "bytes": 1167634
+    },
+    "write-expression-cache-runtime-v2-expression_set_order-comparisons.json": {
+      "sha256": "9718a1c483463c115c6eec12f72d9ad1992080c1100d4699e6f451a890d42eb9",
+      "bytes": 936850
+    },
+    "write-expression-cache-runtime-v2-expression_set_values-comparisons.json": {
+      "sha256": "9f2a7183da4654e473b1d86d7acf6ebb5ca1136306d1f962e8515cc41dc196ed",
+      "bytes": 680410
+    },
+    "write-expression-cache-runtime-v2-find_modify_selection-comparisons.json": {
+      "sha256": "869ea2a55e4d455bebb7512bcffd5ac57ba47a0480066cd36adb1939225c7f95",
+      "bytes": 1171166
+    },
+    "write-expression-cache-runtime-v2-find_modify_selection-observations.json": {
+      "sha256": "29f74c6e9118c00518cc3d6e29b94f161775bfab2e9aa01d3a999f172395ff00",
+      "bytes": 5671404
+    },
+    "write-expression-cache-runtime-v2-inputs.json": {
+      "sha256": "a453e7a22916faa7cc3b2dafa74f202bdb71d5248be562b689aa252dc684a83a",
+      "bytes": 110038
+    },
+    "write-expression-cache-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "write-expression-cache-runtime-v2-reference.log": {
+      "sha256": "1ec6ab2cc1401aba586608d1150d5c9ba5dccbe32306fa68974af7450addd14b",
+      "bytes": 47833571
+    },
+    "write-expression-cache-runtime-v2-result.json": {
+      "sha256": "a4ffc6c32a9b9cfac240c1144dcd570dd67c78c6e86306e6accb669177040be4",
+      "bytes": 482
+    },
+    "write-expression-cache-runtime-v2-results.json": {
+      "sha256": "d51c0f8f2bf4287b7c6f1b338b7ffcb9f949f1e58373103f08ac94750c9335b7",
+      "bytes": 407
+    },
+    "write-expression-cache-runtime-v2-source.zip": {
+      "sha256": "35bbfb784cb045a3979576ea8a0add22cafc30caa0f6d076127ab29710981a28",
+      "bytes": 1113165
+    },
+    "write-expression-cache-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    }
+  }
+}

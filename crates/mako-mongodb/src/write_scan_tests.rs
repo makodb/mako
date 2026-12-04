@@ -73,6 +73,43 @@ impl Fixture {
 }
 
 #[test]
+fn write_plan_optimization_preserves_query_expression_error_order() {
+    let mut fixture = Fixture::new();
+    for (expression, code) in [
+        (doc! {"$setIsSubset":["$missing",[1]]}, 17046),
+        (doc! {"$setIsSubset":["$n",[1]]}, 17046),
+        (doc! {"$setEquals":[["$n"],{"$divide":["$n",0]},[9]]}, 2),
+    ] {
+        let query = Query::parse(&doc! {"$expr":expression}).unwrap();
+        for hint in [
+            None,
+            Some(Bson::String("_id_".into())),
+            Some(Bson::String("n".into())),
+            Some(Bson::Document(doc! {"$natural":1})),
+        ] {
+            let hint = Hint::parse(hint.as_ref()).unwrap();
+            let mut cursor = fixture
+                .store
+                .read_transaction(&mut fixture.worker, |tx| {
+                    Cursor::new(tx, "writes", "rows", query.clone(), &hint, false)
+                })
+                .unwrap();
+            let error = loop {
+                match fixture
+                    .store
+                    .read_transaction(&mut fixture.worker, |tx| cursor.work(tx, "writes", "rows"))
+                {
+                    Err(error) => break error,
+                    Ok(Step::NeedTime) => (),
+                    Ok(_) => panic!("write predicate skipped an expression error"),
+                }
+            };
+            assert_eq!(error.code, code);
+        }
+    }
+}
+
+#[test]
 fn buffered_write_trials_refetch_changed_rows_and_skip_recreated_incarnations() {
     let mut fixture = Fixture::new();
     let mut cursor = fixture.cursor(Hint::None);
