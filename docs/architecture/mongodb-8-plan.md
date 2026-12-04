@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, fourteen aggregate stages, 82 expressions and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -6112,3 +6112,55 @@ passed groups at the set-expression write regression fixed in the preceding
 checkpoint. Their failures and stopped databases remain preserved. All 1,816
 and 1,822 frozen input files respectively were verified against their manifests.
 Those historical full runs remain failed.
+
+
+### Command discovery
+
+`listCommands` now reports the 40 canonical commands with handlers in this
+standalone endpoint, including `isMaster` and discovery itself. With
+`enableTestCommands=true`, it also reports `refreshLogicalSessionCacheNow`.
+Descriptors retain the pinned reference's help, authentication requirement,
+secondary eligibility, admin-only flag and Stable API arrays. These descriptors
+describe command contracts; command presence does not claim that all its options
+are implemented. The compatibility inventory tracks those gaps separately.
+
+The response lists this server's implemented commands. The pinned reference
+lists 287 commands by default and 323 with test commands enabled. Tests assert
+the exact Mako command set, compare every descriptor as BSON and retain complete
+raw replies. They select the same implemented entries from the reference and
+sort the command-name map for comparison. Error and help replies remain exact.
+
+The 647 new registered comparisons cover 537 request envelopes, 96 persistent
+wire/checksum/document-sequence cases and 14 session-effect cases. They check
+Stable API exclusion, generic metadata, error precedence, namespace validation,
+transaction rejection, test-command discovery and session attachment. Validation
+passes 3,325 distinct targeted Python checks, 318 Rust tests, formatting,
+strict Clippy/build and all 69 Node scenarios. Repeated protocol checks are
+counted once. The Node driver also verifies discovery through an explicit session.
+
+One initial runtime comparison differed at a positive 1 ms deadline: MongoDB
+returned its exact `MaxTimeMSExpired` reply while Mako returned the catalog.
+An earlier reference capture returned the catalog for the identical BSON
+command, and 400 repeated deadline calls per endpoint all returned the catalog.
+The four positive integer deadline cases now independently validate either the
+complete verified catalog or the exact timeout reply. Other cases remain strict.
+The repeated timing probe is separate evidence and is excluded from the passing
+matrix count. Production code did not change between the second and third
+builds; only the native and Python deadline assertions changed.
+The rebuilt binary is byte-for-byte identical to the second build. Only the
+affected envelope group was repeated. Frozen input hashes and Python syntax trees
+verify that all reused wire/session checks and Node drivers are unchanged.
+
+The first native attempt hit Rust's macro recursion limit while constructing the
+catalog. The implementation now inserts entries individually, without increasing
+the crate's recursion limit. All failed attempts, reference captures, timing
+evidence and final runs remain recorded in
+`tests/mongodb/list_commands_observations_provenance.json`.
+
+Full-suite expectations are 1,246,731 Python checks including 24 safety checks
+and 69 Node scenarios. This is not a full-suite pass. The frozen aggregate-point
+full run belongs to the preceding commit and expects 1,246,084 checks; its results
+must not be attributed to this discovery implementation. Remaining authentication,
+replication/topology registration and complete wire, cancellation, resource and
+concurrency audits remain open. Inventory status is now 39 partial and 121 pending
+commands, with completion and inventory audit false.

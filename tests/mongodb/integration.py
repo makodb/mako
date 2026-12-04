@@ -29,6 +29,7 @@ from explain_point_values_cases import explain_point_values
 from explain_identifier_cases import explain_index_points, explain_identifier_ranges, explain_identifier_values
 from expression_set_write_cases import expression_set_write_plans
 from aggregate_point_cases import aggregate_point_rewrites, aggregate_point_values
+from list_commands_cases import list_commands_envelopes, list_commands_wire
 from projection_cases import projection_cases
 from positional_cases import positional_cases
 from update_cases import update_cases
@@ -1247,6 +1248,8 @@ def main():
                                        + expression_set_write_plans(addresses, client)
                                        + aggregate_point_rewrites(addresses, client)
                                        + aggregate_point_values(addresses, client)
+                                       + list_commands_envelopes(addresses, client)
+                                       + list_commands_wire(addresses, client)
                                        + expression_set_updates(addresses, client)
                                        + expression_set_variables(addresses, client)
                                        + expression_set_group_keys(addresses, client)

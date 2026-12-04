@@ -36,6 +36,19 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         const request=requests.findLast(event=>event.name==='connectionStatus').command;
         assert.deepEqual(BSON.serialize(request.lsid),BSON.serialize(session.id));
         assert.equal(request.txnNumber,undefined);
+        const listing=await client.db('sample').command({listCommands:1},{session});
+        assert.deepEqual(Object.keys(listing),['commands','ok']);
+        assert.equal(listing.ok,1);
+        assert.equal(listing.commands.find.help,'query for documents');
+        assert.deepEqual(listing.commands.find.apiVersions,['1']);
+        assert.deepEqual(listing.commands.listCommands.apiVersions,[]);
+        if (index===0) {
+            assert.equal(listing.commands.createUser,undefined);
+            assert.equal(listing.commands.serverStatus,undefined);
+            assert.equal(Object.keys(listing.commands).length,
+                listing.commands.refreshLogicalSessionCacheNow ? 41 : 40);
+        }
+        result.push(['find','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         let observedAddress;
         for (const database of ['admin','sample','other']) {
             const reply=await client.db(database).command({whatsmyuri:1},{session});
@@ -59,6 +72,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             [{buildInfo:1,apiVersion:'1',apiStrict:true},323],
             [{buildinfo:1,writeConcern:{w:1}},72],
             [{whatsmyuri:1,apiVersion:'1',apiStrict:true},323],
+            [{listCommands:1,apiVersion:'1',apiStrict:true},323],
         ]) {
             await assert.rejects(client.db('admin').command(command,{session}),error=>{
                 assert.equal(error.code,code);
@@ -80,4 +94,4 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
     results.push(result);
 }
 assert.deepEqual(results[0],results[1]);
-console.log('Node build information, connection identities, privileges, aliases, sessions and diagnostic errors passed');
+console.log('Node command discovery, build information, connection identities, privileges, aliases, sessions and diagnostic errors passed');

@@ -1,0 +1,129 @@
+"""Command discovery, exact descriptors and ordered request validation."""
+import hashlib
+from bson import BSON, Binary, Int64
+from connection_diagnostic_cases import requests
+from connection_diagnostic_wire_cases import requests as wire_requests
+from transaction_command_raw_cases import wire_command
+from transaction_generic_wire_cases import exchange
+
+NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
+    'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
+    'dataSize', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
+    'endSessions', 'explain', 'find', 'findAndModify', 'getMore', 'hello', 'insert', 'isMaster',
+    'killCursors', 'killOp', 'killSessions', 'listCollections', 'listCommands', 'listDatabases',
+    'listIndexes', 'ping', 'planCacheClear', 'refreshSessions', 'renameCollection',
+    'startSession', 'update', 'whatsmyuri'])
+
+
+def normalize(encoded, reference, test_commands=False):
+    if not encoded[4:].startswith(b'\x03commands\0'):
+        return encoded.hex()
+    reply = BSON(encoded).decode()
+    assert list(reply) == ['commands', 'ok'] and reply['ok'] == 1.0
+    commands = reply['commands']
+    names = sorted(NAMES + (['refreshLogicalSessionCacheNow'] if test_commands else []))
+    if reference:
+        assert len(commands) == (323 if test_commands else 287)
+    else:
+        assert sorted(commands) == names, sorted(commands)
+    # Each descriptor remains exact BSON. Discovery reports the commands
+    # implemented by this server, so the reference has additional entries.
+    reply['commands'] = {name: commands[name] for name in names}
+    return BSON.encode(reply).hex()
+
+
+def retain(encoded, replies):
+    digest = hashlib.sha256(encoded).hexdigest()
+    replies[digest] = encoded.hex()
+    return digest
+
+
+def observe(rows, reference): pass
+
+
+def compare(actual, expected, cases):
+    if expected is not None:
+        differences = [case for case, got, wanted in zip(cases, actual, expected, strict=True) if got != wanted]
+        assert not differences, (len(differences), differences[:20])
+
+
+def list_commands_envelopes(addresses, client):
+    cases = list(requests(('listCommands',))); expected = None
+    for address in reversed(addresses):
+        rows, replies, actual = [], {}, []
+        catalog = None
+        try:
+            for case, command in cases:
+                reply = wire_command(address, command)
+                rows.append({'case': case, 'command': command.hex(), 'reply_sha256': retain(reply, replies)})
+                normalized = normalize(reply, expected is None)
+                if reply[4:].startswith(b'\x03commands\0'):
+                    if catalog is None: catalog = normalized
+                    assert normalized == catalog
+                if len(case) > 3 and case[1] in ['admin', 'test'] and case[2] == 'maxTimeMS':
+                    deadline = BSON(command).decode()['maxTimeMS']
+                    if type(deadline) in (int, Int64) and deadline > 0:
+                        # Scheduling can exhaust a 1 ms deadline on either
+                        # endpoint. Validate both complete legal replies.
+                        timeout = BSON.encode({'ok': 0.0, 'errmsg': 'operation exceeded time limit',
+                            'code': 50, 'codeName': 'MaxTimeMSExpired'})
+                        assert catalog is not None and (normalized == catalog or reply == timeout)
+                        normalized = '<validated-positive-deadline-outcome>'
+                actual.append(normalized)
+        finally:
+            observe({'cases': rows, 'replies': replies}, expected is None)
+        compare(actual, expected, [case for case, _ in cases]); expected = actual
+    return len(cases)
+
+
+def list_commands_wire(addresses, client):
+    cases = list(wire_requests(('listCommands',))); expected = None
+    for address in reversed(addresses):
+        rows, replies, actual = [], {}, []
+        try:
+            for case, frame in cases:
+                result = exchange(address, frame)
+                normalized = {'closed': result['closed'], 'replies': []}
+                for reply in result['replies']:
+                    encoded = bytes.fromhex(reply.pop('reply'))
+                    normalized['replies'].append({**reply, 'reply': normalize(encoded, expected is None)})
+                    reply['reply_sha256'] = retain(encoded, replies)
+                rows.append({'case': case, 'frame': frame.hex(), 'result': result})
+                actual.append(normalized)
+        finally:
+            observe({'cases': rows, 'replies': replies}, expected is None)
+        compare(actual, expected, [case for case, _ in cases]); expected = actual
+    return len(cases)
+
+
+def list_commands_sessions(addresses, client):
+    from bulk_write_cases import raw_command
+    from session_metadata_cases import uid
+    cases = [('admin', {}), ('sample', {}), ('admin', {'help': True}),
+        ('admin', {'showPrivileges': True}), ('admin', {'showPrivileges': 'bad'}),
+        ('admin', {'unknown': 1}), ('admin', {'apiVersion': '2'}),
+        ('admin', {'txnNumber': Int64(1)}), ('admin', {'autocommit': False}),
+        ('admin', {'readConcern': {'unknown': 1}}), ('admin', {'writeConcern': {'w': 2}}),
+        ('admin', {'maxTimeMS': -1}), ('a.b', {}), ('a b', {})]
+    expected = None
+    for address in reversed(addresses):
+        rows, replies, actual = [], {}, []
+        try:
+            for index, (database, fields) in enumerate(cases):
+                sid = {'id': Binary(bytes([239, index])+bytes(14), 4)}
+                assert raw_command(address, 'admin', {'endSessions': [sid]})['ok']
+                command = BSON.encode({'listCommands': 1, 'lsid': sid, **fields, '$db': database})
+                reply = wire_command(address, command)
+                assert raw_command(address, 'admin', {'refreshLogicalSessionCacheNow': 1})['ok']
+                stored = raw_command(address, 'config', {'find': 'system.sessions',
+                    'filter': {'_id': {'id': sid['id'], 'uid': uid}}})
+                assert stored['ok']
+                rows.append({'case': index, 'command': command.hex(), 'reply_sha256': retain(reply, replies),
+                    'stored': stored.raw.hex()})
+                actual.append([normalize(reply, expected is None, test_commands=True), bool(stored['cursor']['firstBatch'])])
+                assert raw_command(address, 'admin', {'endSessions': [sid]})['ok']
+                assert raw_command(address, 'admin', {'refreshLogicalSessionCacheNow': 1})['ok']
+        finally:
+            observe({'cases': rows, 'replies': replies}, expected is None)
+        compare(actual, expected, cases); expected = actual
+    return len(cases)

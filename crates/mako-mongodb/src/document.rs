@@ -634,6 +634,7 @@ impl Context {
                 raw,
                 has_document_sequences,
                 name,
+                self.engine.session_options.enable_test_commands,
             )
             .unwrap_or_else(|error| error.response());
         }

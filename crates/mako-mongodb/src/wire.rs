@@ -562,6 +562,7 @@ impl<'a> Input<'a> {
                             | b"buildinfo"
                             | b"connectionStatus"
                             | b"whatsmyuri"
+                            | b"listCommands"
                             | b"explain"
                             | b"currentOp"
                             | b"killOp"

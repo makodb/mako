@@ -1475,8 +1475,20 @@
       ]
     },
     "listCommands": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcommands/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcommands/",
+      "evidence": [
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/list_commands.tsv",
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/list_commands_observations_provenance.json"
+      ],
+      "gaps": [
+        "Authentication and authorization, replication/topology-specific command registration and complete generic metadata, wire, cancellation, resource and concurrency audits remain incomplete.",
+        "Command descriptors cover current standalone handlers. Option/operator coverage and remaining commands are tracked by their own inventory entries."
+      ]
     },
     "listDatabases": {
       "status": "partial",
@@ -5080,7 +5092,8 @@
     "Identifier scan explain supports hinted/range/sorted/skipped plans with measured reads and exact-bound skip before fetch. All 3186 new cases pass within 29495 targeted Python checks, with 314 Rust tests and 69 Node scenarios. Full-suite expectation 1240972 includes 24 safety checks and is not a full pass. The earlier regex candidate also completed its 96 deferred resource comparisons. The older read-preference full run found three delete-expression differences, independently reproduced on point checkpoint 620f64707. See tests/mongodb/explain_identifier_observations_provenance.json.",
     "The broader identifier_range_cases run failed on one aggregate empty-OR cursor exhaustion difference also reproduced by point checkpoint 620f64707. Main-run passed checks and separate pagination/large-key passes are counted; successful subgroups within the failed group are excluded. Overall runtime validation is not fully green.",
     "Write scans clear expression caches after optimization; delete rechecks also use an uncached original matcher. The 1080 complete write-reply comparisons and all 21 original cases pass, resolving the 300 baseline differences and three older read-preference full-run failures. Validation: 74313 distinct targeted Python checks, 316 Rust tests, 69 Node scenarios. Eleven runner-hook failures were retried on the same binary and passed. Full expectation 1242052 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/write_expression_cache_observations_provenance.json.",
-    "Aggregate match recognizes canonical single identifier equality after empty membership pruning for unprojected, unhinted, unsorted plans. The prior extra-getMore failure is resolved; all 15952 identifier-range checks and 4032 new cursor comparisons pass within 31076 targeted Python checks. Native validation passes 317 tests and all 69 Node scenarios. Full expectation 1246084 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/aggregate_point_observations_provenance.json."
+    "Aggregate match recognizes canonical single identifier equality after empty membership pruning for unprojected, unhinted, unsorted plans. The prior extra-getMore failure is resolved; all 15952 identifier-range checks and 4032 new cursor comparisons pass within 31076 targeted Python checks. Native validation passes 317 tests and all 69 Node scenarios. Full expectation 1246084 includes 24 safety checks and is not a full-suite pass. See tests/mongodb/aggregate_point_observations_provenance.json.",
+    "listCommands now exposes 40 canonical implemented handlers, or 41 with test commands enabled, with exact reference descriptors. Validation passes 647 new cases within 3325 distinct targeted Python checks, 318 Rust tests and 69 Node scenarios. The four positive integer deadline cases accept only the verified catalog or exact MaxTimeMSExpired reply after reference timing variation was observed and repeated. Full expectation 1246731 includes 24 safety checks and is not a full-suite pass. The preceding aggregate-point full snapshot is separate evidence. See tests/mongodb/list_commands_observations_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

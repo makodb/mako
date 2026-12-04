@@ -142,6 +142,9 @@ not claim full API support.
   a command error without closing the connection, including legacy handshakes.
   Storage applies its separate 180-level limit to nonempty objects and arrays.
 - `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
+- `listCommands` reports the implemented command catalog with reference-compatible
+  descriptors and an optional test-command entry. Listed commands still have the
+  option and semantic gaps recorded in the compatibility inventory.
 - `buildInfo` and its `buildinfo` alias report this adapter's build, compiler,
   architecture and STO/RocksDB engine. `version` is `8.0.0-mako-<adapter version>`;
   `versionArray` denotes the MongoDB compatibility target. The native adapter
@@ -1687,3 +1690,55 @@ passed groups at the set-expression write regression fixed in the preceding
 checkpoint. Their failures and stopped databases remain preserved. All 1,816
 and 1,822 frozen input files respectively were verified against their manifests.
 Those historical full runs remain failed.
+
+
+## Command discovery
+
+`listCommands` now reports the 40 canonical commands with handlers in this
+standalone endpoint, including `isMaster` and discovery itself. With
+`enableTestCommands=true`, it also reports `refreshLogicalSessionCacheNow`.
+Descriptors retain the pinned reference's help, authentication requirement,
+secondary eligibility, admin-only flag and Stable API arrays. These descriptors
+describe command contracts; command presence does not claim that all its options
+are implemented. The compatibility inventory tracks those gaps separately.
+
+The response lists this server's implemented commands. The pinned reference
+lists 287 commands by default and 323 with test commands enabled. Tests assert
+the exact Mako command set, compare every descriptor as BSON and retain complete
+raw replies. They select the same implemented entries from the reference and
+sort the command-name map for comparison. Error and help replies remain exact.
+
+The 647 new registered comparisons cover 537 request envelopes, 96 persistent
+wire/checksum/document-sequence cases and 14 session-effect cases. They check
+Stable API exclusion, generic metadata, error precedence, namespace validation,
+transaction rejection, test-command discovery and session attachment. Validation
+passes 3,325 distinct targeted Python checks, 318 Rust tests, formatting,
+strict Clippy/build and all 69 Node scenarios. Repeated protocol checks are
+counted once. The Node driver also verifies discovery through an explicit session.
+
+One initial runtime comparison differed at a positive 1 ms deadline: MongoDB
+returned its exact `MaxTimeMSExpired` reply while Mako returned the catalog.
+An earlier reference capture returned the catalog for the identical BSON
+command, and 400 repeated deadline calls per endpoint all returned the catalog.
+The four positive integer deadline cases now independently validate either the
+complete verified catalog or the exact timeout reply. Other cases remain strict.
+The repeated timing probe is separate evidence and is excluded from the passing
+matrix count. Production code did not change between the second and third
+builds; only the native and Python deadline assertions changed.
+The rebuilt binary is byte-for-byte identical to the second build. Only the
+affected envelope group was repeated. Frozen input hashes and Python syntax trees
+verify that all reused wire/session checks and Node drivers are unchanged.
+
+The first native attempt hit Rust's macro recursion limit while constructing the
+catalog. The implementation now inserts entries individually, without increasing
+the crate's recursion limit. All failed attempts, reference captures, timing
+evidence and final runs remain recorded in
+`tests/mongodb/list_commands_observations_provenance.json`.
+
+Full-suite expectations are 1,246,731 Python checks including 24 safety checks
+and 69 Node scenarios. This is not a full-suite pass. The frozen aggregate-point
+full run belongs to the preceding commit and expects 1,246,084 checks; its results
+must not be attributed to this discovery implementation. Remaining authentication,
+replication/topology registration and complete wire, cancellation, resource and
+concurrency audits remain open. Inventory status is now 39 partial and 121 pending
+commands, with completion and inventory audit false.

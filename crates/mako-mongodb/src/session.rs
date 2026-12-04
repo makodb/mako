@@ -355,6 +355,7 @@ impl Metadata {
                 | "refreshLogicalSessionCacheNow"
                 | "buildInfo"
                 | "connectionStatus"
+                | "listCommands"
         ) {
             if self.autocommit.is_some() {
                 return Err(Error::new(

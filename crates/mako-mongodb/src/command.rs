@@ -126,8 +126,14 @@ pub(crate) fn execute_with_raw(
         .unwrap_or_else(|error| error.response());
     }
     if crate::connection_diagnostic::handles(name) {
-        return crate::connection_diagnostic::execute(command, raw, has_document_sequences, name)
-            .unwrap_or_else(|error| error.response());
+        return crate::connection_diagnostic::execute(
+            command,
+            raw,
+            has_document_sequences,
+            name,
+            false,
+        )
+        .unwrap_or_else(|error| error.response());
     }
     dispatch(command, connection_id).unwrap_or_else(|error| error.response())
 }

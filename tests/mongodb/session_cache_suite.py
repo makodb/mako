@@ -24,6 +24,7 @@ from connection_diagnostic_cases import connection_diagnostics
 from connection_diagnostic_wire_cases import connection_diagnostic_wire
 from connection_diagnostic_session_cases import connection_diagnostic_sessions, connection_diagnostic_driver
 from whatsmyuri_cases import whatsmyuri_cases, whatsmyuri_wire, whatsmyuri_sessions
+from list_commands_cases import list_commands_sessions
 from operation_validation_cases import operation_validation
 from operation_runtime_cases import operation_cancellation, operation_pipeline
 from operation_cursor_cases import operation_cursor_activity, operation_deadlines, operation_truncation
@@ -45,6 +46,7 @@ def session_cache_suite(binary, mongod, results, client, process, wait_ready):
           transaction_generic_commands, transaction_generic_edges, transaction_generic_wire,
           connection_diagnostics, connection_diagnostic_wire, connection_diagnostic_sessions,
           connection_diagnostic_driver, whatsmyuri_cases, whatsmyuri_wire, whatsmyuri_sessions,
+          list_commands_sessions,
           operation_validation, operation_cancellation, operation_pipeline,
           operation_cursor_activity, operation_deadlines, operation_truncation]),
         ('background', ['logicalSessionRefreshMillis=200'], [session_startup, session_background]),

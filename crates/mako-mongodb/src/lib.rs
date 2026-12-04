@@ -13,6 +13,7 @@ mod collation;
 mod collection_stats;
 pub mod command;
 mod command_catalog;
+mod command_listing;
 mod compare;
 mod compression;
 mod connection_diagnostic;
