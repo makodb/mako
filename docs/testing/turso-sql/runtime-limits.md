@@ -8,6 +8,15 @@ Instruction allocation limits, several diagnostic differences, and recorded
 native initialization failures remain open; integration does not establish full
 SQLite compatibility.
 
+The C fixture wrapper now prints the failing operation's function and line,
+storage error kind, and transaction identity when available. Strict C11 builds
+and invalid-configuration checks pass against both captured engine libraries.
+The success path and SQL expectations are unchanged. This improves evidence
+for future failures; it does not resolve the saved initialization failures.
+The preparation and application records are
+`sql-fixture-failure-diagnostics-01.json` and
+`sql-fixture-failure-diagnostics-applied-01.json`.
+
 The reference is the pinned SQLite 3.50.4 library. Its twelve limit categories
 are the contract for this checkpoint. SQLite's current
 [category list](https://www.sqlite.org/c3ref/c_limit_attached.html) includes

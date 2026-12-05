@@ -120,7 +120,7 @@ difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
 The frontend inventory still has 152
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-61 found `ad12db5ee` already included; no merge was required.
+62 found `ad12db5ee` already included; no merge was required.
 
 The maintained series now includes all 26 runtime frontend commits and four
 provider changes. The 115 patches reconstruct tree

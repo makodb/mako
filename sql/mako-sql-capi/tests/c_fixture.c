@@ -12,12 +12,22 @@ static mako_sql_catalog *catalogs[64];
 static char names[64][32];
 static unsigned catalog_count;
 
-static void check(int rc, mako_sql_error *error) {
+static void check_at(int rc, mako_sql_error *error,
+                     const char *function, int line) {
     if (rc == SQLITE_OK) { assert(error == NULL); return; }
-    fprintf(stderr, "Mako result %d: %s\n", rc, mako_sql_error_message(error));
+    fprintf(stderr, "Mako result %d in %s:%d (storage kind %d): %s\n",
+            rc, function, line, mako_sql_error_kind(error),
+            mako_sql_error_message(error));
+    mako_sql_transaction_id id = {0};
+    if (mako_sql_error_transaction(error, &id) == SQLITE_OK) {
+        fprintf(stderr, "Mako transaction %u:%u:%llu:%llu\n",
+                id.coordinator, id.worker, (unsigned long long)id.incarnation,
+                (unsigned long long)id.attempt);
+    }
     mako_sql_error_free(error);
     exit(1);
 }
+#define check(rc, error) check_at((rc), (error), __func__, __LINE__)
 static const char *new_catalog(void) {
     unsigned id = catalog_count;
     assert(id < sizeof(catalogs) / sizeof(catalogs[0]));

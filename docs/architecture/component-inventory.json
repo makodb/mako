@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "df87eaa976f94dab99ecb8d33401c661dd63211a311ce81723cabba23a6baa49",
+  "source_sha256": "c4dff1c6d786031cd971d76a601153d787f68b966a1f4746abee64c2348e3f50",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -170,13 +170,13 @@
       "path": "sql/mako-sql-capi",
       "kind": "cargo",
       "source": 1071,
-      "tests": 11291,
+      "tests": 11301,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 66,
-      "lines": 12625,
-      "nloc": 12362,
+      "lines": 12635,
+      "nloc": 12372,
       "pub_hits": 31,
       "out": [
         "mako-kv",
@@ -3850,7 +3850,7 @@
     {"path": "sql/mako-sql-capi/tests/c_aggregate_values_cases.h", "component": "mako-sql-capi", "category": "tests", "lines": 14, "nloc": 14, "pub_hits": 0},
     {"path": "sql/mako-sql-capi/tests/c_busy_cleanup.c", "component": "mako-sql-capi", "category": "tests", "lines": 51, "nloc": 50, "pub_hits": 0},
     {"path": "sql/mako-sql-capi/tests/c_failed_open.c", "component": "mako-sql-capi", "category": "tests", "lines": 47, "nloc": 46, "pub_hits": 0},
-    {"path": "sql/mako-sql-capi/tests/c_fixture.c", "component": "mako-sql-capi", "category": "tests", "lines": 94, "nloc": 90, "pub_hits": 0},
+    {"path": "sql/mako-sql-capi/tests/c_fixture.c", "component": "mako-sql-capi", "category": "tests", "lines": 104, "nloc": 100, "pub_hits": 0},
     {"path": "sql/mako-sql-capi/tests/c_function_access.c", "component": "mako-sql-capi", "category": "tests", "lines": 136, "nloc": 133, "pub_hits": 0},
     {"path": "sql/mako-sql-capi/tests/c_function_access_cases.h", "component": "mako-sql-capi", "category": "tests", "lines": 3606, "nloc": 3605, "pub_hits": 0},
     {"path": "sql/mako-sql-capi/tests/c_function_determinism.c", "component": "mako-sql-capi", "category": "tests", "lines": 264, "nloc": 260, "pub_hits": 0},
