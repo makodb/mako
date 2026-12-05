@@ -2576,3 +2576,73 @@ and 121 pending; stages remain 19 partial and 28 pending. Expressions now have
 128 partial and 25 pending entries. Full raw-BSON, optimizer, collation,
 resource/lifecycle, platform and distributed audits remain open. Completion
 and inventory audit remain false.
+
+
+## Date extraction and timezones
+
+Thirteen scalar date extractors and `$dateToParts` now accept BSON dates,
+Timestamps and ObjectIds, with named timezones, numeric offsets and ISO week
+fields. The calendar crate uses the separately MIT-licensed timelib 2026.02
+sources pinned from the MongoDB 8.0.38 tree. Its build verifies all 36 upstream
+file digests. A small original C bridge owns per-call calendar objects; the
+server handles BSON conversion, option syntax, validation and execution order.
+The existing date conversion parser is unchanged.
+
+Validation passes 63,146 newly registered comparisons, 412,715 distinct
+targeted Python checks, 357 native tests, formatting, strict Clippy/build and
+74 Node scenarios. The focused run includes 14 protocol checks, for 63,160
+checks in total. The 349,569-check regression run covers prior arithmetic,
+trigonometric, string, conversion, planner, iteration, aggregation and facet
+behavior on the same binary. The repeated 14 protocol checks are excluded
+from the distinct total. The original regression runner retained exit 1:
+it omitted the conversion fixture and replaced a real query helper while
+instrumenting nine iteration groups. Those ten groups passed two separate
+replays on the same source and binary. Their 28 repeated protocol checks are
+also excluded. The reconciled result retains all original reports and verifies
+the source archives and the added fixture digest.
+All seven new matrices differ against the retained
+pre-date binary. The calendar fixture contains 255 independent reference rows;
+standalone extraction checks cover 270 UTC and 1,632 timezone outputs.
+
+Captured cases cover the complete signed millisecond range, historical offsets,
+leap dates, DST transitions, null and missing arguments, unsigned Timestamp
+seconds and signed ObjectId seconds. `$isoWeekYear` retains the observed BSON
+int64 result in classic execution and int32 in native groups. `$dateToParts`
+fields use int32. Scalar extraction and `$dateToParts` preserve their different
+validation and null-handling order. Native scalar extraction also retains the
+observed treatment of dynamic empty and invalid timezone identifiers.
+
+The first candidate retained 600 differences across three captures. These
+identified 240 timezone diagnostic differences, 168 native timezone lookup
+differences, 104 existing `$divide` diagnostic differences, and 88 native
+`$dateToParts` folding differences. The corrected implementation preserves
+compact value diagnostics and removes unused date bindings when a known
+null timezone or a fixed ISO validation result determines the native result.
+All failed attempts and the subsequent source verification remain recorded.
+
+An additional 2,688-case multiple-error audit found 180 argument-count
+message differences in the unchanged shared `$size` parser. A separate
+600-case probe found 240 such differences across `$arrayElemAt`, `$in`,
+`$first`, `$last` and `$size`. Those failures remain an explicit next step and
+are excluded from the passing totals above. Their captures and the unchanged
+parser source digest are retained in the provenance and compatibility inventory.
+
+After focused and regression validation, only seven test registrations and
+the validated Node scenario were added. Native inputs and test bodies remained
+identical. `tests/mongodb/date_parts_provenance.json` records source hashes,
+reference captures, baseline failures, calendar source identity and final runs.
+
+The registered full expectation is 1,489,010 Python checks including 24 safety
+checks and 74 Node scenarios. This is not a full-suite pass for this commit.
+The older full run from 4f6b1cfe3 completed all 755 Python groups: 1,252,852
+checks including 24 safety checks, plus 69 Node scenarios. Its original
+verifier exited 1 on a stale session-cache expectation (10,228 versus the
+recorded 10,937); its Node report also omitted the executed count-driver
+scenario. A separate audit verified all 1,932 frozen inputs, source archive,
+completed groups and each Node success message. The original failed verifier
+and frozen report are preserved. This older result does not cover later
+commits. Commands remain 39 partial
+and 121 pending; stages remain 19 partial and 28 pending. Expressions have
+142 partial and 11 pending entries. Full raw-BSON, optimizer, collation,
+resource/lifecycle, platform and distributed audits remain open. Completion
+and inventory audit remain false.

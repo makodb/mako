@@ -23,6 +23,7 @@ members = [
     "mako-local",
     "mako-local-sys",
     "mako-mongodb",
+    "mako-mongodb-calendar",
     "mako-mongodb-compression",
     "mako-mongodb-decimal",
     "masstree",

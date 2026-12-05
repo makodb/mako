@@ -206,6 +206,16 @@ impl Function {
             } else {
                 "Only numbers and dates are allowed in an $subtract expression. To subtract a number from a date, the date must be the first argument.".into()
             }
+        } else if self.operation == Binary::Divide {
+            if self.classic {
+                format!(
+                    "$divide only supports numeric types, not {} and {}",
+                    super::inspection::type_name(Some(&left)),
+                    super::inspection::type_name(Some(&right))
+                )
+            } else {
+                "$divide only supports numeric types".into()
+            }
         } else {
             "invalid arithmetic operand".into()
         };

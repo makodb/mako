@@ -329,7 +329,19 @@
         "tests/mongodb/atan2_null_context_cases.py",
         "tests/mongodb/trigonometric_driver.mjs",
         "tests/mongodb/trigonometric_provenance.json",
-        "crates/mako-mongodb/src/arithmetic_trigonometric.rs"
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
       ]
     },
     "analyzeShardKey": {
@@ -1331,7 +1343,19 @@
         "tests/mongodb/atan2_null_context_cases.py",
         "tests/mongodb/trigonometric_driver.mjs",
         "tests/mongodb/trigonometric_provenance.json",
-        "crates/mako-mongodb/src/arithmetic_trigonometric.rs"
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
       ]
     },
     "findAndModify": {
@@ -2191,7 +2215,19 @@
         "tests/mongodb/atan2_null_context_cases.py",
         "tests/mongodb/trigonometric_driver.mjs",
         "tests/mongodb/trigonometric_provenance.json",
-        "crates/mako-mongodb/src/arithmetic_trigonometric.rs"
+        "crates/mako-mongodb/src/arithmetic_trigonometric.rs",
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
       ]
     },
     "updateRole": {
@@ -2844,13 +2880,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayelemat/",
       "gaps": [
         "remaining expression/variable support",
-        "complete parser, BSON and resource audit"
+        "complete parser, BSON and resource audit",
+        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "tests/mongodb/date_parts_provenance.json"
       ]
     },
     "$arrayToObject": {
@@ -3304,8 +3342,26 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datesubtract/"
     },
     "$dateToParts": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datetoparts/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datetoparts/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$dateToString": {
       "status": "pending",
@@ -3316,16 +3372,70 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datetrunc/"
     },
     "$dayOfMonth": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofmonth/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofmonth/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$dayOfWeek": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofweek/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofweek/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$dayOfYear": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofyear/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dayofyear/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$degreesToRadians": {
       "status": "partial",
@@ -3364,7 +3474,9 @@
         "crates/mako-mongodb/src/expression_paths.rs",
         "crates/mako-mongodb/src/expression_initializer.rs",
         "tests/mongodb/expression_binary_cases.py",
-        "tests/mongodb/expression_binary_driver.mjs"
+        "tests/mongodb/expression_binary_driver.mjs",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_parts_provenance.json"
       ]
     },
     "$eq": {
@@ -3432,13 +3544,15 @@
       "gaps": [
         "remaining expression/variable support",
         "complete parser, BSON and resource audit",
-        "accumulator execution in grouping and window stages"
+        "accumulator execution in grouping and window stages",
+        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "tests/mongodb/date_parts_provenance.json"
       ]
     },
     "$firstN": {
@@ -3527,8 +3641,26 @@
       ]
     },
     "$hour": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/hour/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/hour/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$ifNull": {
       "status": "partial",
@@ -3552,7 +3684,8 @@
       "gaps": [
         "remaining expression/variable support",
         "complete parser, BSON and resource audit",
-        "collation"
+        "collation",
+        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
@@ -3561,7 +3694,8 @@
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/expression_lookup_cases.py",
         "tests/mongodb/expression_lookup_context_cases.py",
-        "tests/mongodb/expression_lookup_driver.mjs"
+        "tests/mongodb/expression_lookup_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json"
       ]
     },
     "$indexOfArray": {
@@ -3655,16 +3789,70 @@
       ]
     },
     "$isoDayOfWeek": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isodayofweek/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isodayofweek/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$isoWeek": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweek/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweek/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$isoWeekYear": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweekyear/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/isoweekyear/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$last": {
       "status": "partial",
@@ -3672,13 +3860,15 @@
       "gaps": [
         "remaining expression/variable support",
         "complete parser, BSON and resource audit",
-        "accumulator execution in grouping and window stages"
+        "accumulator execution in grouping and window stages",
+        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "tests/mongodb/date_parts_provenance.json"
       ]
     },
     "$lastN": {
@@ -3946,8 +4136,26 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/"
     },
     "$millisecond": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/millisecond/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/millisecond/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$min": {
       "status": "partial",
@@ -3983,8 +4191,26 @@
       ]
     },
     "$minute": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/minute/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/minute/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$mod": {
       "status": "partial",
@@ -4003,8 +4229,26 @@
       ]
     },
     "$month": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/month/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/month/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$multiply": {
       "status": "partial",
@@ -4385,8 +4629,26 @@
       ]
     },
     "$second": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/second/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/second/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$setDifference": {
       "status": "partial",
@@ -4550,13 +4812,15 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/size/",
       "gaps": [
         "remaining expression/variable support",
-        "complete parser, BSON and resource audit"
+        "complete parser, BSON and resource audit",
+        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
-        "tests/mongodb/aggregate_transform_cases.py"
+        "tests/mongodb/aggregate_transform_cases.py",
+        "tests/mongodb/date_parts_provenance.json"
       ]
     },
     "$slice": {
@@ -5258,12 +5522,48 @@
       ]
     },
     "$week": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/week/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/week/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$year": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/year/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/year/",
+      "evidence": [
+        "tests/mongodb/date_part_value_cases.py",
+        "tests/mongodb/date_part_timezone_cases.py",
+        "tests/mongodb/date_part_parser_cases.py",
+        "tests/mongodb/date_part_context_cases.py",
+        "tests/mongodb/date_part_update_cases.py",
+        "tests/mongodb/date_part_option_cases.py",
+        "tests/mongodb/date_part_null_context_cases.py",
+        "tests/mongodb/date_part_driver.mjs",
+        "tests/mongodb/date_parts_provenance.json",
+        "crates/mako-mongodb/src/expression_date_parts.rs",
+        "crates/mako-mongodb-calendar/src/lib.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+      ],
+      "gaps": [
+        "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
+        "The pinned calendar bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$zip": {
       "status": "partial",
@@ -5727,7 +6027,8 @@
     "Facet branches and shared stage diagnostics pass 1806 newly registered comparisons, 25284 targeted Python checks, 352 native tests and 70 Node scenarios. Failed attempts and the scheduling probe revision remain in tests/mongodb/facet_provenance.json. Full expectation 1260082 includes 24 safety checks and is not a full-suite pass.",
     "Logarithms pass 28964 newly registered comparisons, 105516 targeted Python checks, 353 native tests and 71 Node scenarios. Pinned decimal library, failed attempts and update comparator audit are recorded in tests/mongodb/logarithm_provenance.json. Full expectation 1289046 includes 24 safety checks and is not a full-suite pass.",
     "Exponentials pass 35454 newly registered comparisons, 140970 targeted Python checks, 354 native tests and 72 Node scenarios. Exact integer widths, Decimal128 signaling NaNs and operand evaluation are covered. Full runner driver discovery now includes the previously standalone facet and logarithm files. Full expectation 1324500 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/exponential_provenance.json.",
-    "Fifteen trigonometric and angle expressions pass 101364 newly registered comparisons, 256424 distinct targeted Python checks, 355 native tests and 73 Node scenarios. Bounded NaN payloads, Decimal128 cohorts, domain errors and atan2 operand order are covered. Full expectation 1425864 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/trigonometric_provenance.json."
+    "Fifteen trigonometric and angle expressions pass 101364 newly registered comparisons, 256424 distinct targeted Python checks, 355 native tests and 73 Node scenarios. Bounded NaN payloads, Decimal128 cohorts, domain errors and atan2 operand order are covered. Full expectation 1425864 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/trigonometric_provenance.json.",
+    "Thirteen scalar date extractors and $dateToParts pass 63146 newly registered comparisons, 412715 distinct targeted Python checks, 357 native tests and 74 Node scenarios. Named/numeric timezones, DST, signed timestamp limits, BSON input/output types, parser errors, optimizer ordering and writes are covered. Full expectation 1489010 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_parts_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

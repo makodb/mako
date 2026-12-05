@@ -30,6 +30,8 @@ mod comparison;
 mod control;
 #[path = "expression_conversion.rs"]
 mod conversion;
+#[path = "expression_date_parts.rs"]
+mod date_parts;
 #[path = "expression_field.rs"]
 mod fields;
 #[path = "expression_initializer.rs"]
@@ -138,6 +140,7 @@ pub(crate) enum Expression {
     Lookup(lookup::Function),
     Conversion(conversion::Function),
     Cast(Box<cast::Function>),
+    DateParts(Box<date_parts::Function>),
     FieldFunction(fields::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
@@ -219,6 +222,13 @@ impl Expression {
             Self::Replace(function) => {
                 function.requires_classic()
                     || function.operands.iter().any(Self::parsed_classic_group)
+            }
+            Self::DateParts(function) => {
+                function.input.parsed_classic_group()
+                    || [&function.timezone, &function.iso8601]
+                        .into_iter()
+                        .flatten()
+                        .any(Self::parsed_classic_group)
             }
             Self::Regex(function) => {
                 function.input.parsed_classic_group()
@@ -315,6 +325,7 @@ impl Expression {
             Self::Lookup(function) => function.optimize(classic)?,
             Self::Conversion(function) => Self::Conversion(function.optimize(classic)?),
             Self::Cast(function) => Self::Cast(Box::new(function.optimize(classic)?)),
+            Self::DateParts(function) => function.optimize(classic)?,
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -405,6 +416,7 @@ impl Expression {
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
             Self::Cast(function) => function.is_constant(),
+            Self::DateParts(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -497,6 +509,13 @@ impl Expression {
                         "$objectToArray" | "$arrayToObject" => Ok(Self::Conversion(
                             conversion::Function::parse(operator, value, context)?,
                         )),
+                        "$year" | "$month" | "$dayOfMonth" | "$dayOfWeek" | "$dayOfYear"
+                        | "$hour" | "$minute" | "$second" | "$millisecond" | "$week"
+                        | "$isoDayOfWeek" | "$isoWeek" | "$isoWeekYear" | "$dateToParts" => {
+                            Ok(Self::DateParts(Box::new(date_parts::Function::parse(
+                                operator, value, context,
+                            )?)))
+                        }
                         "$convert" | "$toBool" | "$toInt" | "$toLong" | "$toDouble"
                         | "$toDecimal" | "$toString" | "$toDate" | "$toObjectId" | "$toUUID" => Ok(
                             Self::Cast(Box::new(cast::Function::parse(operator, value, context)?)),
@@ -628,6 +647,7 @@ impl Expression {
             Self::BinaryMath(function) => Some(function.evaluate(root)?),
             Self::UnaryMath(function) => Some(function.evaluate(root)?),
             Self::Cast(function) => function.evaluate(root)?,
+            Self::DateParts(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,

@@ -22,6 +22,9 @@ impl Expression {
                     .or_insert_with(|| value.validate_planned_field())
                     .clone();
             }
+            if let Self::DateParts(function) = expression {
+                result = function.validate_native();
+            }
             if let Self::Regex(function) = expression {
                 result = function.validate_native();
             }
@@ -105,6 +108,18 @@ impl Expression {
             Self::Lookup(function) => nary(function.name(), &function.operands)?,
             Self::UnaryMath(function) => unary(function.name(), &function.operand)?,
             Self::Conversion(function) => unary(function.name(), &function.operand)?,
+            Self::DateParts(function) => {
+                let mut fields = vec![("date", function.input.serialize_for_plan()?)];
+                for (name, child) in [
+                    ("timezone", &function.timezone),
+                    ("iso8601", &function.iso8601),
+                ] {
+                    if let Some(child) = child {
+                        fields.push((name, child.serialize_for_plan()?));
+                    }
+                }
+                object([(function.name(), object(fields))])
+            }
             Self::Cast(function) => {
                 let mut fields = vec![
                     ("input", function.input.serialize_for_plan()?),
