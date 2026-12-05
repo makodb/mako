@@ -1513,8 +1513,10 @@ Strict parser/frontend/C binding lint and PostgreSQL compilation pass.
 
 Its provider retains all 93 suites and 548 fixture modes. The selected native
 gate has 24 checks and 4,473 observations per engine, including the manifest
-check. It waits for the preceding BLOB64 gate; no native pass is claimed yet.
-The instruction-budget and schema-tail differences remain open. Revalidation
+check. The corrected native run passes all 24 checks and 4,473 observations on
+both engines, strict owned lint, all 56 terminal rows and artifact verification.
+The original test-name mapping failure remains recorded. The instruction-budget
+and schema-tail differences remain open. Revalidation
 on its parent already matched the original value-length probe and both
 484-observation view modes, so those earlier failures are no longer current.
 SQLite's release and debug builds disagree in two instruction-limit
@@ -1538,11 +1540,19 @@ checks and eight ASan/UBSan runs of the C fixture pass. The linked database
 libraries are uninstrumented. SQL/core/dependency sources are unchanged, with
 the parent's regression evidence retained by source hash.
 
-The separate provider has 94 suites and 552 fixture modes. Its queued native
-selection has 30 checks and 4,098 observations per engine. The API inventory
+The separate provider has 94 suites and 552 fixture modes. Its native selection
+has 30 checks and 4,098 observations per engine. RocksDB passes all 30 checks.
+Masstree passes 29 checks and 4,097 observations; its default callback case fails
+with BUSY during catalog initialization, before callback execution. Both engines
+pass strict owned lint. All 68 terminal rows are recorded, with one failed row
+and no unrun cases. The failed history has 52 archived and verified files.
+Thirty fresh attempts with a diagnostic C wrapper and the captured library pass;
+they do not explain or resolve the original failure.
+
+The API inventory
 has 125 exports, 153 missing reference functions, three missing globals,
-eight aborting stubs and 42 declaration differences. Native qualification and
-full compatibility remain pending.
+eight aborting stubs and 42 declaration differences. The failed native gate
+and full compatibility remain open.
 
 ## Value binding checkpoint
 
@@ -1568,13 +1578,17 @@ SQL/core/dependency sources are unchanged from the parent checkpoint, with
 regression evidence retained by source hash. The 20 fixture groups preserve
 every scenario and contribute 13,628 observations including group markers.
 
-The independent provider has 95 suites and 572 fixture modes. Its queued
+The independent provider has 95 suites and 572 fixture modes. Its running
 selection has 50 checks and 17,726 observations per engine, including the
 previous binding controls. The current inventory has 126 exports, 152 missing
 reference functions, three missing globals, eight aborting stubs and 42
 declaration differences. Native qualification and full compatibility remain
-pending. The next integration uses the verified 115-patch series after the
-remaining native gates pass.
+pending. Source and manifest comparison verifies that this selection repeats
+every parent binding mode with the same expected observations, and adds 20 value
+binding modes. The SQL core, runtime/provider implementation and parent fixture
+bodies are unchanged. The next integration requires this complete latest
+selection, retains the failed parent audit, and leaves its initialization issue
+open. It does not replace the original failing result with fresh passing runs.
 
 ## Source and records
 
@@ -2128,4 +2142,8 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-bind-value-provider-preparation-01.json`, `sql-bind-value-native-follow-01.json` | Separate provider and serialized 50-check native gate; native qualification pending |
 | `sql-runtime-integration-stage-04.json` | Verified 115-patch reconstruction of the value-binding checkpoint; root source and native inputs unchanged |
 | `sql-runtime-integration-preflight-01.json` | Existing 89-patch checkout verifies and incremental patch passes `git apply --check`; integration still waits for native gates |
+| `sql-bind-blob64-native-result-01.json`, `sql-bind-blob64-native-audit-01.json` | RocksDB passes 30 checks and 4,098 observations; Masstree passes 29 and 4,097 with one catalog-initialization BUSY. Both strict lint runs pass |
+| `sql-bind-blob64-native-failure-01.json`, `sql-bind-blob64-native-failure-archive-01.json` | Original failure and 52-file history retained; original history remains unchanged |
+| `sql-bind-blob64-busy-diagnostic-01.json` | Thirty fresh diagnostic attempts pass with the captured library; the original cause remains unresolved |
+| `sql-bind-blob64-native-reviewed-01.json` | Latest selection preserves every parent mode and adds 20 value-binding modes; parent result stays failed |
 | `sql-limits-mainline-59.json` | Mainline already included; no merge required |

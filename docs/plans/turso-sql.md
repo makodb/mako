@@ -28,9 +28,11 @@ their current type and bytes, and leaves source destructors and JSON subtypes
 behind. All 17,707 selected C observations match, including table writes and
 subsequent reads after releasing the source. Binding tests, strict lint,
 C/C++ headers and C fixture sanitizer checks pass. The native selection has
-50 checks and 17,726 observations per engine, split into verified groups, and
-waits for the preceding binding checkpoint. Finish the current native queue
-and integrate the verified series before starting another API addition.
+50 checks and 17,726 observations per engine, split into verified groups.
+It is running after a source and selection review: it repeats every parent
+binding mode and adds 20 new modes. Require the complete latest selection before
+integration, while retaining the parent's initialization failure below. Finish
+this qualification and integration before starting another API addition.
 
 Parent `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75`
 adds `sqlite3_bind_blob64` and corrects destructor calls when text/BLOB bindings
@@ -38,8 +40,13 @@ reject a statement or parameter. Its 4,098 C observations match SQLite,
 including 3,784 new observations. Eighteen binding tests, strict lint, four
 C/C++ header checks and eight C fixture sanitizer runs pass. The linked database
 libraries remain uninstrumented. SQL/core sources are unchanged. Its native
-selection has 30 checks and 4,098 observations per engine and waits for the
-VALUES checkpoint.
+selection has 30 checks and 4,098 observations per engine. RocksDB passes all
+30 checks; Masstree passes 29 checks and 4,097 observations. The default callback
+control failed with BUSY during catalog initialization, before callback SQL.
+Both engines pass strict owned lint. Its failing result and 52-file history are
+retained. Thirty fresh diagnostic attempts pass with the captured library, but
+the original cause remains unresolved. The latest checkpoint repeats all of
+these controls; a later pass does not close this runtime issue.
 
 Parent `2cfc23fb3f3275be656abac91b52cb111aedb564`
 fixes VALUES syntax diagnostics. All 4,473 selected C observations match SQLite.
@@ -116,8 +123,10 @@ Nested connection-wide allocation-failure handling remains open. Mainline fetch
 60 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
-After the queued native gates pass, integrate their 26 frontend commits and the
-four provider changes into the maintained series. Verify the reconstructed
+After the latest native selection passes, integrate the 26 frontend commits and
+four provider changes into the maintained series. Verify that the latest
+selection includes every parent binding mode without changing its expected
+observations, and keep the original initialization failure open. Verify the reconstructed
 tree before updating the feature branch's checkout. Keep the unresolved runtime
 categories and historical failures explicit; integration will not close those
 compatibility gates.
@@ -126,7 +135,9 @@ tree `0a83f22b6078b5b31b6847f94523fd5f5190e3e6`. It includes the four provider
 files without changing this branch's prepared source or the active native
 inputs. A separate preflight verifies the existing 89-patch checkout and checks
 that the incremental patch applies cleanly. Integration still waits for the
-remaining native gates.
+remaining latest-checkpoint native gate. The guarded integration also records
+the failed parent audit and the complete repeated selection; it does not rewrite
+the parent result as passing.
 
 Revalidation on `ff493c1ca` matches all 484 cold-view and 484 primed-view
 observations; their previously recorded failures were stale. Both modes are
