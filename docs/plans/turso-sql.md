@@ -22,7 +22,17 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The current frontend checkpoint, `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75`,
+The current frontend checkpoint, `8f233f15a316f3c356fe762394adbc07881d08d2`,
+adds `sqlite3_bind_value`. It copies protected and unprotected values, preserves
+their current type and bytes, and leaves source destructors and JSON subtypes
+behind. All 17,707 selected C observations match, including table writes and
+subsequent reads after releasing the source. Binding tests, strict lint,
+C/C++ headers and C fixture sanitizer checks pass. The native selection has
+50 checks and 17,726 observations per engine, split into verified groups, and
+waits for the preceding binding checkpoint. Finish the current native queue
+and integrate the verified series before starting another API addition.
+
+Parent `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75`
 adds `sqlite3_bind_blob64` and corrects destructor calls when text/BLOB bindings
 reject a statement or parameter. Its 4,098 C observations match SQLite,
 including 3,784 new observations. Eighteen binding tests, strict lint, four
@@ -36,16 +46,20 @@ fixes VALUES syntax diagnostics. All 4,473 selected C observations match SQLite.
 The full frontend SQL suite passes 24,464 cases with 873 existing skips; 50
 parser, 187 logical-storage and 54 depth-limit tests pass. Strict parser,
 frontend and C binding lint and PostgreSQL compilation pass. Its native
-selection has 24 checks and 4,473 observations per engine and waits for the
-preceding queued runs.
+selection has 24 checks and 4,473 observations per engine. Its first native
+run stopped after three passing build steps because four test names were
+mapped incorrectly. No selected case ran. The corrected runner verifies all
+24 names against the captured binary and is running the same selection with
+the same deadlines. The failed record remains available.
 
 Parent `ff493c1ca28dbde1dbdc9e8f2292e9ecd89794b1`
 adds `sqlite3_result_blob64` and fixes the existing text/BLOB setters' destructor
 order when they reject an oversized input. All 14,769 selected C observations
 match, including 1,395 new observations. Binding tests, strict binding lint,
 C/C++ headers and six C fixture sanitizer runs pass. The SQL core is unchanged.
-Its native selection has 85 checks and 4,134 C observations per engine and waits
-for the preceding queued runs.
+Both native engines pass its 85 selected checks and 4,134 C observations per
+engine, plus strict owned lint. All 178 terminal rows and the source/binary
+audit pass. The native VALUES run has started.
 
 Parent `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728` adds
 `sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`. All 13,374
@@ -95,21 +109,23 @@ the audit verifies source, library, binary and log identities. The zero-BLOB
 run started after this audit.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
-The frontend inventory still has 153
+The frontend inventory still has 152
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-58 found `ad12db5ee` already included; no merge was required.
+59 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
-After the queued native gates pass, integrate their 25 frontend commits and the
+After the queued native gates pass, integrate their 26 frontend commits and the
 four provider changes into the maintained series. Verify the reconstructed
 tree before updating the feature branch's checkout. Keep the unresolved runtime
 categories and historical failures explicit; integration will not close those
 compatibility gates.
-The isolated integration stage now verifies all 114 patches against frontend
-tree `b4cd22fdf0c167f1a2259658fac834b0e01e6e2d`. It includes the four provider
+The isolated integration stage now verifies all 115 patches against frontend
+tree `0a83f22b6078b5b31b6847f94523fd5f5190e3e6`. It includes the four provider
 files without changing this branch's prepared source or the active native
-inputs. The stage is ready for the remaining integration checks.
+inputs. A separate preflight verifies the existing 89-patch checkout and checks
+that the incremental patch applies cleanly. Integration still waits for the
+remaining native gates.
 
 Revalidation on `ff493c1ca` matches all 484 cold-view and 484 primed-view
 observations; their previously recorded failures were stale. Both modes are

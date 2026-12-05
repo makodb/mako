@@ -1462,10 +1462,12 @@ scenario coverage. Core, SQL frontend and dependency sources are unchanged from
 the preceding checkpoint, so its regression evidence and retained io_uring
 environment failure remain applicable.
 
-The separate native provider has 93 suites and 548 modes. Its queued selection
-contains 85 checks and 4,134 C observations per engine. It now includes the cold
-and primed view modes that match on the current frontend. Those checks have not
-passed yet. The inventory now reports 124 exports, 154 missing functions, three
+The separate native provider has 93 suites and 548 modes. Its selection
+contains 85 checks and 4,134 C observations per engine, including the revalidated
+cold and primed view modes. Both engines pass that full selection, their builds
+and strict owned lint. All 178 terminal rows pass, and the source/binary audit
+reports no failed or unrun selected cases. The inventory at this checkpoint
+reports 124 exports, 154 missing functions, three
 missing globals, eight aborting stubs and 42 declaration differences. BLOB values
 still use the frontend's copied representation. Full compatibility remains open.
 
@@ -1541,6 +1543,38 @@ selection has 30 checks and 4,098 observations per engine. The API inventory
 has 125 exports, 153 missing reference functions, three missing globals,
 eight aborting stubs and 42 declaration differences. Native qualification and
 full compatibility remain pending.
+
+## Value binding checkpoint
+
+Checkpoint `8f233f15a316f3c356fe762394adbc07881d08d2` adds
+`sqlite3_bind_value`. It copies the current value representation from callback
+arguments, protected duplicates and unprotected column values. Text and BLOB
+copies obey the destination's length limit. Copies retain their numeric value
+and bytes after the source statement is finalized or the duplicate is freed;
+they do not inherit JSON subtypes or source destructors.
+
+The corrected baseline has 9,577 agreeing SQLite release/debug observations
+and a missing candidate export. The first fixture incorrectly passed a NULL
+value pointer to SQLite and crashed; that failed record is retained. Corrected
+tests use a valid value object to represent SQL NULL. An expanded fixture adds
+ordinary table writes and subsequent reads after source cleanup. All 13,609
+observations match both reference builds, and the original 9,577 observations
+remain an exact subset. Together with 4,098 unchanged binding controls, the
+checkpoint passes 17,707 observations.
+
+Eighteen binding tests, strict lint, four typed C/C++ header checks and two
+ASan/UBSan runs of the C fixture pass. Database libraries are uninstrumented.
+SQL/core/dependency sources are unchanged from the parent checkpoint, with
+regression evidence retained by source hash. The 20 fixture groups preserve
+every scenario and contribute 13,628 observations including group markers.
+
+The independent provider has 95 suites and 572 fixture modes. Its queued
+selection has 50 checks and 17,726 observations per engine, including the
+previous binding controls. The current inventory has 126 exports, 152 missing
+reference functions, three missing globals, eight aborting stubs and 42
+declaration differences. Native qualification and full compatibility remain
+pending. The next integration uses the verified 115-patch series after the
+remaining native gates pass.
 
 ## Source and records
 
@@ -2072,7 +2106,10 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-values-diagnostics-controls-01.json` | Six new SQL regressions fail on the archived parent; all 4,473 selected C observations match after the fix |
 | `sql-values-diagnostics-qualification-01.json` | Full frontend SQL, parser, logical-storage and depth-limit tests, strict lint and PostgreSQL compilation pass |
 | `sql-values-diagnostics-checkpoint-01.json` | Committed parser fix, exact source identity and archived patches |
-| `sql-values-diagnostics-provider-preparation-01.json`, `sql-values-diagnostics-native-follow-01.json` | Separate provider and queued 24-check native selection; native qualification pending |
+| `sql-values-diagnostics-provider-preparation-01.json` | Separate provider and 24-check native selection |
+| `sql-values-diagnostics-native-result-01.json`, `sql-values-diagnostics-native-audit-01.json` | Three build steps passed; runner stopped before selected tests because four names were mapped incorrectly. Retained failure |
+| `sql-values-diagnostics-native-selection-repair-01.json` | Corrected `from`/`with` mappings verified against the captured binary; all 24 checks and 4,473 observations preserved with unchanged deadlines |
+| `sql-values-diagnostics-native-progress-02.json` | Corrected native selection running; terminal qualification pending |
 | `sql-limits-mainline-57.json` | Mainline already included; no merge required |
 | `sql-runtime-integration-stage-02.json` | Updated 113-patch series reconstructs the VALUES checkpoint tree; feature-branch source and native inputs remain unchanged |
 | `sql-result-sibling-native-result-01.json`, `sql-result-sibling-native-audit-01.json` | Both engines pass all 115 selected checks and 4,230 observations, plus strict lint; all 238 terminal rows and source identities verified |
@@ -2083,3 +2120,12 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-bind-blob64-provider-preparation-01.json`, `sql-bind-blob64-native-follow-01.json` | Separate provider and serialized 30-check native gate; qualification pending |
 | `sql-limits-mainline-58.json` | Mainline already included; no merge required |
 | `sql-runtime-integration-stage-03.json` | Updated 114-patch series reconstructs the BLOB64 binding checkpoint; root source and active native inputs unchanged |
+| `sql-result-blob64-native-result-01.json`, `sql-result-blob64-native-audit-01.json` | Both engines pass all 85 selected checks and 4,134 observations, plus strict lint; all 178 terminal rows and source identities verified |
+| `sql-bind-value-before-01.json`, `sql-bind-value-before-02.json` | Retained invalid NULL-value-pointer reference crash, then corrected 9,577-observation baseline with missing candidate export |
+| `sql-bind-value-after-01.json`, `sql-bind-value-after-02.json` | Value-copy cases and expanded table writes/readback pass; all 17,707 selected observations match with unchanged controls inherited |
+| `sql-bind-value-qualification-01.json`, `sql-bind-value-groups-01.json` | Binding tests, strict lint, typed headers, C fixture sanitizers and exact group coverage pass |
+| `sql-bind-value-capi-inventory-01.json`, `sql-bind-value-checkpoint-01.json` | API inventory, committed source identity and patch archives |
+| `sql-bind-value-provider-preparation-01.json`, `sql-bind-value-native-follow-01.json` | Separate provider and serialized 50-check native gate; native qualification pending |
+| `sql-runtime-integration-stage-04.json` | Verified 115-patch reconstruction of the value-binding checkpoint; root source and native inputs unchanged |
+| `sql-runtime-integration-preflight-01.json` | Existing 89-patch checkout verifies and incremental patch passes `git apply --check`; integration still waits for native gates |
+| `sql-limits-mainline-59.json` | Mainline already included; no merge required |
