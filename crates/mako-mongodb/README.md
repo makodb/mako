@@ -2711,4 +2711,17 @@ Commands remain 39 partial and 121 pending; stages remain 19 partial and
 28 pending. Expressions have 143 partial and 10 pending entries. Completion
 and inventory audit remain false.
 
-The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This existing distinct diagnostic gap remains open and is the next repair. The date-construction targeted validation remains passing.
+The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This failure was subsequently repaired in the distinct diagnostic checkpoint below. The date-construction targeted validation remains passing.
+
+
+## Distinct field-path diagnostics
+
+The distinct command now uses the diagnostic supplied by the shared field-path
+validator directly. Invalid paths such as `a..b` produce one field-path hint.
+The wrapper previously added the same hint a second time.
+
+Distinct path diagnostics pass 31682 targeted Python checks, 359 native tests and 75 Node scenarios. The three doubled-hint replies retained from the 1174afaa4 full run and 162e9cb08 baseline now match MongoDB. No new test cases were registered. Full expectation remains 1519770 including 24 safety checks and 75 Node scenarios, not a full-suite pass.
+
+`tests/mongodb/distinct_path_provenance.json` preserves both failing runs,
+their frozen inputs and the passing repair. Completion and inventory audit
+remain false.

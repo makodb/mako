@@ -918,8 +918,7 @@
         "nonbinary collation, views, time series and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
-        "The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This existing distinct diagnostic gap remains open and is the next repair. The date-construction targeted validation remains passing."
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -956,7 +955,8 @@
         "tests/mongodb/read_preference_observations_provenance.json",
         "tests/mongodb/raw_field_name_observations_provenance.json",
         "tests/mongodb/query_constant_cases.py",
-        "tests/mongodb/lookup_match_provenance.json"
+        "tests/mongodb/lookup_match_provenance.json",
+        "tests/mongodb/distinct_path_provenance.json"
       ]
     },
     "drop": {
@@ -6129,7 +6129,8 @@
     "Thirteen scalar date extractors and $dateToParts pass 63146 newly registered comparisons, 412715 distinct targeted Python checks, 357 native tests and 74 Node scenarios. Named/numeric timezones, DST, signed timestamp limits, BSON input/output types, parser errors, optimizer ordering and writes are covered. Full expectation 1489010 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_parts_provenance.json.",
     "Shared array arity diagnostics and date child-parser ordering pass 3288 newly registered comparisons, 44279 targeted Python checks, 357 native tests and 74 Node scenarios. Resolves the explicit follow-up in date_parts_provenance.json. Full expectation 1492298 is not a full-suite pass. Evidence: tests/mongodb/array_arity_provenance.json.",
     "$dateFromParts passes 27472 newly registered comparisons, 144415 distinct targeted Python checks, 359 native tests and 75 Node scenarios. The calendar fixture has 1070 distinct reference inputs. Full expectation 1519770 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_from_parts_provenance.json.",
-    "The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This existing distinct diagnostic gap remains open and is the next repair. The date-construction targeted validation remains passing."
+    "The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This existing distinct diagnostic gap remains open and is the next repair. The date-construction targeted validation remains passing.",
+    "Distinct path diagnostics pass 31682 targeted Python checks, 359 native tests and 75 Node scenarios. The three doubled-hint replies retained from the 1174afaa4 full run and 162e9cb08 baseline now match MongoDB. No new test cases were registered. Full expectation remains 1519770 including 24 safety checks and 75 Node scenarios, not a full-suite pass."
   ],
   "deployment": {
     "local_durable_storage": "partial",

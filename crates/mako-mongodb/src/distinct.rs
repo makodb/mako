@@ -279,15 +279,7 @@ impl<'a> Request<'a> {
 }
 
 fn path(key: impl AsRef<[u8]>) -> Result<Vec<bson::FieldName>> {
-    crate::expression::field_path(key).map_err(|error| {
-        if error.code == 15998 {
-            error.with_context(
-                "Consider using $getField or $setField for a field path with '.' or '$'.",
-            )
-        } else {
-            error
-        }
-    })
+    crate::expression::field_path(key)
 }
 
 fn max_time(value: &Bson) -> Result<u64> {
