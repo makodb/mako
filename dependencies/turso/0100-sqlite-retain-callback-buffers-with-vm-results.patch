@@ -1,0 +1,1387 @@
+diff --git a/bindings/c/src/aggregate.rs b/bindings/c/src/aggregate.rs
+index 900927d09..d570aff60 100644
+--- a/bindings/c/src/aggregate.rs
++++ b/bindings/c/src/aggregate.rs
+@@ -52,6 +52,7 @@ impl AggregateFunction for Factory {
+             // has exclusive access and uses get_mut rather than locking it.
+             context: Mutex::new(SqliteContext {
+                 result: ExtValue::null(),
++                result_buffer: None,
+                 error_code: 0,
+                 p_app: owner.p_app as *mut ffi::c_void,
+                 db: self.0.db as *mut super::sqlite3,
+@@ -87,6 +88,10 @@ impl fmt::Debug for Accumulator {
+ }
+ 
+ impl Aggregate for Accumulator {
++    fn take_result_resource(&mut self) -> Option<turso_core::native_ext::ResultResource> {
++        self.context.get_mut().unwrap().result_buffer.take()
++    }
++
+     fn step(&mut self, args: &[Value]) -> IOResultOr<()> {
+         self.invoke_step(self.step, args)
+     }
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index f1e95a748..ca10718bb 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -545,10 +545,37 @@ impl StatementState {
+ 
+ // ===== Custom SQL function registration infrastructure =====
+ 
++/// An application buffer retained until its function output is replaced.
++struct ResultBuffer {
++    pointer: usize,
++    destructor: extern "C" fn(*mut ffi::c_void),
++}
++
++impl ResultBuffer {
++    fn new(
++        pointer: *const ffi::c_void,
++        destructor: Option<extern "C" fn(*mut ffi::c_void)>,
++    ) -> Option<Self> {
++        destructor
++            .filter(|callback| *callback as usize != usize::MAX)
++            .map(|destructor| Self {
++                pointer: pointer as usize,
++                destructor,
++            })
++    }
++}
++
++impl Drop for ResultBuffer {
++    fn drop(&mut self) {
++        (self.destructor)(self.pointer as *mut ffi::c_void);
++    }
++}
++
+ /// Context passed to callbacks registered via sqlite3_create_function_v2.
+ /// Exposed as an opaque `void*` to C callers.
+ pub struct SqliteContext {
+     pub(crate) result: ExtValue,
++    result_buffer: Option<turso_core::native_ext::ResultResource>,
+     /// Ordinary result setters replace the value without clearing an error.
+     error_code: i32,
+     pub(crate) p_app: *mut ffi::c_void,
+@@ -562,9 +589,19 @@ pub struct SqliteContext {
+ 
+ impl SqliteContext {
+     fn set_result(&mut self, result: ExtValue) {
++        self.set_owned_result(result, None);
++    }
++
++    fn set_owned_result(
++        &mut self,
++        result: ExtValue,
++        buffer: Option<turso_core::native_ext::ResultResource>,
++    ) {
+         let old = std::mem::replace(&mut self.result, result);
+-        // Callback results use the extension value allocator.
++        let old_buffer = std::mem::replace(&mut self.result_buffer, buffer);
++        // Retire the old allocation before invoking its application callback.
+         unsafe { old.__free_internal_type() };
++        drop(old_buffer);
+     }
+ 
+     fn set_error(&mut self, code: i32, result: ExtValue) {
+@@ -3087,6 +3124,7 @@ pub unsafe extern "C" fn sqlite3_result_text(
+         sqlite3_result_null(context);
+         return;
+     }
++    let mut buffer = ResultBuffer::new(text.cast(), destructor);
+     if !context.is_null() {
+         let ctx = &mut *(context as *mut SqliteContext);
+         let bytes = if len < 0 {
+@@ -3097,15 +3135,15 @@ pub unsafe extern "C" fn sqlite3_result_text(
+         if bytes.len() > ctx.length_limit() {
+             ctx.set_length_error();
+         } else {
+-            ctx.set_result(ExtValue::from_text_bytes(bytes.to_vec()));
+-        }
+-    }
+-    // Turso never keeps the caller's buffer, so release it now unless it is SQLITE_TRANSIENT (-1).
+-    if let Some(destructor_fn) = destructor {
+-        if destructor_fn as usize != usize::MAX {
+-            destructor_fn(text as *mut _);
++            ctx.set_owned_result(
++                ExtValue::from_text_bytes(bytes.to_vec()),
++                buffer
++                    .take()
++                    .map(|buffer| Box::new(buffer) as turso_core::native_ext::ResultResource),
++            );
+         }
+     }
++    drop(buffer);
+ }
+ 
+ #[no_mangle]
+@@ -3119,21 +3157,22 @@ pub unsafe extern "C" fn sqlite3_result_blob(
+         sqlite3_result_null(context);
+         return;
+     }
++    let mut buffer = ResultBuffer::new(blob, destructor);
+     if !context.is_null() && len >= 0 {
+         let ctx = &mut *(context as *mut SqliteContext);
+         if len as usize > ctx.length_limit() {
+             ctx.set_length_error();
+         } else {
+             let bytes = std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec();
+-            ctx.set_result(ExtValue::from_blob(bytes));
+-        }
+-    }
+-    // Turso never keeps the caller's buffer, so release it now unless it is SQLITE_TRANSIENT (-1).
+-    if let Some(destructor_fn) = destructor {
+-        if destructor_fn as usize != usize::MAX {
+-            destructor_fn(blob as *mut _);
++            ctx.set_owned_result(
++                ExtValue::from_blob(bytes),
++                buffer
++                    .take()
++                    .map(|buffer| Box::new(buffer) as turso_core::native_ext::ResultResource),
++            );
+         }
+     }
++    drop(buffer);
+ }
+ 
+ #[no_mangle]
+diff --git a/bindings/c/src/scalar.rs b/bindings/c/src/scalar.rs
+index 412facc6d..c05e91ab2 100644
+--- a/bindings/c/src/scalar.rs
++++ b/bindings/c/src/scalar.rs
+@@ -4,7 +4,7 @@ use std::{ffi, fmt, sync::Arc};
+ use turso_core::{
+     alloc::TryClone,
+     dialect::ScalarFuncContext,
+-    native_ext::{ScalarCall, ScalarFunction},
++    native_ext::{ResultResource, ScalarCall, ScalarFunction},
+     types::IOResultOr,
+     IOResult, LimboError, Register, Value,
+ };
+@@ -24,17 +24,31 @@ impl ScalarFunction for Factory {
+     type Call = Call;
+ 
+     fn create_call(&self) -> Result<Call, LimboError> {
+-        Ok(Call(self.0.clone()))
++        Ok(Call {
++            callback: self.0.clone(),
++            resource: None,
++        })
+     }
+ }
+ 
+-pub(super) struct Call(Arc<FunctionCallback>);
++pub(super) struct Call {
++    callback: Arc<FunctionCallback>,
++    resource: Option<ResultResource>,
++}
+ 
+ impl ScalarCall for Call {
+     type Output = Value;
+ 
++    fn take_result_resource(&mut self) -> Option<ResultResource> {
++        self.resource.take()
++    }
++
++    fn set_previous_result_resource(&mut self, resource: Option<ResultResource>) {
++        self.resource = resource;
++    }
++
+     fn step(&mut self, _context: &ScalarFuncContext<'_>, args: &[Register]) -> IOResultOr<Value> {
+-        let callback = &self.0;
++        let callback = &self.callback;
+         let owner = callback.owner.lock().unwrap().clone().ok_or_else(|| {
+             LimboError::ExtensionError("SQL function registration expired".into())
+         })?;
+@@ -48,6 +62,7 @@ impl ScalarCall for Call {
+             .collect::<Vec<_>>();
+         let mut context = SqliteContext {
+             result: ExtValue::null(),
++            result_buffer: self.resource.take(),
+             error_code: 0,
+             p_app: owner.p_app as *mut ffi::c_void,
+             db: callback.db as *mut super::sqlite3,
+@@ -64,9 +79,8 @@ impl ScalarCall for Call {
+                 pointers.as_mut_ptr(),
+             )
+         };
+-        context
+-            .take_result()
+-            .map(IOResult::Done)
+-            .map_err(Into::into)
++        let value = context.take_result()?;
++        self.resource = context.result_buffer.take();
++        Ok(IOResult::Done(value))
+     }
+ }
+diff --git a/bindings/c/tests/sqlite3_result_aggregate_value_owner_tests.c b/bindings/c/tests/sqlite3_result_aggregate_value_owner_tests.c
+new file mode 100644
+index 000000000..faa5b8db2
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_aggregate_value_owner_tests.c
+@@ -0,0 +1,127 @@
++#include <assert.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static sqlite3 *db;
++static int events[2048], event_count, serial, kind, mode, reenter;
++struct allocation { int id; char bytes[8]; };
++static void event(int value) {
++    assert(event_count < (int)(sizeof(events) / sizeof(events[0])));
++    events[event_count++] = value;
++}
++static void release(void *pointer) {
++    struct allocation *value = (struct allocation *)((char *)pointer - offsetof(struct allocation, bytes));
++    event(1000 + value->id);
++    free(value);
++    if (reenter) {
++        sqlite3_stmt *inner = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT 7 AS q", -1, &inner, NULL) == SQLITE_OK);
++        assert(sqlite3_step(inner) == SQLITE_ROW);
++        assert(sqlite3_column_int(inner, 0) == 7);
++        assert(sqlite3_finalize(inner) == SQLITE_OK);
++        event(90);
++    }
++}
++static void owned(sqlite3_context *ctx) {
++    struct allocation *value = malloc(sizeof(*value));
++    assert(value);
++    value->id = ++serial;
++    memcpy(value->bytes, "abc", 4);
++    event(100 + value->id);
++    if (kind == 0) sqlite3_result_text(ctx, value->bytes, 3, release);
++    else if (kind == 1) sqlite3_result_blob(ctx, value->bytes, 3, release);
++    else sqlite3_result_text(ctx, value->bytes, -1, release);
++    event(200 + serial);
++}
++static void result(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argv;
++    assert(argc == 1);
++    owned(ctx);
++    switch (mode) {
++        case 0: break;
++        case 1: sqlite3_result_int(ctx, 7); break;
++        case 2: sqlite3_result_text(ctx, "small", -1, SQLITE_STATIC); break;
++        case 3: sqlite3_result_error(ctx, "oops", -1); break;
++        case 4: owned(ctx); break;
++        case 5: sqlite3_result_null(ctx); break;
++        default: assert(0);
++    }
++    event(80);
++}
++static int step(sqlite3_stmt *stmt) {
++    int rc = sqlite3_step(stmt);
++    event(2000 + rc);
++    if (rc == SQLITE_ROW) {
++        event(3000 + sqlite3_column_type(stmt, 0));
++        event(4000 + sqlite3_column_bytes(stmt, 0));
++    }
++    return rc;
++}
++static void consume(sqlite3_stmt *stmt) {
++    int count = 0;
++    while (step(stmt) == SQLITE_ROW) assert(++count <= 4);
++}
++
++static int stage;
++static void aggregate_step(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 0);
++    (void)argv;
++    assert(sqlite3_aggregate_context(ctx, 1));
++    event(10);
++    if (stage == 0) result(ctx, 1, NULL);
++}
++static void aggregate_final(sqlite3_context *ctx) {
++    event(20);
++    if (stage == 1) result(ctx, 1, NULL);
++    else sqlite3_result_int(ctx, 7);
++}
++static void window_value(sqlite3_context *ctx) {
++    event(30);
++    if (stage == 2) result(ctx, 1, NULL);
++    else sqlite3_result_int(ctx, 7);
++}
++static void window_inverse(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 0);
++    (void)argv;
++    event(40);
++    if (stage == 3) result(ctx, 1, NULL);
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "ag", 0, SQLITE_UTF8, NULL, NULL,
++        aggregate_step, aggregate_final, NULL) == SQLITE_OK);
++    assert(sqlite3_create_window_function(db, "win", 0, SQLITE_UTF8, NULL,
++        aggregate_step, aggregate_final, window_value, window_inverse, NULL) == SQLITE_OK);
++    for (stage = 1; stage < 3; stage++) {
++        const char *sql = stage < 2 ?
++            "WITH t(x) AS (VALUES(1),(2),(3)) SELECT ag() AS q FROM t" :
++            "WITH t(x) AS (VALUES(1),(2),(3)) SELECT win() OVER (ORDER BY x ROWS CURRENT ROW) AS q FROM t";
++        for (kind = 0; kind < 3; kind++) {
++            for (mode = 0; mode < 6; mode++) {
++                for (int action = 0; action < 3; action++) {
++                    for (reenter = 0; reenter < 2; reenter++) {
++                        event_count = serial = 0;
++                        sqlite3_stmt *stmt = NULL;
++                        assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++                        if (action == 1) consume(stmt);
++                        else step(stmt);
++                        if (action == 2) {
++                            event(5000 + sqlite3_reset(stmt));
++                            consume(stmt);
++                        }
++                        event(6000 + sqlite3_finalize(stmt));
++                        printf("{\"stage\":%d,\"kind\":%d,\"mode\":%d,\"action\":%d,\"reenter\":%d,\"events\":[", stage, kind, mode, action, reenter);
++                        for (int i = 0; i < event_count; i++) printf("%s%d", i ? "," : "", events[i]);
++                        puts("]}");
++                    }
++                }
++            }
++        }
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_owner_tests.c b/bindings/c/tests/sqlite3_result_owner_tests.c
+new file mode 100644
+index 000000000..28fac3070
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_owner_tests.c
+@@ -0,0 +1,110 @@
++#include <assert.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static sqlite3 *db;
++static int events[2048], event_count, serial, kind, mode, reenter;
++struct allocation { int id; char bytes[8]; };
++static void event(int value) {
++    assert(event_count < (int)(sizeof(events) / sizeof(events[0])));
++    events[event_count++] = value;
++}
++static void release(void *pointer) {
++    struct allocation *value = (struct allocation *)((char *)pointer - offsetof(struct allocation, bytes));
++    event(1000 + value->id);
++    free(value);
++    if (reenter) {
++        sqlite3_stmt *inner = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT 7 AS q", -1, &inner, NULL) == SQLITE_OK);
++        assert(sqlite3_step(inner) == SQLITE_ROW);
++        assert(sqlite3_column_int(inner, 0) == 7);
++        assert(sqlite3_finalize(inner) == SQLITE_OK);
++        event(90);
++    }
++}
++static void owned(sqlite3_context *ctx) {
++    struct allocation *value = malloc(sizeof(*value));
++    assert(value);
++    value->id = ++serial;
++    memcpy(value->bytes, "abc", 4);
++    event(100 + value->id);
++    if (kind == 0) sqlite3_result_text(ctx, value->bytes, 3, release);
++    else if (kind == 1) sqlite3_result_blob(ctx, value->bytes, 3, release);
++    else sqlite3_result_text(ctx, value->bytes, -1, release);
++    event(200 + serial);
++}
++static void result(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argv;
++    assert(argc == 1);
++    owned(ctx);
++    switch (mode) {
++        case 0: break;
++        case 1: sqlite3_result_int(ctx, 7); break;
++        case 2: sqlite3_result_text(ctx, "small", -1, SQLITE_STATIC); break;
++        case 3: sqlite3_result_error(ctx, "oops", -1); break;
++        case 4: owned(ctx); break;
++        case 5: sqlite3_result_null(ctx); break;
++        default: assert(0);
++    }
++    event(80);
++}
++static int step(sqlite3_stmt *stmt) {
++    int rc = sqlite3_step(stmt);
++    event(2000 + rc);
++    if (rc == SQLITE_ROW) {
++        event(3000 + sqlite3_column_type(stmt, 0));
++        event(4000 + sqlite3_column_bytes(stmt, 0));
++    }
++    return rc;
++}
++static void consume(sqlite3_stmt *stmt) {
++    int count = 0;
++    while (step(stmt) == SQLITE_ROW) assert(++count <= 4);
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 1, SQLITE_UTF8, NULL, result, NULL, NULL, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT f(1) AS q",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT f(x) AS q FROM t",
++        "SELECT length(f(1)) AS q",
++        "SELECT f(1)||'x' AS q",
++        "SELECT f(1) AS q UNION ALL SELECT f(2) AS q",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT f(x) AS q FROM t ORDER BY x DESC",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT f(x) AS q FROM t ORDER BY q",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT f(x)||'z' AS q FROM t ORDER BY x DESC",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT f(x) AS q FROM t ORDER BY x LIMIT 2",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT f(x) AS q FROM t ORDER BY x DESC LIMIT 2 OFFSET 1",
++        "WITH t(x) AS (VALUES(1),(2),(3)) SELECT DISTINCT f(x) AS q FROM t ORDER BY x DESC",
++        "SELECT f(1) AS q UNION ALL SELECT f(2) AS q ORDER BY q"
++    };
++    for (kind = 0; kind < 3; kind++) {
++        for (mode = 0; mode < 6; mode++) {
++            for (int query = 0; query < 12; query++) {
++                for (int action = 0; action < 3; action++) {
++                    for (reenter = 0; reenter < 2; reenter++) {
++                        event_count = serial = 0;
++                        sqlite3_stmt *stmt = NULL;
++                        assert(sqlite3_prepare_v2(db, queries[query], -1, &stmt, NULL) == SQLITE_OK);
++                        if (action == 1) consume(stmt);
++                        else step(stmt);
++                        if (action == 2) {
++                            event(5000 + sqlite3_reset(stmt));
++                            consume(stmt);
++                        }
++                        event(6000 + sqlite3_finalize(stmt));
++                        printf("{\"kind\":%d,\"mode\":%d,\"query\":%d,\"action\":%d,\"reenter\":%d,\"events\":[", kind, mode, query, action, reenter);
++                        for (int i = 0; i < event_count; i++) printf("%s%d", i ? "," : "", events[i]);
++                        puts("]}");
++                    }
++                }
++            }
++        }
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_value_operations_tests.c b/bindings/c/tests/sqlite3_result_value_operations_tests.c
+new file mode 100644
+index 000000000..c89bb61fe
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_value_operations_tests.c
+@@ -0,0 +1,95 @@
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static int kind, calls, releases;
++static void release(void *p) { assert(p); releases++; free(p); }
++static void result(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    if (sqlite3_value_type(argv[0]) == SQLITE_NULL) { sqlite3_result_null(ctx); return; }
++    const unsigned char *text = sqlite3_value_text(argv[0]);
++    int size = sqlite3_value_bytes(argv[0]);
++    char *copy = malloc((size_t)size + 1);
++    assert(copy);
++    memcpy(copy, text, size);
++    copy[size] = 0;
++    calls++;
++    if (kind) sqlite3_result_blob(ctx, copy, size, release);
++    else sqlite3_result_text(ctx, copy, size, release);
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 1, SQLITE_UTF8, NULL, result, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE affinity(a TEXT,b NUMERIC,c INTEGER,d REAL,e BLOB)", NULL, NULL, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT f('2')",
++        "SELECT CAST(f('2') AS INTEGER)",
++        "SELECT CAST(f('2') AS REAL)",
++        "SELECT CAST(f('2') AS NUMERIC)",
++        "SELECT CAST(f('2') AS TEXT)",
++        "SELECT CAST(f('2') AS BLOB)",
++        "SELECT f('2')+3,f('2')*3,~f('2'),f('2')<<1",
++        "SELECT count(f('2')),sum(f('2')),total(f('2')),avg(f('2')),min(f('2')),max(f('2'))",
++        "WITH t(x)AS(VALUES(1),(2),(NULL))SELECT count(f(x)),sum(f(x)),total(f(x)),avg(f(x)) FROM t",
++        "SELECT f('2')='2',f(NULL) IS NULL,f('2') IS NULL,f('2') IS NOT NULL",
++        "SELECT quote(f('abc')),hex(f('abc')),typeof(f('abc')),length(f('abc'))",
++        "SELECT f('a')||f('b'),upper(f('abc')),substr(f('abcd'),2,2)",
++        "WITH t(x)AS(VALUES(2),(1),(2))SELECT DISTINCT f(x) FROM t ORDER BY 1",
++        "WITH t(x)AS(VALUES(2),(1),(2))SELECT f(x),count(*) FROM t GROUP BY f(x) ORDER BY 1",
++        "WITH t(x)AS(VALUES(2),(1),(2))SELECT f(x) FROM t ORDER BY x DESC",
++        "SELECT f('2') UNION SELECT f('2')",
++        "SELECT f('2') UNION ALL SELECT f('3')",
++        "SELECT coalesce(f(NULL),f('2')),ifnull(f(NULL),f('3'))",
++        "SELECT nullif(f('2'),f('2')),f('2') BETWEEN f('1') AND f('3')",
++        "WITH t(x)AS(VALUES(1),(2),(3))SELECT x FROM t LIMIT CAST(f('2') AS INTEGER)",
++        "WITH t(x)AS(VALUES(1),(2),(3))SELECT x FROM t LIMIT CAST(f('2') AS INTEGER) OFFSET CAST(f('1') AS INTEGER)",
++        "WITH t(x)AS(VALUES(1),(2),(3))SELECT sum(x)OVER(ORDER BY x ROWS CAST(f('1') AS INTEGER) PRECEDING)FROM t",
++        "SELECT printf('%s-%d',f('abc'),f('2'))",
++        "DELETE FROM affinity;INSERT INTO affinity VALUES(f('2'),f('2'),f('2'),f('2'),f('2'));SELECT typeof(a),typeof(b),typeof(c),typeof(d),typeof(e),a,b,c,d,e FROM affinity",
++        "DELETE FROM affinity;INSERT INTO affinity VALUES(f('2.5'),f('2.5'),f('2.5'),f('2.5'),f('2.5'));SELECT typeof(a),typeof(b),typeof(c),typeof(d),typeof(e),a,b,c,d,e FROM affinity",
++        "DELETE FROM affinity;INSERT INTO affinity VALUES(f('abc'),f('abc'),f('abc'),f('abc'),f('abc'));SELECT typeof(a),typeof(b),typeof(c),typeof(d),typeof(e),a,b,c,d,e FROM affinity",
++        "DELETE FROM affinity;INSERT INTO affinity(a) VALUES('2');SELECT a=f('2'),b IS NULL FROM affinity",
++        "DELETE FROM affinity;INSERT INTO affinity(a) VALUES('2');UPDATE affinity SET a=f('3'),b=f('3'),c=f('3'),d=f('3'),e=f('3') RETURNING typeof(a),typeof(b),typeof(c),typeof(d),typeof(e)",
++        "WITH t(x)AS(VALUES(1),(2))SELECT f(x),row_number()OVER(ORDER BY f(x)) FROM t",
++        "WITH t(x)AS(VALUES(1),(2))SELECT first_value(f(x))OVER(ORDER BY x),last_value(f(x))OVER(ORDER BY x)FROM t",
++        "WITH t(x)AS(VALUES(1),(2))SELECT group_concat(f(x))OVER(ORDER BY x)FROM t",
++        "SELECT CASE WHEN f('1') THEN f('yes') ELSE f('no') END"
++    };
++    for (kind = 0; kind < 2; kind++) for (size_t query = 0; query < sizeof(queries)/sizeof(queries[0]); query++) {
++        calls = releases = 0;
++        const char *sql = queries[query];
++        int rows = 0, rc = SQLITE_OK, final = SQLITE_OK;
++        printf("{\"kind\":%d,\"query\":%zu,\"rows\":[", kind, query);
++        while (*sql) {
++            sqlite3_stmt *stmt = NULL;
++            const char *tail = NULL;
++            rc = sqlite3_prepare_v2(db, sql, -1, &stmt, &tail);
++            if (rc != SQLITE_OK) break;
++            assert(tail > sql);
++            sql = tail;
++            if (!stmt) continue;
++            while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
++                assert(rows < 10);
++                printf("%s[", rows++ ? "," : "");
++                for (int col = 0; col < sqlite3_column_count(stmt); col++) {
++                    int type = sqlite3_column_type(stmt, col);
++                    const unsigned char *bytes = sqlite3_column_text(stmt, col);
++                    int length = sqlite3_column_bytes(stmt, col);
++                    printf("%s[%d,\"", col ? "," : "", type);
++                    for (int i = 0; i < length; i++) printf("%02x", bytes[i]);
++                    printf("\"]");
++                }
++                putchar(']');
++            }
++            final = sqlite3_finalize(stmt);
++            if (rc != SQLITE_DONE) break;
++        }
++        printf("],\"code\":%d,\"final\":%d,\"calls\":%d,\"releases\":%d}\n", rc, final, calls, releases);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/ext/function.rs b/core/ext/function.rs
+index bbf1baf86..db2190aa1 100644
+--- a/core/ext/function.rs
++++ b/core/ext/function.rs
+@@ -132,10 +132,26 @@ impl ExtFunc {
+         context: &ScalarFuncContext<'_>,
+         args: &[Register],
+     ) -> IOResultOr<Value> {
++        Ok(self
++            .call_scalar_with_resource(state, context, args, None)?
++            .map(crate::native_ext::FunctionOutput::into_value))
++    }
++
++    pub(crate) fn call_scalar_with_resource(
++        &self,
++        state: &mut ExtensionState,
++        context: &ScalarFuncContext<'_>,
++        args: &[Register],
++        previous: Option<crate::native_ext::ResultResource>,
++    ) -> IOResultOr<crate::native_ext::FunctionOutput> {
+         match self {
+-            Self::NativeScalar { function, .. } => {
+-                crate::native_ext::step_scalar(state, function.as_ref(), context, args)
+-            }
++            Self::NativeScalar { function, .. } => crate::native_ext::step_scalar_with_resource(
++                state,
++                function.as_ref(),
++                context,
++                args,
++                previous,
++            ),
+             Self::Scalar {
+                 context,
+                 callback,
+@@ -158,7 +174,9 @@ impl ExtFunc {
+                         *value_destructor,
+                     )
+                 };
++                drop(previous);
+                 finish_call(result, *value_destructor, args)
++                    .map(crate::native_ext::FunctionOutput::from)
+                     .map(IOResult::Done)
+                     .map_err(Into::into)
+             }
+@@ -212,10 +230,13 @@ impl ExtFunc {
+         }
+     }
+ 
+-    pub(crate) fn finalize_aggregate(&self, accumulator: &mut Register) -> IOResultOr<Value> {
++    pub(crate) fn finalize_aggregate(
++        &self,
++        accumulator: &mut Register,
++    ) -> IOResultOr<crate::native_ext::FunctionOutput> {
+         match self {
+             Self::NativeAggregate { function, .. } => {
+-                crate::native_ext::finalize_aggregate(accumulator, function.as_ref())
++                crate::native_ext::finalize_aggregate_with_resource(accumulator, function.as_ref())
+             }
+             Self::Aggregate { .. } => {
+                 let aggregate = self.c_aggregate(accumulator).clone();
+@@ -225,17 +246,23 @@ impl ExtFunc {
+                 if let Some(destructor) = aggregate.aggregate_destructor {
+                     unsafe { destructor(aggregate.state as usize) };
+                 }
+-                value.map(IOResult::Done).map_err(Into::into)
++                value
++                    .map(crate::native_ext::FunctionOutput::from)
++                    .map(IOResult::Done)
++                    .map_err(Into::into)
+             }
+             _ => unreachable!("scalar function called in aggregate context"),
+         }
+     }
+ 
+-    pub(crate) fn value_aggregate(&self, accumulator: &mut Register) -> IOResultOr<Value> {
++    pub(crate) fn value_aggregate(
++        &self,
++        accumulator: &mut Register,
++    ) -> IOResultOr<crate::native_ext::FunctionOutput> {
+         let Self::NativeAggregate { function, .. } = self else {
+             unreachable!("window aggregates require a native factory");
+         };
+-        crate::native_ext::value_aggregate(accumulator, function.as_ref())
++        crate::native_ext::value_aggregate_with_resource(accumulator, function.as_ref())
+     }
+ 
+     pub(crate) fn inverse_aggregate(
+diff --git a/core/index_method/fts/mod.rs b/core/index_method/fts/mod.rs
+index 19d1ccfb5..f3f5542d7 100644
+--- a/core/index_method/fts/mod.rs
++++ b/core/index_method/fts/mod.rs
+@@ -3303,14 +3303,12 @@ impl IndexMethodCursor for FtsCursor {
+                 // Coerce with the same rules as a plain LIMIT (MustBeInt):
+                 // numeric text and integral reals become integers; anything
+                 // else is a datatype mismatch, never a silent default.
+-                let coerced = match &values[2] {
+-                    Register::Value(Value::Numeric(crate::numeric::Numeric::Integer(i))) => {
+-                        Some(*i)
+-                    }
+-                    Register::Value(Value::Numeric(crate::numeric::Numeric::Float(f))) => {
++                let coerced = match values[2].get_value() {
++                    Value::Numeric(crate::numeric::Numeric::Integer(i)) => Some(*i),
++                    Value::Numeric(crate::numeric::Numeric::Float(f)) => {
+                         crate::util::cast_real_to_integer(f64::from(*f)).ok()
+                     }
+-                    Register::Value(Value::Text(text)) => {
++                    Value::Text(text) => {
+                         match crate::util::checked_cast_text_to_numeric(text.as_str()?, true) {
+                             Ok(Value::Numeric(crate::numeric::Numeric::Integer(i))) => Some(i),
+                             Ok(Value::Numeric(crate::numeric::Numeric::Float(f))) => {
+@@ -3995,9 +3993,9 @@ fn add_json_value(
+     column: &str,
+     value: &Register,
+ ) -> Result<()> {
+-    let text = match value {
+-        Register::Value(Value::Null) => return Ok(()),
+-        Register::Value(Value::Text(text)) => text.as_str()?,
++    let text = match value.get_value() {
++        Value::Null => return Ok(()),
++        Value::Text(text) => text.as_str()?,
+         _ => {
+             return Err(LimboError::InvalidArgument(format!(
+                 "FTS JSON column '{column}' requires JSON text or NULL"
+diff --git a/core/native_ext/function.rs b/core/native_ext/function.rs
+index 73a08cc61..b5269af4b 100644
+--- a/core/native_ext/function.rs
++++ b/core/native_ext/function.rs
+@@ -1,4 +1,4 @@
+-use super::ExtensionState;
++use super::{ExtensionState, FunctionOutput, ResultResource};
+ use crate::dialect::ScalarFuncContext;
+ use crate::function::ReturnType;
+ use crate::types::{AggContext, IOResultOr, ValueBlob};
+@@ -21,6 +21,15 @@ pub trait ScalarCall: Send + Sync {
+         context: &ScalarFuncContext<'_>,
+         args: &[Register],
+     ) -> IOResultOr<Self::Output>;
++
++    /// Take ownership associated with the value just returned by `step`.
++    fn take_result_resource(&mut self) -> Option<ResultResource> {
++        None
++    }
++
++    /// Reuse the destination's previous allocation during a new invocation.
++    /// The default implementation releases it before calling the function.
++    fn set_previous_result_resource(&mut self, _resource: Option<ResultResource>) {}
+ }
+ 
+ /// A Rust type a native scalar function can return.
+@@ -102,12 +111,24 @@ impl<T: ScalarReturn> ScalarReturn for Option<T> {
+ /// output types can be stored behind one trait object.
+ pub trait ScalarStep: Send + Sync {
+     fn step(&mut self, context: &ScalarFuncContext<'_>, args: &[Register]) -> IOResultOr<Value>;
++    fn take_result_resource(&mut self) -> Option<ResultResource> {
++        None
++    }
++    fn set_previous_result_resource(&mut self, _resource: Option<ResultResource>) {}
+ }
+ 
+ impl<C: ScalarCall> ScalarStep for C {
+     fn step(&mut self, context: &ScalarFuncContext<'_>, args: &[Register]) -> IOResultOr<Value> {
+         Ok(ScalarCall::step(self, context, args)?.map(ScalarReturn::into_value))
+     }
++
++    fn take_result_resource(&mut self) -> Option<ResultResource> {
++        ScalarCall::take_result_resource(self)
++    }
++
++    fn set_previous_result_resource(&mut self, resource: Option<ResultResource>) {
++        ScalarCall::set_previous_result_resource(self, resource);
++    }
+ }
+ 
+ pub trait AggregateFunction: Debug + Send + Sync {
+@@ -125,6 +146,11 @@ pub trait Aggregate: Debug + Send + Sync {
+     fn step(&mut self, args: &[Value]) -> IOResultOr<()>;
+     fn finalize(&mut self) -> IOResultOr<Value>;
+ 
++    /// Transfer an allocation retained by the latest final or window value.
++    fn take_result_resource(&mut self) -> Option<ResultResource> {
++        None
++    }
++
+     /// Return the current result without retiring the accumulator.
+     fn value(&mut self) -> IOResultOr<Value> {
+         Err(LimboError::ExtensionError("aggregate does not support window values".into()).into())
+@@ -158,13 +184,38 @@ pub fn step_scalar(
+     context: &ScalarFuncContext<'_>,
+     args: &[Register],
+ ) -> IOResultOr<Value> {
++    Ok(
++        step_scalar_with_resource(state, factory, context, args, None)?
++            .map(FunctionOutput::into_value),
++    )
++}
++
++pub(crate) fn step_scalar_with_resource(
++    state: &mut ExtensionState,
++    factory: &dyn ScalarFactory,
++    context: &ScalarFuncContext<'_>,
++    args: &[Register],
++    previous: Option<ResultResource>,
++) -> IOResultOr<FunctionOutput> {
+     if matches!(state, ExtensionState::None) {
+-        *state = ExtensionState::ScalarCall(factory.create_call()?);
++        let mut call = factory.create_call()?;
++        call.set_previous_result_resource(previous);
++        *state = ExtensionState::ScalarCall(call);
++    } else {
++        assert!(
++            previous.is_none(),
++            "a suspended call already owns its previous output"
++        );
+     }
+     let ExtensionState::ScalarCall(call) = state else {
+         unreachable!("scalar instruction requires scalar call state");
+     };
+-    let result = call.step(context, args);
++    let result = call.step(context, args).map(|result| {
++        result.map(|value| FunctionOutput {
++            value,
++            resource: call.take_result_resource(),
++        })
++    });
+     if !matches!(result, Ok(IOResult::IO(_))) {
+         *state = ExtensionState::None;
+     }
+@@ -203,7 +254,20 @@ pub fn finalize_aggregate(
+     accumulator: &mut Register,
+     factory: &dyn AggregateFactory,
+ ) -> IOResultOr<Value> {
+-    let result = ensure_accumulator(accumulator, factory)?.finalize();
++    Ok(finalize_aggregate_with_resource(accumulator, factory)?.map(FunctionOutput::into_value))
++}
++
++pub(crate) fn finalize_aggregate_with_resource(
++    accumulator: &mut Register,
++    factory: &dyn AggregateFactory,
++) -> IOResultOr<FunctionOutput> {
++    let state = ensure_accumulator(accumulator, factory)?;
++    let result = state.finalize().map(|result| {
++        result.map(|value| FunctionOutput {
++            value,
++            resource: state.0.take_result_resource(),
++        })
++    });
+     if !matches!(result, Ok(IOResult::IO(_))) {
+         accumulator.set_value(Value::Null);
+     }
+@@ -214,7 +278,18 @@ pub fn value_aggregate(
+     accumulator: &mut Register,
+     factory: &dyn AggregateFactory,
+ ) -> IOResultOr<Value> {
+-    ensure_accumulator(accumulator, factory)?.0.value()
++    Ok(value_aggregate_with_resource(accumulator, factory)?.map(FunctionOutput::into_value))
++}
++
++pub(crate) fn value_aggregate_with_resource(
++    accumulator: &mut Register,
++    factory: &dyn AggregateFactory,
++) -> IOResultOr<FunctionOutput> {
++    let state = ensure_accumulator(accumulator, factory)?;
++    Ok(state.0.value()?.map(|value| FunctionOutput {
++        value,
++        resource: state.0.take_result_resource(),
++    }))
+ }
+ 
+ pub fn inverse_aggregate(
+diff --git a/core/native_ext/mod.rs b/core/native_ext/mod.rs
+index f742274ff..30904ead9 100644
+--- a/core/native_ext/mod.rs
++++ b/core/native_ext/mod.rs
+@@ -1,4 +1,9 @@
+ mod function;
++mod result;
++pub(crate) use function::{
++    finalize_aggregate_with_resource, step_scalar_with_resource, value_aggregate_with_resource,
++};
++pub use result::{FunctionOutput, ResultResource};
+ mod vtab;
+ 
+ pub use crate::function::ReturnType;
+@@ -122,9 +127,18 @@ pub(crate) fn close_cursors(cursors: &mut [Option<Cursor>]) {
+ }
+ 
+ pub(crate) fn clear_aggregate(register: &mut crate::Register) -> Result<()> {
+-    if matches!(register, crate::Register::Aggregate(crate::types::AggContext::Native(_))) {
++    // Output destructors can run SQL, just like aggregate finalizers. Keep
++    // both in register order before commit and during abort/reset cleanup.
++    if matches!(register, crate::Register::FunctionOutput(_)) {
++        register.set_null();
++    }
++    if matches!(
++        register,
++        crate::Register::Aggregate(crate::types::AggContext::Native(_))
++    ) {
+         let old = std::mem::replace(register, crate::Register::Value(crate::Value::Null));
+-        let crate::Register::Aggregate(crate::types::AggContext::Native(mut accumulator)) = old else {
++        let crate::Register::Aggregate(crate::types::AggContext::Native(mut accumulator)) = old
++        else {
+             unreachable!("checked native accumulator");
+         };
+         accumulator.cleanup()?;
+diff --git a/core/native_ext/result.rs b/core/native_ext/result.rs
+new file mode 100644
+index 000000000..6c3c011c1
+--- /dev/null
++++ b/core/native_ext/result.rs
+@@ -0,0 +1,40 @@
++use crate::Value;
++use std::{any::Any, fmt};
++
++/// An application allocation retained by a function output. Its destructor
++/// runs when the VM replaces or retires that output.
++pub type ResultResource = Box<dyn Any + Send + Sync>;
++
++pub struct FunctionOutput {
++    pub(crate) value: Value,
++    pub(crate) resource: Option<ResultResource>,
++}
++
++impl FunctionOutput {
++    pub(crate) fn into_value(self) -> Value {
++        self.value
++    }
++}
++
++impl From<Value> for FunctionOutput {
++    fn from(value: Value) -> Self {
++        Self {
++            value,
++            resource: None,
++        }
++    }
++}
++
++impl fmt::Debug for FunctionOutput {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("FunctionOutput")
++            .field("value", &self.value)
++            .finish_non_exhaustive()
++    }
++}
++
++impl PartialEq for FunctionOutput {
++    fn eq(&self, other: &Self) -> bool {
++        self.value == other.value
++    }
++}
+diff --git a/core/translate/compound_select.rs b/core/translate/compound_select.rs
+index 8c410c0b4..5d4322e71 100644
+--- a/core/translate/compound_select.rs
++++ b/core/translate/compound_select.rs
+@@ -228,14 +228,15 @@ fn prepare_compound_select<'a>(
+         (real_query_destination.clone(), None, None)
+     };
+ 
+-    // Allocate registers for result columns when we need to hold values before emitting.
++    // All arms share their result registers. Replacing a row must also retire
++    // any application-owned function result from the preceding arm.
+     let reg_result_cols_start = match &query_destination {
+-        QueryDestination::CoroutineYield { .. }
++        QueryDestination::ResultRows
++        | QueryDestination::CoroutineYield { .. }
+         | QueryDestination::EphemeralTable { .. }
+         | QueryDestination::RecursiveCteQueue { .. }
+         | QueryDestination::EphemeralIndex { .. } => Some(program.alloc_registers(num_result_cols)),
+-        QueryDestination::ResultRows
+-        | QueryDestination::ExistsSubqueryResult { .. }
++        QueryDestination::ExistsSubqueryResult { .. }
+         | QueryDestination::RowValueSubqueryResult { .. } => None,
+         other => {
+             return Err(LimboError::InternalError(format!(
+diff --git a/core/translate/order_by.rs b/core/translate/order_by.rs
+index 153fd281d..6fa2b70b6 100644
+--- a/core/translate/order_by.rs
++++ b/core/translate/order_by.rs
+@@ -71,6 +71,8 @@ pub struct SortMetadata {
+     pub sort_cursor: usize,
+     // register where the sorter data is inserted and later retrieved from
+     pub reg_sorter_data: usize,
++    /// Input slots reused when the sorted payload replaces its last input row.
++    pub reg_sorter_input: usize,
+     // We need to emit result columns in the order they are present in the SELECT, but they may not be in the same order in the ORDER BY sorter.
+     // This vector holds the indexes of the result columns in the ORDER BY sorter.
+     // This vector must be the same length as the result columns.
+@@ -191,9 +193,13 @@ impl EmitOrderBy {
+         } else {
+             program.alloc_cursor_id(CursorType::Sorter)
+         };
++        let sorter_column_count = order_by.len()
++            + usize::from(has_sequence)
++            + remappings.iter().filter(|r| !r.deduplicated).count();
+         t_ctx.meta_sort = Some(SortMetadata {
+             sort_cursor,
+             reg_sorter_data: program.alloc_register(),
++            reg_sorter_input: program.alloc_registers(sorter_column_count),
+             remappings,
+             has_sequence,
+             use_heap_sort,
+@@ -254,6 +260,7 @@ impl EmitOrderBy {
+         let SortMetadata {
+             sort_cursor,
+             reg_sorter_data,
++            reg_sorter_input,
+             ref remappings,
+             has_sequence,
+             use_heap_sort,
+@@ -356,7 +363,19 @@ impl EmitOrderBy {
+                 .expect("remapping must exist for all result columns");
+ 
+             let column_idx = remapping.orderby_sorter_idx;
+-            program.emit_column_or_rowid(cursor_id, column_idx, reg);
++            if remapping.deduplicated {
++                program.emit_column_or_rowid(cursor_id, column_idx, reg);
++            } else {
++                // Reading a sorted payload replaces the last unsorted value.
++                // Keep that replacement observable to application destructors.
++                let input_reg = reg_sorter_input + column_idx;
++                program.emit_column_or_rowid(cursor_id, column_idx, input_reg);
++                program.emit_insn(Insn::Move {
++                    source_reg: input_reg,
++                    dest_reg: reg,
++                    count: 1,
++                });
++            }
+ 
+             // Deduplicated columns share a sort key slot, which stores the encoded
+             // (on-disk) value (decode was suppressed during sorter insert). Apply
+@@ -449,7 +468,7 @@ impl EmitOrderBy {
+             order_by_len + if sort_metadata.has_sequence { 1 } else { 0 } + result_columns.len()
+                 - result_columns_to_skip_len;
+ 
+-        let start_reg = program.alloc_registers(orderby_sorter_column_count);
++        let start_reg = sort_metadata.reg_sorter_input;
+         for (i, (expr, _, _)) in order_by.iter().enumerate() {
+             let key_reg = start_reg + i;
+ 
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 1191b455a..617af2572 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -8051,7 +8051,11 @@ pub fn op_decr_jump_zero<C, P>(
+         return Err(unresolved_branch_target(*target_pc));
+     }
+     match &mut state.registers[*reg] {
+-        Register::Value(Value::Numeric(Numeric::Integer(n))) => {
++        Register::Value(Value::Numeric(Numeric::Integer(n)))
++        | Register::FunctionOutput(crate::native_ext::FunctionOutput {
++            value: Value::Numeric(Numeric::Integer(n)),
++            ..
++        }) => {
+             *n = n.saturating_sub(1);
+             if *n == 0 {
+                 state.pc = target_pc.as_offset_int();
+@@ -8059,7 +8063,7 @@ pub fn op_decr_jump_zero<C, P>(
+                 state.pc += 1;
+             }
+         }
+-        Register::Value(_) | Register::Record(_) => {
++        Register::Value(_) | Register::FunctionOutput(_) | Register::Record(_) => {
+             bail_constraint_error!("datatype mismatch");
+         }
+         Register::Aggregate(_) => {
+@@ -9282,7 +9286,7 @@ fn op_window_step(
+ ) -> InsnResult {
+     match func {
+         WindowFunc::RowNumber => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::from_i64(0)
+@@ -9312,7 +9316,7 @@ fn op_window_step(
+         // Subsequent rows in the same peer group see payload[0] != 0 and leave
+         // the rank value untouched, so every peer reads the same rank.
+         WindowFunc::Rank => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::from_i64(0),
+@@ -9350,7 +9354,7 @@ fn op_window_step(
+         // re-set the flag, but no AggValue runs between them, so the bump
+         // happens exactly once per peer group — yielding no gaps.
+         WindowFunc::DenseRank => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::from_i64(0),
+@@ -9373,7 +9377,7 @@ fn op_window_step(
+         // captured value, [1] a "captured yet?" flag, so a captured NULL
+         // stays distinct from an empty frame.
+         WindowFunc::FirstValue => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::Null,
+@@ -9421,7 +9425,7 @@ fn op_window_step(
+                 )
+                 .into());
+             }
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::Null,
+@@ -9455,7 +9459,7 @@ fn op_window_step(
+         // clears the value when the frame empties, so a moving frame that
+         // empties out yields NULL.
+         WindowFunc::LastValue => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::Null,
+@@ -9489,7 +9493,7 @@ fn op_window_step(
+         //   [0] = nTotal (partition row count).
+         //   [1] = nStep  (rows that have left the frame start).
+         WindowFunc::PercentRank | WindowFunc::CumeDist => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 state.registers[acc_reg] =
+                     Register::Aggregate(AggContext::Builtin(crate::alloc::try_vec![
+                         Value::from_i64(0),
+@@ -9519,7 +9523,7 @@ fn op_window_step(
+         //   [2] = iRow   — current output-row index within the
+         //         partition, incremented per inverse.
+         WindowFunc::Ntile => {
+-            if let Register::Value(Value::Null) = state.registers[acc_reg] {
++            if state.registers[acc_reg].is_null() {
+                 // ntile(N): N is coerced with SQLite's `sqlite3_value_int64`
+                 // rules — the leading integer prefix of text, blobs read as
+                 // text, floats truncated toward zero — then must be positive.
+@@ -10478,13 +10482,15 @@ fn op_agg_step_slow(
+     }
+ 
+     // Initialize aggregate state if not already done
+-    if let Register::Value(Value::Null) = state.registers[*acc_reg] {
++    if state.registers[*acc_reg].is_null() {
+         // Fast path for the first row of a COUNT group
+         if let AggFunc::Count | AggFunc::Count0 = func {
+             let counts = match (func, &state.registers[*col]) {
+                 (AggFunc::Count0, _) => Some(true),
+-                (_, Register::Value(Value::Null)) => Some(false),
+-                (_, Register::Value(_) | Register::Record(_)) => Some(true),
++                (_, register) if register.is_null() => Some(false),
++                (_, Register::Value(_) | Register::FunctionOutput(_) | Register::Record(_)) => {
++                    Some(true)
++                }
+                 (_, Register::Aggregate(_)) => None,
+             };
+             if let Some(counts) = counts {
+@@ -10638,6 +10644,7 @@ pub fn op_agg_final(
+ 
+     if let AggFunc::External(ext_func) = func {
+         let value = if matches!(insn, Insn::AggValue { .. }) {
++            drop(state.registers[dest_reg].take_result_resource());
+             return_if_io!(
+                 state,
+                 ext_func.value_aggregate(&mut state.registers[acc_reg])
+@@ -10651,8 +10658,8 @@ pub fn op_agg_final(
+         if matches!(insn, Insn::AggValue { .. }) && connection.is_interrupted() {
+             return Ok(InsnFunctionStepResult::Interrupt);
+         }
+-        value.check_length_limit()?;
+-        state.registers[dest_reg].set_value(value);
++        value.value.check_length_limit()?;
++        state.registers[dest_reg].set_function_output(value);
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
+@@ -11624,6 +11631,7 @@ pub fn op_function(
+             }
+         }
+         crate::function::Func::External(f) => {
++            let previous = state.registers[*dest].take_result_resource();
+             let clock = StatementClock::new(pager.io.as_ref(), &mut state.current_time);
+             let context = ScalarFuncContext {
+                 connection,
+@@ -11634,13 +11642,14 @@ pub fn op_function(
+             };
+             let value = return_if_io!(
+                 state,
+-                f.func.call_scalar(
++                f.func.call_scalar_with_resource(
+                     &mut state.extension_state,
+                     &context,
+                     &state.registers[*start_reg..*start_reg + arg_count],
++                    previous,
+                 )
+             );
+-            state.registers[*dest].set_value(value);
++            state.registers[*dest].set_function_output(value);
+         }
+         crate::function::Func::Math(math_func) => match math_func.arity() {
+             MathFuncArity::Nullary => match math_func {
+@@ -12692,7 +12701,7 @@ pub fn op_yield(
+         for reg in &mut state.registers
+             [*subtype_clear_start_reg..*subtype_clear_start_reg + *subtype_clear_count]
+         {
+-            if let Register::Value(Value::Text(text)) = reg {
++            if let Some(Value::Text(text)) = reg.value_mut() {
+                 if text.subtype == TextSubtype::Json {
+                     text.subtype = TextSubtype::Text;
+                 }
+@@ -13096,7 +13105,11 @@ pub fn op_insert(
+                     if existing_key == Some(key) {
+                         let record = match &state.registers[*record_reg] {
+                             Register::Record(r) => std::borrow::Cow::Borrowed(r),
+-                            Register::Value(value) => {
++                            Register::Value(value)
++                            | Register::FunctionOutput(crate::native_ext::FunctionOutput {
++                                value,
++                                ..
++                            }) => {
+                                 let values = [value];
+                                 let record = ImmutableRecord::from_values(values, values.len())?;
+                                 std::borrow::Cow::Owned(record)
+@@ -13118,7 +13131,11 @@ pub fn op_insert(
+                 if !state.active_op_state.insert().is_noop_update {
+                     let record = match &state.registers[*record_reg] {
+                         Register::Record(r) => std::borrow::Cow::Borrowed(r),
+-                        Register::Value(value) => {
++                        Register::Value(value)
++                        | Register::FunctionOutput(crate::native_ext::FunctionOutput {
++                            value,
++                            ..
++                        }) => {
+                             let values = [value];
+                             let record = ImmutableRecord::from_values(values, values.len())?;
+                             std::borrow::Cow::Owned(record)
+@@ -13294,7 +13311,11 @@ pub fn op_insert(
+ 
+                     let record = match &state.registers[*record_reg] {
+                         Register::Record(r) => std::borrow::Cow::Borrowed(r),
+-                        Register::Value(value) => {
++                        Register::Value(value)
++                        | Register::FunctionOutput(crate::native_ext::FunctionOutput {
++                            value,
++                            ..
++                        }) => {
+                             let values = [value];
+                             let record = ImmutableRecord::from_values(values, values.len())?;
+                             std::borrow::Cow::Owned(record)
+@@ -14215,7 +14236,7 @@ pub fn op_set_subtype<C, P>(
+         .ok_or_else(|| LimboError::InternalError("stored subtype must be an integer".into()))?;
+     let subtype = crate::types::TextSubtype::try_from(subtype)
+         .map_err(|value| LimboError::InternalError(format!("unknown stored subtype: {value}")))?;
+-    if let Register::Value(Value::Text(text)) = &mut state.registers[*dest_reg] {
++    if let Some(Value::Text(text)) = state.registers[*dest_reg].value_mut() {
+         text.subtype = subtype;
+     }
+     state.pc += 1;
+@@ -16013,7 +16034,7 @@ pub fn op_is_null(
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(IsNull { reg, target_pc }, insn);
+-    if matches!(state.registers[*reg], Register::Value(Value::Null)) {
++    if state.registers[*reg].is_null() {
+         state.pc = target_pc.as_offset_int();
+     } else {
+         state.pc += 1;
+@@ -16932,6 +16953,7 @@ pub fn op_add_imm(
+     let current = &state.registers[*register];
+     let current_value = match current {
+         Register::Value(val) => val,
++        Register::FunctionOutput(output) => &output.value,
+         Register::Aggregate(_) => &Value::Null,
+         Register::Record(_) => &Value::Null,
+     };
+@@ -19033,14 +19055,14 @@ pub fn op_if_neg(
+ ) -> InsnResult {
+     load_insn!(IfNeg { reg, target_pc }, insn);
+ 
+-    match &state.registers[*reg] {
+-        Register::Value(Value::Numeric(Numeric::Integer(i))) if *i < 0 => {
++    match state.registers[*reg].get_value() {
++        Value::Numeric(Numeric::Integer(i)) if *i < 0 => {
+             state.pc = target_pc.as_offset_int();
+         }
+-        Register::Value(Value::Numeric(Numeric::Float(f))) if f64::from(*f) < 0.0 => {
++        Value::Numeric(Numeric::Float(f)) if f64::from(*f) < 0.0 => {
+             state.pc = target_pc.as_offset_int();
+         }
+-        Register::Value(Value::Null) => {
++        Value::Null => {
+             state.pc += 1;
+         }
+         _ => {
+@@ -20070,7 +20092,7 @@ fn apply_affinity_char(target: &mut Register, affinity: Affinity) -> bool {
+ 
+ #[inline(never)]
+ fn apply_affinity_char_slow(target: &mut Register, affinity: Affinity) -> bool {
+-    if let Register::Value(value) = target {
++    if let Some(value) = target.value_mut() {
+         if matches!(value, Value::Blob(_)) {
+             return true;
+         }
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index fe15c3033..2973ccf41 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -489,6 +489,7 @@ impl CommitState {
+ #[derive(Debug, PartialEq)]
+ pub enum Register {
+     Value(Value),
++    FunctionOutput(crate::native_ext::FunctionOutput),
+     Aggregate(AggContext),
+     Record(ImmutableRecord),
+ }
+@@ -499,6 +500,7 @@ impl TryClone for Register {
+     fn try_clone(&self) -> Result<Self, Self::Error> {
+         match self {
+             Register::Value(value) => Ok(Register::Value(value.try_clone()?)),
++            Register::FunctionOutput(output) => Ok(Register::Value(output.value.try_clone()?)),
+             Register::Aggregate(_) => unreachable!("aggregate accumulators cannot be copied"),
+             Register::Record(record) => Ok(Register::Record(ImmutableRecord::copy_payload(
+                 record.get_payload(),
+@@ -524,6 +526,9 @@ impl TryClone for Register {
+                 value.try_clone_from(src)?;
+                 *dst = Register::Value(value);
+             }
++            (dst, Register::FunctionOutput(src)) => {
++                *dst = Register::Value(src.value.try_clone()?);
++            }
+             (dst, Register::Record(src)) => {
+                 *dst = Register::Record(ImmutableRecord::copy_payload(
+                     src.get_payload(),
+@@ -537,6 +542,34 @@ impl TryClone for Register {
+ }
+ 
+ impl Register {
++    /// Mutable scalar storage without changing its allocation owner.
++    pub(crate) fn value_mut(&mut self) -> Option<&mut Value> {
++        match self {
++            Self::Value(value) => Some(value),
++            Self::FunctionOutput(output) => Some(&mut output.value),
++            Self::Aggregate(_) | Self::Record(_) => None,
++        }
++    }
++
++    pub(crate) fn take_result_resource(&mut self) -> Option<crate::native_ext::ResultResource> {
++        if !matches!(self, Self::FunctionOutput(_)) {
++            return None;
++        }
++        let Self::FunctionOutput(output) = std::mem::replace(self, Self::Value(Value::Null)) else {
++            unreachable!("checked function output");
++        };
++        *self = Self::Value(output.value);
++        output.resource
++    }
++
++    pub(crate) fn set_function_output(&mut self, output: crate::native_ext::FunctionOutput) {
++        *self = if output.resource.is_some() {
++            Self::FunctionOutput(output)
++        } else {
++            Self::Value(output.value)
++        };
++    }
++
+     /// Takes the register's spent record buffer for reuse, leaving NULL.
+     /// Callers about to overwrite the register use this to recycle its
+     /// allocation instead of dropping it.
+@@ -583,6 +616,7 @@ impl Register {
+     #[inline]
+     pub const fn is_null(&self) -> bool {
+         matches!(self, Register::Value(Value::Null))
++            || matches!(self, Register::FunctionOutput(output) if matches!(output.value, Value::Null))
+     }
+ 
+     #[inline(always)]
+@@ -2471,6 +2505,7 @@ impl Register {
+     #[inline(never)]
+     fn get_value_of_other(&self) -> &Value {
+         match self {
++            Register::FunctionOutput(output) => &output.value,
+             Register::Record(r) => {
+                 turso_assert!(!r.is_invalidated());
+                 r.as_blob_value()
+@@ -2986,6 +3021,7 @@ impl Program {
+                 if old_reg != new_reg {
+                     match &state.registers[i] {
+                         Register::Value(v) => eprintln!("R[{i}] = {v}"),
++                        Register::FunctionOutput(output) => eprintln!("R[{i}] = {}", output.value),
+                         Register::Aggregate(_) => eprintln!("R[{i}] = <aggregate>"),
+                         Register::Record(_) => eprintln!("R[{i}] = <record>"),
+                     }
+@@ -5055,7 +5091,10 @@ impl Row {
+         };
+         match register {
+             Register::Value(value) => Some(value),
+-            _ => unreachable!("a row should be formed of values only"),
++            Register::FunctionOutput(output) => Some(&output.value),
++            Register::Aggregate(_) | Register::Record(_) => {
++                unreachable!("a row should be formed of values only")
++            }
+         }
+     }
+ }
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index 90055559d..bcc5fad9c 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -167,6 +167,10 @@ setters check the connection length limit before copying input, and oversized
+ error messages leave a NULL output with SQLITE_ERROR. Scalar, aggregate and
+ window callbacks carry structured codes and messages through execution.
+ 
+-Accepted custom result buffers are still released early in this checkpoint.
+-Their callback and VM lifetime is under implementation. Result ownership and
+-the complete SQLite result API are not yet compatible.
++The callback ownership draft retains accepted text and BLOB buffers with their
++VM result. Replacing an output, resetting a statement, or finalizing it releases
++the application buffer. Aggregate final and window value callbacks transfer their
++output ownership to the VM. Copies of values use independent storage. Runtime
++cleanup releases outputs and unfinished aggregates before committing the statement.
++Exact destructor timing remains incomplete for text conversion and ordered
++compound queries. The runtime-limit draft is not fully compatible with SQLite.

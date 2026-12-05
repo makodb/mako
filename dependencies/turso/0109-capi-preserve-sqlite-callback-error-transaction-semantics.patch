@@ -1,0 +1,195 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 2376babd4..a86f5bb4c 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -104,6 +104,7 @@ pub const SQLITE_NOMEM: ffi::c_int = 7; /* A malloc() failed */
+ pub const SQLITE_READONLY: ffi::c_int = 8; /* Attempt to write a readonly database */
+ pub const SQLITE_INTERRUPT: ffi::c_int = 9; /* Operation terminated by sqlite3_interrupt()*/
+ pub const SQLITE_IOERR: ffi::c_int = 10; /* Some kind of disk I/O error occurred */
++pub const SQLITE_IOERR_NOMEM: ffi::c_int = SQLITE_IOERR | (12 << 8);
+ pub const SQLITE_CORRUPT: ffi::c_int = 11; /* The database disk image is malformed */
+ pub const SQLITE_NOTFOUND: ffi::c_int = 12; /* Unknown opcode in sqlite3_file_control() */
+ pub const SQLITE_FULL: ffi::c_int = 13; /* Insertion failed because database is full */
+@@ -4389,6 +4390,11 @@ fn limbo_err_code(err: &LimboError) -> i32 {
+ 
+ /// Store a LimboError on the database handle, returning the SQLite error code.
+ unsafe fn set_db_err(db: &mut sqlite3Inner, err: LimboError) -> i32 {
++    if matches!(&err, LimboError::CallbackError { code, .. } if *code == SQLITE_IOERR_NOMEM) {
++        // SQLite converts IOERR_NOMEM at the API boundary, after the VM has
++        // applied IOERR's transaction rollback rules. Its custom text is lost.
++        return set_db_err_code(db, SQLITE_NOMEM);
++    }
+     let code = if matches!(
+         err,
+         LimboError::AbortRollback
+diff --git a/bindings/c/tests/sqlite3_result_error_code_tests.c b/bindings/c/tests/sqlite3_result_error_code_tests.c
+index 91cbc2282..9edd63ca3 100644
+--- a/bindings/c/tests/sqlite3_result_error_code_tests.c
++++ b/bindings/c/tests/sqlite3_result_error_code_tests.c
+@@ -59,7 +59,14 @@ static void hex(const void *data, int len) {
+     for (int i = 0; i < len; i++) printf("%02x", bytes[i]);
+ }
+ 
+-int main(void) {
++int main(int argc, char **argv) {
++    int first_stage=0, last_stage=4, first_scenario=0, last_scenario=10;
++    if (argc==2 && strcmp(argv[1], "all")!=0) {
++        int group; char extra;
++        assert(sscanf(argv[1], "%d-%d%c", &first_stage, &group, &extra)==2);
++        assert(first_stage>=0 && first_stage<4 && group>=0 && group<2);
++        last_stage=first_stage+1; first_scenario=group*5; last_scenario=first_scenario+5;
++    } else assert(argc==1 || argc==2);
+     setvbuf(stdout, NULL, _IONBF, 0);
+     *(void **)(&set_code) = dlsym(RTLD_DEFAULT, "sqlite3_result_error_code");
+     printf("{\"available\":%d}\n", set_code != NULL);
+@@ -77,7 +84,7 @@ int main(void) {
+     };
+     const int extended_codes[] = {SQLITE_IOERR_READ, SQLITE_CONSTRAINT_UNIQUE,
+         SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_READONLY_DBMOVED};
+-    for (stage = 0; stage < 4; stage++) for (scenario = 0; scenario < 10; scenario++)
++    for (stage = first_stage; stage < last_stage; stage++) for (scenario = first_scenario; scenario < last_scenario; scenario++)
+     for (int index = 0; index < 33; index++) for (int extended = 0; extended < 2; extended++) {
+         code = index < 29 ? index : extended_codes[index - 29];
+         calls = final_calls = 0;
+diff --git a/bindings/c/tests/sqlite3_result_error_transaction_tests.c b/bindings/c/tests/sqlite3_result_error_transaction_tests.c
+new file mode 100644
+index 000000000..00e4cd07b
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_error_transaction_tests.c
+@@ -0,0 +1,63 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++
++static void (*set_code)(sqlite3_context *, int);
++static int code, calls, fail_at;
++static void fail(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1); calls++;
++    if (calls == fail_at) {
++        sqlite3_result_error(ctx, "callback failure", -1);
++        if (code < 0) sqlite3_result_error_nomem(ctx);
++        else set_code(ctx, code);
++    } else sqlite3_result_int64(ctx, sqlite3_value_int64(argv[0]) + 100);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *stmt = NULL; assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++    assert(sqlite3_step(stmt) == SQLITE_ROW); sqlite3_int64 value = sqlite3_column_int64(stmt, 0);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK); return value;
++}
++int main(int argc, char **argv) {
++    int first_shape=0, last_shape=12;
++    if (argc==2 && strcmp(argv[1], "all")!=0) {
++        char extra;
++        assert(sscanf(argv[1], "%d%c", &first_shape, &extra)==1);
++        assert(first_shape>=0 && first_shape<last_shape);
++        last_shape=first_shape+1;
++    } else assert(argc==1 || argc==2);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&set_code) = dlsym(RTLD_DEFAULT, "sqlite3_result_error_code");
++    printf("{\"available\":%d}\n", set_code != NULL); if (!set_code) return 1;
++    sqlite3 *db = NULL; assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(id INTEGER PRIMARY KEY,x); CREATE TABLE src(x); INSERT INTO src VALUES(1),(2),(3); CREATE TABLE triggered(x); CREATE TRIGGER insert_trigger AFTER INSERT ON triggered BEGIN INSERT INTO t(x) VALUES(f(new.x)); END", NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db,"f",1,SQLITE_UTF8,NULL,fail,NULL,NULL,NULL) == SQLITE_OK);
++    const int codes[] = {SQLITE_ERROR, SQLITE_BUSY, SQLITE_NOMEM, SQLITE_INTERRUPT, SQLITE_IOERR, SQLITE_FULL, SQLITE_TOOBIG, SQLITE_CONSTRAINT, SQLITE_IOERR_READ, SQLITE_CONSTRAINT_UNIQUE, SQLITE_IOERR_NOMEM, SQLITE_NOMEM | 256, -SQLITE_NOMEM};
++    const char *queries[] = {"SELECT f(1)", "INSERT INTO t(x) VALUES(f(1))", "INSERT INTO t(x) VALUES(10),(f(1))", "UPDATE t SET x=f(x) WHERE id<4", "INSERT INTO t(x) SELECT f(x) FROM src ORDER BY x", "SELECT f(x) FROM src ORDER BY x", "INSERT OR FAIL INTO t(x) VALUES(10),(f(1))", "UPDATE OR ROLLBACK t SET x=f(x) WHERE id<4", "DELETE FROM t WHERE f(id)>0", "INSERT INTO t(x) VALUES(f(1)) RETURNING x", "INSERT INTO triggered VALUES(1),(2)", "SELECT f(x) FROM src"};
++    for (int shape=first_shape;shape<last_shape;shape++) for (int tx=0;tx<3;tx++)
++    for (int index=0;index<13;index++) for (fail_at=1;fail_at<=2;fail_at++) {
++        assert(sqlite3_exec(db,"DELETE FROM triggered; DELETE FROM t; INSERT INTO t VALUES(1,1),(2,2),(3,3)",NULL,NULL,NULL)==SQLITE_OK);
++        if (tx==1) assert(sqlite3_exec(db,"BEGIN; INSERT INTO t VALUES(99,99)",NULL,NULL,NULL)==SQLITE_OK);
++        if (tx==2) assert(sqlite3_exec(db,"SAVEPOINT application; INSERT INTO t VALUES(99,99)",NULL,NULL,NULL)==SQLITE_OK);
++        calls=0; code=codes[index];
++        int total_before=sqlite3_total_changes(db);
++        sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(db,queries[shape],-1,&stmt,NULL)==SQLITE_OK);
++        int rc, result_rows=0;
++        do { rc=sqlite3_step(stmt); if (rc==SQLITE_ROW) result_rows++; } while (rc==SQLITE_ROW);
++        int changes=sqlite3_changes(db), total=sqlite3_total_changes(db)-total_before, autocommit=sqlite3_get_autocommit(db);
++        printf("{\"shape\":%d,\"tx\":%d,\"code\":%d,\"at\":%d,\"step\":%d,\"result_rows\":%d,\"calls\":%d,\"changes\":%d,\"total\":%d,\"autocommit\":%d,\"error\":%d,\"message\":\"",shape,tx,code,fail_at,rc,result_rows,calls,changes,total,autocommit,sqlite3_extended_errcode(db));
++        const unsigned char *message=(const unsigned char *)sqlite3_errmsg(db);
++        for(size_t i=0;i<strlen((const char *)message);i++) printf("%02x",message[i]);
++        int reset=sqlite3_reset(stmt), finalize=sqlite3_finalize(stmt);
++        sqlite3_int64 rows=scalar(db,"SELECT count(*) FROM t"), sum=scalar(db,"SELECT sum(x) FROM t");
++        printf("\",\"reset\":%d,\"finalize\":%d,\"rows\":%lld,\"sum\":%lld",reset,finalize,(long long)rows,(long long)sum);
++        if (tx==2) {
++            int rollback_to=sqlite3_exec(db,"ROLLBACK TO application",NULL,NULL,NULL);
++            printf(",\"rollback_to\":%d",rollback_to);
++        }
++        if (!sqlite3_get_autocommit(db)) assert(sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL)==SQLITE_OK);
++        printf(",\"after_rollback\":%lld}\n",(long long)scalar(db,"SELECT count(*) FROM t"));
++    }
++    assert(sqlite3_close(db)==SQLITE_OK); return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index d64e491f7..0fc528db9 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -5587,7 +5587,6 @@ impl Connection {
+         if self.logical_session.is_some() {
+             // The backend keeps unresolved cleanup owned and fences later use.
+             self.rollback_logical_with_read_view(keep_logical_read)?;
+-            self.clear_named_savepoints();
+             self.auto_commit.store(true, Ordering::SeqCst);
+         } else if let Some(mv_store) = self.mv_store().as_ref() {
+             if let Some(tx_id) = self.get_mv_tx_id() {
+@@ -5604,6 +5603,9 @@ impl Connection {
+             pager.rollback_tx(self);
+             self.auto_commit.store(true, Ordering::SeqCst);
+         }
++        // A full rollback closes application savepoints on every backend.
++        // Retaining a named frame would let ROLLBACK TO resurrect ended work.
++        self.clear_named_savepoints();
+         if self.logical_session.is_none() {
+             // Persistent write cursors cannot resume after the transaction
+             // that opened them has been undone by a callback.
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index a3b762760..bd240117b 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -4570,7 +4570,29 @@ impl Program {
+                     }
+                 }
+             }
++            // Callback result codes and allocation failures follow SQLite's rollback
++            // rules. A constant SELECT has no database transaction to unwind.
++            // NOMEM/FULL can use a statement journal, but IOERR and writer
++            // INTERRUPT must undo the entire transaction, including prior SQL.
++            let result_error_rolls_back_transaction = self.reads_database_file
++                && match err {
++                    Some(LimboError::CallbackError { code, .. }) => match code & 0xff {
++                        7 | 13 => !self.needs_stmt_subtransactions.load(Ordering::Relaxed),
++                        9 => !self.is_readonly(),
++                        10 => true,
++                        _ => false,
++                    },
++                    Some(LimboError::OutOfMemory) => {
++                        !self.needs_stmt_subtransactions.load(Ordering::Relaxed)
++                    }
++                    _ => false,
++                };
+             match err {
++                Some(LimboError::CallbackError { .. } | LimboError::OutOfMemory)
++                    if result_error_rolls_back_transaction =>
++                {
++                    self.rollback_current_txn(connection, pager, false, &mut abort_error);
++                }
+                 // Transaction errors, e.g. trying to start a nested transaction, do not cause a rollback.
+                 Some(LimboError::TxError(_)) => {}
+                 // Table locked errors, e.g. trying to checkpoint in an interactive transaction, do not cause a rollback.
+@@ -4854,6 +4876,16 @@ impl Program {
+                     }
+                 },
+             }
++            if self.change_cnt_on
++                && matches!(
++                    err,
++                    Some(LimboError::CallbackError { .. } | LimboError::OutOfMemory)
++                )
++            {
++                // A callback constraint code is an ordinary statement error;
++                // it does not inherit the statement's ON CONFLICT action.
++                connection.set_changes(0);
++            }
+             if (must_rollback_tx_if_needed || inside_explicit_transaction)
+                 && !keeps_prior_changes
+                 && connection.get_auto_commit()

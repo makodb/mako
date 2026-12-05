@@ -29,10 +29,10 @@ behind. All 17,707 selected C observations match, including table writes and
 subsequent reads after releasing the source. Binding tests, strict lint,
 C/C++ headers and C fixture sanitizer checks pass. The native selection has
 50 checks and 17,726 observations per engine, split into verified groups.
-It is running after a source and selection review: it repeats every parent
-binding mode and adds 20 new modes. Require the complete latest selection before
-integration, while retaining the parent's initialization failure below. Finish
-this qualification and integration before starting another API addition.
+Both engines pass that complete selection, including every parent binding
+control, plus strict owned lint. All 108 terminal rows and the artifact audit
+pass. The 115-patch series and four provider changes are integrated. The parent
+initialization failure remains open. Next, run the broader Mako SQL corpus.
 
 Parent `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75`
 adds `sqlite3_bind_blob64` and corrects destructor calls when text/BLOB bindings
@@ -120,28 +120,21 @@ difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
 The frontend inventory still has 152
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-60 found `ad12db5ee` already included; no merge was required.
+61 found `ad12db5ee` already included; no merge was required.
 
-These runtime drafts remain separate from the integrated 89-patch frontend.
-After the latest native selection passes, integrate the 26 frontend commits and
-four provider changes into the maintained series. Verify that the latest
-selection includes every parent binding mode without changing its expected
-observations, and keep the original initialization failure open. Verify the reconstructed
-tree before updating the feature branch's checkout. Keep the unresolved runtime
-categories and historical failures explicit; integration will not close those
-compatibility gates.
-The isolated integration stage now verifies all 115 patches against frontend
-tree `0a83f22b6078b5b31b6847f94523fd5f5190e3e6`. It includes the four provider
-files without changing this branch's prepared source or the active native
-inputs. A separate preflight verifies the existing 89-patch checkout and checks
-that the incremental patch applies cleanly. Integration still waits for the
-remaining latest-checkpoint native gate. The guarded integration also records
-the failed parent audit and the complete repeated selection; it does not rewrite
-the parent result as passing.
+The maintained series now includes all 26 runtime frontend commits and four
+provider changes. The 115 patches reconstruct tree
+`0a83f22b6078b5b31b6847f94523fd5f5190e3e6` exactly. Integration verifies the
+original 89-patch checkout, applies the incremental patch without resetting it,
+and verifies the resulting source and provider hashes.
+`sql-runtime-integration-land-01.json` records the checks, backups and retained
+parent failure. The latest native selection repeats every parent binding mode
+with the same expected observations. The parent audit remains failed, and the
+initialization issue and earlier native liveness failures remain open.
 
 Revalidation on `ff493c1ca` matches all 484 cold-view and 484 primed-view
 observations; their previously recorded failures were stale. Both modes are
-now included in the queued native selection. The original value-length probe
+included in the passing native BLOB-result selection. The original value-length probe
 also matches. The remaining schema probe has 24 diagnostic-tail differences.
 SQLite's own release/debug builds differ in two instruction-limit observations,
 so their allocation thresholds need separate accounting.

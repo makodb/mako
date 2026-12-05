@@ -1,0 +1,25 @@
+diff --git a/testing/sqltest-pg/src/embedded.rs b/testing/sqltest-pg/src/embedded.rs
+index e1d41bb10..706529469 100644
+--- a/testing/sqltest-pg/src/embedded.rs
++++ b/testing/sqltest-pg/src/embedded.rs
+@@ -192,9 +192,9 @@ fn run_statements(
+                         row.get_values()
+                             .zip(&text_types)
+                             .map(|(value, text_type)| {
+-                                value_text(turso_pg::value_text(value, *text_type, &connection))
++                                turso_pg::value_text(value, *text_type, &connection).map(value_text)
+                             })
+-                            .collect(),
++                            .collect::<turso_core::Result<Vec<_>>>()?,
+                     );
+                 }
+             }
+@@ -205,7 +205,7 @@ fn run_statements(
+                 let encoder = turso_pg::CopyTextEncoder::new(&stmt);
+                 while has_row {
+                     let mut line = Vec::new();
+-                    encoder.encode_row(stmt.row().expect("COPY row is present"), &mut line);
++                    encoder.encode_row(stmt.row().expect("COPY row is present"), &mut line)?;
+                     rows.push(
+                         copy_text_columns(line)
+                             .expect("turso_pg writes COPY rows as lines of text"),

@@ -1,0 +1,1145 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 5433db1d2..e6c59a18b 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -219,6 +219,7 @@ pub struct sqlite3 {
+     pub(crate) inner: Mutex<sqlite3Inner>,
+     // Declared after inner so callback destruction retains the admission lock.
+     api_lock: Arc<ApiLock>,
++    reprepare_pending: Arc<AtomicBool>,
+ }
+ 
+ struct LiveConnection {
+@@ -310,6 +311,7 @@ impl sqlite3 {
+         Self {
+             inner: Mutex::new(inner),
+             api_lock: Arc::new(ApiLock::default()),
++            reprepare_pending: Arc::new(AtomicBool::new(false)),
+         }
+     }
+ 
+@@ -339,6 +341,14 @@ impl sqlite3 {
+                 external_context: None,
+             }),
+             api_lock: Arc::new(ApiLock::default()),
++            reprepare_pending: Arc::new(AtomicBool::new(false)),
++        }
++    }
++
++    /// Called under API admission, before any callback-visible operation.
++    fn synchronize_reprepare_diagnostics(&self) {
++        if self.reprepare_pending.swap(false, Ordering::AcqRel) {
++            set_db_err_code(&mut self.inner.lock().unwrap(), SQLITE_OK);
+         }
+     }
+ 
+@@ -464,6 +474,13 @@ impl sqlite3_stmt {
+         let n_cols = stmt.num_columns();
+         let sql = CString::new(stmt.get_sql()).unwrap_or_default();
+         let access = stmt.access();
++        let reprepare_pending = db.reprepare_pending.clone();
++        stmt.set_reprepare_observer(Some(Arc::new(move || {
++            // The VM publishes the event before callbacks. API admission
++            // consumes it before a callback can read or replace diagnostics.
++            // The observer never owns the C handle or its statement list.
++            reprepare_pending.store(true, Ordering::Release);
++        })));
+         let binding_owners = (0..access.metadata().parameters.count())
+             .map(|_| None)
+             .collect();
+@@ -492,11 +509,19 @@ impl sqlite3_stmt {
+ /// Caller keeps the handle alive through admission, as required by the C API.
+ /// The returned guard owns the lock even when close/finalize frees the handle.
+ unsafe fn enter_db(db: *mut sqlite3) -> Option<ApiGuard> {
+-    db.as_ref().map(|db| db.api_lock.enter())
++    db.as_ref().map(|db| {
++        let guard = db.api_lock.enter();
++        db.synchronize_reprepare_diagnostics();
++        guard
++    })
+ }
+ 
+ unsafe fn enter_stmt(stmt: *mut sqlite3_stmt) -> Option<ApiGuard> {
+-    stmt.as_ref().map(|stmt| stmt.db.api_lock.enter())
++    stmt.as_ref().map(|stmt| {
++        let guard = stmt.db.api_lock.enter();
++        stmt.db.synchronize_reprepare_diagnostics();
++        guard
++    })
+ }
+ 
+ impl StatementState {
+@@ -1330,7 +1355,7 @@ pub unsafe extern "C" fn sqlite3_prepare_v3(
+ 
+ // Caller holds the connection admission guard. Each state borrow ends before
+ // a cleanup callback can re-enter and inspect the statement list or run SQL.
+-unsafe fn reset_statement(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++unsafe fn reset_statement(stmt: *mut sqlite3_stmt, automatic: bool) -> ffi::c_int {
+     let state = (*stmt).state.get();
+     let previous = (*state).last_result.take();
+     (*stmt).running.set(true);
+@@ -1346,7 +1371,7 @@ unsafe fn reset_statement(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     if let Err(error) = cleanup {
+         return set_db_err(&mut db, error);
+     }
+-    match previous {
++    let result = match previous {
+         Some((SQLITE_ROW | SQLITE_DONE, _)) => set_db_err_code(&mut db, SQLITE_OK),
+         Some((code, message)) => {
+             db.err_code = code;
+@@ -1354,6 +1379,14 @@ unsafe fn reset_statement(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+             code & db.err_mask
+         }
+         None => SQLITE_OK,
++    };
++    // Automatic reset transfers the previous statement diagnostic too, but
++    // its prior return code does not prevent the next execution. Cleanup
++    // failures above still stop execution.
++    if automatic {
++        SQLITE_OK
++    } else {
++        result
+     }
+ }
+ 
+@@ -1363,7 +1396,7 @@ pub unsafe extern "C" fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> ffi::c_int
+     if stmt.is_null() {
+         return SQLITE_OK;
+     }
+-    let result = reset_statement(stmt);
++    let result = reset_statement(stmt, false);
+     {
+         let owner = &(*stmt).db;
+         let mut db = owner.inner.lock().unwrap();
+@@ -1400,8 +1433,7 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     }
+     let state = (*stmt).state.get();
+     if (*state).stmt.execution_state().is_terminal() {
+-        (*state).last_result = None;
+-        let rc = reset_statement(stmt);
++        let rc = reset_statement(stmt, true);
+         if rc != SQLITE_OK {
+             let owner = &(*stmt).db;
+             let db = owner.inner.lock().unwrap();
+@@ -1423,10 +1455,16 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     (*stmt).busy.set((*state).stmt.is_busy());
+     (*state).clear_text_cache();
+     let owner = &(*stmt).db;
++    owner.synchronize_reprepare_diagnostics();
+     let mut db = owner.inner.lock().unwrap();
+     let rc = match res {
+-        Ok(true) => set_db_err_code(&mut db, SQLITE_ROW),
+-        Ok(false) => set_db_err_code(&mut db, SQLITE_DONE),
++        Ok(has_row) => {
++            // sqlite3Step changes the result code without clearing pErr.
++            // Reset, prepare and other APIs own their separate clearing rules.
++            let code = if has_row { SQLITE_ROW } else { SQLITE_DONE };
++            db.err_code = code;
++            code
++        }
+         Err(LimboError::Busy) => set_db_err_code(&mut db, SQLITE_BUSY),
+         Err(LimboError::Interrupt) => set_db_err_code(&mut db, SQLITE_INTERRUPT),
+         Err(err) => set_db_err(&mut db, err),
+@@ -1552,7 +1590,7 @@ pub unsafe extern "C" fn sqlite3_reset(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+         // sqlite3 returns SQLITE_OK if( pStmt==0 ){
+         return SQLITE_OK;
+     }
+-    reset_statement(stmt)
++    reset_statement(stmt, false)
+ }
+ 
+ #[no_mangle]
+@@ -2151,7 +2189,9 @@ unsafe fn prepare_binding(
+         return Err(SQLITE_RANGE);
+     };
+     release_binding(stmt, index);
+-    set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_OK);
++    // vdbeUnbind changes errCode while retaining pErr, including any message
++    // written by the destructor of the replaced binding.
++    owner.inner.lock().unwrap().err_code = SQLITE_OK;
+     Ok(index)
+ }
+ 
+@@ -4126,7 +4166,7 @@ fn limbo_err_code(err: &LimboError) -> i32 {
+         LimboError::DatabaseFull | LimboError::SequenceExhausted { .. } => SQLITE_FULL,
+         LimboError::TableLocked => SQLITE_LOCKED,
+         LimboError::OutOfMemory => SQLITE_NOMEM,
+-        LimboError::TooBig => SQLITE_TOOBIG,
++        LimboError::TooBig | LimboError::CompilationTooBig(_) => SQLITE_TOOBIG,
+         LimboError::ReadOnly => SQLITE_READONLY,
+         LimboError::Busy | LimboError::BusySnapshot => SQLITE_BUSY,
+         // SQLite reports operations on an expired blob handle (its row's table was
+diff --git a/bindings/c/tests/sqlite3_literal_limit_histories_tests.c b/bindings/c/tests/sqlite3_literal_limit_histories_tests.c
+new file mode 100644
+index 000000000..955c0fabf
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_literal_limit_histories_tests.c
+@@ -0,0 +1,21 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static void quote(const char *s) { putchar('"'); for (;*s;++s) { unsigned char c=(unsigned char)*s; if(c=='"'||c=='\\') {putchar('\\');putchar(c);} else if(c<32) printf("\\u%04x",c); else putchar(c); } putchar('"'); }
++int main(void) {
++ const char *queries[]={"SELECT 'abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop' AS q","SELECT length('abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop') AS q","SELECT substr('abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop',1,1) AS q","SELECT 'abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop'||'' AS q","SELECT hex('abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop') AS q","SELECT CASE WHEN ?1 THEN 'abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop' ELSE 'x' END AS q"};
++ const int limits[2][4]={{256,32,256,32},{32,256,32,256}};
++ sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_exec(db,"CREATE TABLE t(v)",NULL,NULL,NULL)==SQLITE_OK);
++ for(int q=0;q<6;q++) for(int history=0;history<2;history++) {
++  sqlite3_limit(db,SQLITE_LIMIT_LENGTH,256);sqlite3_stmt *stmt=NULL;int prep=sqlite3_prepare_v2(db,queries[q],-1,&stmt,NULL);assert(prep==SQLITE_OK);
++  for(int turn=0;turn<4;turn++) {
++   sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limits[history][turn]);if(q==5)assert(sqlite3_bind_int(stmt,1,turn!=0)==SQLITE_OK);
++   int step=sqlite3_step(stmt),type=-1,bytes=-1;unsigned char copy[512];int copied=0;
++   if(step==SQLITE_ROW) {type=sqlite3_column_type(stmt,0);const unsigned char *value=sqlite3_column_text(stmt,0);bytes=sqlite3_column_bytes(stmt,0);assert(bytes>=0&&bytes<(int)sizeof(copy));if(value){memcpy(copy,value,(size_t)bytes);copied=bytes;}assert(sqlite3_step(stmt)==SQLITE_DONE);}
++   printf("{\"query\":%d,\"history\":%d,\"turn\":%d,\"limit\":%d,\"first_step\":%d,\"type\":%d,\"bytes\":%d,\"hex\":\"",q,history,turn,limits[history][turn],step,type,bytes);for(int i=0;i<copied;i++)printf("%02x",copy[i]);printf("\",\"extended\":%d,\"error\":",sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));int reset=sqlite3_reset(stmt);printf(",\"reset\":%d}\n",reset);
++  }
++  assert(sqlite3_finalize(stmt)==SQLITE_OK);
++ }
++ assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_literal_ownership_tests.c b/bindings/c/tests/sqlite3_literal_ownership_tests.c
+new file mode 100644
+index 000000000..966131ac2
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_literal_ownership_tests.c
+@@ -0,0 +1,47 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++#define LITERAL "abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop"
++typedef struct State {sqlite3 *db;int calls;int bytes;int lower_after;} State;
++static void mark(sqlite3_context *context,int argc,sqlite3_value **argv) {
++ assert(argc==1);State *s=sqlite3_user_data(context);s->calls++;s->bytes+=sqlite3_value_bytes(argv[0]);
++ if(s->lower_after&&s->calls==1)sqlite3_limit(s->db,SQLITE_LIMIT_LENGTH,32);
++ sqlite3_result_int(context,sqlite3_value_bytes(argv[0]));
++}
++static void quote(const char *s) {putchar(34);for(;*s;s++){unsigned char c=(unsigned char)*s;if(c==34||c==92)putchar(92);if(c<32){putchar(92);printf("u%04x",c);}else putchar(c);}putchar(34);}
++static void setup(sqlite3 *db,const char *sql) {int rc=sqlite3_exec(db,sql,NULL,NULL,NULL);if(rc)fprintf(stderr,"setup %d %s: %s\n",rc,sql,sqlite3_errmsg(db));assert(rc==SQLITE_OK);}
++static sqlite3_stmt *prepare(sqlite3 *db,const char *sql) {sqlite3_stmt *s=NULL;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);int rc=sqlite3_prepare_v2(db,sql,-1,&s,NULL);if(rc)fprintf(stderr,"prepare %d %s: %s\n",rc,sql,sqlite3_errmsg(db));assert(rc==SQLITE_OK);return s;}
++static void observe(State *state,const char *name,sqlite3_stmt *stmt,int limit) {
++ sqlite3 *db=state->db;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limit);state->calls=state->bytes=0;
++ int first=sqlite3_step(stmt),step=first,rows=0,value=-1;
++ while(step==SQLITE_ROW){if(rows==0)value=sqlite3_column_int(stmt,0);rows++;assert(rows<20);step=sqlite3_step(stmt);}
++ printf("{\"name\":");quote(name);printf(",\"limit\":%d,\"first\":%d,\"last\":%d,\"rows\":%d,\"value\":%d,\"calls\":%d,\"bytes\":%d,\"extended\":%d,\"error\":",limit,first,step,rows,value,state->calls,state->bytes,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));printf(",\"reset\":%d}\n",sqlite3_reset(stmt));
++}
++int main(void) {
++ sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);State state={db,0,0,0};
++ assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,&state,mark,NULL,NULL,NULL)==SQLITE_OK);
++ setup(db,"CREATE TABLE t(v);INSERT INTO t VALUES(1);CREATE TABLE u(v)");
++ const char *plain="SELECT length('" LITERAL "') AS q FROM t";
++ sqlite3_stmt *a=prepare(db,plain),*b=prepare(db,plain);
++ observe(&state,"plain-a-prime",a,256);observe(&state,"plain-a-low",a,32);observe(&state,"plain-b-cold",b,32);observe(&state,"plain-b-retry",b,256);observe(&state,"plain-b-low",b,32);
++ sqlite3_finalize(b);b=prepare(db,plain);observe(&state,"plain-fresh-cold",b,32);sqlite3_finalize(b);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);setup(db,"CREATE INDEX ix ON t(v)");
++ observe(&state,"plain-reprepare-cold",a,32);observe(&state,"plain-reprepare-retry",a,256);observe(&state,"plain-reprepare-low",a,32);sqlite3_finalize(a);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);setup(db,"CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT mark('" LITERAL "'); END");
++ const char *insert="INSERT INTO t VALUES(2)";a=prepare(db,insert);b=prepare(db,insert);
++ observe(&state,"trigger-a-prime",a,256);observe(&state,"trigger-a-low",a,32);observe(&state,"trigger-b-cold",b,32);observe(&state,"trigger-b-retry",b,256);observe(&state,"trigger-b-low",b,32);sqlite3_finalize(b);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,&state,mark,NULL,NULL,NULL)==SQLITE_OK);
++ observe(&state,"trigger-reprepare-cold",a,32);observe(&state,"trigger-reprepare-retry",a,256);observe(&state,"trigger-reprepare-low",a,32);sqlite3_finalize(a);
++ a=prepare(db,"INSERT INTO t VALUES(3),(4),(5)");state.lower_after=1;observe(&state,"trigger-multirow-lower",a,256);state.lower_after=0;observe(&state,"trigger-multirow-repeat",a,32);sqlite3_finalize(a);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);setup(db,"DROP TRIGGER tr;CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES(new.v); END;CREATE TRIGGER ur AFTER INSERT ON u BEGIN SELECT mark('" LITERAL "'); END");
++ a=prepare(db,insert);b=prepare(db,insert);
++ observe(&state,"nested-a-prime",a,256);observe(&state,"nested-a-low",a,32);observe(&state,"nested-b-cold",b,32);observe(&state,"nested-b-retry",b,256);observe(&state,"nested-b-low",b,32);sqlite3_finalize(a);sqlite3_finalize(b);
++ a=prepare(db,"INSERT INTO t VALUES(6),(7),(8)");state.lower_after=1;observe(&state,"nested-multirow-lower",a,256);state.lower_after=0;observe(&state,"nested-multirow-repeat",a,32);sqlite3_finalize(a);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);setup(db,"DROP TRIGGER tr;DROP TRIGGER ur;PRAGMA recursive_triggers=ON;CREATE TRIGGER tr AFTER INSERT ON t WHEN new.v<4 BEGIN SELECT mark('" LITERAL "');INSERT INTO t VALUES(new.v+1);END");
++ a=prepare(db,"INSERT INTO t VALUES(0)");b=prepare(db,"INSERT INTO t VALUES(0)");state.lower_after=1;
++ observe(&state,"recursive-a-prime",a,256);state.lower_after=0;observe(&state,"recursive-a-low",a,32);observe(&state,"recursive-b-cold",b,32);observe(&state,"recursive-b-retry",b,256);observe(&state,"recursive-b-low",b,32);sqlite3_finalize(b);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,&state,mark,NULL,NULL,NULL)==SQLITE_OK);
++ observe(&state,"recursive-reprepare-cold",a,32);observe(&state,"recursive-reprepare-retry",a,256);observe(&state,"recursive-reprepare-low",a,32);sqlite3_finalize(a);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_reprepare_diagnostics_tests.c b/bindings/c/tests/sqlite3_reprepare_diagnostics_tests.c
+new file mode 100644
+index 000000000..7616199a8
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_reprepare_diagnostics_tests.c
+@@ -0,0 +1,18 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++typedef struct {sqlite3 *db;int kind,expire,inject,calls;} State;
++static void quote(const char *s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static void observe(State *s,const char *phase,int rc){printf("{\"kind\":%d,\"expire\":%d,\"inject\":%d,\"phase\":\"%s\",\"rc\":%d,\"calls\":%d,\"code\":%d,\"message\":",s->kind,s->expire,s->inject,phase,rc,s->calls,sqlite3_errcode(s->db));quote(sqlite3_errmsg(s->db));puts("}");}
++static void poison(sqlite3 *db,const char *sql){sqlite3_stmt *q=0;assert(sqlite3_prepare_v2(db,sql,-1,&q,0)==SQLITE_ERROR);assert(!q);}
++static void report(sqlite3_context *ctx,int argc,sqlite3_value **argv){assert(argc==0);(void)argv;State *s=sqlite3_user_data(ctx);s->calls++;observe(s,"callback",0);if(s->inject)poison(s->db,"SELECT callback_missing");sqlite3_result_int(ctx,1);}
++static void reg(State *s){assert(sqlite3_create_function_v2(s->db,"report",0,SQLITE_UTF8,s,report,0,0,0)==0);}
++int main(void){
++ for(int kind=0;kind<2;kind++)for(int expire=0;expire<2;expire++)for(int inject=0;inject<2;inject++){
++  State s={0,kind,expire,inject,0};assert(sqlite3_open(":memory:",&s.db)==0);reg(&s);assert(sqlite3_exec(s.db,"CREATE TABLE t(v);CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT report();END",0,0,0)==0);
++  sqlite3_stmt *q=0;assert(sqlite3_prepare_v2(s.db,kind?"INSERT INTO t VALUES(1)":"SELECT report()",-1,&q,0)==0);if(expire)reg(&s);poison(s.db,"SELECT before_missing");
++  int rc=sqlite3_step(q);observe(&s,"first",rc);if(rc==SQLITE_ROW){rc=sqlite3_step(q);observe(&s,"done",rc);}rc=sqlite3_reset(q);observe(&s,"reset",rc);assert(sqlite3_finalize(q)==0);assert(sqlite3_close(s.db)==0);
++ }
++ return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_step_diagnostics_tests.c b/bindings/c/tests/sqlite3_step_diagnostics_tests.c
+new file mode 100644
+index 000000000..eea0877c2
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_step_diagnostics_tests.c
+@@ -0,0 +1,18 @@
++#include <assert.h>
++#include <stdio.h>
++#include "sqlite3.h"
++static int fail=0;
++static void trouble(sqlite3_context *c,int n,sqlite3_value **v){(void)n;(void)v;if(fail)sqlite3_result_error(c,"callback failed",-1);else sqlite3_result_int(c,7);}
++static void quote(const char *s){putchar(34);for(;*s;s++){unsigned char c=(unsigned char)*s;if(c==34||c==92)putchar(92);if(c<32){putchar(92);printf("u%04x",c);}else putchar(c);}putchar(34);}
++static void note(sqlite3 *db,const char *name,int rc){printf("{\"name\":");quote(name);printf(",\"result\":%d,\"error_code\":%d,\"extended\":%d,\"message\":",rc,sqlite3_errcode(db),sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));puts("}");}
++static void bad_prepare(sqlite3 *db,const char *name){sqlite3_stmt *bad=NULL;int rc=sqlite3_prepare_v2(db,"SELECT * FROM missing_table",-1,&bad,NULL);assert(!bad);note(db,name,rc);}
++int main(void){sqlite3 *db=NULL;sqlite3_stmt *s=NULL,*t=NULL,*cold=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_create_function_v2(db,"trouble",0,SQLITE_UTF8,NULL,trouble,NULL,NULL,NULL)==SQLITE_OK);assert(sqlite3_prepare_v2(db,"SELECT trouble() AS q",-1,&s,NULL)==SQLITE_OK);assert(sqlite3_prepare_v2(db,"SELECT 1 AS q",-1,&t,NULL)==SQLITE_OK);assert(sqlite3_prepare_v2(db,"SELECT 2 AS q",-1,&cold,NULL)==SQLITE_OK);
++ note(db,"initial",SQLITE_OK);
++ fail=1;note(db,"failure",sqlite3_step(s));note(db,"failed-reset",sqlite3_reset(s));
++ fail=0;note(db,"retry-row",sqlite3_step(s));note(db,"retry-done",sqlite3_step(s));note(db,"success-reset",sqlite3_reset(s));
++ bad_prepare(db,"prepare-error");note(db,"sibling-row",sqlite3_step(t));note(db,"sibling-done",sqlite3_step(t));note(db,"sibling-reset",sqlite3_reset(t));
++ fail=1;note(db,"failure-again",sqlite3_step(s));fail=0;note(db,"automatic-error-retry",sqlite3_step(s));note(db,"automatic-retry-done",sqlite3_step(s));bad_prepare(db,"error-before-auto-reset");note(db,"automatic-success-reset",sqlite3_step(s));note(db,"automatic-success-done",sqlite3_step(s));note(db,"success-reset-again",sqlite3_reset(s));
++ fail=1;note(db,"failed-before-sibling",sqlite3_step(s));note(db,"sibling-retains-error",sqlite3_step(t));note(db,"failed-reset-after-sibling",sqlite3_reset(s));note(db,"sibling-reset-clears-error",sqlite3_reset(t));
++ note(db,"failed-before-prepare",sqlite3_step(s));bad_prepare(db,"replace-connection-error");note(db,"restore-statement-error",sqlite3_reset(s));fail=0;note(db,"row-retains-restored-error",sqlite3_step(s));bad_prepare(db,"error-during-success");note(db,"successful-reset-clears-error",sqlite3_reset(s));
++ bad_prepare(db,"error-before-cold-reset");note(db,"cold-reset-preserves-error",sqlite3_reset(cold));note(db,"cold-finalize-preserves-error",sqlite3_finalize(cold));
++ fail=1;note(db,"failure-before-finalize",sqlite3_step(s));bad_prepare(db,"replace-before-finalize");note(db,"failed-finalize-restores-error",sqlite3_finalize(s));note(db,"cold-sibling-finalize",sqlite3_finalize(t));assert(sqlite3_close(db)==SQLITE_OK);return 0;}
+diff --git a/bindings/c/tests/sqlite3_trigger_compile_order_tests.c b/bindings/c/tests/sqlite3_trigger_compile_order_tests.c
+new file mode 100644
+index 000000000..7f543c887
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_trigger_compile_order_tests.c
+@@ -0,0 +1,29 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static void mark(sqlite3_context *c,int n,sqlite3_value **v){assert(n==1);(void)v;sqlite3_result_int(c,1);}
++static void setup(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"%d %s: %s\n",rc,sqlite3_errmsg(db),sql);assert(rc==0);}
++static void quote(const char *s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static sqlite3 *open_db(void){sqlite3 *db=0;assert(sqlite3_open(":memory:",&db)==0);assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,0,mark,0,0,0)==0);setup(db,"CREATE TABLE t(v);CREATE TABLE u(v)");return db;}
++static void observe(sqlite3 *db,const char *group,int kind,int n,int limit){sqlite3_stmt *s=0;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limit);int rc=sqlite3_prepare_v2(db,"INSERT INTO t VALUES(1)",-1,&s,0);printf("{\"group\":\"%s\",\"kind\":%d,\"n\":%d,\"limit\":%d,\"prepare\":%d,\"message\":",group,kind,n,limit,rc);quote(sqlite3_errmsg(db));printf(",\"finalize\":%d}\n",sqlite3_finalize(s));assert(sqlite3_close(db)==0);}
++int main(void){const int limits[]={30,32,64,69,70,71,72,73,80,128};
++ for(int kind=0;kind<4;kind++)for(int n=56;n<=62;n++)for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){
++  sqlite3 *db=open_db();char name[256],sql[512];int at=0;for(int i=0;i<n;i++){char c=i==0&&(kind&1)?'"':'a';name[at++]=c;if(c=='"')name[at++]=c;}name[at]=0;
++  snprintf(sql,sizeof sql,"CREATE TRIGGER \"%s\" AFTER INSERT ON t WHEN %d BEGIN SELECT mark(1);END",name,kind/2);setup(db,sql);observe(db,"names",kind,n,limits[k]);
++ }
++ const char *body[]={
++ "SELECT missing();SELECT                                                          mark(1)",
++ "SELECT                                                          mark(new.absent)",
++ "SELECT mark(1);SELECT                                                          missing()",
++ "SELECT                                                          missing();SELECT mark(new.absent)",
++ "UPDATE                                                          u SET v=new.absent",
++ "INSERT                                                          INTO u VALUES(new.absent)",
++ "DELETE                                                          FROM u WHERE v=new.absent",
++ "SELECT CASE WHEN 1 THEN ';BEGIN END' ELSE 'é' END;SELECT           mark(1)"
++ };
++ for(int kind=0;kind<8;kind++)for(int n=0;n<2;n++)for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){
++  sqlite3 *db=open_db();char sql[1024];snprintf(sql,sizeof sql,"CREATE TRIGGER tr AFTER INSERT ON t %s BEGIN %s;END",n?"WHEN new.absent":"",body[kind]);setup(db,sql);observe(db,"order",kind,n,limits[k]);
++ }
++ return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c b/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c
+new file mode 100644
+index 000000000..fbd7d96f4
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c
+@@ -0,0 +1,22 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static int calls;
++static void mark(sqlite3_context *c,int n,sqlite3_value **v){assert(n==1);(void)v;calls++;sqlite3_result_int(c,1);}
++static void setup(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"%d %s: %s\n",rc,sqlite3_errmsg(db),sql);assert(rc==0);}
++static void quote(const char *s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++int main(void){
++ const int limits[]={30,32,64,69,70,71,72,73,80,128};
++ for(int kind=0;kind<5;kind++)for(int length=64;length<=74;length++)for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){
++  sqlite3 *db=0;assert(sqlite3_open(":memory:",&db)==0);assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,0,mark,0,0,0)==0);setup(db,"CREATE TABLE t(v)");
++  char cmd[512],sql[1024];const char *end=kind==4?"mark(';é')":"mark(1)";int pad=length-7-(int)strlen(end);assert(pad>=4);strcpy(cmd,"SELECT ");
++  if(kind==2){strcat(cmd,"/*");memset(cmd+9,'x',pad-4);cmd[9+pad-4]=0;strcat(cmd,"*/");}
++  else {memset(cmd+7,kind==1?'\t':' ',pad);cmd[7+pad]=0;}
++  strcat(cmd,end);assert((int)strlen(cmd)==length);
++  snprintf(sql,sizeof sql,"CREATE TRIGGER tr AFTER INSERT ON t BEGIN %s%s; END",cmd,kind==3?"   /* trailing ; BEGIN END */ ":"");setup(db,sql);
++  calls=0;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limits[k]);sqlite3_stmt *stmt=0;int rc=sqlite3_prepare_v2(db,"INSERT INTO t VALUES(1)",-1,&stmt,0);char error[256];snprintf(error,sizeof error,"%s",sqlite3_errmsg(db));int step=stmt?sqlite3_step(stmt):-1;
++  printf("{\"kind\":%d,\"length\":%d,\"limit\":%d,\"prepare\":%d,\"message\":",kind,length,limits[k],rc);quote(error);printf(",\"step\":%d,\"calls\":%d,\"finalize\":%d}\n",step,calls,sqlite3_finalize(stmt));assert(sqlite3_close(db)==0);
++ }
++ return 0;
++}
+diff --git a/core/dialect/cannot_parse.rs b/core/dialect/cannot_parse.rs
+index 00579679a..cb12c0565 100644
+--- a/core/dialect/cannot_parse.rs
++++ b/core/dialect/cannot_parse.rs
+@@ -33,6 +33,10 @@ impl Dialect for DialectThatCannotParse {
+         Err(asked_to_parse(sql))
+     }
+ 
++    fn trigger_command_spans(&self, sql: &str) -> Result<Vec<Range<usize>>> {
++        Err(asked_to_parse(sql))
++    }
++
+     fn format_schema_sql(&self, input: &str, _canonical: String) -> Result<String> {
+         Err(asked_to_parse(input))
+     }
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 472308078..83fcf9c32 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -281,6 +281,28 @@ pub trait Dialect: Send + Sync + 'static {
+     /// string literals, quoted identifiers and comments are not parameters.
+     fn parameter_marker_ranges(&self, sql: &str) -> Result<Vec<Range<usize>>>;
+ 
++    /// Source ranges for commands in a stored SQLite CREATE TRIGGER.
++    fn trigger_command_spans(&self, sql: &str) -> Result<Vec<Range<usize>>> {
++        self.get_internal_dialect().trigger_command_spans(sql)
++    }
++
++    /// SQLite formats trigger trace labels during compilation with a 70-byte
++    /// initial buffer. Only growth checks the connection's length bound.
++    fn check_trigger_trace_length(
++        &self,
++        prefix_length: usize,
++        text_length: usize,
++        limit: usize,
++    ) -> Result<()> {
++        let length = prefix_length
++            .checked_add(text_length)
++            .ok_or(LimboError::TooBig)?;
++        if length >= 70 && length.checked_add(1).is_none_or(|n| n > limit) {
++            return Err(LimboError::TooBig);
++        }
++        Ok(())
++    }
++
+     /// The dialect for the statements that core and the frontend run for
+     /// themselves. Those statements are SQLite syntax and expect SQLite
+     /// rules in every database.
+diff --git a/core/error.rs b/core/error.rs
+index 4a840b35e..dabec6198 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -186,6 +186,10 @@ pub enum LimboError {
+     InvalidTextRepresentation(String),
+     #[error("string or blob too big")]
+     TooBig,
++    /// A later compiler allocation exceeded the bound after an earlier SQL
++    /// diagnostic was recorded. SQLite keeps that diagnostic with TOOBIG.
++    #[error("{0}")]
++    CompilationTooBig(#[source] Box<LimboError>),
+     /// An array has a bound that does not fit its 32-bit subscripts.
+     #[error("array {which} bound is too large: {bound}")]
+     ArrayBoundTooLarge { which: &'static str, bound: i64 },
+@@ -326,7 +330,7 @@ impl LimboError {
+             Self::DatabaseFull | Self::SequenceExhausted { .. } => 13,
+             Self::CompletionError(CompletionError::IOError(_, "open")) => 14,
+             Self::SchemaUpdated | Self::SchemaConflict => 17,
+-            Self::TooBig => 18,
++            Self::TooBig | Self::CompilationTooBig(_) => 18,
+             Self::PermissionDenied(_) => 23,
+             Self::NotADB => 26,
+             Self::BlobHandleExpired | Self::AbortRollback => 4,
+diff --git a/core/schema.rs b/core/schema.rs
+index d52769a3f..ad3d45d75 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -86,6 +86,8 @@ pub struct Trigger {
+     pub for_each_row: bool,
+     pub when_clause: Option<crate::ast::Expr>,
+     pub commands: std::vec::Vec<crate::ast::TriggerCmd>,
++    /// Byte ranges in `sql`, including comments and original whitespace.
++    pub command_spans: Vec<std::ops::Range<usize>>,
+     pub temporary: bool,
+     /// For temp triggers that target a table in a specific database.
+     /// - `None` — the trigger was created without a db qualifier and
+@@ -112,6 +114,7 @@ impl Trigger {
+         for_each_row: bool,
+         when_clause: Option<crate::ast::Expr>,
+         commands: std::vec::Vec<crate::ast::TriggerCmd>,
++        command_spans: Vec<std::ops::Range<usize>>,
+         temporary: bool,
+         target_database_id: Option<usize>,
+     ) -> Self {
+@@ -124,6 +127,7 @@ impl Trigger {
+             for_each_row,
+             when_clause,
+             commands,
++            command_spans,
+             temporary,
+             target_database_id,
+         }
+@@ -4833,6 +4837,7 @@ impl Schema {
+                         for_each_row,
+                         when_clause.map(|e| *e),
+                         commands,
++                        dialect.trigger_command_spans(sql)?,
+                         // SQLite omits TEMP from stored CREATE text. Schema
+                         // ownership must still enable cross-database triggers.
+                         temporary || database_id == crate::TEMP_DB_ID,
+diff --git a/core/statement.rs b/core/statement.rs
+index 1cb603b8c..1a6c58e49 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -273,6 +273,7 @@ pub struct Statement {
+     reprepare_cmd: Option<Box<Cmd>>,
+     reprepare_blob: Option<Box<crate::incremental_blob::BlobOpen>>,
+     access: Option<Arc<StatementAccess>>,
++    reprepare_observer: Option<Arc<dyn Fn() + Send + Sync>>,
+ }
+ 
+ crate::assert::assert_send_sync!(Statement);
+@@ -365,6 +366,7 @@ impl Statement {
+             reprepare_cmd: None,
+             reprepare_blob: None,
+             access: None,
++            reprepare_observer: None,
+         })
+     }
+ 
+@@ -424,6 +426,12 @@ impl Statement {
+         }
+     }
+ 
++    /// Notify an embedding after successful recompilation and before execution
++    /// resumes. Reset retains the observer; failed compilation does not call it.
++    pub fn set_reprepare_observer(&mut self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
++        self.reprepare_observer = observer;
++    }
++
+     pub fn tail_offset(&self) -> usize {
+         self.tail_offset
+     }
+@@ -1365,6 +1373,9 @@ impl Statement {
+             let mut metrics = self.state.metrics.lock();
+             metrics.reprepares = metrics.reprepares.saturating_add(1);
+         }
++        // Recompiled bytecode has new String8 instructions. A reset alone
++        // retains their initialization; reprepare starts a new ownership graph.
++        self.state.literal_initialization = None;
+         self.program = new_program;
+         if let Some(access) = &self.access {
+             access.refresh(self.access_metadata());
+@@ -1372,6 +1383,9 @@ impl Statement {
+         self.state.expired = false;
+         // Load the parameters back into the state
+         self.state.parameters = parameters;
++        if let Some(observer) = &self.reprepare_observer {
++            observer();
++        }
+         Ok(())
+     }
+ 
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index d02b1d07c..1f25cf312 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -3127,6 +3127,7 @@ fn rewrite_trigger_sql_for_column_rename(
+             for_each_row,
+             new_when_clause.as_deref().cloned(),
+             new_commands.clone(),
++            resolver.catalog.dialect.trigger_command_spans(&new_sql)?,
+             temporary,
+             Some(target_database_id),
+         );
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 8f17c9f2a..ac9995e5c 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -647,124 +647,170 @@ fn execute_trigger_commands(
+     // Recursive calls need the complete sparse binding layout, including
+     // columns first referenced after the recursive statement.
+     // Evaluate WHEN inside the program, after runtime recursion suppression.
+-    let mut when_expr = trigger.when_clause.clone();
+-    if let Some(expr) = &mut when_expr {
+-        walk_expr_mut(expr, &mut |expr| {
+-            rewrite_trigger_expr_single_for_subprogram(expr, &subprogram_ctx)?;
+-            // WHEN has no FROM clause. Qualified names outside its SELECT
+-            // subqueries must have resolved to an OLD/NEW parameter.
+-            if let Expr::Qualified(table, column) | Expr::DoublyQualified(_, table, column) = expr {
+-                bail_parse_error!("no such column: {}.{}", table.as_str(), column.as_str());
+-            }
+-            Ok(WalkControl::Continue)
+-        })?;
+-    }
+-    let statements = trigger
+-        .commands
+-        .iter()
+-        .map(|command| trigger_cmd_to_stmt_for_subprogram(command, &subprogram_ctx))
+-        .collect::<Result<Vec<_>>>()?;
+-    let entry = compile_stack.push(
+-        trigger.clone(),
+-        ctx.override_conflict,
+-        subprogram_ctx.param_alloc.borrow().clone(),
+-    );
+-    subprogram_builder.prologue();
+-    resolver.with_trigger_scope(trigger_namespace, trigger.name.clone(), |resolver| {
+-        let skip_body = subprogram_builder.allocate_label();
+-        if let Some(mut when_expr) = when_expr {
+-            let mut subqueries = Vec::new();
+-            plan_subqueries_in_expr_without_from_clause(
+-                &mut subprogram_builder,
+-                &mut subqueries,
+-                &mut when_expr,
+-                resolver,
+-                connection,
+-            )?;
+-            for subquery in &mut subqueries {
+-                let plan = subquery.consume_plan(crate::translate::plan::EvalAt::BeforeLoop);
+-                emit_non_from_clause_subquery(
++    connection.dialect().check_trigger_trace_length(
++        "-- TRIGGER ".len(),
++        trigger.name.len(),
++        connection.limit(crate::limits::Limit::Length),
++    )?;
++    let result = (|| {
++        let mut when_expr = trigger.when_clause.clone();
++        if let Some(expr) = &mut when_expr {
++            walk_expr_mut(expr, &mut |expr| {
++                rewrite_trigger_expr_single_for_subprogram(expr, &subprogram_ctx)?;
++                // WHEN has no FROM clause. Qualified names outside its SELECT
++                // subqueries must have resolved to an OLD/NEW parameter.
++                if let Expr::Qualified(table, column) | Expr::DoublyQualified(_, table, column) =
++                    expr
++                {
++                    bail_parse_error!("no such column: {}.{}", table.as_str(), column.as_str());
++                }
++                Ok(WalkControl::Continue)
++            })?;
++        }
++        let statements = trigger
++            .commands
++            .iter()
++            .map(|command| trigger_cmd_to_stmt_for_subprogram(command, &subprogram_ctx))
++            // Reserve the complete parameter layout for recursive calls, but report
++            // rewrite failures only when that command reaches compilation.
++            .collect::<Vec<_>>();
++        let entry = compile_stack.push(
++            trigger.clone(),
++            ctx.override_conflict,
++            subprogram_ctx.param_alloc.borrow().clone(),
++        );
++        subprogram_builder.prologue();
++        resolver.with_trigger_scope(trigger_namespace, trigger.name.clone(), |resolver| {
++            let skip_body = subprogram_builder.allocate_label();
++            if let Some(mut when_expr) = when_expr {
++                let mut subqueries = Vec::new();
++                plan_subqueries_in_expr_without_from_clause(
+                     &mut subprogram_builder,
++                    &mut subqueries,
++                    &mut when_expr,
+                     resolver,
+-                    *plan,
+-                    &subquery.query_type,
+-                    true,
++                    connection,
+                 )?;
++                for subquery in &mut subqueries {
++                    let plan = subquery.consume_plan(crate::translate::plan::EvalAt::BeforeLoop);
++                    emit_non_from_clause_subquery(
++                        &mut subprogram_builder,
++                        resolver,
++                        *plan,
++                        &subquery.query_type,
++                        true,
++                    )?;
++                }
++                let when_reg = subprogram_builder.alloc_register();
++                translate_expr(
++                    &mut subprogram_builder,
++                    None,
++                    &when_expr,
++                    when_reg,
++                    resolver,
++                )?;
++                subprogram_builder.emit_insn(Insn::IfNot {
++                    reg: when_reg,
++                    jump_if_null: true,
++                    target_pc: skip_body,
++                });
+             }
+-            let when_reg = subprogram_builder.alloc_register();
+-            translate_expr(
+-                &mut subprogram_builder,
+-                None,
+-                &when_expr,
+-                when_reg,
+-                resolver,
+-            )?;
+-            subprogram_builder.emit_insn(Insn::IfNot {
+-                reg: when_reg,
+-                jump_if_null: true,
+-                target_pc: skip_body,
+-            });
+-        }
+-        for (command, stmt) in trigger.commands.iter().zip(statements) {
+-            translate_inner(
+-                stmt,
+-                resolver,
+-                &mut subprogram_builder,
+-                connection,
+-                "trigger subprogram",
+-            )?;
+-            if matches!(
+-                command,
+-                ast::TriggerCmd::Insert { .. }
+-                    | ast::TriggerCmd::Update { .. }
+-                    | ast::TriggerCmd::Delete { .. }
+-            ) {
+-                subprogram_builder.emit_insn(Insn::ResetCount);
++            assert_eq!(trigger.commands.len(), trigger.command_spans.len());
++            for ((command, span), stmt) in trigger
++                .commands
++                .iter()
++                .zip(&trigger.command_spans)
++                .zip(statements)
++            {
++                connection.dialect().check_trigger_trace_length(
++                    "-- ".len(),
++                    span.len(),
++                    connection.limit(crate::limits::Limit::Length),
++                )?;
++                translate_inner(
++                    stmt?,
++                    resolver,
++                    &mut subprogram_builder,
++                    connection,
++                    "trigger subprogram",
++                )?;
++                if matches!(
++                    command,
++                    ast::TriggerCmd::Insert { .. }
++                        | ast::TriggerCmd::Update { .. }
++                        | ast::TriggerCmd::Delete { .. }
++                ) {
++                    subprogram_builder.emit_insn(Insn::ResetCount);
++                }
++            }
++            subprogram_builder.preassign_label_to_next_insn(skip_body);
++            Ok(())
++        })?;
++        subprogram_builder.epilogue(resolver.schema());
++        let built_subprogram =
++            build_program(subprogram_builder, connection, true, "trigger subprogram")?;
++        let subprogram_prepared = built_subprogram.prepared();
++        entry
++            .slot
++            .set(Arc::downgrade(subprogram_prepared))
++            .expect("trigger program must be set exactly once");
++
++        // Trigger subprograms do not emit Transaction opcodes, so the parent statement
++        // must acquire any attached/temp database transactions the trigger body needs
++        // before OP_Program enters the subprogram.
++        for db_id in &subprogram_prepared.write_databases {
++            if db_id == crate::MAIN_DB_ID {
++                program.begin_write_operation()?;
++            } else {
++                let schema_cookie = resolver.with_schema(db_id, |s| s.schema_version);
++                program.begin_write_on_database(db_id, schema_cookie)?;
+             }
+         }
+-        subprogram_builder.preassign_label_to_next_insn(skip_body);
+-        Ok(())
+-    })?;
+-    subprogram_builder.epilogue(resolver.schema());
+-    let built_subprogram =
+-        build_program(subprogram_builder, connection, true, "trigger subprogram")?;
+-    let subprogram_prepared = built_subprogram.prepared();
+-    entry
+-        .slot
+-        .set(Arc::downgrade(subprogram_prepared))
+-        .expect("trigger program must be set exactly once");
+-
+-    // Trigger subprograms do not emit Transaction opcodes, so the parent statement
+-    // must acquire any attached/temp database transactions the trigger body needs
+-    // before OP_Program enters the subprogram.
+-    for db_id in &subprogram_prepared.write_databases {
+-        if db_id == crate::MAIN_DB_ID {
+-            program.begin_write_operation()?;
+-        } else {
+-            let schema_cookie = resolver.with_schema(db_id, |s| s.schema_version);
+-            program.begin_write_on_database(db_id, schema_cookie)?;
+-        }
+-    }
+-    for db_id in &subprogram_prepared.read_databases {
+-        if subprogram_prepared.write_databases.get(db_id) {
+-            continue;
+-        }
+-        if db_id == crate::MAIN_DB_ID {
+-            program.begin_read_operation()?;
+-        } else {
+-            let schema_cookie = resolver.with_schema(db_id, |s| s.schema_version);
+-            program.begin_read_on_database(db_id, schema_cookie)?;
++        for db_id in &subprogram_prepared.read_databases {
++            if subprogram_prepared.write_databases.get(db_id) {
++                continue;
++            }
++            if db_id == crate::MAIN_DB_ID {
++                program.begin_read_operation()?;
++            } else {
++                let schema_cookie = resolver.with_schema(db_id, |s| s.schema_version);
++                program.begin_read_on_database(db_id, schema_cookie)?;
++            }
+         }
+-    }
+ 
+-    program.emit_insn(Insn::Program {
+-        param_registers: trigger_param_registers(&subprogram_ctx.param_alloc.borrow(), ctx),
+-        program: Subprogram::PreparedProgram(subprogram_prepared.clone()),
+-        check_recursion: !connection.recursive_triggers(),
+-        ignore_jump_target,
+-    });
++        program.emit_insn(Insn::Program {
++            param_registers: trigger_param_registers(&subprogram_ctx.param_alloc.borrow(), ctx),
++            program: Subprogram::PreparedProgram(subprogram_prepared.clone()),
++            check_recursion: !connection.recursive_triggers(),
++            ignore_jump_target,
++        });
+ 
+-    Ok(true)
++        Ok(true)
++    })();
++    result.map_err(|error| {
++        // SQLite keeps emitting trace labels after a SQL compilation error.
++        // A later allocation failure changes rc while retaining the first
++        // message. Do not replace I/O, interruption or memory failures.
++        if matches!(
++            error,
++            crate::LimboError::ParseError(_)
++                | crate::LimboError::PlanningError(_)
++                | crate::LimboError::SqlError(_)
++        ) && trigger.command_spans.iter().any(|span| {
++            matches!(
++                connection.dialect().check_trigger_trace_length(
++                    "-- ".len(),
++                    span.len(),
++                    connection.limit(crate::limits::Limit::Length),
++                ),
++                Err(crate::LimboError::TooBig)
++            )
++        }) {
++            crate::LimboError::CompilationTooBig(Box::new(error))
++        } else {
++            error
++        }
++    })
+ }
+ 
+ fn trigger_param_registers(alloc: &ParamAllocator, ctx: &TriggerContext) -> Vec<usize> {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 9d4fab19e..036232543 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -6655,6 +6655,14 @@ pub fn op_program(
+                     } else {
+                         new_subprogram_statement(&subprogram, connection, pager)?
+                     };
++                // Child execution objects are dropped on reset, but SQLite's
++                // initialized literals belong to the whole prepared statement.
++                statement.state.literal_initialization = Some(
++                    state
++                        .literal_initialization
++                        .get_or_insert_with(Default::default)
++                        .clone(),
++                );
+                 statement.set_subprogram_depth(state.subprogram_depth + 1);
+ 
+                 // Check if this is a trigger subprogram - if so, track execution
+@@ -6946,16 +6954,18 @@ pub fn op_real_affinity(
+ }
+ 
+ pub fn op_string8(
+-    _program: &Program,
++    program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(String8 { value, dest }, insn);
+-    if value.len() > connection.limit(crate::limits::Limit::Length) {
+-        return Err(LimboError::TooBig.into());
+-    }
++    state.initialize_literal(
++        &program.prepared,
++        value.len(),
++        connection.limit(crate::limits::Limit::Length),
++    )?;
+     // A register that holds text keeps its buffer: copy the string into it,
+     // without first copying the string into a String that is then freed.
+     match &mut state.registers[*dest] {
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index c820cfbd8..fe15c3033 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -71,7 +71,7 @@ use smallvec::SmallVec;
+ use crate::ast::{EqpFormat, ResolveType};
+ #[cfg(feature = "json")]
+ use crate::json::JsonCacheCell;
+-use crate::sync::RwLock;
++use crate::sync::{Mutex, RwLock};
+ use crate::{
+     storage::pager::Pager,
+     translate::plan::ResultSetColumn,
+@@ -97,12 +97,12 @@ use explain::{
+     EXPLAIN_QUERY_PLAN_JSON_COLUMNS,
+ };
+ use std::{
+-    collections::HashMap,
++    collections::{HashMap, HashSet},
+     num::NonZero,
+     ops::Deref,
+     sync::{
+         atomic::{AtomicI64, AtomicIsize, Ordering},
+-        Arc,
++        Arc, Weak,
+     },
+     task::Waker,
+ };
+@@ -1101,6 +1101,20 @@ impl WriteBaseline {
+     }
+ }
+ 
++/// First-success initialization belongs to a prepared statement and its
++/// subprogram graph, independently of shared immutable bytecode.
++#[derive(Default)]
++pub(crate) struct LiteralInitialization {
++    programs: HashMap<usize, InitializedLiterals>,
++}
++
++struct InitializedLiterals {
++    // The weak reference prevents address reuse while this identity is stored.
++    // It does not retain a retired prepared program or its execution resources.
++    _program: Weak<PreparedProgram>,
++    offsets: HashSet<u32>,
++}
++
+ pub struct ProgramState {
+     /// Instructions left before the next interrupt/progress check of
+     /// normal_step; reloaded with `check_interval` each time it reaches zero.
+@@ -1156,6 +1170,8 @@ pub struct ProgramState {
+     ended_coroutine: Vec<u32>,
+     /// Indicate whether an [Insn::Once] instruction at a given program counter position has already been executed, well, once.
+     once: SmallVec<[u32; 4]>,
++    /// Retained across reset, shared with child statements, replaced on reprepare.
++    pub(crate) literal_initialization: Option<Arc<Mutex<LiteralInitialization>>>,
+     pub execution_state: ProgramExecutionState,
+     /// Per-execution statement deadline derived from the connection query timeout.
+     /// `None` means no timeout.
+@@ -1386,6 +1402,7 @@ impl ProgramState {
+             deferred_seeks: vec![None; max_cursors],
+             ended_coroutine: vec![],
+             once: SmallVec::<[u32; 4]>::new(),
++            literal_initialization: None,
+             execution_state: ProgramExecutionState::Init,
+             query_deadline: None,
+             explicit_checkpoint_guard: None,
+@@ -1532,6 +1549,44 @@ impl ProgramState {
+         }
+     }
+ 
++    /// SQLite changes String8 to String after its first successful length
++    /// check. Keep the same lifetime without mutating cached PreparedProgram.
++    pub(crate) fn initialize_literal(
++        &mut self,
++        program: &Arc<PreparedProgram>,
++        length: usize,
++        limit: usize,
++    ) -> Result<()> {
++        let initialization = self
++            .literal_initialization
++            .get_or_insert_with(Default::default);
++        let mut initialization = initialization.lock();
++        let key = Arc::as_ptr(program) as usize;
++        if initialization
++            .programs
++            .get(&key)
++            .is_some_and(|program| program.offsets.contains(&self.pc))
++        {
++            return Ok(());
++        }
++        if length > limit {
++            return Err(LimboError::TooBig);
++        }
++        if !initialization.programs.contains_key(&key) {
++            initialization.programs.try_reserve(1)?;
++        }
++        let literals = initialization
++            .programs
++            .entry(key)
++            .or_insert_with(|| InitializedLiterals {
++                _program: Arc::downgrade(program),
++                offsets: HashSet::new(),
++            });
++        literals.offsets.try_reserve(1)?;
++        literals.offsets.insert(self.pc);
++        Ok(())
++    }
++
+     pub fn reset(&mut self, max_registers: Option<usize>, max_cursors: Option<usize>) {
+         turso_assert!(
+             !self.is_active_read && !self.is_active_destroy && !self.is_active_logical_journal,
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index 907a8d765..ce3f38d8f 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -31,6 +31,16 @@ preserves callback error text without a Rust error prefix. An oversized blob
+ literal becomes NULL when loaded, matching SQLite's blob opcode behavior. This does not qualify the complete length
+ limit contract.
+ 
++Text literals check the length bound when their instruction first succeeds.
++Statement reset retains this initialization, including for trigger subprograms.
++Reprepare clears it. Separately prepared statements keep independent state even
++when they share cached bytecode. This follows SQLite's String8-to-String change;
++later scalar operations still apply their own length checks.
++Successful C API steps update the result code while retaining the connection's
++stored diagnostic text. Reset and finalize restore the statement's own result.
++An automatic reset transfers that diagnostic but ignores the prior execution's
++return code so the next execution can proceed.
++
+ The formatting draft checks conversion scratch buffers and each accumulator
+ growth before allocating. Failed growth returns NULL, and space padding keeps
+ its own append order. Its SQL allocation policy follows the pinned build's
+@@ -118,3 +128,13 @@ uses the resulting SELECT heights and the original rows remain available for
+ SQL execution. If the lookahead that completes a coroutine is invalid, SQLite's
+ syntax error takes precedence over a depth error from its first row. Broader
+ VALUES syntax diagnostics and the rest of the runtime-limit draft remain open.
++
++Trigger compilation also checks SQLite's trace-label formatting bound. Command
++ranges preserve comments and whitespace from stored SQL. Labels that fit the
++70-byte initial buffer do not grow it; larger labels include the terminating
++byte when checking the length limit. Successful reprepare clears C API
++diagnostics before executing application callbacks.
++
++If a later trigger label exceeds the limit after a SQL compilation error,
++SQLite reports `SQLITE_TOOBIG` while retaining the earlier error message.
++Command rewrite failures are reported in compilation order.
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index bfa564ce2..a5633771b 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -183,6 +183,15 @@ impl Dialect for PostgresDialect {
+         turso_sqlite::SqliteDialect.parameter_marker_ranges(sql)
+     }
+ 
++    fn check_trigger_trace_length(
++        &self,
++        _prefix_length: usize,
++        _text_length: usize,
++        _limit: usize,
++    ) -> Result<()> {
++        Ok(())
++    }
++
+     fn validate_attach(&self) -> Result<()> {
+         Err(sqlstate_error(
+             SQLSTATE_FEATURE_NOT_SUPPORTED,
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index 48c302238..e205059b5 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -102,6 +102,19 @@ impl Dialect for SqliteDialect {
+         Ok(markers)
+     }
+ 
++    fn trigger_command_spans(&self, sql: &str) -> Result<Vec<Range<usize>>> {
++        let mut parser = Parser::new(sql.as_bytes()).with_schema_parse();
++        if !matches!(
++            parser.next_cmd()?,
++            Some(ast::Cmd::Stmt(ast::Stmt::CreateTrigger { .. }))
++        ) {
++            return Err(turso_core::LimboError::InternalError(
++                "stored trigger SQL does not contain CREATE TRIGGER".into(),
++            ));
++        }
++        Ok(parser.trigger_command_spans().to_vec())
++    }
++
+     fn format_schema_sql(&self, input: &str, canonical: String) -> Result<String> {
+         schema_text::format_create_sql(input, canonical)
+     }
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index 78b2a5127..d3ea9630c 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -209,6 +209,7 @@ pub struct Parser<'a> {
+     statement_expression_depth: usize,
+     expression_resolution_deferred: bool,
+     error_offset: Option<usize>,
++    trigger_command_spans: Vec<std::ops::Range<usize>>,
+ 
+     /// The current token being processed
+     current_token: Token<'a>,
+@@ -273,6 +274,7 @@ impl<'a> Parser<'a> {
+             statement_expression_depth: 0,
+             expression_resolution_deferred: false,
+             error_offset: None,
++            trigger_command_spans: Vec::new(),
+             peekable: false,
+             current_token: Token::new(&input[..0], TokenType::TK_NONE),
+             last_variable_id: 0,
+@@ -412,8 +414,15 @@ impl<'a> Parser<'a> {
+         }
+     }
+ 
++    /// Command source ranges from the most recently parsed CREATE TRIGGER.
++    /// Comments and internal whitespace remain part of each command.
++    pub fn trigger_command_spans(&self) -> &[std::ops::Range<usize>] {
++        &self.trigger_command_spans
++    }
++
+     // entrypoint of parsing
+     pub fn next_cmd(&mut self) -> Result<Option<Cmd>> {
++        self.trigger_command_spans.clear();
+         self.last_variable_id = 0;
+         self.named_variables.clear();
+         self.statement_expression_depth = 0;
+@@ -5224,7 +5233,9 @@ impl<'a> Parser<'a> {
+             self, TK_INSERT, TK_REPLACE, TK_UPDATE, TK_DELETE, TK_WITH, TK_SELECT, TK_VALUES,
+         );
+ 
+-        let result = match tok.token_type {
++        let kind = tok.token_type;
++        let start = self.offset();
++        let result = match kind {
+             TK_WITH | TK_SELECT | TK_VALUES => TriggerCmd::Select(self.parse_select()?),
+             TK_INSERT | TK_REPLACE => self.parse_trigger_insert_cmd()?,
+             TK_UPDATE => self.parse_trigger_update_cmd()?,
+@@ -5232,6 +5243,14 @@ impl<'a> Parser<'a> {
+             _ => unreachable!(),
+         };
+ 
++        peek_expect!(self, TK_SEMI);
++        let mut end = self.offset();
++        // sqlite3DbSpanDup removes surrounding SQL whitespace, but retains
++        // trailing comments before the semicolon.
++        while end > start && matches!(self.lexer.input[end - 1], b' ' | b'\t'..=b'\r') {
++            end -= 1;
++        }
++        self.trigger_command_spans.push(start..end);
+         eat_expect!(self, TK_SEMI);
+         Ok(result)
+     }
+diff --git a/tests/integration/trigger.rs b/tests/integration/trigger.rs
+index 4a3cbc177..3025fb196 100644
+--- a/tests/integration/trigger.rs
++++ b/tests/integration/trigger.rs
+@@ -832,7 +832,7 @@ fn test_alter_table_rename_column_propagates_to_trigger_referencing_other_table(
+     let normalized_sql = trigger_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+     assert_eq!(
+         normalized_sql,
+-        "CREATE TRIGGER tu BEFORE INSERT ON t BEGIN INSERT INTO u (zoo, zer) VALUES (NEW.x, NEW.x); END"
++        "CREATE TRIGGER tu BEFORE INSERT ON t BEGIN INSERT INTO u(zoo, zer) VALUES (NEW.x, NEW.x); END"
+     );
+ }
+ 
+@@ -867,7 +867,7 @@ fn test_alter_table_rename_column_propagates_to_trigger_with_multiple_references
+     let normalized_sql = trigger_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+     assert_eq!(
+         normalized_sql,
+-        "CREATE TRIGGER tu BEFORE INSERT ON t BEGIN INSERT INTO u (z, zer) VALUES (NEW.y_new, NEW.y_new); END"
++        "CREATE TRIGGER tu BEFORE INSERT ON t BEGIN INSERT INTO u(z, zer) VALUES (NEW.y_new, NEW.y_new); END"
+     );
+ }
+ 
+@@ -1001,7 +1001,7 @@ fn test_alter_table_rename_column_in_insert_column_list(db: TempDatabase) {
+     let normalized_sql = trigger_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+     assert_eq!(
+         normalized_sql,
+-        "CREATE TRIGGER tu BEFORE INSERT ON t BEGIN INSERT INTO u (z, zercher) VALUES (NEW.x, NEW.x); END"
++        "CREATE TRIGGER tu BEFORE INSERT ON t BEGIN INSERT INTO u(z, zercher) VALUES (NEW.x, NEW.x); END"
+     );
+ }
+ 

@@ -1,9 +1,12 @@
-# Runtime limits draft
+# Runtime limits and value ownership
 
-The integrated frontend still aborts in `sqlite3_limit`. An isolated draft
-replaces that stub with connection-owned limit state and begins enforcing the
-limits in SQL preparation and execution. It is not part of the feature
-branch's frontend patch series yet.
+The maintained 115-patch frontend series includes connection-owned runtime
+limits, value and callback ownership fixes, and additional result and binding
+APIs. Its verified tree is `0a83f22b6078b5b31b6847f94523fd5f5190e3e6`.
+The sections below retain the development checkpoints and their evidence.
+Instruction allocation limits, several diagnostic differences, and recorded
+native initialization failures remain open; integration does not establish full
+SQLite compatibility.
 
 The reference is the pinned SQLite 3.50.4 library. Its twelve limit categories
 are the contract for this checkpoint. SQLite's current
@@ -1578,17 +1581,25 @@ SQL/core/dependency sources are unchanged from the parent checkpoint, with
 regression evidence retained by source hash. The 20 fixture groups preserve
 every scenario and contribute 13,628 observations including group markers.
 
-The independent provider has 95 suites and 572 fixture modes. Its running
-selection has 50 checks and 17,726 observations per engine, including the
-previous binding controls. The current inventory has 126 exports, 152 missing
-reference functions, three missing globals, eight aborting stubs and 42
-declaration differences. Native qualification and full compatibility remain
-pending. Source and manifest comparison verifies that this selection repeats
-every parent binding mode with the same expected observations, and adds 20 value
-binding modes. The SQL core, runtime/provider implementation and parent fixture
-bodies are unchanged. The next integration requires this complete latest
-selection, retains the failed parent audit, and leaves its initialization issue
-open. It does not replace the original failing result with fresh passing runs.
+The independent provider has 95 suites and 572 fixture modes. Both engines
+pass its complete 50-check selection and 17,726 observations, plus strict owned
+lint. All 108 terminal rows and artifact verification pass. Source and manifest
+comparison confirms that every parent binding mode is repeated with identical
+expected observations, alongside 20 new value-binding modes. The SQL core,
+runtime/provider implementation and parent fixture bodies are unchanged.
+
+The current inventory has 126 exports, 152 missing reference functions, three
+missing globals, eight aborting stubs and 42 declaration differences. The
+parent catalog-initialization BUSY and earlier runtime failures remain open;
+passing the latest selection does not resolve their causes.
+
+The 26 runtime frontend commits and four provider files are integrated in the
+maintained 115-patch series. The prepared checkout reconstructs tree
+`0a83f22b6078b5b31b6847f94523fd5f5190e3e6`. Integration verifies the original
+89-patch source, applies its incremental patch without resetting the checkout,
+preserves provider/series backups, and verifies the final hashes. Its evidence
+includes the failed parent audit and exact repeated selection. Next, resume
+broader Mako SQL discovery while retaining the physical page-count failures.
 
 ## Source and records
 
@@ -2146,4 +2157,6 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-bind-blob64-native-failure-01.json`, `sql-bind-blob64-native-failure-archive-01.json` | Original failure and 52-file history retained; original history remains unchanged |
 | `sql-bind-blob64-busy-diagnostic-01.json` | Thirty fresh diagnostic attempts pass with the captured library; the original cause remains unresolved |
 | `sql-bind-blob64-native-reviewed-01.json` | Latest selection preserves every parent mode and adds 20 value-binding modes; parent result stays failed |
+| `sql-bind-value-native-result-01.json`, `sql-bind-value-native-audit-01.json` | Both engines pass all 50 checks and 17,726 observations, strict owned lint and all 108 terminal rows; parent initialization failure stays open |
+| `sql-runtime-integration-land-01.json` | Verified 115-patch/four-provider integration and source identities; retained parent failure and repeated selection recorded |
 | `sql-limits-mainline-59.json` | Mainline already included; no merge required |

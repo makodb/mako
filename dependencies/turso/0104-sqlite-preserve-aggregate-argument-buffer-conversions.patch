@@ -1,0 +1,526 @@
+diff --git a/bindings/c/src/aggregate.rs b/bindings/c/src/aggregate.rs
+index d570aff60..cd5a0448c 100644
+--- a/bindings/c/src/aggregate.rs
++++ b/bindings/c/src/aggregate.rs
+@@ -6,7 +6,7 @@ use std::{
+ };
+ use turso_core::{
+     alloc::TryClone,
+-    native_ext::{Aggregate, AggregateFunction},
++    native_ext::{Aggregate, AggregateFunction, ResultResourceRef},
+     types::IOResultOr,
+     IOResult, LimboError, Value,
+ };
+@@ -93,15 +93,32 @@ impl Aggregate for Accumulator {
+     }
+ 
+     fn step(&mut self, args: &[Value]) -> IOResultOr<()> {
+-        self.invoke_step(self.step, args)
++        self.step_with_resources(args, &[])
++    }
++
++    fn step_with_resources(
++        &mut self,
++        args: &[Value],
++        resources: &[Option<ResultResourceRef>],
++    ) -> IOResultOr<()> {
++        self.invoke_step(self.step, args, resources)
+     }
+ 
+     fn inverse(&mut self, args: &[Value]) -> IOResultOr<()> {
++        self.inverse_with_resources(args, &[])
++    }
++
++    fn inverse_with_resources(
++        &mut self,
++        args: &[Value],
++        resources: &[Option<ResultResourceRef>],
++    ) -> IOResultOr<()> {
+         self.invoke_step(
+             self.window
+                 .expect("window inverse requires callbacks")
+                 .inverse,
+             args,
++            resources,
+         )
+     }
+ 
+@@ -145,11 +162,22 @@ impl Aggregate for Accumulator {
+ }
+ 
+ impl Accumulator {
+-    fn invoke_step(&mut self, callback: super::FunctionStep, args: &[Value]) -> IOResultOr<()> {
++    fn invoke_step(
++        &mut self,
++        callback: super::FunctionStep,
++        args: &[Value],
++        resources: &[Option<ResultResourceRef>],
++    ) -> IOResultOr<()> {
+         assert!(!self.finished, "aggregate step after finalization");
++        assert!(resources.is_empty() || resources.len() == args.len());
+         let mut values = args
+             .iter()
+-            .map(|arg| arg.try_clone().map(sqlite3_value::new))
++            .enumerate()
++            .map(|(index, arg)| {
++                arg.try_clone().map(|value| {
++                    sqlite3_value::with_resource(value, resources.get(index).cloned().flatten())
++                })
++            })
+             .collect::<Result<Vec<_>, _>>()?;
+         let mut pointers = values
+             .iter_mut()
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 1c074458b..ed8bea7c4 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2763,10 +2763,6 @@ impl Clone for sqlite3_value {
+ }
+ 
+ impl sqlite3_value {
+-    fn new(value: Value) -> Self {
+-        Self::with_resource(value, None)
+-    }
+-
+     fn with_resource(
+         value: Value,
+         resource: Option<turso_core::native_ext::ResultResourceRef>,
+diff --git a/bindings/c/tests/sqlite3_result_aggregate_input_owner_tests.c b/bindings/c/tests/sqlite3_result_aggregate_input_owner_tests.c
+new file mode 100644
+index 000000000..0ef0a15a6
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_aggregate_input_owner_tests.c
+@@ -0,0 +1,118 @@
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static sqlite3 *db;
++static int events[256], event_count, serial, kind, reenter;
++struct allocation { int id; char bytes[24]; };
++static void event(int code) { assert(event_count < 256); events[event_count++] = code; }
++static void release(void *pointer) {
++    struct allocation *value = (struct allocation *)((char *)pointer - offsetof(struct allocation, bytes));
++    event(1000 + value->id);
++    free(value);
++    if (reenter) {
++        sqlite3_stmt *inner = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT 7 AS q", -1, &inner, NULL) == SQLITE_OK);
++        assert(sqlite3_step(inner) == SQLITE_ROW);
++        assert(sqlite3_column_int(inner, 0) == 7);
++        assert(sqlite3_finalize(inner) == SQLITE_OK);
++        event(90);
++    }
++}
++static void produce(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    const char *text = (const char *)sqlite3_value_text(argv[0]);
++    assert(text);
++    size_t len = strlen(text);
++    assert(len < 24);
++    struct allocation *value = malloc(sizeof(*value));
++    assert(value);
++    value->id = ++serial;
++    memcpy(value->bytes, text, len + 1);
++    event(100 + value->id);
++    if (kind == 0) sqlite3_result_text(ctx, value->bytes, (int)len, release);
++    else if (kind == 1) sqlite3_result_blob(ctx, value->bytes, (int)len, release);
++    else sqlite3_result_text(ctx, value->bytes, -1, release);
++    event(200 + serial);
++}
++static int read_mode;
++static void inspect(sqlite3_value *value) {
++    event(350);
++    if (read_mode == 0) (void)sqlite3_value_type(value);
++    else if (read_mode == 1) (void)sqlite3_value_bytes(value);
++    else if (read_mode == 2) (void)sqlite3_value_text(value);
++    else (void)sqlite3_value_blob(value);
++    event(351);
++}
++static void accumulate(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    int *sum = sqlite3_aggregate_context(ctx, sizeof(int));
++    assert(sum);
++    inspect(argv[0]);
++    (*sum)++;
++}
++static void inverse(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    int *sum = sqlite3_aggregate_context(ctx, sizeof(int));
++    assert(sum);
++    event(352);
++    inspect(argv[0]);
++    (*sum)--;
++}
++static void result(sqlite3_context *ctx) {
++    int *sum = sqlite3_aggregate_context(ctx, 0);
++    sqlite3_result_int(ctx, sum ? *sum : 0);
++}
++static int step(sqlite3_stmt *stmt, int read) {
++    int rc = sqlite3_step(stmt);
++    event(2000 + rc);
++    if (rc == SQLITE_ROW) {
++        event(3000 + sqlite3_column_type(stmt, 0));
++        event(400);
++        if (read == 1) event(4000 + sqlite3_column_bytes(stmt, 0));
++        else if (read == 2) event(4100 + (sqlite3_column_text(stmt, 0) != NULL));
++        else if (read == 3) event(4200 + (sqlite3_column_blob(stmt, 0) != NULL));
++        event(401);
++    }
++    return rc;
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 1, SQLITE_UTF8, NULL, produce, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_create_window_function(db, "a", 1, SQLITE_UTF8, NULL, accumulate, result, result, inverse, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT a(f('abc')) AS q",
++        "WITH t(x) AS (VALUES('abc'),('xyz')) SELECT a(f(x)) AS q FROM t",
++        "SELECT a(CAST(f('123') AS INTEGER)) AS q",
++        "WITH t(x) AS (VALUES('abc'),('xyz')) SELECT a(f(x)) AS q FROM t GROUP BY x",
++        "WITH t(id,x) AS (VALUES(1,'abc'),(2,'xyz'),(3,'def')) SELECT a(f(x)) OVER (ORDER BY id ROWS 1 PRECEDING) AS q FROM t",
++        "WITH t(id,x) AS (VALUES(1,'abc'),(2,'xyz'),(3,'def')) SELECT a(f(x)) OVER (ROWS 1 PRECEDING) AS q FROM t"
++    };
++    for (kind = 0; kind < 3; kind++) for (int query = 0; query < 6; query++)
++    for (read_mode = 0; read_mode < 4; read_mode++) for (int finish = 0; finish < 3; finish++)
++    for (reenter = 0; reenter < 2; reenter++) {
++        event_count = serial = 0;
++        sqlite3_stmt *stmt = NULL;
++        int prepare = sqlite3_prepare_v2(db, queries[query], -1, &stmt, NULL);
++        assert(prepare == SQLITE_OK);
++        int rc = step(stmt, 0);
++        assert(rc == SQLITE_ROW);
++        if (finish == 1) { while ((rc = step(stmt, 0)) == SQLITE_ROW) {} assert(rc == SQLITE_DONE); }
++        if (finish == 2) {
++            event(5000 + sqlite3_reset(stmt));
++            assert(step(stmt, 0) == SQLITE_ROW);
++            while ((rc = step(stmt, 0)) == SQLITE_ROW) {} assert(rc == SQLITE_DONE);
++        }
++        event(6000 + sqlite3_finalize(stmt));
++        printf("{\"kind\":%d,\"query\":%d,\"read\":%d,\"finish\":%d,\"reenter\":%d,\"events\":[", kind, query, read_mode, finish, reenter);
++        for (int i = 0; i < event_count; i++) printf("%s%d", i ? "," : "", events[i]);
++        puts("]}");
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_concat_conversion_tests.c b/bindings/c/tests/sqlite3_result_concat_conversion_tests.c
+new file mode 100644
+index 000000000..2f4896855
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_concat_conversion_tests.c
+@@ -0,0 +1,123 @@
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static sqlite3 *db;
++static int events[256], event_count, serial, kind, reenter;
++struct allocation { int id; char bytes[24]; };
++static void event(int code) { assert(event_count < 256); events[event_count++] = code; }
++static void release(void *pointer) {
++    struct allocation *value = (struct allocation *)((char *)pointer - offsetof(struct allocation, bytes));
++    event(1000 + value->id);
++    free(value);
++    if (reenter) {
++        sqlite3_stmt *inner = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT 7 AS q", -1, &inner, NULL) == SQLITE_OK);
++        assert(sqlite3_step(inner) == SQLITE_ROW);
++        assert(sqlite3_column_int(inner, 0) == 7);
++        assert(sqlite3_finalize(inner) == SQLITE_OK);
++        event(90);
++    }
++}
++static void produce(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    const char *text = (const char *)sqlite3_value_text(argv[0]);
++    assert(text);
++    size_t len = strlen(text);
++    assert(len < 24);
++    struct allocation *value = malloc(sizeof(*value));
++    assert(value);
++    value->id = ++serial;
++    memcpy(value->bytes, text, len + 1);
++    event(100 + value->id);
++    if (kind == 0) sqlite3_result_text(ctx, value->bytes, (int)len, release);
++    else if (kind == 1) sqlite3_result_blob(ctx, value->bytes, (int)len, release);
++    else sqlite3_result_text(ctx, value->bytes, -1, release);
++    event(200 + serial);
++}
++static void consume_value(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    int which = (int)(intptr_t)sqlite3_user_data(ctx);
++    event(350);
++    int result = 0;
++    switch (which) {
++        case 0: result = sqlite3_value_type(argv[0]); break;
++        case 1: result = sqlite3_value_bytes(argv[0]); break;
++        case 2: result = sqlite3_value_text(argv[0]) != NULL; break;
++        case 3: result = sqlite3_value_blob(argv[0]) != NULL; break;
++        case 4: result = sqlite3_value_int(argv[0]); break;
++        case 5: result = (int)sqlite3_value_double(argv[0]); break;
++        case 6: {
++            sqlite3_value *copy = sqlite3_value_dup(argv[0]);
++            assert(copy);
++            result = sqlite3_value_text(copy) != NULL;
++            sqlite3_value_free(copy);
++            break;
++        }
++        default: assert(0);
++    }
++    event(351);
++    sqlite3_result_int(ctx, result);
++}
++static int step(sqlite3_stmt *stmt, int read) {
++    int rc = sqlite3_step(stmt);
++    event(2000 + rc);
++    if (rc == SQLITE_ROW) {
++        event(3000 + sqlite3_column_type(stmt, 0));
++        event(400);
++        if (read == 1) event(4000 + sqlite3_column_bytes(stmt, 0));
++        else if (read == 2) event(4100 + (sqlite3_column_text(stmt, 0) != NULL));
++        else if (read == 3) event(4200 + (sqlite3_column_blob(stmt, 0) != NULL));
++        else if (read == 5) {
++            sqlite3_value *copy = sqlite3_value_dup(sqlite3_column_value(stmt, 0));
++            assert(copy);
++            event(4400 + (sqlite3_value_text(copy) != NULL));
++            sqlite3_value_free(copy);
++        }
++        else if (read == 4) {
++            event(4000 + sqlite3_column_bytes(stmt, 0));
++            event(4100 + (sqlite3_column_text(stmt, 0) != NULL));
++        }
++        event(401);
++    }
++    return rc;
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 1, SQLITE_UTF8, NULL, produce, NULL, NULL, NULL) == SQLITE_OK);
++    const char *names[] = {"gtype", "gbytes", "gtext", "gblob", "gint", "gdouble", "gdup"};
++    for (int i = 0; i < 7; i++) assert(sqlite3_create_function_v2(db, names[i], 1, SQLITE_UTF8, (void *)(intptr_t)i, consume_value, NULL, NULL, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT concat(f('abc'),CAST(f('123') AS INTEGER)) AS q",
++        "SELECT concat(CAST(f('123') AS INTEGER),f('abc')) AS q",
++        "SELECT concat_ws('-',f('abc'),CAST(f('123') AS INTEGER)) AS q",
++        "SELECT concat_ws(f('-'),f('abc'),CAST(f('123') AS INTEGER)) AS q"
++    };
++    for (kind = 0; kind < 3; kind++) for (int query = 0; query < (int)(sizeof(queries) / sizeof(queries[0])); query++)
++    for (int read = 0; read < 6; read++) for (int finish = 0; finish < 3; finish++)
++    for (reenter = 0; reenter < 2; reenter++) {
++        event_count = serial = 0;
++        sqlite3_stmt *stmt = NULL;
++        int prepare = sqlite3_prepare_v2(db, queries[query], -1, &stmt, NULL);
++        assert(prepare == SQLITE_OK);
++        int rc = step(stmt, read);
++        assert(rc == SQLITE_ROW);
++        if (finish == 1) assert(step(stmt, read) == SQLITE_DONE);
++        if (finish == 2) {
++            event(5000 + sqlite3_reset(stmt));
++            assert(step(stmt, read) == SQLITE_ROW);
++            assert(step(stmt, read) == SQLITE_DONE);
++        }
++        event(6000 + sqlite3_finalize(stmt));
++        printf("{\"kind\":%d,\"query\":%d,\"read\":%d,\"finish\":%d,\"reenter\":%d,\"events\":[", kind, query, read, finish, reenter);
++        for (int i = 0; i < event_count; i++) printf("%s%d", i ? "," : "", events[i]);
++        puts("]}");
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/ext/function.rs b/core/ext/function.rs
+index db2190aa1..a231df7e1 100644
+--- a/core/ext/function.rs
++++ b/core/ext/function.rs
+@@ -196,7 +196,16 @@ impl ExtFunc {
+                     .iter()
+                     .map(|arg| arg.get_value().try_clone())
+                     .collect::<Result<Vec<_>, _>>()?;
+-                crate::native_ext::step_aggregate(&mut registers[acc_reg], function.as_ref(), &args)
++                let resources = registers[start_reg..start_reg + args.len()]
++                    .iter()
++                    .map(Register::result_resource)
++                    .collect::<Vec<_>>();
++                crate::native_ext::step_aggregate_with_resources(
++                    &mut registers[acc_reg],
++                    function.as_ref(),
++                    &args,
++                    &resources,
++                )
+             }
+             Self::Aggregate { .. } => {
+                 let aggregate = self.c_aggregate(&mut registers[acc_reg]).clone();
+@@ -278,7 +287,16 @@ impl ExtFunc {
+             .iter()
+             .map(|arg| arg.get_value().try_clone())
+             .collect::<Result<Vec<_>, _>>()?;
+-        crate::native_ext::inverse_aggregate(&mut registers[acc_reg], function.as_ref(), &args)
++        let resources = registers[start_reg..start_reg + args.len()]
++            .iter()
++            .map(Register::result_resource)
++            .collect::<Vec<_>>();
++        crate::native_ext::inverse_aggregate_with_resources(
++            &mut registers[acc_reg],
++            function.as_ref(),
++            &args,
++            &resources,
++        )
+     }
+ 
+     fn c_aggregate<'a>(&self, accumulator: &'a mut Register) -> &'a ExternalAggState {
+diff --git a/core/functions/builtin.rs b/core/functions/builtin.rs
+index 505907456..faef21a83 100644
+--- a/core/functions/builtin.rs
++++ b/core/functions/builtin.rs
+@@ -499,10 +499,26 @@ pub fn call_builtin_scalar(
+         }
+         ScalarFunc::Changes => Ok(Value::from_i64(connection.changes.load(Ordering::SeqCst))),
+         ScalarFunc::Char => Ok(Value::exec_char(args.iter().map(|reg| reg.get_value()))),
+-        ScalarFunc::Concat => Ok(Value::exec_concat_strings(
+-            args.iter().map(Register::text_value),
+-        )),
+-        ScalarFunc::ConcatWs => Ok(Value::exec_concat_ws(args.iter().map(Register::text_value))),
++        ScalarFunc::Concat => {
++            // SQLite counts every argument's bytes before it reads text. This
++            // stringifies numbers before terminating any other text buffers.
++            for arg in args {
++                arg.bytes_value();
++            }
++            Ok(Value::exec_concat_strings(
++                args.iter().map(Register::text_value),
++            ))
++        }
++        ScalarFunc::ConcatWs => {
++            // The separator is converted before visiting the other arguments.
++            if matches!(args[0].text_value(), Value::Null) {
++                return Ok(Value::Null);
++            }
++            for arg in &args[1..] {
++                arg.bytes_value();
++            }
++            Ok(Value::exec_concat_ws(args.iter().map(Register::text_value)))
++        }
+         ScalarFunc::Glob => {
+             let pattern_length = args[0]
+                 .bytes_value()
+diff --git a/core/native_ext/function.rs b/core/native_ext/function.rs
+index b5269af4b..16d5c40bc 100644
+--- a/core/native_ext/function.rs
++++ b/core/native_ext/function.rs
+@@ -1,4 +1,4 @@
+-use super::{ExtensionState, FunctionOutput, ResultResource};
++use super::{ExtensionState, FunctionOutput, ResultResource, ResultResourceRef};
+ use crate::dialect::ScalarFuncContext;
+ use crate::function::ReturnType;
+ use crate::types::{AggContext, IOResultOr, ValueBlob};
+@@ -146,6 +146,16 @@ pub trait Aggregate: Debug + Send + Sync {
+     fn step(&mut self, args: &[Value]) -> IOResultOr<()>;
+     fn finalize(&mut self) -> IOResultOr<Value>;
+ 
++    /// Step with borrowed allocation references for argument conversions.
++    /// An empty slice means no references; otherwise each entry matches an argument.
++    fn step_with_resources(
++        &mut self,
++        args: &[Value],
++        _resources: &[Option<ResultResourceRef>],
++    ) -> IOResultOr<()> {
++        self.step(args)
++    }
++
+     /// Transfer an allocation retained by the latest final or window value.
+     fn take_result_resource(&mut self) -> Option<ResultResource> {
+         None
+@@ -161,6 +171,15 @@ pub trait Aggregate: Debug + Send + Sync {
+         Err(LimboError::ExtensionError("aggregate does not support window inverse".into()).into())
+     }
+ 
++    /// Remove a row with borrowed allocation references, as in `step_with_resources`.
++    fn inverse_with_resources(
++        &mut self,
++        args: &[Value],
++        _resources: &[Option<ResultResourceRef>],
++    ) -> IOResultOr<()> {
++        self.inverse(args)
++    }
++
+     /// Release an unfinished accumulator without producing a result. This
+     /// cannot suspend: it also runs during reset and error recovery.
+     fn cleanup(&mut self) -> Result<()> {
+@@ -250,6 +269,17 @@ pub fn step_aggregate(
+     accumulator.step(args)
+ }
+ 
++pub(crate) fn step_aggregate_with_resources(
++    accumulator: &mut Register,
++    factory: &dyn AggregateFactory,
++    args: &[Value],
++    resources: &[Option<ResultResourceRef>],
++) -> IOResultOr<()> {
++    ensure_accumulator(accumulator, factory)?
++        .0
++        .step_with_resources(args, resources)
++}
++
+ pub fn finalize_aggregate(
+     accumulator: &mut Register,
+     factory: &dyn AggregateFactory,
+@@ -300,6 +330,17 @@ pub fn inverse_aggregate(
+     ensure_accumulator(accumulator, factory)?.0.inverse(args)
+ }
+ 
++pub(crate) fn inverse_aggregate_with_resources(
++    accumulator: &mut Register,
++    factory: &dyn AggregateFactory,
++    args: &[Value],
++    resources: &[Option<ResultResourceRef>],
++) -> IOResultOr<()> {
++    ensure_accumulator(accumulator, factory)?
++        .0
++        .inverse_with_resources(args, resources)
++}
++
+ fn ensure_accumulator<'a>(
+     accumulator: &'a mut Register,
+     factory: &dyn AggregateFactory,
+diff --git a/core/native_ext/mod.rs b/core/native_ext/mod.rs
+index f405a9eda..85e55f573 100644
+--- a/core/native_ext/mod.rs
++++ b/core/native_ext/mod.rs
+@@ -1,7 +1,8 @@
+ mod function;
+ mod result;
+ pub(crate) use function::{
+-    finalize_aggregate_with_resource, step_scalar_with_resource, value_aggregate_with_resource,
++    finalize_aggregate_with_resource, inverse_aggregate_with_resources,
++    step_aggregate_with_resources, step_scalar_with_resource, value_aggregate_with_resource,
+ };
+ pub use result::{FunctionOutput, ResultResource, ResultResourceRef};
+ mod vtab;
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index ec6938ebb..02810d10c 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -184,3 +184,13 @@ Further aggregate-input and ordered-compound ownership checks remain open.
+ SQLite LIKE and GLOB evaluate their pattern before the input expression. LIKE
+ validates ESCAPE before propagating NULL operands. These rules also determine
+ which callback runs first and which conversion error is reported.
++
++Aggregate step and inverse callbacks now receive the same allocation references
++as scalar callbacks. Converting an argument to text can retire its original
++application buffer, while duplicating that argument keeps an independent copy.
++The native Rust aggregate interface retains its value-only entry points.
++
++`concat` and `concat_ws` read argument byte counts before reading their text.
++This preserves conversion order when a numeric argument retains a buffer from
++an earlier CAST. `concat_ws` converts its separator first and returns NULL
++without converting the remaining arguments when that separator is NULL.

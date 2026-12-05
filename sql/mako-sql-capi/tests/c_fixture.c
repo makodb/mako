@@ -8,8 +8,8 @@
 #include <sys/resource.h>
 
 static mako_sql_runtime *runtime;
-static mako_sql_catalog *catalogs[32];
-static char names[32][32];
+static mako_sql_catalog *catalogs[64];
+static char names[64][32];
 static unsigned catalog_count;
 
 static void check(int rc, mako_sql_error *error) {

@@ -317,3 +317,34 @@ with I/O yields. Both Mako engines pass the scoped SQL/restart checks and all 27
 new C reopen modes. The complete native C regression runs remain in progress.
 The [BLOB checkpoint](../../docs/testing/turso-sql/blob-raw-text.md) records their
 status and the remaining compatibility and recovery work.
+
+
+Patches 0090 through 0115 integrate runtime limits, expression-depth checks,
+callback value ownership and compound-query fixes. Mako's SQLite dialect
+delegates limited parsing, internal function lookup and trigger source spans
+to the frontend. SQL length, variable, expression, metadata and value checks
+preserve the relevant SQLite failure paths. The instruction allocation budget
+and some schema-error positions remain incomplete.
+
+The series also preserves readers and prepared programs across rollback,
+applies callback errors to the correct statement or transaction, and retains
+TEXT/BLOB buffers through scalar, aggregate and compound results. It adds
+`sqlite3_result_error_code`, `sqlite3_result_value`, both zero-BLOB result
+setters, `sqlite3_result_blob64`, `sqlite3_bind_blob64` and `sqlite3_bind_value`.
+Rejected input cleanup and VALUES syntax diagnostics match the selected SQLite
+regressions. Zero-BLOB results still allocate their bytes eagerly.
+
+The maintained 115-patch series reconstructs frontend tree
+`0a83f22b6078b5b31b6847f94523fd5f5190e3e6`. Both native Mako engines pass the
+scoped runtime, callback, reader and binding gates recorded in the
+[runtime qualification](../../docs/testing/turso-sql/runtime-limits.md).
+The latest binding gate has 50 checks and 17,726 C observations per engine.
+The unchanged SQL frontend passes 24,464 SQL cases with 873 existing skips.
+These checks do not close full SQLite compatibility or the retained native
+liveness failures. The full Mako SQL corpus, broader recovery qualification
+and remaining C APIs still require work.
+
+The preceding BLOB-binding run retains one Masstree catalog-initialization BUSY
+failure. The latest selection repeats every parent control, including that
+case. Passing the latest selection does not establish the original cause or
+close the runtime initialization issue.

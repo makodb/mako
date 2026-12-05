@@ -419,5 +419,1011 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "runtime-limits",
+    "file": "sqlite3_runtime_limit_tests.c",
+    "modes": {
+      "state": 71,
+      "sql-length": 11,
+      "sql-length-primed": 11,
+      "columns": 13,
+      "compound": 7,
+      "variables": 10,
+      "arguments": 8,
+      "like": 7,
+      "expression": 6,
+      "trigger": 8,
+      "attached": 7,
+      "instructions": 6,
+      "length": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "sql-length",
+    "file": "sqlite3_sql_length_tests.c",
+    "modes": {
+      "cold": 34,
+      "warm": 34
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "sql-length-schema",
+    "file": "sqlite3_sql_length_schema_tests.c",
+    "modes": {
+      "cold": 8,
+      "warm": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "sql-length-reprepare",
+    "file": "sqlite3_sql_length_reprepare_tests.c",
+    "modes": {
+      "comment": 5,
+      "spaces": 5,
+      "trailing": 5,
+      "short": 5
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "expression-depth",
+    "file": "sqlite3_expression_depth_tests.c",
+    "modes": {
+      "expressions": 288,
+      "queries": 234,
+      "schemas": 108
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-view",
+    "file": "sqlite3_expression_view_tests.c",
+    "modes": {
+      "cold": 484,
+      "primed": 484,
+      "create": 484
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-schema",
+    "file": "sqlite3_expression_schema_tests.c",
+    "modes": {
+      "ddl": 528
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-functions",
+    "file": "sqlite3_expression_function_tests.c",
+    "modes": {
+      "builtin": 540,
+      "override-volatile": 540,
+      "override-deterministic": 540
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-function-flags",
+    "file": "sqlite3_expression_function_flags_tests.c",
+    "modes": {
+      "det-first": 99,
+      "volatile-first": 99
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-function-peers",
+    "file": "sqlite3_expression_function_peers_tests.c",
+    "modes": {
+      "det-first": 198,
+      "volatile-first": 198
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "expression-row-values",
+    "file": "sqlite3_expression_row_values_tests.c",
+    "modes": {
+      "direct": 884,
+      "from": 884,
+      "view": 816,
+      "view-parent": 816,
+      "create": 884
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "view-parameters",
+    "file": "sqlite3_view_parameters_tests.c",
+    "modes": {
+      "views": 180
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "parser-variables",
+    "file": "sqlite3_parser_variables_tests.c",
+    "modes": {
+      "direct": 110,
+      "views": 110
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "view-parameter-priority",
+    "file": "sqlite3_view_parameter_priority_tests.c",
+    "modes": {
+      "views": 150
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-cast-collate",
+    "file": "sqlite3_expression_cast_collate_tests.c",
+    "modes": {
+      "direct": 364,
+      "from": 364,
+      "create": 364,
+      "view": 364,
+      "view-parent": 364
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-values-segments",
+    "file": "sqlite3_expression_values_segments_tests.c",
+    "modes": {
+      "direct": 468,
+      "from": 468,
+      "view": 455,
+      "create": 468,
+      "with": 468
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-values-raw",
+    "file": "sqlite3_expression_values_raw_tests.c",
+    "modes": {
+      "direct": 208,
+      "from": 208,
+      "view": 195,
+      "create": 208,
+      "with": 208
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "values-syntax",
+    "file": "sqlite3_values_syntax_tests.c",
+    "modes": {
+      "syntax": 92
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "values-function-flags",
+    "file": "sqlite3_values_function_flags_tests.c",
+    "modes": {
+      "det-first": 126,
+      "volatile-first": 126
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "expression-view-budget",
+    "file": "sqlite3_expression_view_budget_tests.c",
+    "modes": {
+      "select": 2470,
+      "clauses": 1170,
+      "writes": 1690
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "window-arguments",
+    "file": "sqlite3_window_arguments_tests.c",
+    "modes": {
+      "direct": 62,
+      "views": 17,
+      "names": 78
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "scalar-origin",
+    "file": "sqlite3_scalar_origin_tests.c",
+    "modes": {
+      "metadata": 170,
+      "reprepare": 3
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "window-codegen-depth",
+    "file": "sqlite3_window_codegen_depth_tests.c",
+    "modes": {
+      "raw": 510,
+      "from": 510,
+      "view": 510,
+      "view-parent": 510,
+      "scalar": 510,
+      "scalar-parent": 510,
+      "from-two": 510,
+      "from-three": 510,
+      "cte": 510,
+      "cte-parent": 510
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "window-parent-depth",
+    "file": "sqlite3_window_parent_depth_tests.c",
+    "modes": {
+      "qualified": 630,
+      "table-star": 630,
+      "qualified-flattened": 630,
+      "computed-middle": 630,
+      "computed-parent": 630,
+      "where-parent": 630,
+      "where-middle": 630,
+      "join": 630,
+      "left-join": 630,
+      "materialized": 630,
+      "not-materialized": 630,
+      "cte-two-uses": 630,
+      "compound": 630,
+      "limited-middle": 630,
+      "limited-parent": 630,
+      "distinct-middle": 630,
+      "aggregate-parent": 630,
+      "stored-qualified": 630,
+      "stored-where": 630,
+      "compound-middle": 630
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "window-scalar-sharing",
+    "file": "sqlite3_window_scalar_sharing_tests.c",
+    "modes": {
+      "all": 74
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "window-named-depth",
+    "file": "sqlite3_window_named_depth_tests.c",
+    "modes": {
+      "raw": 546,
+      "from": 546,
+      "view": 546,
+      "view-parent": 546,
+      "from-parent": 546
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "source-expansion",
+    "file": "sqlite3_source_expansion_tests.c",
+    "modes": {
+      "tables": 7,
+      "expansion": 26,
+      "scope": 17,
+      "lexical": 8,
+      "shape": 14,
+      "order": 9,
+      "boundaries": 12
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "value-length",
+    "file": "sqlite3_value_length_tests.c",
+    "modes": {
+      "all": 34
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "group-length-callbacks",
+    "file": "sqlite3_group_length_callbacks_tests.c",
+    "modes": {
+      "all": 7
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "printf-length",
+    "file": "sqlite3_printf_length_tests.c",
+    "modes": {
+      "all": 28
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "printf-growth",
+    "file": "sqlite3_printf_growth_tests.c",
+    "modes": {
+      "all": 146
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "printf-numeric-fields",
+    "file": "sqlite3_printf_numeric_fields_tests.c",
+    "modes": {
+      "all": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "literal-histories",
+    "file": "sqlite3_literal_limit_histories_tests.c",
+    "modes": {
+      "all": 48
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "literal-ownership",
+    "file": "sqlite3_literal_ownership_tests.c",
+    "modes": {
+      "all": 34
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "step-diagnostics",
+    "file": "sqlite3_step_diagnostics_tests.c",
+    "modes": {
+      "all": 34
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "reprepare-diagnostics",
+    "file": "sqlite3_reprepare_diagnostics_tests.c",
+    "modes": {
+      "all": 28
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "trigger-trace-limits",
+    "file": "sqlite3_trigger_trace_limits_tests.c",
+    "modes": {
+      "trace-0-64": 10,
+      "trace-0-65": 10,
+      "trace-0-66": 10,
+      "trace-0-67": 10,
+      "trace-0-68": 10,
+      "trace-0-69": 10,
+      "trace-0-70": 10,
+      "trace-0-71": 10,
+      "trace-0-72": 10,
+      "trace-0-73": 10,
+      "trace-0-74": 10,
+      "trace-1-64": 10,
+      "trace-1-65": 10,
+      "trace-1-66": 10,
+      "trace-1-67": 10,
+      "trace-1-68": 10,
+      "trace-1-69": 10,
+      "trace-1-70": 10,
+      "trace-1-71": 10,
+      "trace-1-72": 10,
+      "trace-1-73": 10,
+      "trace-1-74": 10,
+      "trace-2-64": 10,
+      "trace-2-65": 10,
+      "trace-2-66": 10,
+      "trace-2-67": 10,
+      "trace-2-68": 10,
+      "trace-2-69": 10,
+      "trace-2-70": 10,
+      "trace-2-71": 10,
+      "trace-2-72": 10,
+      "trace-2-73": 10,
+      "trace-2-74": 10,
+      "trace-3-64": 10,
+      "trace-3-65": 10,
+      "trace-3-66": 10,
+      "trace-3-67": 10,
+      "trace-3-68": 10,
+      "trace-3-69": 10,
+      "trace-3-70": 10,
+      "trace-3-71": 10,
+      "trace-3-72": 10,
+      "trace-3-73": 10,
+      "trace-3-74": 10,
+      "trace-4-64": 10,
+      "trace-4-65": 10,
+      "trace-4-66": 10,
+      "trace-4-67": 10,
+      "trace-4-68": 10,
+      "trace-4-69": 10,
+      "trace-4-70": 10,
+      "trace-4-71": 10,
+      "trace-4-72": 10,
+      "trace-4-73": 10,
+      "trace-4-74": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "trigger-compile-order",
+    "file": "sqlite3_trigger_compile_order_tests.c",
+    "modes": {
+      "name-0-56": 10,
+      "name-0-57": 10,
+      "name-0-58": 10,
+      "name-0-59": 10,
+      "name-0-60": 10,
+      "name-0-61": 10,
+      "name-0-62": 10,
+      "name-1-56": 10,
+      "name-1-57": 10,
+      "name-1-58": 10,
+      "name-1-59": 10,
+      "name-1-60": 10,
+      "name-1-61": 10,
+      "name-1-62": 10,
+      "name-2-56": 10,
+      "name-2-57": 10,
+      "name-2-58": 10,
+      "name-2-59": 10,
+      "name-2-60": 10,
+      "name-2-61": 10,
+      "name-2-62": 10,
+      "name-3-56": 10,
+      "name-3-57": 10,
+      "name-3-58": 10,
+      "name-3-59": 10,
+      "name-3-60": 10,
+      "name-3-61": 10,
+      "name-3-62": 10,
+      "order-0-0": 10,
+      "order-0-1": 10,
+      "order-1-0": 10,
+      "order-1-1": 10,
+      "order-2-0": 10,
+      "order-2-1": 10,
+      "order-3-0": 10,
+      "order-3-1": 10,
+      "order-4-0": 10,
+      "order-4-1": 10,
+      "order-5-0": 10,
+      "order-5-1": 10,
+      "order-6-0": 10,
+      "order-6-1": 10,
+      "order-7-0": 10,
+      "order-7-1": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "metadata-length",
+    "file": "sqlite3_metadata_length_tests.c",
+    "modes": {
+      "all": 312
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "metadata-length-history",
+    "file": "sqlite3_metadata_length_history_tests.c",
+    "modes": {
+      "all": 15
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "explain-metadata",
+    "file": "sqlite3_explain_metadata_tests.c",
+    "modes": {
+      "all": 12
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "origin-length",
+    "file": "sqlite3_origin_length_tests.c",
+    "modes": {
+      "all": 36
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "bound-length",
+    "file": "sqlite3_bound_length_tests.c",
+    "modes": {
+      "all": 198
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "bound-length-callbacks",
+    "file": "sqlite3_bound_length_callback_tests.c",
+    "modes": {
+      "all": 12
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-length",
+    "file": "sqlite3_result_length_tests.c",
+    "modes": {
+      "all": 78
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-callback-errors",
+    "file": "sqlite3_result_callback_error_tests.c",
+    "modes": {
+      "all": 56
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-owner",
+    "file": "sqlite3_result_owner_tests.c",
+    "modes": {
+      "all": 1296
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "aggregate-value-owner",
+    "file": "sqlite3_result_aggregate_value_owner_tests.c",
+    "modes": {
+      "all": 216
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-value-operations",
+    "file": "sqlite3_result_value_operations_tests.c",
+    "modes": {
+      "all": 64
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "conversion-owner",
+    "file": "sqlite3_result_conversion_owner_tests.c",
+    "modes": {
+      "all": 7452
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "aggregate-input-owner",
+    "file": "sqlite3_result_aggregate_input_owner_tests.c",
+    "modes": {
+      "all": 432
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "concat-conversion",
+    "file": "sqlite3_result_concat_conversion_tests.c",
+    "modes": {
+      "all": 432
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "ordered-compound",
+    "file": "sqlite3_result_ordered_compound_expanded_tests.c",
+    "modes": {
+      "all": 2700
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "unordered-compound",
+    "file": "sqlite3_result_unordered_compound_owner_tests.c",
+    "modes": {
+      "all": 2700
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "merge-collation",
+    "file": "sqlite3_result_merge_collation_tests.c",
+    "modes": {
+      "all": 216
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "compound-scalar",
+    "file": "sqlite3_result_compound_scalar_owner_tests.c",
+    "modes": {
+      "all": 2592
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-error-code",
+    "file": "sqlite3_result_error_code_tests.c",
+    "modes": {
+      "0-0": 331,
+      "0-1": 331,
+      "1-0": 331,
+      "1-1": 331,
+      "2-0": 331,
+      "2-1": 331,
+      "3-0": 331,
+      "3-1": 331
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-value-copy",
+    "file": "sqlite3_result_value_copy_tests.c",
+    "modes": {
+      "all": 8101
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-schema-retry",
+    "file": "sqlite3_result_schema_retry_tests.c",
+    "modes": {
+      "all": 55
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "result-error-transactions",
+    "file": "sqlite3_result_error_transaction_tests.c",
+    "modes": {
+      "0": 79,
+      "1": 79,
+      "2": 79,
+      "3": 79,
+      "4": 79,
+      "5": 79,
+      "6": 79,
+      "7": 79,
+      "8": 79,
+      "9": 79,
+      "10": 79,
+      "11": 79
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-error-sibling",
+    "file": "sqlite3_result_error_sibling_tests.c",
+    "modes": {
+      "0-0": 16,
+      "0-1": 16,
+      "1-0": 16,
+      "1-1": 16
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-error-sibling-temp",
+    "file": "sqlite3_result_error_sibling_temp_tests.c",
+    "modes": {
+      "0-0": 16,
+      "0-1": 16,
+      "1-0": 16,
+      "1-1": 16
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "rollback-reader-positions",
+    "file": "sqlite3_rollback_reader_position_tests.c",
+    "modes": {
+      "0": 10,
+      "1": 10,
+      "2": 10,
+      "3": 10,
+      "4": 10,
+      "5": 10,
+      "6": 10,
+      "7": 10,
+      "8": 10,
+      "9": 10,
+      "10": 10,
+      "11": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-zeroblob",
+    "file": "sqlite3_result_zeroblob_tests.c",
+    "modes": {
+      "0": 41,
+      "1": 41,
+      "2": 41,
+      "3": 41,
+      "4": 41,
+      "5": 41,
+      "6": 41,
+      "7": 41
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-blob64",
+    "file": "sqlite3_result_blob64_tests.c",
+    "modes": {
+      "0": 25,
+      "1": 25,
+      "2": 25,
+      "3": 25,
+      "4": 25,
+      "5": 25,
+      "6": 25,
+      "7": 25,
+      "8": 25,
+      "9": 25,
+      "10": 25,
+      "11": 25,
+      "12": 25,
+      "13": 25,
+      "14": 25,
+      "15": 25,
+      "16": 25,
+      "17": 25,
+      "18": 25,
+      "19": 25,
+      "20": 25,
+      "21": 25,
+      "22": 25,
+      "23": 25
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-blob-input-order",
+    "file": "sqlite3_result_blob_input_order_tests.c",
+    "modes": {
+      "0": 19,
+      "1": 19,
+      "2": 19,
+      "3": 19,
+      "4": 19,
+      "5": 19,
+      "6": 19,
+      "7": 19,
+      "8": 19,
+      "9": 19,
+      "10": 19,
+      "11": 19,
+      "12": 19,
+      "13": 19,
+      "14": 19,
+      "15": 19,
+      "16": 19,
+      "17": 19,
+      "18": 19,
+      "19": 19,
+      "20": 19,
+      "21": 19,
+      "22": 19,
+      "23": 19
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "result-text-input-order",
+    "file": "sqlite3_result_text_input_order_tests.c",
+    "modes": {
+      "0": 17,
+      "1": 17,
+      "2": 17,
+      "3": 17,
+      "4": 17,
+      "5": 17,
+      "6": 17,
+      "7": 17,
+      "8": 17,
+      "9": 17,
+      "10": 17,
+      "11": 17,
+      "12": 17,
+      "13": 17,
+      "14": 17,
+      "15": 17,
+      "16": 17,
+      "17": 17,
+      "18": 17,
+      "19": 17,
+      "20": 17,
+      "21": 17,
+      "22": 17,
+      "23": 17
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "bind-blob64",
+    "file": "sqlite3_bind_blob64_tests.c",
+    "modes": {
+      "narrow": 1051,
+      "text": 1051,
+      "text-negative": 211,
+      "wide": 1471
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "bind-value",
+    "file": "sqlite3_bind_value_tests.c",
+    "modes": {
+      "column-ready": 127,
+      "column-range": 127,
+      "column-active": 127,
+      "column-null-stmt": 127,
+      "copy-ready": 757,
+      "copy-range": 757,
+      "copy-active": 757,
+      "copy-null-stmt": 757,
+      "callback-ready": 757,
+      "callback-range": 757,
+      "callback-active": 757,
+      "callback-null-stmt": 757,
+      "owned-ready": 757,
+      "owned-range": 757,
+      "owned-active": 757,
+      "owned-null-stmt": 757,
+      "stored-ready": 1009,
+      "stored-range": 1009,
+      "stored-active": 1009,
+      "stored-null-stmt": 1009
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

@@ -27,14 +27,40 @@ impl Dialect for Sqlite {
     fn parse(&self, sql: &str) -> Result<(Option<ast::Cmd>, usize)> {
         SqliteDialect.parse(sql)
     }
+    fn parse_limited(
+        &self,
+        sql: &str,
+        max_bytes: usize,
+        max_expr_depth: usize,
+        max_variables: usize,
+        constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
+    ) -> (Result<Option<ast::Cmd>>, usize) {
+        SqliteDialect.parse_limited(
+            sql,
+            max_bytes,
+            max_expr_depth,
+            max_variables,
+            constant_functions,
+        )
+    }
     fn parse_internal(&self, sql: &str) -> Result<(Option<ast::Cmd>, usize)> {
         SqliteDialect.parse_internal(sql)
+    }
+    fn parse_internal_with_functions(
+        &self,
+        sql: &str,
+        functions: &(dyn Fn(&str, usize) -> bool + Sync),
+    ) -> Result<(Option<ast::Cmd>, usize)> {
+        SqliteDialect.parse_internal_with_functions(sql, functions)
     }
     fn parse_internal_column_definition(&self, sql: &str) -> Result<ast::ColumnDefinition> {
         SqliteDialect.parse_internal_column_definition(sql)
     }
     fn parameter_marker_ranges(&self, sql: &str) -> Result<Vec<Range<usize>>> {
         SqliteDialect.parameter_marker_ranges(sql)
+    }
+    fn trigger_command_spans(&self, sql: &str) -> Result<Vec<Range<usize>>> {
+        SqliteDialect.trigger_command_spans(sql)
     }
     fn format_schema_sql(&self, input: &str, canonical: String) -> Result<String> {
         SqliteDialect.format_schema_sql(input, canonical)

@@ -1,0 +1,264 @@
+diff --git a/COMPAT.md b/COMPAT.md
+index c4952f390..2dd296364 100644
+--- a/COMPAT.md
++++ b/COMPAT.md
+@@ -600,7 +600,7 @@ Modifiers:
+ | sqlite3_bind_text16          | ❌ No      |         |
+ | sqlite3_bind_text64          | ❌ No      |         |
+ | sqlite3_bind_blob            | ✅ Yes     |         |
+-| sqlite3_bind_blob64          | ❌ No      |         |
++| sqlite3_bind_blob64          | ✅ Yes     | Checks the unsigned length before reading the buffer. |
+ | sqlite3_bind_value           | ❌ No      |         |
+ | sqlite3_bind_pointer         | ❌ No      |         |
+ | sqlite3_bind_zeroblob        | ❌ No      |         |
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 825fd6821..0500b8249 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -309,6 +309,9 @@ int sqlite3_bind_text(sqlite3_stmt *_stmt, int _idx, const char *_text, int _len
+ 
+ int sqlite3_bind_blob(sqlite3_stmt *_stmt, int _idx, const void *_blob, int _len, void *_destroy);
+ 
++int sqlite3_bind_blob64(sqlite3_stmt *stmt, int index, const void *blob,
++                        sqlite3_uint64 length, void (*destroy)(void *));
++
+ int sqlite3_column_type(sqlite3_stmt *_stmt, int _idx);
+ 
+ int sqlite3_column_count(sqlite3_stmt *_stmt);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 1003d0d1c..3e604cda2 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2282,16 +2282,12 @@ unsafe fn bind_value(
+     rc
+ }
+ 
+-/// Failed text/blob binds still release caller-owned inputs. SQLite excludes
+-/// NULL inputs, negative lengths and the STATIC/TRANSIENT sentinel callbacks.
++/// A rejected statement or parameter still releases caller-owned inputs,
++/// including NULL and NUL-terminated text. Sentinel callbacks own no input.
+ unsafe fn release_failed_binding(
+     value: *const ffi::c_void,
+-    len: ffi::c_int,
+     destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+ ) {
+-    if value.is_null() || len < 0 {
+-        return;
+-    }
+     if let Some(destroy) = destructor {
+         if destroy as usize != usize::MAX {
+             destroy(value.cast_mut());
+@@ -2431,12 +2427,13 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+ ) -> ffi::c_int {
+     let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
++        release_failed_binding(text.cast(), destructor);
+         return SQLITE_MISUSE;
+     }
+     let index = match prepare_binding(stmt, idx) {
+         Ok(index) => index,
+         Err(rc) => {
+-            release_failed_binding(text.cast(), len, destructor);
++            release_failed_binding(text.cast(), destructor);
+             return rc;
+         }
+     };
+@@ -2471,12 +2468,13 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+ ) -> ffi::c_int {
+     let _api = unsafe { enter_stmt(stmt) };
+     if stmt.is_null() {
++        release_failed_binding(blob, destructor);
+         return SQLITE_MISUSE;
+     }
+     let index = match prepare_binding(stmt, idx) {
+         Ok(index) => index,
+         Err(rc) => {
+-            release_failed_binding(blob, len, destructor);
++            release_failed_binding(blob, destructor);
+             return rc;
+         }
+     };
+@@ -2487,11 +2485,50 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+     if len < 0 {
+         return SQLITE_MISUSE;
+     }
+-    if let Err(rc) = check_binding_length(stmt, index, len as usize, blob, destructor) {
++    bind_blob_bytes(stmt, index, blob, len as u64, destructor)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_bind_blob64(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++    blob: *const ffi::c_void,
++    len: u64,
++    destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() {
++        release_failed_binding(blob, destructor);
++        return SQLITE_MISUSE;
++    }
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => {
++            release_failed_binding(blob, destructor);
++            return rc;
++        }
++    };
++    if blob.is_null() {
++        return bind_value(stmt, index, Value::Null, None);
++    }
++    bind_blob_bytes(stmt, index, blob, len, destructor)
++}
++
++unsafe fn bind_blob_bytes(
++    stmt: *mut sqlite3_stmt,
++    index: NonZeroUsize,
++    blob: *const ffi::c_void,
++    len: u64,
++    destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++) -> ffi::c_int {
++    // A length that cannot fit usize exceeds SQLite's bounded length limit.
++    // Reject it before constructing a slice or allocating a copied value.
++    let byte_count = usize::try_from(len).unwrap_or(usize::MAX);
++    if let Err(rc) = check_binding_length(stmt, index, byte_count, blob, destructor) {
+         return rc;
+     }
+     let value =
+-        Value::from_blob(std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec());
++        Value::from_blob(std::slice::from_raw_parts(blob.cast::<u8>(), byte_count).to_vec());
+     bind_value(stmt, index, value, BindingOwner::new(blob, destructor))
+ }
+ 
+diff --git a/bindings/c/tests/sqlite3_bind_blob64_tests.c b/bindings/c/tests/sqlite3_bind_blob64_tests.c
+new file mode 100644
+index 000000000..3ddca81d8
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_bind_blob64_tests.c
+@@ -0,0 +1,103 @@
++#include "sqlite3.h"
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef int (*bind_blob64_fn)(sqlite3_stmt *, int, const void *, sqlite3_uint64,
++                            sqlite3_destructor_type);
++static unsigned char old_bytes[] = {9, 8, 7};
++static unsigned char input_bytes[64];
++static int old_releases, input_releases, null_releases, order;
++
++static void release(void *p) {
++    if (p == old_bytes) { old_releases++; order = order * 10 + 1; }
++    else if (p == input_bytes) { input_releases++; order = order * 10 + 2; }
++    else { assert(p == NULL); null_releases++; order = order * 10 + 3; }
++}
++
++static void quote(const char *s) {
++    putchar('"');
++    for (; *s; s++) {
++        unsigned char c = (unsigned char)*s;
++        if (c == '"' || c == '\\') putchar('\\');
++        if (c < 32) printf("\\u%04x", c); else putchar(c);
++    }
++    putchar('"');
++}
++
++static void note(sqlite3 *db, sqlite3_stmt *stmt, int scenario, int owner,
++                 int null_input, unsigned size, const char *phase, int rc) {
++    int type = -1, bytes = -1, checksum = -1;
++    if (stmt && rc == SQLITE_ROW) {
++        type = sqlite3_column_type(stmt, 0);
++        bytes = sqlite3_column_bytes(stmt, 0);
++        const unsigned char *p = sqlite3_column_blob(stmt, 0);
++        checksum = 0;
++        for (int i = 0; i < bytes; i++) checksum += p[i];
++    }
++    printf("{\"scenario\":%d,\"owner\":%d,\"null\":%d,\"size\":%u,"
++           "\"phase\":\"%s\",\"rc\":%d,\"code\":%d,\"old\":%d,"
++           "\"input\":%d,\"null_release\":%d,\"order\":%d,\"type\":%d,"
++           "\"bytes\":%d,\"checksum\":%d,\"message\":",
++           scenario, owner, null_input, size, phase, rc,
++           sqlite3_extended_errcode(db), old_releases, input_releases,
++           null_releases, order, type, bytes, checksum);
++    quote(sqlite3_errmsg(db)); puts("}");
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int wide = !strcmp(argv[1], "wide");
++    int negative = !strcmp(argv[1], "text-negative");
++    int text = negative || !strcmp(argv[1], "text");
++    assert(wide || text || !strcmp(argv[1], "narrow"));
++    setvbuf(stdout, NULL, _IONBF, 0);
++    bind_blob64_fn bind64 = (bind_blob64_fn)dlsym(RTLD_DEFAULT, "sqlite3_bind_blob64");
++    if (wide && !bind64) { puts("{\"available\":0}"); return 0; }
++    puts("{\"available\":1}");
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    for (size_t i = 0; i < sizeof(input_bytes); i++) input_bytes[i] = (unsigned char)i;
++    const sqlite3_uint64 sizes[] = {0, 3, 31, 32, 33, (sqlite3_uint64)INT_MAX + 1, INT64_MAX};
++    for (int scenario = 0; scenario < 7; scenario++) {
++        for (int owner = 0; owner < 3; owner++) {
++            for (int null_input = 0; null_input < 2; null_input++) {
++                for (unsigned size = 0; size < (wide ? 7u : negative ? 1u : 5u); size++) {
++                    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++                    sqlite3_stmt *stmt = NULL;
++                    assert(sqlite3_prepare_v2(db, "SELECT ?1", -1, &stmt, NULL) == SQLITE_OK);
++                    old_releases = input_releases = null_releases = order = 0;
++                    assert(sqlite3_bind_blob(stmt, 1, old_bytes, 3, release) == SQLITE_OK);
++                    if (scenario == 4 || scenario == 5) {
++                        assert(sqlite3_step(stmt) == SQLITE_ROW);
++                        if (scenario == 5) assert(sqlite3_step(stmt) == SQLITE_DONE);
++                    }
++                    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++                    sqlite3_destructor_type destroy = owner == 0 ? SQLITE_STATIC :
++                        owner == 1 ? SQLITE_TRANSIENT : release;
++                    const void *input = null_input ? NULL : input_bytes;
++                    int index = scenario == 1 ? 0 : scenario == 2 ? 2 : scenario == 3 ? -1 : 1;
++                    sqlite3_stmt *target = scenario == 6 ? NULL : stmt;
++                    int rc = wide ? bind64(target, index, input, sizes[size], destroy) :
++                        text ? sqlite3_bind_text(target, index, input, negative ? -1 : (int)sizes[size], destroy) :
++                        sqlite3_bind_blob(target, index, input, (int)sizes[size], destroy);
++                    note(db, stmt, scenario, owner, null_input, size, "bind", rc);
++                    rc = sqlite3_reset(stmt);
++                    note(db, stmt, scenario, owner, null_input, size, "reset", rc);
++                    rc = sqlite3_step(stmt);
++                    note(db, stmt, scenario, owner, null_input, size, "step", rc);
++                    rc = sqlite3_clear_bindings(stmt);
++                    note(db, stmt, scenario, owner, null_input, size, "clear", rc);
++                    rc = sqlite3_finalize(stmt);
++                    note(db, NULL, scenario, owner, null_input, size, "finalize", rc);
++                }
++            }
++        }
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 37c839977..12177573a 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -159,6 +159,17 @@ active statement can still retain those writes. Closing an invalidated handle
+ releases it. Subsequent read/write/reopen calls fail with `SQLITE_ABORT`, except
+ that invalid byte ranges continue to return `SQLITE_ERROR` first.
+ 
++## BLOB parameter bindings
++
++`sqlite3_bind_blob64` accepts an unsigned 64-bit byte count and checks it against
++the connection's value-length limit before reading the buffer. A NULL buffer
++binds SQL NULL. Accepted values use the same copied representation and input
++ownership tracking as `sqlite3_bind_blob`.
++
++When a text or BLOB binding rejects a statement handle or parameter index, it
++calls the supplied destructor. This also applies to NULL input pointers and
++NUL-terminated text. The STATIC and TRANSIENT sentinels are not callbacks.
++
+ ## BLOB callback results
+ 
+ `sqlite3_result_blob64` accepts an unsigned 64-bit byte count. Lengths above

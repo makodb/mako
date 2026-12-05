@@ -1,0 +1,828 @@
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index e91c44c72..14d199b80 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -368,6 +368,10 @@ void sqlite3_result_text(void *_context, const char *_text, int _len, void *_des
+ 
+ void sqlite3_result_blob(void *_context, const void *_blob, int _len, void *_destroy);
+ 
++void sqlite3_result_value(sqlite3_context *_context, sqlite3_value *_value);
++
++void sqlite3_result_error_code(sqlite3_context *_context, int _code);
++
+ void sqlite3_result_error_nomem(void *_context);
+ 
+ void sqlite3_result_error_toobig(void *_context);
+diff --git a/bindings/c/src/aggregate.rs b/bindings/c/src/aggregate.rs
+index cd5a0448c..1e8f197c9 100644
+--- a/bindings/c/src/aggregate.rs
++++ b/bindings/c/src/aggregate.rs
+@@ -54,6 +54,7 @@ impl AggregateFunction for Factory {
+                 result: ExtValue::null(),
+                 result_buffer: None,
+                 error_code: 0,
++                allocation_failed: false,
+                 p_app: owner.p_app as *mut ffi::c_void,
+                 db: self.0.db as *mut super::sqlite3,
+                 aggregate: Some(std::ptr::null_mut()),
+@@ -128,7 +129,7 @@ impl Aggregate for Accumulator {
+         let context = self.context.get_mut().unwrap();
+         unsafe { callback(context as *mut SqliteContext as *mut ffi::c_void) };
+         context
+-            .take_result()
++            .take_result(true)
+             .map(IOResult::Done)
+             .map_err(Into::into)
+     }
+@@ -138,7 +139,7 @@ impl Aggregate for Accumulator {
+         self.context
+             .get_mut()
+             .unwrap()
+-            .take_result()
++            .take_result(true)
+             .map(IOResult::Done)
+             .map_err(Into::into)
+     }
+@@ -152,7 +153,7 @@ impl Aggregate for Accumulator {
+         // SQLite discards xFinal's cleanup result, but an allocation failure
+         // still reaches the caller. The VM decides whether this cleanup is
+         // during execution or after the statement has already completed.
+-        let out_of_memory = matches!(context.take_result(), Err(LimboError::OutOfMemory));
++        let out_of_memory = matches!(context.take_result(true), Err(LimboError::OutOfMemory));
+         if out_of_memory {
+             Err(LimboError::OutOfMemory)
+         } else {
+@@ -193,7 +194,7 @@ impl Accumulator {
+             )
+         };
+         // xStep and xInverse ignore ordinary results but retain callback errors.
+-        let status = context.take_result().map(|_| ());
++        let status = context.take_result(false).map(|_| ());
+         // On error the VM drops accumulators in register order. Drop finalizes
+         // requested contexts without replacing the error from this step.
+         status.map(IOResult::Done).map_err(Into::into)
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index ed8bea7c4..2376babd4 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -220,7 +220,7 @@ pub struct sqlite3 {
+     pub(crate) inner: Mutex<sqlite3Inner>,
+     // Declared after inner so callback destruction retains the admission lock.
+     api_lock: Arc<ApiLock>,
+-    reprepare_pending: Arc<AtomicBool>,
++    reprepare_pending: Arc<Mutex<Option<ReprepareDiagnostic>>>,
+ }
+ 
+ struct LiveConnection {
+@@ -253,6 +253,11 @@ struct sqlite3Inner {
+     external_context: Option<Arc<dyn std::any::Any + Send + Sync>>,
+ }
+ 
++enum ReprepareDiagnostic {
++    Clear,
++    Message(CString),
++}
++
+ impl sqlite3Inner {
+     fn connection(&self) -> Option<Arc<turso_core::Connection>> {
+         self.live.as_ref().map(|live| live.conn.clone())
+@@ -312,7 +317,7 @@ impl sqlite3 {
+         Self {
+             inner: Mutex::new(inner),
+             api_lock: Arc::new(ApiLock::default()),
+-            reprepare_pending: Arc::new(AtomicBool::new(false)),
++            reprepare_pending: Arc::new(Mutex::new(None)),
+         }
+     }
+ 
+@@ -342,14 +347,19 @@ impl sqlite3 {
+                 external_context: None,
+             }),
+             api_lock: Arc::new(ApiLock::default()),
+-            reprepare_pending: Arc::new(AtomicBool::new(false)),
++            reprepare_pending: Arc::new(Mutex::new(None)),
+         }
+     }
+ 
+     /// Called under API admission, before any callback-visible operation.
+     fn synchronize_reprepare_diagnostics(&self) {
+-        if self.reprepare_pending.swap(false, Ordering::AcqRel) {
+-            set_db_err_code(&mut self.inner.lock().unwrap(), SQLITE_OK);
++        if let Some(diagnostic) = self.reprepare_pending.lock().unwrap().take() {
++            let mut db = self.inner.lock().unwrap();
++            db.err_code = SQLITE_OK;
++            db.p_err = match diagnostic {
++                ReprepareDiagnostic::Clear => None,
++                ReprepareDiagnostic::Message(message) => Some(message),
++            };
+         }
+     }
+ 
+@@ -476,11 +486,17 @@ impl sqlite3_stmt {
+         let sql = CString::new(stmt.get_sql()).unwrap_or_default();
+         let access = stmt.access();
+         let reprepare_pending = db.reprepare_pending.clone();
+-        stmt.set_reprepare_observer(Some(Arc::new(move || {
+-            // The VM publishes the event before callbacks. API admission
+-            // consumes it before a callback can read or replace diagnostics.
+-            // The observer never owns the C handle or its statement list.
+-            reprepare_pending.store(true, Ordering::Release);
++        stmt.set_reprepare_observer(Some(Arc::new(move |error| {
++            // Publish before callbacks without owning the C handle. SQLite
++            // retains the previous callback message while clearing its code;
++            // errmsg hides it until a later step changes the code again.
++            let diagnostic = match error {
++                Some(LimboError::CallbackError { message, .. }) => ReprepareDiagnostic::Message(
++                    CString::new(message.as_bytes()).expect("callback message has no NUL"),
++                ),
++                _ => ReprepareDiagnostic::Clear,
++            };
++            *reprepare_pending.lock().unwrap() = Some(diagnostic);
+         })));
+         let binding_owners = (0..access.metadata().parameters.count())
+             .map(|_| None)
+@@ -578,6 +594,8 @@ pub struct SqliteContext {
+     result_buffer: Option<turso_core::native_ext::ResultResource>,
+     /// Ordinary result setters replace the value without clearing an error.
+     error_code: i32,
++    /// An allocation failure survives later changes to the callback error code.
++    allocation_failed: bool,
+     pub(crate) p_app: *mut ffi::c_void,
+     pub(crate) db: *mut sqlite3,
+     /// None for scalars; aggregate groups start with a null allocation.
+@@ -609,22 +627,27 @@ impl SqliteContext {
+         self.set_result(result);
+     }
+ 
+-    fn take_result(&mut self) -> Result<Value, LimboError> {
++    fn take_result(&mut self, aggregate_output: bool) -> Result<Value, LimboError> {
+         let code = std::mem::take(&mut self.error_code);
+         let value = Value::from_ffi(std::mem::take(&mut self.result))?;
+-        if code == SQLITE_OK {
+-            return Ok(value);
+-        }
+-        if code == SQLITE_NOMEM {
++        if std::mem::take(&mut self.allocation_failed) {
+             return Err(LimboError::OutOfMemory);
+         }
++        // SQLite's scalar/step opcodes ignore the negative marker used by
++        // result_error_code(OK). Aggregate output helpers return it unchanged.
++        if code == SQLITE_OK || (code < 0 && !aggregate_output) {
++            return Ok(value);
++        }
+         // SQLite reads the current output value as its error message. A later
+         // ordinary setter can change that message while retaining the code.
+         let text = text_with_nul(&value).unwrap_or_default();
+-        let end = text.iter().position(|byte| *byte == 0).unwrap_or(text.len());
++        let end = text
++            .iter()
++            .position(|byte| *byte == 0)
++            .unwrap_or(text.len());
+         Err(LimboError::CallbackError {
+             code,
+-            message: String::from_utf8_lossy(&text[..end]).into_owned(),
++            message: turso_core::types::Text::from_bytes(text[..end].to_vec()),
+         })
+     }
+ 
+@@ -3227,12 +3250,63 @@ pub unsafe extern "C" fn sqlite3_result_blob(
+     drop(buffer);
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_value(context: *mut ffi::c_void, value: *mut ffi::c_void) {
++    if context.is_null() {
++        return;
++    }
++    if value.is_null() {
++        sqlite3_result_null(context);
++        return;
++    }
++    let ctx = &mut *(context as *mut SqliteContext);
++    let input = &*(value as *const sqlite3_value);
++    let length = match &input.value {
++        Value::Text(text) => text.as_bytes().len(),
++        Value::Blob(bytes) => bytes.len(),
++        _ => 0,
++    };
++    if length > ctx.length_limit() {
++        ctx.set_length_error();
++        return;
++    }
++    // Copy the protected value's current representation. Reading a BLOB as
++    // text changes its type; cached numeric text does not change a number.
++    // The output owns its bytes independently of the input's destructor.
++    let result = match &input.value {
++        Value::Blob(_) if input.text.is_some() => {
++            let text = input.text.as_ref().unwrap();
++            ExtValue::from_text_bytes(text[..text.len() - 1].to_vec())
++        }
++        _ => input.value.to_ffi(),
++    };
++    ctx.set_result(result);
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_error_code(context: *mut ffi::c_void, code: ffi::c_int) {
++    if context.is_null() {
++        return;
++    }
++    let ctx = &mut *(context as *mut SqliteContext);
++    ctx.error_code = if code == SQLITE_OK { -1 } else { code };
++    if ctx.result.value_type() == turso_ext::ValueType::Null {
++        let message = CStr::from_ptr(sqlite3_errstr_impl(code)).to_bytes();
++        if message.len() > ctx.length_limit() {
++            ctx.set_length_error();
++        } else {
++            ctx.set_result(ExtValue::from_text_bytes(message.to_vec()));
++        }
++    }
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_result_error_nomem(context: *mut ffi::c_void) {
+     if context.is_null() {
+         return;
+     }
+     let ctx = &mut *(context as *mut SqliteContext);
++    ctx.allocation_failed = true;
+     ctx.set_error(SQLITE_NOMEM, ExtValue::null());
+ }
+ 
+@@ -3286,6 +3360,7 @@ pub unsafe extern "C" fn sqlite3_aggregate_context(
+         ctx.aggregate_started = true;
+         *allocation = sqlite3_malloc(n);
+         if allocation.is_null() {
++            ctx.allocation_failed = true;
+             ctx.set_error(SQLITE_NOMEM, ExtValue::null());
+             return std::ptr::null_mut();
+         }
+@@ -3938,10 +4013,7 @@ fn sqlite3_errstr_impl(rc: i32) -> *const ffi::c_char {
+         b"constraint failed\0",                    // SQLITE_CONSTRAINT
+         b"datatype mismatch\0",                    // SQLITE_MISMATCH
+         b"bad parameter or other API misuse\0",    // SQLITE_MISUSE
+-        #[cfg(feature = "lfs")]
+-        b"\0",      // SQLITE_NOLFS
+-        #[cfg(not(feature = "lfs"))]
+-        b"large file support is disabled\0", // SQLITE_NOLFS
++        b"\0",                                     // SQLITE_NOLFS
+         b"authorization denied\0",                 // SQLITE_AUTH
+         b"\0",                                     // SQLITE_FORMAT
+         b"column index out of range\0",            // SQLITE_RANGE
+@@ -3962,7 +4034,7 @@ fn sqlite3_errstr_impl(rc: i32) -> *const ffi::c_char {
+         _ => {
+             let rc = rc & 0xff;
+             let idx = rc & 0xff;
+-            if (idx as usize) < ERROR_MESSAGES.len() && !ERROR_MESSAGES[rc as usize].is_empty() {
++            if (idx as usize) < ERROR_MESSAGES.len() && ERROR_MESSAGES[rc as usize].len() > 1 {
+                 ERROR_MESSAGES[rc as usize]
+             } else {
+                 UNKNOWN_ERROR
+@@ -4331,13 +4403,19 @@ unsafe fn set_db_err(db: &mut sqlite3Inner, err: LimboError) -> i32 {
+     };
+     // Application callbacks supply the complete SQLite diagnostic.
+     let message = match &err {
+-        LimboError::ExtensionError(message) => message.clone(),
+-        _ => err.to_string(),
++        LimboError::CallbackError { message, .. } => message.as_bytes().to_vec(),
++        LimboError::ExtensionError(message) => message.as_bytes().to_vec(),
++        LimboError::OutOfMemory => b"out of memory".to_vec(),
++        _ => err.to_string().into_bytes(),
+     };
+-    set_db_err_msg(db, code, &message) & db.err_mask
++    set_db_err_msg_bytes(db, code, &message) & db.err_mask
+ }
+ 
+ unsafe fn set_db_err_msg(db: &mut sqlite3Inner, code: i32, err_msg: &str) -> i32 {
++    set_db_err_msg_bytes(db, code, err_msg.as_bytes())
++}
++
++unsafe fn set_db_err_msg_bytes(db: &mut sqlite3Inner, code: i32, err_msg: &[u8]) -> i32 {
+     db.p_err = Some(CString::new(err_msg).unwrap());
+     db.err_code = code;
+     code
+diff --git a/bindings/c/src/scalar.rs b/bindings/c/src/scalar.rs
+index 8d05a2de0..9e9331e6a 100644
+--- a/bindings/c/src/scalar.rs
++++ b/bindings/c/src/scalar.rs
+@@ -68,6 +68,7 @@ impl ScalarCall for Call {
+             result: ExtValue::null(),
+             result_buffer: self.resource.take(),
+             error_code: 0,
++            allocation_failed: false,
+             p_app: owner.p_app as *mut ffi::c_void,
+             db: callback.db as *mut super::sqlite3,
+             aggregate: None,
+@@ -83,7 +84,7 @@ impl ScalarCall for Call {
+                 pointers.as_mut_ptr(),
+             )
+         };
+-        let value = context.take_result()?;
++        let value = context.take_result(false)?;
+         self.resource = context.result_buffer.take();
+         Ok(IOResult::Done(value))
+     }
+diff --git a/bindings/c/tests/sqlite3_result_error_code_tests.c b/bindings/c/tests/sqlite3_result_error_code_tests.c
+new file mode 100644
+index 000000000..91cbc2282
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_error_code_tests.c
+@@ -0,0 +1,106 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++
++static void (*set_code)(sqlite3_context *, int);
++static int code, scenario, stage, calls, final_calls;
++
++static void apply(sqlite3_context *ctx) {
++    calls++;
++    switch (scenario) {
++        case 0: break;
++        case 1: sqlite3_result_text(ctx, "custom", -1, SQLITE_STATIC); break;
++        case 2: sqlite3_result_int(ctx, 42); break;
++        case 3: sqlite3_result_blob(ctx, "blob", 4, SQLITE_STATIC); break;
++        case 4: sqlite3_result_error(ctx, "earlier", -1); break;
++        case 5: case 6: break;
++        case 7: sqlite3_result_error(ctx, "cleared", -1); break;
++        case 8: sqlite3_result_error_nomem(ctx); break;
++        case 9: break;
++        default: assert(0);
++    }
++    set_code(ctx, code);
++    if (scenario == 5) sqlite3_result_text(ctx, "later", -1, SQLITE_STATIC);
++    if (scenario == 6) sqlite3_result_null(ctx);
++    if (scenario == 7) set_code(ctx, SQLITE_OK);
++    if (scenario == 9) {
++        sqlite3_result_error_nomem(ctx);
++        set_code(ctx, SQLITE_OK);
++    }
++}
++
++static void scalar(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    apply(ctx);
++}
++
++static void step(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    int *count = sqlite3_aggregate_context(ctx, sizeof(int));
++    if (count) (*count)++;
++    if (stage == 1) apply(ctx);
++}
++
++static void finish(sqlite3_context *ctx) {
++    final_calls++;
++    if (stage == 2) apply(ctx);
++    else sqlite3_result_int(ctx, 999);
++}
++
++static void value(sqlite3_context *ctx) { apply(ctx); }
++static void inverse(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)ctx; (void)argc; (void)argv;
++}
++
++static void hex(const void *data, int len) {
++    const unsigned char *bytes = data;
++    for (int i = 0; i < len; i++) printf("%02x", bytes[i]);
++}
++
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&set_code) = dlsym(RTLD_DEFAULT, "sqlite3_result_error_code");
++    printf("{\"available\":%d}\n", set_code != NULL);
++    if (!set_code) return 1;
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL, scalar, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "a", 1, SQLITE_UTF8, NULL, NULL, step, finish, NULL) == SQLITE_OK);
++    assert(sqlite3_create_window_function(db, "w", 1, SQLITE_UTF8, NULL, step, finish, value, inverse, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT f() AS q",
++        "WITH t(x) AS (VALUES(1),(2)) SELECT a(x) AS q FROM t",
++        "WITH t(x) AS (VALUES(1),(2)) SELECT a(x) AS q FROM t",
++        "WITH t(x) AS (VALUES(1),(2)) SELECT w(x) OVER (ORDER BY x) AS q FROM t"
++    };
++    const int extended_codes[] = {SQLITE_IOERR_READ, SQLITE_CONSTRAINT_UNIQUE,
++        SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_READONLY_DBMOVED};
++    for (stage = 0; stage < 4; stage++) for (scenario = 0; scenario < 10; scenario++)
++    for (int index = 0; index < 33; index++) for (int extended = 0; extended < 2; extended++) {
++        code = index < 29 ? index : extended_codes[index - 29];
++        calls = final_calls = 0;
++        assert(sqlite3_extended_result_codes(db, extended) == SQLITE_OK);
++        sqlite3_stmt *stmt = NULL;
++        int prepare = sqlite3_prepare_v2(db, queries[stage], -1, &stmt, NULL);
++        assert(prepare == SQLITE_OK);
++        int rc = sqlite3_step(stmt);
++        int type = rc == SQLITE_ROW ? sqlite3_column_type(stmt, 0) : 0;
++        const void *data = rc == SQLITE_ROW ? sqlite3_column_blob(stmt, 0) : NULL;
++        int bytes = rc == SQLITE_ROW ? sqlite3_column_bytes(stmt, 0) : 0;
++        printf("{\"stage\":%d,\"scenario\":%d,\"code\":%d,\"extended\":%d,\"step\":%d,\"type\":%d,\"data\":\"",
++            stage, scenario, code, extended, rc, type);
++        hex(data, bytes);
++        printf("\",\"primary\":%d,\"detail\":%d,\"message\":\"", sqlite3_errcode(db), sqlite3_extended_errcode(db));
++        const char *message = sqlite3_errmsg(db);
++        hex(message, (int)strlen(message));
++        printf("\",\"calls\":%d,\"finals\":%d", calls, final_calls);
++        int reset = sqlite3_reset(stmt);
++        int finalize = sqlite3_finalize(stmt);
++        printf(",\"reset\":%d,\"finalize\":%d,\"cleanup_calls\":%d,\"cleanup_finals\":%d}\n",
++            reset, finalize, calls, final_calls);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_schema_retry_tests.c b/bindings/c/tests/sqlite3_result_schema_retry_tests.c
+new file mode 100644
+index 000000000..85255b481
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_schema_retry_tests.c
+@@ -0,0 +1,65 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++
++static void (*set_code)(sqlite3_context *, int);
++static int calls, fail_at, failures;
++static int observed_codes[128];
++static char observed_messages[128][128];
++static void retry(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1); assert(calls < 128);
++    sqlite3 *db = sqlite3_context_db_handle(ctx);
++    observed_codes[calls] = sqlite3_errcode(db);
++    snprintf(observed_messages[calls], 128, "%s", sqlite3_errmsg(db));
++    calls++;
++    if (calls >= fail_at && failures > 0) {
++        failures--;
++        sqlite3_result_error(ctx, "retry requested", -1);
++        set_code(ctx, SQLITE_SCHEMA);
++    } else sqlite3_result_int64(ctx, sqlite3_value_int64(argv[0]));
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *stmt = NULL; assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++    assert(sqlite3_step(stmt) == SQLITE_ROW);
++    sqlite3_int64 result = sqlite3_column_int64(stmt, 0);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK); return result;
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&set_code) = dlsym(RTLD_DEFAULT, "sqlite3_result_error_code");
++    printf("{\"available\":%d}\n", set_code != NULL); if (!set_code) return 1;
++    const char *queries[] = {"SELECT retry(?1)", "INSERT INTO t VALUES(retry(?1)),(retry(?1+1)),(retry(?1+2))", "INSERT INTO t SELECT retry(x+?1) FROM src ORDER BY x"};
++    for (int shape=0; shape<3; shape++) for (int tx=0; tx<2; tx++)
++    for (int at=1; at<=3; at++) for (int count=0; count<3; count++) {
++        sqlite3 *db=NULL; assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++        assert(sqlite3_exec(db,"CREATE TABLE t(x); CREATE TABLE src(x); INSERT INTO src VALUES(0),(1),(2)",NULL,NULL,NULL)==SQLITE_OK);
++        assert(sqlite3_create_function_v2(db,"retry",1,SQLITE_UTF8,NULL,retry,NULL,NULL,NULL)==SQLITE_OK);
++        if (tx) assert(sqlite3_exec(db,"BEGIN; INSERT INTO t VALUES(99)",NULL,NULL,NULL)==SQLITE_OK);
++        calls=0; fail_at=at; failures=count;
++        sqlite3_stmt *stmt=NULL; assert(sqlite3_prepare_v2(db,queries[shape],-1,&stmt,NULL)==SQLITE_OK);
++        assert(sqlite3_bind_int(stmt,1,41)==SQLITE_OK);
++        int rc=sqlite3_step(stmt), value=rc==SQLITE_ROW?sqlite3_column_int(stmt,0):0;
++        int changes=sqlite3_changes(db), total=sqlite3_total_changes(db), autocommit=sqlite3_get_autocommit(db);
++        printf("{\"shape\":%d,\"tx\":%d,\"at\":%d,\"count\":%d,\"step\":%d,\"value\":%d,\"calls\":%d,\"failures_left\":%d,\"changes\":%d,\"total\":%d,\"autocommit\":%d,\"message\":\"",shape,tx,at,count,rc,value,calls,failures,changes,total,autocommit);
++        const unsigned char *message=(const unsigned char *)sqlite3_errmsg(db);
++        for (size_t i=0; i<strlen((const char *)message); i++) printf("%02x",message[i]);
++        printf("\",\"callback_codes\":[");
++        for (int i=0;i<calls;i++) printf("%s%d",i?",":"",observed_codes[i]);
++        printf("],\"callback_messages\":[");
++        for (int i=0;i<calls;i++) {
++            printf("%s\"",i?",":"");
++            for (size_t j=0;j<strlen(observed_messages[i]);j++) printf("%02x",(unsigned char)observed_messages[i][j]);
++            printf("\"");
++        }
++        printf("]");
++        int reset=sqlite3_reset(stmt), finalize=sqlite3_finalize(stmt);
++        sqlite3_int64 rows=scalar(db,"SELECT count(*) FROM t"), sum=scalar(db,"SELECT coalesce(sum(x),0) FROM t");
++        printf(",\"reset\":%d,\"finalize\":%d,\"rows\":%lld,\"sum\":%lld",reset,finalize,(long long)rows,(long long)sum);
++        if (tx && !sqlite3_get_autocommit(db)) assert(sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL)==SQLITE_OK);
++        printf(",\"after_rollback\":%lld}\n",(long long)scalar(db,"SELECT count(*) FROM t"));
++        assert(sqlite3_close(db)==SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_value_copy_tests.c b/bindings/c/tests/sqlite3_result_value_copy_tests.c
+new file mode 100644
+index 000000000..d508cf358
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_value_copy_tests.c
+@@ -0,0 +1,125 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void (*copy_result)(sqlite3_context *, sqlite3_value *);
++static int conversion, scenario, limit, calls, frees;
++
++static void release(void *p) { frees++; free(p); }
++static void owned(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    int type = sqlite3_value_type(argv[0]);
++    if (type != SQLITE_TEXT && type != SQLITE_BLOB) {
++        copy_result(ctx, argv[0]);
++        return;
++    }
++    const void *data = sqlite3_value_blob(argv[0]);
++    int len = sqlite3_value_bytes(argv[0]);
++    char *p = malloc((size_t)len + 1);
++    assert(p);
++    if (len) memcpy(p, data, (size_t)len);
++    p[len] = 0;
++    if (type == SQLITE_TEXT) sqlite3_result_text(ctx, p, len, release);
++    else sqlite3_result_blob(ctx, p, len, release);
++}
++
++static void convert(sqlite3_value *v) {
++    switch (conversion) {
++        case 0: break;
++        case 1: (void)sqlite3_value_text(v); break;
++        case 2: (void)sqlite3_value_blob(v); break;
++        case 3: (void)sqlite3_value_int64(v); break;
++        case 4: (void)sqlite3_value_double(v); break;
++        case 5: (void)sqlite3_value_bytes(v); break;
++        default: assert(0);
++    }
++}
++
++static void apply(sqlite3_context *ctx, sqlite3_value *input) {
++    calls++;
++    sqlite3_value *v = input;
++    if (scenario == 1) { v = sqlite3_value_dup(input); assert(v); }
++    convert(v);
++    sqlite3 *db = sqlite3_context_db_handle(ctx);
++    int old = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limit);
++    if (scenario == 3) sqlite3_result_error(ctx, "earlier", -1);
++    if (scenario == 5) {
++        char *p = malloc(4); assert(p); memcpy(p, "old", 4);
++        sqlite3_result_text(ctx, p, 3, release);
++    }
++    copy_result(ctx, v);
++    if (scenario == 1) sqlite3_value_free(v);
++    if (scenario == 2) {
++        (void)sqlite3_value_text(input);
++        (void)sqlite3_value_blob(input);
++        (void)sqlite3_value_int64(input);
++    }
++    if (scenario == 4) sqlite3_result_int(ctx, 123);
++    if (scenario == 5) copy_result(ctx, input);
++    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, old);
++}
++
++static void scalar(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1); apply(ctx, argv[0]);
++}
++static void step(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    sqlite3_value **saved = sqlite3_aggregate_context(ctx, sizeof(*saved));
++    assert(saved);
++    sqlite3_value_free(*saved);
++    *saved = sqlite3_value_dup(argv[0]); assert(*saved);
++}
++static void finish(sqlite3_context *ctx) {
++    sqlite3_value **saved = sqlite3_aggregate_context(ctx, 0);
++    if (saved && *saved) {
++        apply(ctx, *saved);
++        sqlite3_value_free(*saved); *saved = NULL;
++    }
++}
++static void value(sqlite3_context *ctx) {
++    sqlite3_value **saved = sqlite3_aggregate_context(ctx, 0);
++    assert(saved && *saved); apply(ctx, *saved);
++}
++static void inverse(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)ctx; (void)argc; (void)argv;
++}
++static void hex(const void *data, int len) {
++    const unsigned char *p = data;
++    for (int i = 0; i < len; i++) printf("%02x", p[i]);
++}
++
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&copy_result) = dlsym(RTLD_DEFAULT, "sqlite3_result_value");
++    printf("{\"available\":%d}\n", copy_result != NULL);
++    if (!copy_result) return 1;
++    sqlite3 *db = NULL; assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "rv", 1, SQLITE_UTF8, NULL, scalar, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "owned", 1, SQLITE_UTF8, NULL, owned, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "rv_a", 1, SQLITE_UTF8, NULL, NULL, step, finish, NULL) == SQLITE_OK);
++    assert(sqlite3_create_window_function(db, "rv_w", 1, SQLITE_UTF8, NULL, step, finish, value, inverse, NULL) == SQLITE_OK);
++    const char *inputs[] = {"NULL", "0", "-9223372036854775808", "9223372036854775807", "1.25", "1e300", "''", "'hello'", "CAST(x'610062' AS TEXT)", "CAST(x'61ff62' AS TEXT)", "x'610062'", "x''", "json('[1,2]')", "'abcdefghijklmnopq'", "json(CAST(x'5b2261ff62225d' AS TEXT))"};
++    const char *templates[] = {"SELECT rv(%s)", "SELECT rv(owned(%s))", "SELECT rv_a(%s)", "SELECT rv_w(%s) OVER ()", "SELECT json_array(rv(%s))"};
++    const int limits[] = {-1, 4, 16};
++    for (int shape = 0; shape < 5; shape++) for (int input = 0; input < 15; input++)
++    for (conversion = 0; conversion < 6; conversion++) for (scenario = 0; scenario < 6; scenario++)
++    for (int li = 0; li < 3; li++) {
++        calls = frees = 0; limit = limits[li];
++        char sql[256]; snprintf(sql, sizeof(sql), templates[shape], inputs[input]);
++        sqlite3_stmt *stmt = NULL; assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++        int rc = sqlite3_step(stmt), type = rc == SQLITE_ROW ? sqlite3_column_type(stmt, 0) : 0;
++        const void *data = rc == SQLITE_ROW ? sqlite3_column_blob(stmt, 0) : NULL;
++        int len = rc == SQLITE_ROW ? sqlite3_column_bytes(stmt, 0) : 0;
++        printf("{\"shape\":%d,\"input\":%d,\"conversion\":%d,\"scenario\":%d,\"limit\":%d,\"step\":%d,\"type\":%d,\"data\":\"", shape, input, conversion, scenario, limit, rc, type);
++        hex(data, len);
++        const char *message = sqlite3_errmsg(db);
++        printf("\",\"error\":%d,\"message\":\"", sqlite3_extended_errcode(db)); hex(message, (int)strlen(message));
++        printf("\",\"calls\":%d,\"frees\":%d", calls, frees);
++        int reset = sqlite3_reset(stmt), finalize = sqlite3_finalize(stmt);
++        printf(",\"reset\":%d,\"finalize\":%d,\"cleanup_calls\":%d,\"cleanup_frees\":%d}\n", reset, finalize, calls, frees);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK); return 0;
++}
+diff --git a/core/error.rs b/core/error.rs
+index f5c311743..e9758f271 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -180,7 +180,10 @@ pub enum LimboError {
+     ExtensionError(String),
+     /// A SQLite application callback supplies both the code and diagnostic.
+     #[error("{message}")]
+-    CallbackError { code: i32, message: String },
++    CallbackError {
++        code: i32,
++        message: crate::types::Text,
++    },
+     #[error("integer overflow")]
+     IntegerOverflow,
+     #[error("division by zero")]
+diff --git a/core/statement.rs b/core/statement.rs
+index 827d64902..f4ac02409 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -273,7 +273,7 @@ pub struct Statement {
+     reprepare_cmd: Option<Box<Cmd>>,
+     reprepare_blob: Option<Box<crate::incremental_blob::BlobOpen>>,
+     access: Option<Arc<StatementAccess>>,
+-    reprepare_observer: Option<Arc<dyn Fn() + Send + Sync>>,
++    reprepare_observer: Option<Arc<ReprepareObserver>>,
+ }
+ 
+ crate::assert::assert_send_sync!(Statement);
+@@ -284,6 +284,9 @@ impl std::fmt::Debug for Statement {
+     }
+ }
+ 
++/// Observe successful recompilation and the error that caused its retry.
++pub type ReprepareObserver = dyn Fn(Option<&LimboError>) + Send + Sync;
++
+ impl Statement {
+     pub(crate) fn prepare_index_methods(&mut self) -> crate::types::IOResultOr<()> {
+         crate::vdbe::execute::index_method_stage_statement_all(&mut self.state)
+@@ -468,7 +471,7 @@ impl Statement {
+ 
+     /// Notify an embedding after successful recompilation and before execution
+     /// resumes. Reset retains the observer; failed compilation does not call it.
+-    pub fn set_reprepare_observer(&mut self, observer: Option<Arc<dyn Fn() + Send + Sync>>) {
++    pub fn set_reprepare_observer(&mut self, observer: Option<Arc<ReprepareObserver>>) {
+         self.reprepare_observer = observer;
+     }
+ 
+@@ -795,7 +798,7 @@ impl Statement {
+                     .prepare_context
+                     .matches_connection(&self.connection)
+             {
+-                if let Err(err) = self.reprepare() {
++                if let Err(err) = self.reprepare(None) {
+                     self.release_active_root_if_counted(true);
+                     return Err(err);
+                 }
+@@ -832,8 +835,16 @@ impl Statement {
+         const MAX_SCHEMA_RETRY: usize = 50;
+         let mut reprepares = 0;
+         for attempt in 0..MAX_SCHEMA_RETRY {
+-            // Only reprepare if we still need to update schema
+-            if !matches!(&res, Err(err) if matches!(**err, LimboError::SchemaUpdated)) {
++            // A C callback may return SQLITE_SCHEMA even when the schema
++            // itself has not changed. SQLite retries that statement too and
++            // retains the callback diagnostic if all attempts fail.
++            let callback_schema = matches!(
++                &res,
++                Err(err) if matches!(**err, LimboError::CallbackError { code: 17, .. })
++            );
++            if !callback_schema
++                && !matches!(&res, Err(err) if matches!(**err, LimboError::SchemaUpdated))
++            {
+                 break;
+             }
+             // In a write transaction, reprepare may not help (e.g. cross-process
+@@ -841,6 +852,7 @@ impl Statement {
+             // disk). Allow a few retries for the in-process case where reprepare
+             // *can* resolve the issue, but bail early to avoid burning 50 attempts.
+             if attempt >= 2
++                && !callback_schema
+                 && !self.connection.get_auto_commit()
+                 && matches!(
+                     self.connection.get_tx_state(),
+@@ -852,7 +864,7 @@ impl Statement {
+             tracing::debug!("reprepare: attempt={}", attempt);
+             if let Err(err) = self
+                 .rollback_autocommit_txn()
+-                .and_then(|()| self.reprepare())
++                .and_then(|()| self.reprepare(res.as_ref().err().map(|error| &**error)))
+             {
+                 self.release_active_root_if_counted(true);
+                 return Err(err);
+@@ -1340,7 +1352,7 @@ impl Statement {
+         self.reprepare_blob = Some(Box::new(request));
+     }
+ 
+-    fn reprepare(&mut self) -> Result<()> {
++    fn reprepare(&mut self, retry_error: Option<&LimboError>) -> Result<()> {
+         tracing::trace!("repreparing statement");
+         let conn = self.connection.clone();
+         let new_program = if let Some(request) = &self.reprepare_blob {
+@@ -1430,7 +1442,7 @@ impl Statement {
+         // Load the parameters back into the state
+         self.state.parameters = parameters;
+         if let Some(observer) = &self.reprepare_observer {
+-            observer();
++            observer(retry_error);
+         }
+         Ok(())
+     }
+diff --git a/core/types.rs b/core/types.rs
+index c890fb10d..7503a1725 100644
+--- a/core/types.rs
++++ b/core/types.rs
+@@ -1098,7 +1098,13 @@ impl Value {
+             Self::Null => ExtValue::null(),
+             Self::Numeric(Numeric::Integer(i)) => ExtValue::from_integer(*i),
+             Self::Numeric(Numeric::Float(fl)) => ExtValue::from_float(f64::from(*fl)),
+-            Self::Text(text) => ExtValue::from_text_bytes(text.as_bytes().to_vec()),
++            Self::Text(text) => {
++                #[cfg(feature = "json")]
++                if text.subtype == TextSubtype::Json {
++                    return ExtValue::from_json_bytes(text.as_bytes().to_vec());
++                }
++                ExtValue::from_text_bytes(text.as_bytes().to_vec())
++            }
+             Self::Blob(blob) => ExtValue::from_blob(blob.to_vec()),
+         }
+     }
+@@ -1124,7 +1130,7 @@ impl Value {
+                 };
+                 #[cfg(feature = "json")]
+                 if v.is_json() {
+-                    return Ok(Value::Text(Text::json(text_as_str(text)?.to_string())));
++                    return Ok(Value::Text(Text::json_bytes(text.to_vec())));
+                 }
+                 Ok(Value::Text(Text::from_bytes(text.to_vec())))
+             }
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index 7b4299b2f..0780a50be 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -212,3 +212,27 @@ as an ORDER BY key is evaluated once even when that key specifies COLLATE.
+ An ordered compound used as a scalar subquery transfers the selected input
+ buffer into the scalar result. Its destructor follows that result through
+ statement reset and finalization.
++
++
++## Copying callback values and setting error codes
++
++`sqlite3_result_value` copies a protected callback argument or a value returned
++by `sqlite3_value_dup`. The result remains valid after that input is freed or
++converted. It preserves the current SQLite type, raw TEXT bytes, and JSON
++subtype. TEXT and BLOB copies obey the connection's length limit. Copying a
++value does not clear an earlier callback error.
++
++`sqlite3_result_error_code` replaces the callback error code, including extended
++codes. It keeps the current result as the error message, or supplies the
++standard message when the result is NULL. `SQLITE_OK` clears an ordinary error
++in a scalar, step, or inverse callback. SQLite's aggregate final and window
++value helpers return the internal negative marker from this operation, which
++appears as primary code 255 and extended code -1. The binding follows that
++behavior. An allocation failure reported by `sqlite3_result_error_nomem`
++survives later changes to the callback's code or value.
++
++A callback can return `SQLITE_SCHEMA` to request recompilation. The statement
++retries up to 50 times, preserving parameter bindings and rolling back failed
++statement writes. An explicit transaction keeps its earlier writes. When a
++retry succeeds, the connection retains the earlier callback message, as
++SQLite does. Callback messages preserve raw bytes up to the first NUL.
+diff --git a/extensions/core/src/types.rs b/extensions/core/src/types.rs
+index e1bffec68..b3a74ede9 100644
+--- a/extensions/core/src/types.rs
++++ b/extensions/core/src/types.rs
+@@ -486,6 +486,14 @@ impl Value {
+         }
+     }
+ 
++    pub fn from_json_bytes(bytes: Vec<u8>) -> Self {
++        let ptr = Box::into_raw(TextValue::new_boxed_bytes(bytes, TextSubtype::Json));
++        Self {
++            value_type: ValueType::Text,
++            value: ValueData { text: ptr },
++        }
++    }
++
+     pub fn from_json(s: String) -> Self {
+         let txt_value = TextValue::new_boxed(s, TextSubtype::Json);
+         let ptr = Box::into_raw(txt_value);
