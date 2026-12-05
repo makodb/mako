@@ -2646,3 +2646,27 @@ and 121 pending; stages remain 19 partial and 28 pending. Expressions have
 142 partial and 11 pending entries. Full raw-BSON, optimizer, collation,
 resource/lifecycle, platform and distributed audits remain open. Completion
 and inventory audit remain false.
+
+
+## Shared array argument-count diagnostics
+
+`$arrayElemAt`, `$in`, `$first`, `$last` and `$size` now report the operator
+name and expected/supplied argument counts. This resolves the explicit parser
+follow-up recorded in `tests/mongodb/date_parts_provenance.json`. Child parsing
+still precedes argument-count validation; error code 16020 and evaluation
+behavior are unchanged.
+
+The retained parent failed 240 of 600 array-arity cases and 180 of 2,688
+date-parser ordering cases. Both matrices now pass. Validation totals
+44,279 targeted Python checks, 357 native tests, formatting, strict
+Clippy/build and 74 Node scenarios. The Python run also covers existing array,
+date-parser, planner and aggregation error paths. Only the two Python
+registrations were added after validation; native inputs and test bodies
+remained identical. `tests/mongodb/array_arity_provenance.json` binds these
+results to the source, binary, reference server and retained failures.
+
+The registered full expectation is 1,492,298 Python checks including 24 safety
+checks and 74 Node scenarios; this is not a full-suite pass for this commit.
+Commands remain 39 partial and 121 pending, stages 19 partial and 28 pending,
+and expressions 142 partial and 11 pending. Completion and inventory audit
+remain false.

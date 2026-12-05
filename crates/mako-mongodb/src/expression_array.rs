@@ -25,7 +25,9 @@ impl Function {
             .map(|value| Expression::parse(value, context))
             .collect::<Result<Vec<_>>>()?;
         if matches!(operator, "$arrayElemAt" | "$in") {
-            let parts = operands.try_into().map_err(|_| arity())?;
+            let parts = operands
+                .try_into()
+                .map_err(|_| arity(operator, 2, values.len()))?;
             return Ok(if operator == "$arrayElemAt" {
                 Self::At(Box::new(parts))
             } else {
@@ -33,7 +35,7 @@ impl Function {
             });
         }
         if operands.len() != 1 {
-            return Err(arity());
+            return Err(arity(operator, 1, values.len()));
         }
         let operand = Box::new(operands.pop().unwrap());
         Ok(match operator {
@@ -166,11 +168,13 @@ fn element(values: &[Value], index: i32) -> Option<Value> {
     values.get(index).cloned()
 }
 
-fn arity() -> Error {
+fn arity(operator: &str, expected: usize, actual: usize) -> Error {
     Error::new(
         16020,
         "Location16020",
-        "incorrect array expression argument count",
+        format!(
+            "Expression {operator} takes exactly {expected} arguments. {actual} were passed in."
+        ),
     )
 }
 

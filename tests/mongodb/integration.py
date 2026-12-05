@@ -88,6 +88,8 @@ from date_part_context_cases import date_part_contexts
 from date_part_update_cases import date_part_updates
 from date_part_option_cases import date_part_options
 from date_part_null_context_cases import date_part_null_contexts
+from array_arity_cases import array_arities
+from date_part_parse_order_cases import date_part_parse_orders
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
 from facet_rotation_cases import facet_rotation
@@ -1094,6 +1096,7 @@ def main():
                                      + delete_timed_drains(addresses, client))
                     type_expressions = type_expression_cases(addresses, client)
                     array_expressions = array_expression_cases(addresses, client)
+                    array_expressions += array_arities(addresses, client)
                     sort_array_expressions = (expression_sort_array_parser(addresses, client)
                                               + expression_sort_array_directions(addresses, client)
                                               + expression_sort_array_paths_parser(addresses, client)
@@ -1504,6 +1507,7 @@ def main():
                                     + date_part_updates(addresses, client)
                                     + date_part_options(addresses, client)
                                     + date_part_null_contexts(addresses, client)
+                                    + date_part_parse_orders(addresses, client)
                                     + facet_memory(addresses, client)
                                     + replace_diagnostics(addresses, client)
                                     + facet_rotation(addresses, client)

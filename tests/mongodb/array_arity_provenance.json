@@ -1,0 +1,531 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "866605550343ceee50cce64f275abcc4f8df420b",
+  "candidate_binary": "mako-mongodb-array-arity-v1",
+  "candidate_sha256": "39788d0a76bffbe9fbaafbc815404ac4b63d665120864fb04d54340543cf3995",
+  "complete": false,
+  "inventory_audited": false,
+  "validation": {
+    "rust_tests": 357,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 3288,
+    "distinct_targeted_python": 44279,
+    "focused_runtime": {
+      "exit": 0,
+      "checks": 44279,
+      "results": {
+        "protocol_cases": 14,
+        "array_arities": 600,
+        "date_part_parse_orders": 2688,
+        "date_part_parser": 9576,
+        "array_expression_cases": 16221,
+        "expression_planner_depth": 975,
+        "expression_planner_operators": 8100,
+        "expression_planner_phase": 1512,
+        "expression_planner_queries": 1836,
+        "expression_planner_precedence": 360,
+        "aggregate_transform_errors": 2397
+      }
+    },
+    "new_matrix_analysis": {
+      "candidate_build": {
+        "exit": 0,
+        "files": 883,
+        "steps": [
+          {
+            "command": [
+              "cargo",
+              "test",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb",
+              "-p",
+              "mako-mongodb-compression",
+              "-p",
+              "mako-mongodb-decimal",
+              "-p",
+              "mako-mongodb-calendar",
+              "-p",
+              "sto-rocksdb",
+              "--all-targets",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "test",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "pcre2",
+              "--lib",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "clippy",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb",
+              "-p",
+              "mako-mongodb-compression",
+              "-p",
+              "mako-mongodb-decimal",
+              "-p",
+              "mako-mongodb-calendar",
+              "-p",
+              "sto-rocksdb",
+              "-p",
+              "mrx-rocks",
+              "--all-targets",
+              "--locked",
+              "--offline",
+              "--no-deps",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "build",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb",
+              "--bin",
+              "mako-mongodb",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          }
+        ],
+        "binary": "mako-mongodb-array-arity-v1",
+        "sha256": "39788d0a76bffbe9fbaafbc815404ac4b63d665120864fb04d54340543cf3995"
+      },
+      "runtime_exit": 0,
+      "cases": 3288,
+      "differences": 0,
+      "groups": [
+        {
+          "check": "array_arities",
+          "cases": 600,
+          "differences": [],
+          "capture_sha256": "1d51508b8fd40d4c2010ce852fa36c9f3fcddfecb9ea04ffcca9842f6e23678a"
+        },
+        {
+          "check": "date_part_parse_orders",
+          "cases": 2688,
+          "differences": [],
+          "capture_sha256": "3fd7a8d04d356c11a7da7cdc46489140d545fd87968120e3d9b99250cf6155ba"
+        }
+      ]
+    },
+    "node_scenarios": 74
+  },
+  "resolved_follow_up": {
+    "parent_provenance": "tests/mongodb/date_parts_provenance.json",
+    "operators": [
+      "$arrayElemAt",
+      "$in",
+      "$first",
+      "$last",
+      "$size"
+    ],
+    "change": "Report operator name, expected arity and supplied arity. Child parsing order, accepted arities, evaluation and error code 16020 remain unchanged.",
+    "retained_failures": [
+      {
+        "label": "array-arity-baseline-v1",
+        "cases": 600,
+        "differences": 240,
+        "source_commit": "866605550343ceee50cce64f275abcc4f8df420b",
+        "binary_sha256": "5c9dc3898b8a5cdca396a253b62438f783f02324fca5453ebcf9880d75b63504"
+      },
+      {
+        "label": "date-part-parse-order-candidate-v2",
+        "cases": 2688,
+        "differences": 180,
+        "source_commit": "866605550343ceee50cce64f275abcc4f8df420b",
+        "binary_sha256": "5c9dc3898b8a5cdca396a253b62438f783f02324fca5453ebcf9880d75b63504"
+      }
+    ]
+  },
+  "source_binding": {
+    "native_manifest": "array-arity-native-v1-inputs.json",
+    "runtime_manifests": [
+      "array-arity-focused-v1-inputs.json",
+      "array-arity-node-all-v1_inputs.json"
+    ],
+    "registration": "array-arity-registration-v1.json",
+    "native_reuse": "Only two Python import/call registrations were added after validation; native inputs and all test bodies remain identical.",
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/array_arity_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1492298,
+    "node_scenarios": 74
+  },
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_array_arity_focused_v1.py": {
+      "sha256": "d68d6500c23d7b8d681f84f4eaf5ccd64c632903ecdce67831a23d9cdfd36c0a",
+      "bytes": 1992
+    },
+    "apply_array_arity_v1.py": {
+      "sha256": "1135867bd22c15cc01f26a44bf02c6e72deda92f85651c6cc605318648ade7da",
+      "bytes": 2670
+    },
+    "array-arity-baseline-v1-analysis.json": {
+      "sha256": "90809c3b5064349381625bf8893e7f76712fc2d657cbdc4aefed9b989ca85eaf",
+      "bytes": 158884
+    },
+    "array-arity-baseline-v1-inputs.json": {
+      "sha256": "ec631ccfe60386148d21f7bd5137969c04f74c7ae6e9e120b1116dde6c304688",
+      "bytes": 176158
+    },
+    "array-arity-baseline-v1-observations.json": {
+      "sha256": "42c64171ad0216b06e3a30d39798ea60dbb246bb0c7db9ad027d11370bd75a2c",
+      "bytes": 572127
+    },
+    "array-arity-baseline-v1-result.json": {
+      "sha256": "d80fb622b7a4b99cc8e2639748a01ae7f37da142e6c6b268c80df9f23aec924f",
+      "bytes": 32
+    },
+    "array-arity-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "array-arity-baseline-v1-source.zip": {
+      "sha256": "f1b2c28a21ab57919f9f820232f6ff5d9f2b2a31d951ca7714147056d4c7165b",
+      "bytes": 1505105
+    },
+    "array-arity-focused-v1-analysis.json": {
+      "sha256": "7b5220bf84085d22f295f197cdd1acbef7e950d7ec66d06d2dfc21d7e2accf68",
+      "bytes": 2281
+    },
+    "array-arity-focused-v1-array_arities-observations.json": {
+      "sha256": "1d51508b8fd40d4c2010ce852fa36c9f3fcddfecb9ea04ffcca9842f6e23678a",
+      "bytes": 972860
+    },
+    "array-arity-focused-v1-date_part_parse_orders-observations.json": {
+      "sha256": "3fd7a8d04d356c11a7da7cdc46489140d545fd87968120e3d9b99250cf6155ba",
+      "bytes": 4684094
+    },
+    "array-arity-focused-v1-date_part_parser-observations.json": {
+      "sha256": "563658cc45004d90f950f434102e305d37215cb62a00d2fb626dcb71fd810b52",
+      "bytes": 16860672
+    },
+    "array-arity-focused-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "array-arity-focused-v1-inputs.json": {
+      "sha256": "8599aebeca69e82a63535884e2fedda35148c246bfc82ee4e90e76eb456a1d77",
+      "bytes": 177261
+    },
+    "array-arity-focused-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "array-arity-focused-v1-reference-binding.json": {
+      "sha256": "d216be512876b5bd7add7bb5eececfad469c2e1772f691b861cc61ec6411b550",
+      "bytes": 180
+    },
+    "array-arity-focused-v1-reference.log": {
+      "sha256": "e987883d251351ad45ab54476a45391629791c0993824a63ab3b3e63b3693b91",
+      "bytes": 16019797
+    },
+    "array-arity-focused-v1-result.json": {
+      "sha256": "b3805d2ffa2bf841119b6e088c183e3f5d3880490864660c62bba93c1f98e200",
+      "bytes": 448
+    },
+    "array-arity-focused-v1-results.json": {
+      "sha256": "b774bf6290c6a42c1c2823bffca424dbd8ad02f4e639cf92289d725e1ab9158f",
+      "bytes": 375
+    },
+    "array-arity-focused-v1-source.zip": {
+      "sha256": "1acb5a9fd7f7d3a48f874a2c370ccf93c86370e1db173c4b79b11350fe5b95b4",
+      "bytes": 1580837
+    },
+    "array-arity-focused-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "array-arity-native-v1-inputs.json": {
+      "sha256": "798c1b044929b9426fe0261b4000f4ba6729251caa5a594390c594ef1d0e17a3",
+      "bytes": 108815
+    },
+    "array-arity-native-v1-result.json": {
+      "sha256": "75123fa74d346dff9f590a1a631555a20be2139b6bc54ddaab82344a55d1677f",
+      "bytes": 1636
+    },
+    "array-arity-native-v1-source.zip": {
+      "sha256": "dca89f84681805de97a5b4916c5bdd3097e817175d064d959addda4717f68b44",
+      "bytes": 9647447
+    },
+    "array-arity-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "array-arity-native-v1.log": {
+      "sha256": "bb346ccb68cb1dfb4a43f6472bf07f716e9c1382255f3c248aeb34d5b747d826",
+      "bytes": 48768
+    },
+    "array-arity-node-all-v1-frozen.zip": {
+      "sha256": "227b27eaadfc7d4090ae7924ea52e8435cc014961e33ff7b2925b0e6a7f0e09a",
+      "bytes": 1549891
+    },
+    "array-arity-node-all-v1-native-binding.json": {
+      "sha256": "530dfa573cdb67a9c205a9b93f2d9153fe4730c54a015a7326ebbe7fa0bbb44f",
+      "bytes": 112419
+    },
+    "array-arity-node-all-v1-reference-binding.json": {
+      "sha256": "a94eb9a000e10aeb6742be7c5fabddaf70191a8c82a4a1264836eaf1f66f445e",
+      "bytes": 180
+    },
+    "array-arity-node-all-v1_inputs.json": {
+      "sha256": "7ab3094e1d3f7c2e46d8cda58138a851c31427e40e6a8e8313ddb29349ce076f",
+      "bytes": 64540
+    },
+    "array-arity-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "array-arity-node-all-v1_results.json": {
+      "sha256": "903d0595cb79c778d398dd0ddabb671be95ccd49cea1da5f23090e282685a916",
+      "bytes": 27
+    },
+    "array-arity-parent-binding-v1.json": {
+      "sha256": "6c34a159a33ea47980be97efa9d7d6e9776338527e2bb57c07a3b2c13481e422",
+      "bytes": 9280
+    },
+    "array-arity-reference-v1-inputs.json": {
+      "sha256": "8bf502a5a519d9fc104a99a9ffd897b765b78da461df8d20472dfa090fe9b3b4",
+      "bytes": 62263
+    },
+    "array-arity-reference-v1-observations.json": {
+      "sha256": "c8d638202faea4f8cce731e27423f8737f743e6ad782f2fce173fcc9a249033f",
+      "bytes": 587175
+    },
+    "array-arity-reference-v1-result.json": {
+      "sha256": "c6d81585fb739bd02014f30b736c6077ea2450b4e35e9c30874058f8bd03f5a9",
+      "bytes": 32
+    },
+    "array-arity-reference-v1-server.log": {
+      "sha256": "3419d4a1503ec65ab4f25d75512510430d8c5c2e8dafbb040bc951e3f2db5c8f",
+      "bytes": 592602
+    },
+    "array-arity-registration-before-v1.py": {
+      "sha256": "3c0537ed75e7c0404f7c7d1bc184b4cafb3fbe72b1f86030eabd87b2fe27e68e",
+      "bytes": 134541
+    },
+    "array-arity-registration-v1.json": {
+      "sha256": "50068851a139398d23b7672d62cb2f2862edafac9ab27529de906bf25582b8a6",
+      "bytes": 720
+    },
+    "array_arity_probe_v1.py": {
+      "sha256": "5a867e9b95dd1348951b81cc6801b20eee28c5a1e6d204d23aad6c5a2d95803e",
+      "bytes": 3710
+    },
+    "commit_array_arity_host_v1.py": {
+      "sha256": "07aea1889c1723517bfa95ec1530ba4b2725736d2d07ea72616580d2c66c8ac8",
+      "bytes": 1826
+    },
+    "date-part-parse-order-baseline-v1-analysis.json": {
+      "sha256": "f0512e0e70f56d05e3229ce7e96583da374786fca8f211f82a02e4c31674c5cf",
+      "bytes": 1738625
+    },
+    "date-part-parse-order-baseline-v1-inputs.json": {
+      "sha256": "ecab6ea98e85928b0ae3f33352363b43400581234351fc135868e41665d8ac23",
+      "bytes": 169164
+    },
+    "date-part-parse-order-baseline-v1-observations.json": {
+      "sha256": "315b10c2827610cb2bd50fc579be3c00f1f4b639729d582d71c7fd4bad453650",
+      "bytes": 2802483
+    },
+    "date-part-parse-order-baseline-v1-result.json": {
+      "sha256": "24a2f8740c7c74e824229a27c05882fb7ff4cd0c2ca368f53c2bcd89b62bf232",
+      "bytes": 33
+    },
+    "date-part-parse-order-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-part-parse-order-baseline-v1-source.zip": {
+      "sha256": "477dc90397da77a2521c41ec59fd56cd7005b43a495b9da2afa0f95102a2c939",
+      "bytes": 1471311
+    },
+    "date-part-parse-order-candidate-v2-analysis.json": {
+      "sha256": "be357e052aa0048430e2558842ee4c09d2261f2be22558ff1573f0e449585217",
+      "bytes": 119721
+    },
+    "date-part-parse-order-candidate-v2-inputs.json": {
+      "sha256": "842a14e0522e1274c21cf3085961d897f5f9251cb9c8bc22ee2e2dd46cb2e040",
+      "bytes": 176168
+    },
+    "date-part-parse-order-candidate-v2-observations.json": {
+      "sha256": "2317afb90588c8b129300669557b846e8420347fdc7d4979dde25f3ffbb80176",
+      "bytes": 2782767
+    },
+    "date-part-parse-order-candidate-v2-result.json": {
+      "sha256": "24a2f8740c7c74e824229a27c05882fb7ff4cd0c2ca368f53c2bcd89b62bf232",
+      "bytes": 33
+    },
+    "date-part-parse-order-candidate-v2-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-part-parse-order-candidate-v2-source.zip": {
+      "sha256": "5e633c46170904b59dee83f8fb3a3be4a7b5765cb43530fc6257499d8f2bb3b9",
+      "bytes": 1505241
+    },
+    "date-part-parse-order-reference-v1-inputs.json": {
+      "sha256": "66ee2ef2b8ff9ed2e6b56cdeaa8302f512a33d2a914ba5cc364b83326d0feb13",
+      "bytes": 62273
+    },
+    "date-part-parse-order-reference-v1-observations.json": {
+      "sha256": "c006ba83ecd4ad8813ae43a9754bf0497b49bfac66a9c2b7768709b4b1317028",
+      "bytes": 2793567
+    },
+    "date-part-parse-order-reference-v1-result.json": {
+      "sha256": "f3a279b2587ca539c80a4337d607a8e45955e1afd13f91130b6ef8946d36fec8",
+      "bytes": 33
+    },
+    "date-part-parse-order-reference-v1-server.log": {
+      "sha256": "726f65f674dca99913fb36e7b636b4f6328cae18e803d85da2cd121509b97bff",
+      "bytes": 2501055
+    },
+    "date-parts-commit-v2.json": {
+      "sha256": "5e3cfca65f3979e243a749db91a67a96872ed795bfadde21743eb76db2c0acf1",
+      "bytes": 998
+    },
+    "date-parts-final-source-v2.json": {
+      "sha256": "ec0bc96a3ea4e4f073dd0961998601336853f10daed63b41750b3a66364851e6",
+      "bytes": 172144
+    },
+    "date-parts-final-source-v2.zip": {
+      "sha256": "61fcea714fb8e9a2e14f1d8406f13deee6160c4a907b2c0d4e8edb92c48a6c28",
+      "bytes": 11336994
+    },
+    "date-parts-native-v2-inputs.json": {
+      "sha256": "182878276318f90fb1dd8a0e0c5dd631fd1e7d26626a8695aaa9015ea7ee4b65",
+      "bytes": 108815
+    },
+    "date-parts-native-v2-result.json": {
+      "sha256": "bd14b495adf6a28bcac270bcbb62be652e919741c2956d583b6fadc27467577a",
+      "bytes": 1635
+    },
+    "date-parts-native-v2-source.zip": {
+      "sha256": "50229cc2f2d6853b712fe0a811ee081d42565d982a132295b2ddc7771f540364",
+      "bytes": 9646114
+    },
+    "date_part_parse_order_probe_v1.py": {
+      "sha256": "3700beb1244da553ac3f0ceeed71535a1d71a735724f70fc205911181c905572",
+      "bytes": 4358
+    },
+    "finalize_array_arity_v1.py": {
+      "sha256": "b71a9a41ea5d2573499823188a2dffe1ce7676be891e5723c043f905cebd409c",
+      "bytes": 8608
+    },
+    "freeze_array_arity_final_source_v1.py": {
+      "sha256": "bd8615b9c736b26b2279c8018849a7b9febfd6515badc2170497d8c2081c31d7",
+      "bytes": 1974
+    },
+    "instrument_full_array_arity_v1.py": {
+      "sha256": "d0695832da55524e22a35db42b65aa44585963ac36fa0ffdb82261e9e4fcecc2",
+      "bytes": 10861
+    },
+    "launch_full_array_arity_v1.py": {
+      "sha256": "c1614caedebd8a9d5fc8d19af5517e7a079f63ded960d1ab708d84ffe41c7625",
+      "bytes": 1166
+    },
+    "mako-mongodb-array-arity-v1": {
+      "sha256": "39788d0a76bffbe9fbaafbc815404ac4b63d665120864fb04d54340543cf3995",
+      "bytes": 87918184
+    },
+    "mako-mongodb-date-parts-v2": {
+      "sha256": "5c9dc3898b8a5cdca396a253b62438f783f02324fca5453ebcf9880d75b63504",
+      "bytes": 87920952
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    },
+    "prepare_array_arity_v1.py": {
+      "sha256": "3e70ecd2d3c63eb8a0df351755c7e62af36c5a35e43cc124965d780e65e72a35",
+      "bytes": 1617
+    },
+    "prepare_array_arity_validation_v1.py": {
+      "sha256": "088d3a9e0154768b17dde8f55a209f4f3641fae6f18328135823af8351f63ca7",
+      "bytes": 1557
+    },
+    "prepare_date_part_parse_order_v1.py": {
+      "sha256": "3345843b934277b314aadab40d222d1f8afb6f16de5b0e3f5af9ce95661e5248",
+      "bytes": 2024
+    },
+    "probe_array_arity_baseline_v1.py": {
+      "sha256": "e4d5bbbc9bcb2e240b56432f5b6eb9005e292f5140b3e6dbceea5eb003ed1f2b",
+      "bytes": 3426
+    },
+    "probe_array_arity_reference_v1.py": {
+      "sha256": "b6670cbd7322a735a0733e412f37ce12830941fb012f723fa832952ddb504125",
+      "bytes": 2359
+    },
+    "probe_date_part_parse_order_baseline_v1.py": {
+      "sha256": "55c609797110fc07d0bce2f83a07adf460581c2aeeb5115c264ebc9ffb0a7932",
+      "bytes": 3738
+    },
+    "probe_date_part_parse_order_candidate_v2.py": {
+      "sha256": "abf0167fec11a9e73c7e616fd66457eac428b820402d616dd3963d26c3931e5f",
+      "bytes": 3499
+    },
+    "probe_date_part_parse_order_reference_v1.py": {
+      "sha256": "81eb2c71a9d3e35e033b4f2c3e53f5ff50fbf4e379744bc4f442cb0e8c636d14",
+      "bytes": 2400
+    },
+    "record_array_arity_commit_host_v1.py": {
+      "sha256": "be9424dbdce3ed2e03ebb00a9e159c77abb68c4d813eee87aecc41eb025ed58b",
+      "bytes": 2578
+    },
+    "register_array_arity_v1.py": {
+      "sha256": "d2ae80739388c1b624b11ea924769cfcfb6e3ec42a8f1741a0e2a9cfa90ccb3b",
+      "bytes": 3449
+    },
+    "run_array_arity_focused_v1.py": {
+      "sha256": "dd5ea85f58284a2b36052d3d70f1e19f180434a2c3dd35ee7260733398f86e3a",
+      "bytes": 5813
+    },
+    "run_array_arity_native_v1.py": {
+      "sha256": "f8aee0adf31e99890e0158d6dfee9e3ff0dabef0787883babcdfcb6f61cbd3f5",
+      "bytes": 3113
+    },
+    "run_array_arity_node_all_v1.py": {
+      "sha256": "178941c0d98c2439f4f5550e61e1dcbe5f6a3b061bdb7c616a7be7639445ab1c",
+      "bytes": 3391
+    },
+    "run_full_array_arity_v1.py": {
+      "sha256": "b75ff3c399f5c0f185e63b57afa8020ca432d212aa0998173a0d17374234b824",
+      "bytes": 3845
+    },
+    "verify_full_array_arity_v1.py": {
+      "sha256": "ceb611b198684b86f9ab527e185643c7a33f4ad71617edd91aa4d6c79b799e1f",
+      "bytes": 2698
+    }
+  }
+}

@@ -2880,15 +2880,17 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayelemat/",
       "gaps": [
         "remaining expression/variable support",
-        "complete parser, BSON and resource audit",
-        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
+        "complete parser, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "tests/mongodb/date_parts_provenance.json"
+        "tests/mongodb/date_parts_provenance.json",
+        "tests/mongodb/array_arity_cases.py",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ]
     },
     "$arrayToObject": {
@@ -3356,7 +3358,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3386,7 +3390,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3408,7 +3414,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3430,7 +3438,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3544,15 +3554,17 @@
       "gaps": [
         "remaining expression/variable support",
         "complete parser, BSON and resource audit",
-        "accumulator execution in grouping and window stages",
-        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
+        "accumulator execution in grouping and window stages"
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "tests/mongodb/date_parts_provenance.json"
+        "tests/mongodb/date_parts_provenance.json",
+        "tests/mongodb/array_arity_cases.py",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ]
     },
     "$firstN": {
@@ -3655,7 +3667,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3684,8 +3698,7 @@
       "gaps": [
         "remaining expression/variable support",
         "complete parser, BSON and resource audit",
-        "collation",
-        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
+        "collation"
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
@@ -3695,7 +3708,10 @@
         "tests/mongodb/expression_lookup_cases.py",
         "tests/mongodb/expression_lookup_context_cases.py",
         "tests/mongodb/expression_lookup_driver.mjs",
-        "tests/mongodb/date_parts_provenance.json"
+        "tests/mongodb/date_parts_provenance.json",
+        "tests/mongodb/array_arity_cases.py",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ]
     },
     "$indexOfArray": {
@@ -3803,7 +3819,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3825,7 +3843,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3847,7 +3867,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -3860,15 +3882,17 @@
       "gaps": [
         "remaining expression/variable support",
         "complete parser, BSON and resource audit",
-        "accumulator execution in grouping and window stages",
-        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
+        "accumulator execution in grouping and window stages"
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "tests/mongodb/date_parts_provenance.json"
+        "tests/mongodb/date_parts_provenance.json",
+        "tests/mongodb/array_arity_cases.py",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ]
     },
     "$lastN": {
@@ -4150,7 +4174,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -4205,7 +4231,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -4243,7 +4271,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -4643,7 +4673,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -4812,15 +4844,17 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/size/",
       "gaps": [
         "remaining expression/variable support",
-        "complete parser, BSON and resource audit",
-        "Shared array expression argument-count diagnostics still need the exact operator name and expected/supplied counts; retained audit in tests/mongodb/date_parts_provenance.json."
+        "complete parser, BSON and resource audit"
       ],
       "evidence": [
         "tests/mongodb/array_expression_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/expression_array.rs",
         "tests/mongodb/aggregate_transform_cases.py",
-        "tests/mongodb/date_parts_provenance.json"
+        "tests/mongodb/date_parts_provenance.json",
+        "tests/mongodb/array_arity_cases.py",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ]
     },
     "$slice": {
@@ -5536,7 +5570,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -5558,7 +5594,9 @@
         "tests/mongodb/date_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_parts.rs",
         "crates/mako-mongodb-calendar/src/lib.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/parts.tsv",
+        "tests/mongodb/date_part_parse_order_cases.py",
+        "tests/mongodb/array_arity_provenance.json"
       ],
       "gaps": [
         "Complete raw-BSON/legacy-type, nested optimizer, collation, resource, cancellation and cursor/catalog lifetime audits remain open.",
@@ -6028,7 +6066,8 @@
     "Logarithms pass 28964 newly registered comparisons, 105516 targeted Python checks, 353 native tests and 71 Node scenarios. Pinned decimal library, failed attempts and update comparator audit are recorded in tests/mongodb/logarithm_provenance.json. Full expectation 1289046 includes 24 safety checks and is not a full-suite pass.",
     "Exponentials pass 35454 newly registered comparisons, 140970 targeted Python checks, 354 native tests and 72 Node scenarios. Exact integer widths, Decimal128 signaling NaNs and operand evaluation are covered. Full runner driver discovery now includes the previously standalone facet and logarithm files. Full expectation 1324500 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/exponential_provenance.json.",
     "Fifteen trigonometric and angle expressions pass 101364 newly registered comparisons, 256424 distinct targeted Python checks, 355 native tests and 73 Node scenarios. Bounded NaN payloads, Decimal128 cohorts, domain errors and atan2 operand order are covered. Full expectation 1425864 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/trigonometric_provenance.json.",
-    "Thirteen scalar date extractors and $dateToParts pass 63146 newly registered comparisons, 412715 distinct targeted Python checks, 357 native tests and 74 Node scenarios. Named/numeric timezones, DST, signed timestamp limits, BSON input/output types, parser errors, optimizer ordering and writes are covered. Full expectation 1489010 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_parts_provenance.json."
+    "Thirteen scalar date extractors and $dateToParts pass 63146 newly registered comparisons, 412715 distinct targeted Python checks, 357 native tests and 74 Node scenarios. Named/numeric timezones, DST, signed timestamp limits, BSON input/output types, parser errors, optimizer ordering and writes are covered. Full expectation 1489010 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_parts_provenance.json.",
+    "Shared array arity diagnostics and date child-parser ordering pass 3288 newly registered comparisons, 44279 targeted Python checks, 357 native tests and 74 Node scenarios. Resolves the explicit follow-up in date_parts_provenance.json. Full expectation 1492298 is not a full-suite pass. Evidence: tests/mongodb/array_arity_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
