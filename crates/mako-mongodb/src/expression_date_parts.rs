@@ -433,7 +433,7 @@ impl Function {
     }
 }
 
-fn zone(bytes: &[u8]) -> Option<TimeZone> {
+pub(super) fn zone(bytes: &[u8]) -> Option<TimeZone> {
     if let Ok(name) = std::str::from_utf8(bytes) {
         if let Some(zone) = TimeZone::named(name) {
             return Some(zone);

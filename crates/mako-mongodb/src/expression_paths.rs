@@ -103,6 +103,7 @@ impl Expression {
             Self::Replace(function) => function.classic = classic,
             Self::Regex(function) => function.classic = classic,
             Self::DateParts(function) => function.classic = classic,
+            Self::DateFromParts(function) => function.classic = classic,
             Self::SortArray(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
@@ -242,6 +243,11 @@ impl Expression {
                 }
             }
             Self::UnaryMath(function) => function.operand.visit_if(visitor),
+            Self::DateFromParts(function) => {
+                for child in function.children.iter_mut().flatten() {
+                    child.visit_if(visitor);
+                }
+            }
             Self::DateParts(function) => {
                 function.input.visit_if(visitor);
                 for child in [&mut function.timezone, &mut function.iso8601]

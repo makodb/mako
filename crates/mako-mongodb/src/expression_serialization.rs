@@ -108,6 +108,15 @@ impl Expression {
             Self::Lookup(function) => nary(function.name(), &function.operands)?,
             Self::UnaryMath(function) => unary(function.name(), &function.operand)?,
             Self::Conversion(function) => unary(function.name(), &function.operand)?,
+            Self::DateFromParts(function) => {
+                let mut fields = Vec::new();
+                for (name, child) in super::date_from_parts::NAMES.iter().zip(&function.children) {
+                    if let Some(child) = child {
+                        fields.push((*name, child.serialize_for_plan()?));
+                    }
+                }
+                object([("$dateFromParts", object(fields))])
+            }
             Self::DateParts(function) => {
                 let mut fields = vec![("date", function.input.serialize_for_plan()?)];
                 for (name, child) in [

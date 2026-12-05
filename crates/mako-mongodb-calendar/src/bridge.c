@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <limits.h>
 #include <string.h>
 #include "timelib.h"
 
@@ -61,5 +62,39 @@ int mako_calendar_parts(int64_t millis, const char *zone, int32_t offset,
     result[12] = iso_year;
     timelib_time_dtor(time);
     if (info) timelib_tzinfo_dtor(info);
+    return 0;
+}
+
+/* Original inverse-calendar bridge with explicit bounded inputs. */
+int mako_calendar_from_parts(const int64_t p[7], int iso, const char *zone,
+                         int32_t offset, int64_t *result) {
+    if (!p || !result || (iso != 0 && iso != 1) || p[0] < 1 || p[0] > 9999) return 4;
+    for (int n = 1; n <= 4; ++n) {
+        if (p[n] < INT16_MIN || p[n] > INT16_MAX) return 4;
+    }
+    if (p[5] < -(INT64_MAX / 1000) * 2 || p[5] > (INT64_MAX / 1000) * 2 ||
+        p[6] < INT64_MIN / 1000 || p[6] > INT64_MAX / 1000) return 3;
+    timelib_time *t = timelib_time_ctor();
+    timelib_tzinfo *info = 0;
+    if (!t) return 2;
+    if (iso) timelib_date_from_isodate(p[0], p[1], p[2], &t->y, &t->m, &t->d);
+    else { t->y = p[0]; t->m = p[1]; t->d = p[2]; }
+    t->h = p[3]; t->i = p[4]; t->s = p[5]; t->us = p[6] * 1000;
+    if (zone && zone[0]) {
+        int error = 0;
+        info = timelib_parse_tzfile(zone, timelib_builtin_db(), &error);
+        if (!info) { timelib_time_dtor(t); return 1; }
+        timelib_set_timezone(t, info);
+    } else timelib_set_timezone_from_offset(t, offset);
+    timelib_update_ts(t, info);
+    __int128 whole = (__int128)t->sse * 1000;
+    int64_t fraction = t->us / 1000;
+    timelib_time_dtor(t);
+    if (info) timelib_tzinfo_dtor(info);
+    if (whole < INT64_MIN || whole > INT64_MAX) return 3;
+    /* Captured behavior checks the seconds conversion before adding the
+       normalized fraction. Unsigned addition makes the observed wrap defined. */
+    uint64_t bits = (uint64_t)(int64_t)whole + (uint64_t)fraction;
+    memcpy(result, &bits, sizeof bits);
     return 0;
 }

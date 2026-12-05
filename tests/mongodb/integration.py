@@ -90,6 +90,15 @@ from date_part_option_cases import date_part_options
 from date_part_null_context_cases import date_part_null_contexts
 from array_arity_cases import array_arities
 from date_part_parse_order_cases import date_part_parse_orders
+from date_from_parts_value_cases import date_from_parts_values
+from date_from_parts_parser_cases import date_from_parts_parser
+from date_from_parts_timezone_cases import date_from_parts_timezones
+from date_from_parts_precision_cases import date_from_parts_precision
+from date_from_parts_context_cases import date_from_parts_contexts
+from date_from_parts_update_cases import date_from_parts_updates
+from date_from_parts_boundary_cases import date_from_parts_boundaries
+from date_from_parts_parse_order_cases import date_from_parts_parse_orders
+from date_from_parts_option_cases import date_from_parts_options
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
 from facet_rotation_cases import facet_rotation
@@ -1508,6 +1517,15 @@ def main():
                                     + date_part_options(addresses, client)
                                     + date_part_null_contexts(addresses, client)
                                     + date_part_parse_orders(addresses, client)
+                                    + date_from_parts_values(addresses, client)
+                                    + date_from_parts_parser(addresses, client)
+                                    + date_from_parts_timezones(addresses, client)
+                                    + date_from_parts_precision(addresses, client)
+                                    + date_from_parts_contexts(addresses, client)
+                                    + date_from_parts_updates(addresses, client)
+                                    + date_from_parts_boundaries(addresses, client)
+                                    + date_from_parts_parse_orders(addresses, client)
+                                    + date_from_parts_options(addresses, client)
                                     + facet_memory(addresses, client)
                                     + replace_diagnostics(addresses, client)
                                     + facet_rotation(addresses, client)
@@ -1771,7 +1789,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

@@ -2670,3 +2670,45 @@ checks and 74 Node scenarios; this is not a full-suite pass for this commit.
 Commands remain 39 partial and 121 pending, stages 19 partial and 28 pending,
 and expressions 142 partial and 11 pending. Completion and inventory audit
 remain false.
+
+
+## Date construction
+
+`$dateFromParts` now constructs BSON dates from calendar or ISO week fields.
+It supports named timezones, numeric offsets, DST transitions and fields that
+carry into adjacent units. The calendar bridge validates bounds before calling
+the pinned timelib implementation. It checks whole-second conversion for
+overflow and uses defined unsigned arithmetic for the observed fractional
+wrap at the signed timestamp limit.
+
+Validation passes 27,472 newly registered comparisons, 144,415 distinct
+targeted Python checks, 359 native tests, formatting, strict Clippy/build and
+75 Node scenarios. A separate regression covers the existing date extractors,
+array diagnostics, conversion fixtures, planner and iteration behavior. The
+repeated 14 protocol checks are excluded from the distinct total. All nine new
+matrices differ against the retained pre-construction baseline. The calendar
+fixture contains 1,070 distinct inputs decoded directly from reference BSON;
+the external kernel checks cover 1,264 comparisons and 26 null bypasses.
+
+The implementation preserves the observed differences between classic and
+native validation. Classic execution checks time fields and timezone before
+calendar fields. Native execution converts fields in calendar order, checks
+the timezone type, then applies null and range checks. Captured cases also
+cover child parsing order, constant timezone validation, elimination of unused
+bindings, empty sources, write failures and cursor continuation. The first
+external kernel attempts exposed overly strict second bounds and the separate
+whole-second overflow check; those failed captures remain in the provenance.
+
+Only the nine Python registrations and the validated Node driver were added
+after validation. Native inputs and test bodies remained identical.
+`tests/mongodb/date_from_parts_provenance.json` records the source bindings,
+reference captures, retained failures and remaining audits.
+
+The registered full expectation is 1,519,770 Python checks including 24 safety
+checks and 75 Node scenarios. This is not a full-suite pass for this commit.
+The independent full run from 1174afaa4 retains its earlier frozen source.
+Commands remain 39 partial and 121 pending; stages remain 19 partial and
+28 pending. Expressions have 143 partial and 10 pending entries. Completion
+and inventory audit remain false.
+
+The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This existing distinct diagnostic gap remains open and is the next repair. The date-construction targeted validation remains passing.

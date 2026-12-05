@@ -4,6 +4,13 @@ use std::ffi::{c_char, CString};
 
 unsafe extern "C" {
     fn mako_calendar_zone_valid(name: *const c_char) -> i32;
+    fn mako_calendar_from_parts(
+        parts: *const i64,
+        iso: i32,
+        zone: *const c_char,
+        offset: i32,
+        output: *mut i64,
+    ) -> i32;
     fn mako_calendar_parts(
         milliseconds: i64,
         zone: *const c_char,
@@ -81,6 +88,43 @@ pub fn parts(milliseconds: i64, zone: &TimeZone) -> Option<Parts> {
     (status == 0).then_some(Parts(output))
 }
 
+/// Failure at the calendar boundary. BSON validation stays in the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstructionError {
+    InvalidInput,
+    InvalidZone,
+    Allocation,
+    Overflow,
+    Internal,
+}
+
+/// Construct milliseconds from year/month/day/hour/minute/second/millisecond.
+/// In ISO mode the first three fields are week-year, week and weekday.
+/// Calendar fields are bounded before the C library can normalize them.
+pub fn from_parts(parts: [i64; 7], iso: bool, zone: &TimeZone) -> Result<i64, ConstructionError> {
+    let (name, offset) = match &zone.0 {
+        ZoneKind::Utc => (std::ptr::null(), 0),
+        ZoneKind::Offset(seconds) => (std::ptr::null(), *seconds),
+        ZoneKind::Named(name) => (name.as_ptr(), 0),
+    };
+    let mut output = 0;
+    // SAFETY: The array contains seven live i64 values and output points to
+    // one writable i64. A non-null name belongs to a live, validated CString.
+    // The bridge checks calendar bounds before calling timelib, retains no
+    // pointers and frees its per-call objects on every return path.
+    let status = unsafe {
+        mako_calendar_from_parts(parts.as_ptr(), i32::from(iso), name, offset, &mut output)
+    };
+    match status {
+        0 => Ok(output),
+        1 => Err(ConstructionError::InvalidZone),
+        2 => Err(ConstructionError::Allocation),
+        3 => Err(ConstructionError::Overflow),
+        4 => Err(ConstructionError::InvalidInput),
+        _ => Err(ConstructionError::Internal),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +157,75 @@ mod tests {
         assert!(TimeZone::named("America/New_York").is_some());
         for name in ["utc", "america/new_york", "UTC\0x", "", "bad-zone"] {
             assert!(TimeZone::named(name).is_none(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn constructed_dates_match_reference_captures() {
+        for (index, line) in include_str!("../tests/fixtures/from_parts.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .enumerate()
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            assert_eq!(fields.len(), 12);
+            let input: [i64; 7] = std::array::from_fn(|part| fields[part].parse().unwrap());
+            let iso = match fields[7] {
+                "0" => false,
+                "1" => true,
+                _ => panic!("fixture ISO flag"),
+            };
+            let zone = match fields[8] {
+                "utc" => TimeZone::utc(),
+                "offset" => TimeZone::offset(fields[9].parse().unwrap()),
+                "named" => TimeZone::named(fields[9]).expect("captured timezone"),
+                _ => panic!("fixture timezone"),
+            };
+            let expected = match fields[10] {
+                "date" => Ok(fields[11].parse().unwrap()),
+                "overflow" => {
+                    assert_eq!(fields[11], "159");
+                    Err(ConstructionError::Overflow)
+                }
+                _ => panic!("fixture result"),
+            };
+            assert_eq!(
+                from_parts(input, iso, &zone),
+                expected,
+                "fixture {index}: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn constructor_rejects_unbounded_calendar_fields() {
+        for iso in [false, true] {
+            for (position, values) in [
+                (0, [i64::MIN, 0, 10_000, i64::MAX]),
+                (1, [i64::MIN, -32_769, 32_768, i64::MAX]),
+                (2, [i64::MIN, -32_769, 32_768, i64::MAX]),
+                (3, [i64::MIN, -32_769, 32_768, i64::MAX]),
+                (4, [i64::MIN, -32_769, 32_768, i64::MAX]),
+            ] {
+                for value in values {
+                    let mut input = [2020, 1, 1, 0, 0, 0, 0];
+                    input[position] = value;
+                    assert_eq!(
+                        from_parts(input, iso, &TimeZone::utc()),
+                        Err(ConstructionError::InvalidInput)
+                    );
+                }
+            }
+            for position in [5, 6] {
+                for value in [i64::MIN, i64::MAX] {
+                    let mut input = [2020, 1, 1, 0, 0, 0, 0];
+                    input[position] = value;
+                    assert_eq!(
+                        from_parts(input, iso, &TimeZone::utc()),
+                        Err(ConstructionError::Overflow)
+                    );
+                }
+            }
         }
     }
 }
