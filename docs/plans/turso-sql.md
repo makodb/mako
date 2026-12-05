@@ -49,8 +49,9 @@ frontend and C binding lint and PostgreSQL compilation pass. Its native
 selection has 24 checks and 4,473 observations per engine. Its first native
 run stopped after three passing build steps because four test names were
 mapped incorrectly. No selected case ran. The corrected runner verifies all
-24 names against the captured binary and is running the same selection with
-the same deadlines. The failed record remains available.
+24 names against the captured binary. Both engines now pass all 24 checks,
+4,473 observations and strict owned lint with the original deadlines. All 56
+terminal rows and the artifact audit pass. The failed record remains available.
 
 Parent `ff493c1ca28dbde1dbdc9e8f2292e9ecd89794b1`
 adds `sqlite3_result_blob64` and fixes the existing text/BLOB setters' destructor
@@ -59,7 +60,7 @@ match, including 1,395 new observations. Binding tests, strict binding lint,
 C/C++ headers and six C fixture sanitizer runs pass. The SQL core is unchanged.
 Both native engines pass its 85 selected checks and 4,134 C observations per
 engine, plus strict owned lint. All 178 terminal rows and the source/binary
-audit pass. The native VALUES run has started.
+audit pass. The subsequent VALUES native run also passes both engines.
 
 Parent `1ab26e4ea710a520547fd9a1c50e1ddff3c2e728` adds
 `sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`. All 13,374
@@ -139,8 +140,8 @@ syntax probe. It rejects ORDER BY/LIMIT at the keyword after a final VALUES term
 and reports a stray closing bracket at the correct byte. Both SQLite reference
 builds agree on all 92 observations. Six new SQL regressions fail against the
 archived parent and pass after the fix; three valid controls pass throughout.
-Native qualification remains pending. This checkpoint does not close the
-instruction-budget or schema-error-position gaps.
+Native qualification of that selection now passes both engines. This checkpoint
+does not close the instruction-budget or schema-error-position gaps.
 
 Full compatibility is incomplete. The
 [runtime-limit record](../testing/turso-sql/runtime-limits.md) records source

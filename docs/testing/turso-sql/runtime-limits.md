@@ -2109,7 +2109,7 @@ Records under `/build/logs` retain source hashes, commands and outputs:
 | `sql-values-diagnostics-provider-preparation-01.json` | Separate provider and 24-check native selection |
 | `sql-values-diagnostics-native-result-01.json`, `sql-values-diagnostics-native-audit-01.json` | Three build steps passed; runner stopped before selected tests because four names were mapped incorrectly. Retained failure |
 | `sql-values-diagnostics-native-selection-repair-01.json` | Corrected `from`/`with` mappings verified against the captured binary; all 24 checks and 4,473 observations preserved with unchanged deadlines |
-| `sql-values-diagnostics-native-progress-02.json` | Corrected native selection running; terminal qualification pending |
+| `sql-values-diagnostics-native-result-02.json`, `sql-values-diagnostics-native-audit-02.json` | Both engines pass all 24 checks and 4,473 observations, strict owned lint, all 56 terminal rows and source/artifact verification |
 | `sql-limits-mainline-57.json` | Mainline already included; no merge required |
 | `sql-runtime-integration-stage-02.json` | Updated 113-patch series reconstructs the VALUES checkpoint tree; feature-branch source and native inputs remain unchanged |
 | `sql-result-sibling-native-result-01.json`, `sql-result-sibling-native-audit-01.json` | Both engines pass all 115 selected checks and 4,230 observations, plus strict lint; all 238 terminal rows and source identities verified |
