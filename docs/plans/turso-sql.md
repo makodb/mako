@@ -112,7 +112,7 @@ difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
 The frontend inventory still has 152
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-59 found `ad12db5ee` already included; no merge was required.
+60 found `ad12db5ee` already included; no merge was required.
 
 These runtime drafts remain separate from the integrated 89-patch frontend.
 After the queued native gates pass, integrate their 26 frontend commits and the
@@ -209,13 +209,17 @@ Original and unbounded diagnostic runs on both engines are retained in
 `sql-physical-page-counts-result-01.json`; this is not a disk-exhaustion failure.
 The original corpus failure remains open.
 
-The next checkpoint is the full applicable SQL corpus over actual Mako storage.
-Run all upstream directories and owned SQL regressions on RocksDB with the
-runner's fail-fast option, retain the first failing SQL and its native history,
-and fix that failure before continuing. This is discovery: unexecuted cases
-and capability skips do not count as passes. Qualify the resulting complete
-selection on both engines before closing corpus coverage. Existing frontend
-corpus results and selected Mako slices remain separate evidence.
+After integrating the current runtime checkpoints, resume the full SQL corpus
+over actual Mako storage. Run all upstream directories and owned SQL regressions
+on RocksDB with failure reporting throughout the run. This lets discovery
+continue past the known page-count mismatch without changing its expectations
+or marking it passed. Preserve each failure and its native history. Bound the
+run by time and available disk space; an interrupted run remains partial.
+Reduce and fix the semantic failures, and resolve the physical-metric contract
+separately. Unexecuted cases and capability skips do not count as passes.
+Qualify the complete selection on both engines before closing corpus coverage.
+Existing frontend corpus results and selected Mako slices remain separate
+evidence.
 
 Application API patches 0077–0085 are now integrated, with frontend tree
 `0c979dc7e84359b42eec4bb0c6c57a5217afa2dc`. They implement sleep, reallocation,
