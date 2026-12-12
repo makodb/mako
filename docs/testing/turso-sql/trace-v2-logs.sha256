@@ -106,3 +106,16 @@ b4882061b083718074f46ee572ccdc1e7be5c759e18f3044b1686d9553b2a479  logs/sql-trace
 3e1a4f11698be89726ae89635c4d19ac1d8e4097e826564b9364dc3b425204b3  logs/sql-trace-schema-retry-after-01.json
 da742ae04845a3845769f688b944170027773bdef96cc7dbc51af8e73b2f92cb  logs/sql-trace-reopen-after-08.json
 829d371338e32d1591c6e35e233691088023cbe031ec5062e74b3c3c081b6edd  logs/sql-trace-alter-validation-after-03.json
+05d5b7a263818d7dd8da5932ee64d2f091ff4ffc27e5a892f5c98dddb7771fa4  logs/sql-trace-validation-regressions-02.json
+9d9741dd550926a0df38eee55c7496a33c13a31c95a13f26fabae22fb43de7a7  logs/sql-main-rollback-publication-before-01.json
+56ee8bcdd4b6873b68c2f1679f08a3ce04390345c076034319d6b03353f8713b  logs/sql-main-rollback-publication-before-02.json
+de025f0481ca9ed5f24ac1607f31f835215cdc9d4707362cf0c25458e82e5635  logs/sql-native-main-rollback-cache-preview-01.json
+568b0d3c2a857a0dade53d433d5a35ca122f475f163396c76d88c7d2e3552bb2  logs/sql-native-main-rollback-cache-edit-01.json
+41ce3ace9a399c7a03ab262a1dfabbf7642e3770e95a6447f511318cdd23925b  logs/sql-native-main-rollback-cache-format-01.json
+97bdf9ee890ea00bb5af516994769cf0c67649873790e26ebb7c3b3b0e960cd5  logs/sql-trace-v2-build-30.json
+a46c5d727a8bab4fe31c8fb66d7b44860cbfb94a4fe18cf46409246a26faba8f  logs/sql-main-rollback-publication-after-01.json
+fb5d6acd84ab03cdf65bcfb16dd91d3025a9b6ee720e5e2c4d3f8ebfa185564d  logs/sql-trace-alter-rollback-reprepare-after-01.json
+369dbbd42daee57525504dd4e39f7aefb255d5a0e820f3bb40fce4eade54533b  logs/sql-trace-alter-rollback-commit-after-01.json
+32bc54e3a91799c8ab8a10e0107cbd76c7e55981ead76921bc688497250ca239  logs/sql-trace-reopen-after-09.json
+c8d8b8b17670935f178b75ba646eb7328ba259626cd84d9c3e1489206b46e769  logs/sql-trace-alter-validation-after-04.json
+0d7fdcaa826577cbdada17633b8da9b7093fa0917732fd586133615c5024c298  logs/sql-trace-schema-retry-after-02.json

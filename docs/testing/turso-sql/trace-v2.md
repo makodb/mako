@@ -1,17 +1,15 @@
 # SQLite tracing over Turso
 
-Status: isolated build28 matches all 103 original differential modes in
-1,298 observations and all 11 added ALTER validation cases. Its broader run
-passes 24,470 SQL cases, 1,882 core tests, 18 binding tests and 204 integration
-tests, with 873 SQL skips and nine core ignores. One inherited SQL diagnostic
-expectation and one new binding lint finding fail. Both SQLite references
-confirm the new ALTER diagnostic; the expectation is corrected separately.
-Core lint matches the 104 preserved baseline findings. Build29 contains the
-binding lint correction and an execution-time schema-retry correction and is
-under broader test after all 103 original modes, 11 ALTER validation modes
-and three new retry modes match. Deferred rollback-cache timing remains open
-for main, TEMP and attached databases. These drafts are outside the integrated frontend patch
-series and have not been qualified against native Mako storage.
+Status: isolated build29 passes 24,471 SQL cases, 1,882 core tests, 18 binding
+tests and 204 integration tests, with 873 SQL skips and nine core ignores.
+Strict binding lint passes; core lint matches the 104 preserved baseline
+findings. Build30 adds deferred native main rollback-cache handling. Its five
+publication/savepoint cases and two exact rollback lifecycle modes match
+SQLite. All 103 original trace modes, 11 ALTER validation modes and three peer
+schema-retry modes still match. Broader build30 checks are running. TEMP,
+attached and logical rollback-cache timing remains open. These drafts are
+outside the integrated frontend patch series and have not been qualified
+against native Mako storage.
 
 SQLite's [trace interface](https://www.sqlite.org/c3ref/c_trace.html) exposes
 the prepared statement responsible for each row event. The pinned SQLite
@@ -237,8 +235,8 @@ reprepare counter becomes one and the connection retains `database schema has
 changed` after DONE. This also happens when COMMIT precedes the read, for main,
 TEMP and attached tables. Build28 preserves the rows and transaction state,
 but prepares one column without that retry. Keeping the stale description
-must not permit it to be published as a committed schema; that ownership
-change is still pending.
+must not permit it to be published as a committed schema. Build30 addresses
+that separation for native main below.
 
 An independent peer-DDL probe exposes part of the same retry path without
 statement rollback. Build28 emits a second STMT event, omits the failed
@@ -250,7 +248,32 @@ its real statement, and retains the successful reprepare diagnostic. It also
 uses a lexical C handle reference to address the binding lint finding while
 retaining the compiler's required explicit borrow. All three new retry modes
 match in 35 observations; the existing 103 modes and all 11 ALTER validation
-modes also match. Broader checks are running.
+modes also match. The broader build29 run passes 24,471 SQL cases, 1,882 core
+tests, 18 binding tests and 204 integration tests. Strict binding lint passes;
+core lint has the same 104 baseline findings. The original broader01 failures
+remain preserved.
+
+The next five-case probe checks native main rollback without tracing, including
+commit, earlier successful DDL, named savepoint rollback, full rollback and a
+subsequent transaction rollback. It also opens a peer and reads the committed
+data and surviving DDL. Both SQLite references agree. Build29 returns correct
+rows but eagerly changes the cached prepared column count in every case. The
+first probe attempt fails at a C indentation warning before running; its source
+and failure record remain preserved.
+
+Build30 retains the failed native main DDL description for preparation and
+keeps the surviving schema in a separate connection-owned slot. Native WAL and
+MVCC commit publication, raw main commit publication and named savepoint
+snapshots use that surviving schema. Successful catalog reload or full schema
+restoration clears the slot. Saving the already-owned Arc adds no allocation
+to statement rollback. TEMP and attached caches retain their previous eager
+restoration while their reload path is addressed separately.
+
+All five publication/savepoint cases match in 74 observations. Native main
+rollback and commit-before-read tracing match in 21 and 24 observations. The
+TEMP and attached variants retain their earlier differences. All 103 original
+modes, 11 ALTER validation modes and three peer-retry modes still match on
+build30. Its broader regression run is in progress.
 
 ## Evidence and remaining work
 
@@ -358,6 +381,19 @@ The local evidence records are:
 | `sql-trace-schema-retry-after-01.json` | Three retry modes match, 35 observations |
 | `sql-trace-reopen-after-08.json` | All 103 original modes still match, 1,298 observations |
 | `sql-trace-alter-validation-after-03.json` | All 11 ALTER validation modes still match |
+| `sql-trace-validation-regressions-02.json` | Build29 passes all selected standalone checks, including 24,471 SQL cases and strict binding lint |
+| `sql-main-rollback-publication-before-01.json` | Preserved C indentation compile failure; no SQL observations |
+| `sql-main-rollback-publication-before-02.json` | Five main cache/publication scenarios differ before the fix; both SQLite references agree |
+| `sql-native-main-rollback-cache-preview-01.json` | Nonmutating code preview before documentation additions |
+| `sql-native-main-rollback-cache-edit-01.json` | Preserves build29 before separating main cached metadata from commit/savepoint schemas |
+| `sql-native-main-rollback-cache-format-01.json` | Formats only owned Rust changes |
+| `sql-trace-v2-build-30.json` | Captured native main deferred-cache implementation |
+| `sql-main-rollback-publication-after-01.json` | All five scenarios match in 74 observations |
+| `sql-trace-alter-rollback-reprepare-after-01.json` | Main matches 21 observations; TEMP/attached still differ |
+| `sql-trace-alter-rollback-commit-after-01.json` | Main matches 24 observations after COMMIT; TEMP/attached still differ |
+| `sql-trace-reopen-after-09.json` | All 103 original modes still match |
+| `sql-trace-alter-validation-after-04.json` | All 11 validation modes still match |
+| `sql-trace-schema-retry-after-02.json` | All three peer-retry modes still match |
 
 The first internal-row probe stopped at source-identity preflight because it
 selected the library from before the existing lint cleanup. No C consumer ran.

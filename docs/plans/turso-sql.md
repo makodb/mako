@@ -230,18 +230,21 @@ helper case. Build22 matches 25 of 26 new target/argument comparisons, with a
 numeric table-valued argument still failing. Build24 corrects that conversion
 and adds actual pragma statement owners. Build25 matches all eight new helper
 lifecycle modes after correcting terminal busy state and exec whitespace.
-Build27 consumes the actual targeted check after schema reload and matches
-all 103 original trace modes. Build28 adds per-target native schema undo and
-also matches all 11 added ALTER validation modes. The broader run passes
-24,470 SQL cases, 1,882 core tests, 18 binding tests and 204 integration tests.
-One inherited error-message expectation differs from both SQLite references;
-one new binding lint finding also remains. Build29 corrects those two findings
-and implements actual schema-retry profiling, catalog reads and retained
-connection diagnostics. All three new retry modes, 103 original trace modes
-and 11 ALTER validation modes match; broader checks are running. A separate
-rollback-cache gap remains: SQLite retains failed-DDL metadata through preparation and COMMIT,
-then reloads on the next storage access. The correction must preserve valid
-commit publication while delaying that metadata refresh. See the
+Build27 consumes the actual targeted check after schema reload. Build29 adds
+schema-retry profiling, actual main catalog reads and retained connection
+diagnostics. Its broader run passes 24,471 SQL cases, 1,882 core tests,
+18 binding tests and 204 integration tests; strict binding lint passes and
+core lint retains its 104 baseline findings. The preceding diagnostic
+expectation and lint failures remain recorded. Both SQLite references support
+the corrected WITHOUT ROWID ALTER error expectation.
+
+Build30 separates a failed native main DDL description from the surviving
+schema used for commit publication and savepoint snapshots. Five publication
+and rollback scenarios match, along with the two exact main lifecycle modes.
+All 103 original trace modes, 11 ALTER validation modes and three peer-retry
+modes still match; broader checks are running. TEMP, attached and logical
+rollback-cache timing remains open. These standalone results do not qualify
+the changes against native Mako. See the
 [tracing evidence](../testing/turso-sql/trace-v2.md).
 
 The corrected broader native run also times out in the original function-access
