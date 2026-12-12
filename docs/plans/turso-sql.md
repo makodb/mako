@@ -231,10 +231,18 @@ numeric table-valued argument still failing. Build24 corrects that conversion
 and adds actual pragma statement owners. Build25 matches all eight new helper
 lifecycle modes after correcting terminal busy state and exec whitespace.
 Build27 consumes the actual targeted check after schema reload and matches
-all 103 original trace modes. Ten of 11 added ALTER validation modes match;
-failed ADD COLUMN inside an explicit transaction exposes stale main/TEMP
-schema caches. Build28 adds per-target native schema undo and is under test.
-The attached rollback case also retains a diagnostic difference. See the [tracing evidence](../testing/turso-sql/trace-v2.md).
+all 103 original trace modes. Build28 adds per-target native schema undo and
+also matches all 11 added ALTER validation modes. The broader run passes
+24,470 SQL cases, 1,882 core tests, 18 binding tests and 204 integration tests.
+One inherited error-message expectation differs from both SQLite references;
+one new binding lint finding also remains. Build29 corrects those two findings
+and implements actual schema-retry profiling, catalog reads and retained
+connection diagnostics. All three new retry modes, 103 original trace modes
+and 11 ALTER validation modes match; broader checks are running. A separate
+rollback-cache gap remains: SQLite retains failed-DDL metadata through preparation and COMMIT,
+then reloads on the next storage access. The correction must preserve valid
+commit publication while delaying that metadata refresh. See the
+[tracing evidence](../testing/turso-sql/trace-v2.md).
 
 The corrected broader native run also times out in the original function-access
 origin case after 199 of 264 matching observations. Its history, binary identities,

@@ -1,17 +1,17 @@
 # SQLite tracing over Turso
 
-Status: isolated build27 matches all 103 original differential modes in
-1,298 observations, including ALTER CHECK's actual helper execution. Ten of
-11 added ALTER validation cases match. Failure inside an explicit transaction
-leaves stale main or TEMP schema state; an attached case retains a different
-connection diagnostic. Build28 adds native statement schema undo and is under
-differential testing. Broader checks for the new helper/validation changes
-have not run. The preceding build21 passes 24,464 SQL cases, 1,882 core tests,
-18 binding tests and 204 integration tests, retaining 873 SQL skips and nine
-core ignores. Its core lint comparison matches the 104 preserved baseline
-findings, and strict binding lint passes. These drafts are outside the
-integrated frontend patch series and have not been qualified against native
-Mako storage.
+Status: isolated build28 matches all 103 original differential modes in
+1,298 observations and all 11 added ALTER validation cases. Its broader run
+passes 24,470 SQL cases, 1,882 core tests, 18 binding tests and 204 integration
+tests, with 873 SQL skips and nine core ignores. One inherited SQL diagnostic
+expectation and one new binding lint finding fail. Both SQLite references
+confirm the new ALTER diagnostic; the expectation is corrected separately.
+Core lint matches the 104 preserved baseline findings. Build29 contains the
+binding lint correction and an execution-time schema-retry correction and is
+under broader test after all 103 original modes, 11 ALTER validation modes
+and three new retry modes match. Deferred rollback-cache timing remains open
+for main, TEMP and attached databases. These drafts are outside the integrated frontend patch
+series and have not been qualified against native Mako storage.
 
 SQLite's [trace interface](https://www.sqlite.org/c3ref/c_trace.html) exposes
 the prepared statement responsible for each row event. The pinned SQLite
@@ -221,8 +221,36 @@ but its retained connection diagnostic differs.
 Build28 captures each native write target's schema staging before opening its
 statement savepoint. A successful statement rollback restores that cache and
 invalidates its cached cookie. The change does not restore unrelated database
-caches or replace the logical provider's existing schema undo. Qualification
-is in progress.
+caches or replace the logical provider's existing schema undo. All 103 original
+modes and all 11 added validation modes match. Its broader run completes with
+one inherited diagnostic expectation failure and one new binding lint finding.
+The exact WITHOUT ROWID ALTER input returns `CHECK constraint failed` in both
+SQLite references and build28. The old assertion expected an expression suffix.
+That oracle comparison supports correcting the assertion; the original failed
+run remains preserved.
+
+More precise rollback probes reveal that the eager cache restoration differs
+from SQLite. SQLite prepares the next `SELECT *` with the failed ADD COLUMN's
+two-column cache. Its first step detects the restored cookie, profiles that
+failed attempt, reloads the actual catalog and recompiles to one column. The
+reprepare counter becomes one and the connection retains `database schema has
+changed` after DONE. This also happens when COMMIT precedes the read, for main,
+TEMP and attached tables. Build28 preserves the rows and transaction state,
+but prepares one column without that retry. Keeping the stale description
+must not permit it to be published as a committed schema; that ownership
+change is still pending.
+
+An independent peer-DDL probe exposes part of the same retry path without
+statement rollback. Build28 emits a second STMT event, omits the failed
+attempt's PROFILE, adopts a shared cache without the catalog row callbacks,
+and clears the schema-change diagnostic. Both SQLite references agree in the
+ordinary, reentrant and interrupted modes. Build29 adds an event at the actual
+schema-cookie failure, profiles that attempt, reloads the main catalog through
+its real statement, and retains the successful reprepare diagnostic. It also
+uses a lexical C handle reference to address the binding lint finding while
+retaining the compiler's required explicit borrow. All three new retry modes
+match in 35 observations; the existing 103 modes and all 11 ALTER validation
+modes also match. Broader checks are running.
 
 ## Evidence and remaining work
 
@@ -315,7 +343,21 @@ The local evidence records are:
 | `sql-trace-alter-validation-diagnostic-01.json` | Subsequent read reports SQLITE_SCHEMA after failed ADD COLUMN |
 | `sql-trace-alter-validation-rollback-before-01.json` | Main/TEMP reads fail; attached rows match but its retained diagnostic differs |
 | `sql-trace-statement-schema-undo-edit-01.json` | Preserves build27 before per-target native schema undo |
-| `sql-trace-v2-build-28.json` | Captured native schema undo; differential tests running |
+| `sql-trace-v2-build-28.json` | Captured native schema undo |
+| `sql-trace-reopen-after-07.json` | All 103 original modes match, 1,298 observations |
+| `sql-trace-alter-validation-after-02.json` | All 11 added validation modes match |
+| `sql-trace-alter-validation-rollback-after-01.json` | Rows and result codes match; retained diagnostics differ in all three cases |
+| `sql-trace-alter-rollback-reprepare-before-01.json` | Main/TEMP/attached metadata and retry lifecycle differ from both SQLite references |
+| `sql-trace-alter-rollback-commit-before-01.json` | The same deferred reload is required when COMMIT precedes the read |
+| `sql-trace-validation-regressions-01.json` | 24,470 SQL passes, one diagnostic assertion failure; strict binding lint also fails |
+| `sql-trace-schema-retry-before-01.json` | Peer DDL exposes missing retry PROFILE and catalog rows |
+| `sql-trace-schema-retry-before-02.json` | Ordinary, reentrant and interrupted retry modes all differ |
+| `sql-trace-without-rowid-validation-oracle-01.json` | Both SQLite references and build28 match the exact failing ALTER input |
+| `sql-trace-schema-retry-edit-01.json` | Preserves build28 before real retry events, main reload, diagnostics, lint and oracle-backed expectation correction |
+| `sql-trace-v2-build-29.json` | Captured real schema-retry correction |
+| `sql-trace-schema-retry-after-01.json` | Three retry modes match, 35 observations |
+| `sql-trace-reopen-after-08.json` | All 103 original modes still match, 1,298 observations |
+| `sql-trace-alter-validation-after-03.json` | All 11 ALTER validation modes still match |
 
 The first internal-row probe stopped at source-identity preflight because it
 selected the library from before the existing lint cleanup. No C consumer ran.
