@@ -22,19 +22,32 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The latest corpus segment stops at its disk-space bound after 401 passes.
-Its audit verifies the repeated `window/default.sqltest` prefix and retains
-19,137 distinct case occurrences across three segments. There are 183 files
-whose completion remains unconfirmed, including the partial
-`window/frame_matrix.sqltest`. Some selected files contain only filtered
-snapshots and produce no file header. Parameterized display names can collide,
-so occurrences within a file remain separate. The previous segment's 44
-failures, six errors and two skips remain open, along with earlier failures.
-Captured sources, runners and histories remain preserved. Continuation10 is
-running the remaining selection with the same captured runner and source.
-Attempt09 stopped at its disk preflight before executing SQL. Verified inactive
-binaries now reside on the larger artifact filesystem, with their original
-paths preserved by symlinks.
+The RocksDB discovery selection has now completed across four retained
+segments. The occurrence audit covers all 601 selected files and 25,342
+unique `(file, test name, occurrence)` keys: 22,973 passes, 198 failures,
+55 errors and 2,116 skips. The repeated prefixes agree in every observed
+outcome. These are discovery results across captured segments, not a passing
+qualification of the current candidate. Snapshot filters and skips still
+limit executed coverage. The final segment contributes 4,187 passes, 131
+failures, nine errors and 2,061 skips; its source and 4,329 retained logs verify
+unchanged. The audit is `sql-full-mako-remainder-audit-10.json`.
+
+Attempt09 stopped at disk preflight before executing SQL and contributes no
+observations. Verified inactive binaries reside on the larger artifact
+filesystem, with their original paths preserved by symlinks. All failures,
+source captures, runners and histories remain retained. The next corpus task
+is to reduce the 253 failing/error occurrences to fixes, distinguishing SQLite
+behavior, logical-storage invariants, fixture import and Turso extensions.
+
+The final segment's journals identify six lateral-query timeouts at the
+unchanged 90-second limit and three legacy-view fixture import errors.
+Read-only inspection with both SQLite references reproduces the malformed
+view error. Enabling permissive schema parsing on private, read-only copies
+allows inspection of the original view text and the table's value 42 without
+changing the files. Import must preserve that malformed view row; executing
+its text as CREATE VIEW would fail again. The diagnostic records are
+`sql-corpus10-error-details-01.json`, `sql-corpus10-error-details-02.json` and
+`sql-legacy-view-fixture-inspection-01.json`.
 
 Checkpoint support now has an isolated shared-KV implementation using Mako's
 existing durable shard checkpoints. RocksDB histories pass. Masstree's first
@@ -43,7 +56,12 @@ passes fresh histories, but the original cause is unresolved. Managed membership
 changes, prepared intents, and unknown commits now pass on both engines. A
 separate Masstree recovery GET timeout remains open despite fresh passing
 histories. Final strict KV and runtime library lint pass. SQLite checkpoint
-mode and counter behavior remains unimplemented. See the
+mode and counter behavior remains unimplemented. A reduced corpus failure
+reaches `PRAGMA wal_checkpoint` inside the foreign-key deferral test and
+reports that logical-storage checkpoints are unimplemented. The same captured
+runner and unchanged fixture reproduce it on a new private history in
+`sql-corpus-fk-defer-before-01.json`. This is coverage for the bridge, not a
+separate established foreign-key defect. See the
 [checkpoint contract and gates](../testing/turso-sql/recovery-checkpoints.md).
 
 The C checkpoint API has a separate frontend draft. Build12 matches all 60
@@ -66,7 +84,7 @@ complete on both engines with five failures: two projection cases per engine
 and a RocksDB DDL timeout. All other selected checks and both owned lint runs
 pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 79
+Mainline fetch 83
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -103,15 +121,21 @@ focused native run passes 56 of 57 cases on each engine, with source hashes
 unchanged. All nine record cases, all eight aggregate-error modes, grouped
 DDL, callback-error, rollback-reader and projection checks pass. The original
 full DDL test reaches its 180-second deadline after 168 matching observations
-on RocksDB and 132 on Masstree, out of 192. Both failures remain required in
-the queued broader native run. Both engines' complete native checks,
-other frontend allocation failures and larger-record support remain open. See the
+on RocksDB and 132 on Masstree, out of 192. Both failures remain inherited in
+the completed broader native run. Other frontend allocation failures,
+larger-record support and the unresolved native timeouts remain open. See the
 [rollback correction](../testing/turso-sql/logical-write-rollback.md).
 
-The corrected broader run's first serial DDL diagnostic passes all 192
-observations on RocksDB in 124.13 seconds with the same captured executable
-and 180-second limit. The earlier timeout remains inherited as a failure.
-The corpus is still active, so this is not an idle performance baseline.
+The corrected broader run completes with source hashes unchanged. Of the
+197 remaining cases per engine, RocksDB passes 195 and times out in two;
+Masstree passes all 197. Both strict owned lint checks pass. Serial full-DDL
+diagnostics pass all 192 observations in 124.13 seconds on RocksDB and 54.95
+seconds on Masstree, using the same captured executables and 180-second limit.
+The two earlier full-DDL timeouts remain inherited failures. The run's
+`scoped_checks_passed` result is false. The corpus was active during part of
+this run, so these timings are not idle performance baselines. The terminal
+record is `sql-corrected-native-regressions-02.json`; socket observation
+finishes with 1,129 samples in `sql-native-socket-observations-02.json`.
 
 The native checkpoint run also exposes an existing compound-sort regression.
 The integrated parent and checkpoint draft both evaluate an unused UNION ALL
@@ -123,8 +147,8 @@ projection observations, 24,478 frontend SQL tests and the focused Rust checks.
 All six original projection groups now pass on both Mako engines, with 610
 observations per engine. The combined candidate passes all 24,478 standalone
 SQL cases, 508 integration cases and the checkpoint allocation regression;
-native checks are still running and the separate rollback regression above
-prevents integration. See the
+the later corrected candidate includes the rollback fix above, but its
+unresolved native timeouts still prevent qualification. See the
 [compound order correction](../testing/turso-sql/compound-order-elision.md).
 
 The earlier combined native run also finds a fixture-setup failure with a
@@ -162,31 +186,64 @@ and local completion plus the other participant's PrepareWriter. A fresh copy
 recovers the original Commit and reads the expected empty catalog. All four
 saved-history recoveries pass with original files unchanged. The initial
 recovery setup failures remain preserved. The corrected broader native run
-has started after those recoveries, using a new artifact directory and the
-same deadlines. See the [recovery evidence](../testing/turso-sql/saved-transaction-recovery.md).
+completes after those recoveries, using a new artifact directory and the
+same deadlines. Those fresh results do not explain the historical RPC failures. See the [recovery evidence](../testing/turso-sql/saved-transaction-recovery.md).
 
-The separate `sqlite3_trace_v2` draft now matches 54 of 56 differential modes.
-Its C handle owns the actual internal schema statement, preserving row data,
-metadata, enumeration and lifetime across I/O yields. All 39 original modes,
-five CREATE inspection modes and ten internal-handle lifecycle modes pass.
-ALTER and reopened-schema tracing remain open. The new source passes 24,464
-SQL cases, 1,882 core tests, 18 binding tests, 126 lifecycle/transaction tests,
-strict binding lint and PostgreSQL compilation. The 873 SQL skips, nine core
-ignores and 104 failing core lint diagnostics are unchanged. Source hashes
-match at completion. It remains outside the integrated patch series and
-still needs native-provider qualification. See the
+The separate `sqlite3_trace_v2` draft now matches 78 of 81 differential modes,
+with 1,113 observations in the matching modes. Its C handle owns the actual
+internal schema statement. ALTER rebuilds catalog objects through that
+statement, exposing tables and explicit indexes after their row callbacks
+return. Nested queries, rollback, temporary triggers and configured attachments
+match the SQLite references. Interrupted native writers now roll back their
+transaction. Reopened-schema tracing, CHECK validation's helper query and the
+standalone C binding's default ATTACH feature gate remain open.
+
+Broader checks of build15 caught two regressions: schema reload lost inherited
+domain defaults for existing short records. The correction retains those
+defaults while resolving column types. Build16 passes all 171 cases in the two
+affected SQL files and the 81-mode C comparison above. Its full regression
+suite then catches four catalog rename failures: automatic indexes installed
+after explicit indexes reverse SQLite's index enumeration order. The captured
+runner reproduces those failures. The full run ends at 24,460 passes and four
+failures, retaining 873 skips. Build17's ordering correction then passes
+all 24,464 SQL cases, 1,882 core tests, 18 binding tests and 204 integration
+tests. PostgreSQL compilation and strict binding lint pass, while core lint
+retains the same 104 baseline findings. The 81-mode C comparison still has
+78 matches. Build15 and build16's failures remain recorded. Build18 adds actual
+schema-loader statement ownership and fixes the original reopen case, eight
+of nine lifecycle modes and the reentrant view case. Interrupted prepare has
+the wrong result code, and index publication is delayed. Additional probes
+reproduce automatic and expression-index visibility gaps; the standalone
+WITHOUT ROWID case stops at its existing feature gate. Build19 fixes the interrupted-prepare result and ordinary/expression index
+visibility. It matches 91 of 96 modes in 1,237 observations. The two new
+automatic-index cases differ before their roots load; the broader regression
+suite is running. These drafts have not been integrated or qualified against
+native Mako storage. See the
 [tracing evidence](../testing/turso-sql/trace-v2.md).
 
+The corrected broader native run also times out in the original function-access
+origin case after 199 of 264 matching observations. Its history, binary identities,
+output and sampled socket metadata are preserved in
+`sql-corrected-origin-timeout-01.json`. The 180-second deadline is unchanged;
+partial matches do not qualify the case. A window-access case also reaches its
+32 matching observations and success marker, but the enclosing native process
+times out. That separate history is retained in
+`sql-corrected-window-access3-timeout-01.json`. Only 28 files remain after
+interrupted cleanup, so this second copy is incomplete; its limits are recorded
+in `sql-corrected-window-access3-history-limit-01.json`. Both timeout causes
+remain open.
+
 The broader RocksDB-backed Mako corpus reached 9,254 passes, 23 failures,
-40 errors and 53 skips before its four-hour discovery bound. It stopped within
-`parenthesized-joins.sqltest`, so the full selection remains incomplete. The
+40 errors and 53 skips before its four-hour discovery bound. That earlier segment stopped within
+`parenthesized-joins.sqltest`; the four-segment audit above now covers the full
+selected file inventory. The
 terminal audit verifies the frozen sources, captured runner, fixtures and logs.
 It also corrects the driver's counters, which missed ANSI-colored status
 markers. `sql-full-mako-discovery-05.json` retains the original result;
 `sql-full-mako-discovery-audit-05.json` records the verified counts and every
-failure, error and skip. Next, diagnose the functional failures and continue
-the unexecuted selection without changing expectations or treating skips as
-passes.
+failure, error and skip. The retained continuations complete discovery;
+functional failures still require fixes without changing expectations or
+treating skips as passes.
 
 Initialization diagnostics now retain the underlying storage message alongside
 the SQL description, error kind and transaction identity. The regression first

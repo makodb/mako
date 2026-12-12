@@ -106,3 +106,21 @@ three attached CDC histories and private `page_count`. These remain open;
 `/build/logs/sql-private-attachment-corpus-discovery-01.json` records the failed
 results, source hashes, exact executables, SQL traces and native artifact roots.
 The selected corpus is not qualified yet.
+
+The later RocksDB discovery campaign now reaches the end of all 601 selected
+files across four captured segments. Its verified inventory contains 25,342
+distinct file/name/occurrence keys: 22,973 passes, 198 failures, 55 errors and
+2,116 skips. Repeated prefixes preserve the same outcomes, including 183
+observations repeated in the final segment. Parameter-expanded names that
+collide remain separate occurrences. The audit verifies 5,055 source files
+and 4,329 logs for that segment; the earlier segment audits retain their own
+source and runner identities. This inventory does not qualify one combined
+candidate or turn filtered snapshots and skips into executed tests.
+
+`sql-full-mako-remainder-audit-10.json` records the combined inventory and all
+253 failing/error occurrences. Segment10 finishes normally with test-failure
+status after 4,187 passes, 131 failures, nine errors and 2,061 skips. Segment09
+stopped before SQL at its disk preflight and contributes no observations.
+The captured inputs and original failures remain unchanged. Next, reduce
+SQLite behavior differences, logical-storage invariants, fixture-import
+errors and Turso extension differences into separately testable work.
