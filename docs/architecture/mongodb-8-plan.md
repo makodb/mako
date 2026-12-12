@@ -7521,3 +7521,41 @@ checks, and 87 Node scenarios. It is not a completed full-suite result. Duplicat
 fields, additional BSON and schema combinations, parser and diagnostic limits,
 query planning, explain output, cache behavior and resource audits remain open.
 Complete MongoDB 8.0 compatibility remains unfinished.
+
+
+## Duplicate JSON Schema keywords
+
+Collection creation and find queries now return MongoDB's parser errors for
+duplicate schema keywords. The wire decoder admits duplicate keys only at
+identified schema objects. It traverses logical query expressions, elemMatch,
+not and nested schema grammar without admitting duplicates in literal values
+or property-name maps. Schema parsing checks unknown, unsupported and duplicate
+keywords in source order before validating keyword values.
+
+The BSON document decoder retains original field names only when keys repeat.
+Clones share that metadata; mutation clears it. Document value equality and
+ordinary serialization remain unchanged. A boxed serializer error payload
+keeps recursive serialization within the existing thread stack at the original
+maximum document depth. Error details and depth limits are unchanged.
+
+The new matrix compares 1260 cases with MongoDB 8.0.38. It covers repeated
+keywords, nested properties and ordering against unknown keywords or invalid
+annotations in create.validator and find.filter. A native fixture replays the
+same captured parser responses. The previous checkpoint's 1260 transport
+failures remain archived. The first candidate's native depth failure and its
+debugger trace are retained as failed and diagnostic evidence.
+
+This checkpoint passes 109501 distinct targeted Python checks, 394 distinct
+native tests and all 87 Node scenarios. The depth regression runs once before
+the normal native suite and again within it, giving 395 native executions.
+The targeted BSON and sorting gate contributes 17858 checks, including 343
+wire-depth checks. Repeated protocol and session-activity checks are excluded
+from the distinct Python total. Existing schema, validation, unique-index,
+shared command and session matrices remain passing.
+
+The registered full expectation is 1997126 Python checks, including 24 safety
+checks, and 87 Node scenarios. It is not a completed full-suite result. Other
+command contexts, duplicate property names, literal BSON descendants, further
+schema combinations, parser and diagnostic limits, query planning, explain
+output and cache behavior remain open. Complete MongoDB 8.0 compatibility
+remains unfinished.

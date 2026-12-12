@@ -2,8 +2,7 @@ use serde::{ser::Impossible, Serialize};
 
 use crate::{
     ser::{write_cstring, write_i32, Error, Result},
-    to_bson,
-    Bson,
+    to_bson, Bson,
 };
 
 use super::Serializer;
@@ -185,7 +184,7 @@ struct KeySerializer<'a> {
 
 impl KeySerializer<'_> {
     fn invalid_key<T: Serialize>(v: T) -> Error {
-        Error::InvalidDocumentKey(to_bson(&v).unwrap_or(Bson::Null))
+        Error::InvalidDocumentKey(Box::new(to_bson(&v).unwrap_or(Bson::Null)))
     }
 }
 

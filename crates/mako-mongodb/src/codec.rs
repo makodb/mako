@@ -43,6 +43,41 @@ pub(crate) fn reply_value_size(value: &Bson) -> Result<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn serializer_errors_keep_key_details_without_embedding_full_bson_values() {
+        use std::collections::BTreeMap;
+        let error = bson::to_vec(&BTreeMap::from([(1, 2)])).unwrap_err();
+        assert_eq!(error.to_string(), "Invalid map key type: 1");
+        match error {
+            bson::ser::Error::InvalidDocumentKey(value) => assert_eq!(*value, bson::Bson::Int32(1)),
+            other => panic!("unexpected serializer error: {other}"),
+        }
+        assert!(std::mem::size_of::<bson::ser::Error>() < std::mem::size_of::<bson::Bson>());
+    }
+
+    #[test]
+    fn duplicate_source_names_survive_clone_without_changing_value_equality() {
+        let source = bson::Document::from_source_fields([
+            (bson::FieldName::from("a"), bson::Bson::Int32(1)),
+            (bson::FieldName::from("b"), bson::Bson::Int32(2)),
+            (bson::FieldName::from("a"), bson::Bson::Int32(3)),
+            (bson::FieldName::from("c"), bson::Bson::Int32(4)),
+        ]);
+        assert_eq!(source, bson::doc! {"a":3,"b":2,"c":4});
+        let mut copy = source.clone();
+        let names = copy
+            .source_field_names()
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["a", "b", "a", "c"]);
+        copy.insert("a", 5);
+        assert!(copy.source_field_names().is_none());
+        assert_eq!(source.source_field_names().unwrap().len(), 4);
+        assert_eq!(source.get_i32("a"), Ok(3));
+    }
+
     use super::*;
     use bson::{doc, JavaScriptCodeWithScope, Regex};
 

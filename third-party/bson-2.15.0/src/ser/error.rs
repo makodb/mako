@@ -12,7 +12,7 @@ pub enum Error {
     Io(Arc<io::Error>),
 
     /// A key could not be serialized to a BSON string.
-    InvalidDocumentKey(Bson),
+    InvalidDocumentKey(Box<Bson>),
 
     /// An invalid string was specified.
     InvalidCString(String),

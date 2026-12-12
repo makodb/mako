@@ -197,7 +197,12 @@ impl Schema {
             "enum",
         ];
         let mut keywords = source.iter().collect::<Vec<_>>();
-        for (field, _) in &keywords {
+        let fields = source.source_field_names().map_or_else(
+            || source.keys().collect::<Vec<_>>(),
+            |names| names.iter().collect(),
+        );
+        let mut seen = BTreeSet::new();
+        for field in fields {
             let name = field.as_str().unwrap_or("");
             if !ORDER.contains(&name) {
                 return Err(parse_error(
@@ -210,6 +215,11 @@ impl Schema {
                         format!("Unknown $jsonSchema keyword: {field}")
                     },
                 ));
+            }
+            if !seen.insert(field) {
+                return Err(parse_error(format!(
+                    "Duplicate $jsonSchema keyword: {field}"
+                )));
             }
         }
         keywords.sort_by_key(|(field, _)| {

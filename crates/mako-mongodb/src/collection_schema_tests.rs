@@ -221,3 +221,40 @@ fn captured_schema_semantic_precedence() {
         "semantic precedence differences: {differences:?}"
     );
 }
+
+#[test]
+fn captured_schema_duplicate_keywords() {
+    let mut differences = Vec::new();
+    let mut count = 0;
+    for (index, line) in include_str!("../tests/fixtures/schema_duplicates.hex")
+        .lines()
+        .enumerate()
+    {
+        count += 1;
+        let (schema, response) = line.split_once('\t').unwrap();
+        let expected = decode(response);
+        let raw: Vec<u8> = schema
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let actual = Schema::parse(&Bson::Document(crate::codec::decode(&raw).unwrap()), 0);
+        let matched = match actual {
+            Ok(_) => expected.get_f64("ok") == Ok(1.0),
+            Err(error) => {
+                expected.get_i32("code") == Ok(error.code)
+                    && expected.get_str("codeName") == Ok(error.name)
+                    && expected.get_str("errmsg").ok().map(str::as_bytes)
+                        == Some(error.message.as_slice())
+            }
+        };
+        if !matched {
+            differences.push(index);
+        }
+    }
+    assert_eq!(count, 1260);
+    assert!(
+        differences.is_empty(),
+        "duplicate keyword differences: {differences:?}"
+    );
+}

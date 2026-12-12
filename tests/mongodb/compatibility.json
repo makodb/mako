@@ -970,7 +970,11 @@
         "tests/mongodb/schema_semantic_precedence_cases.py",
         "tests/mongodb/schema_precedence_provenance.json",
         "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
-        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex",
+        "tests/mongodb/schema_duplicate_cases.py",
+        "tests/mongodb/schema_duplicate_provenance.json",
+        "crates/mako-mongodb/src/wire_schema.rs",
+        "crates/mako-mongodb/tests/fixtures/schema_duplicates.hex"
       ]
     },
     "createIndexes": {
@@ -1920,7 +1924,11 @@
         "tests/mongodb/schema_semantic_precedence_cases.py",
         "tests/mongodb/schema_precedence_provenance.json",
         "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
-        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex",
+        "tests/mongodb/schema_duplicate_cases.py",
+        "tests/mongodb/schema_duplicate_provenance.json",
+        "crates/mako-mongodb/src/wire_schema.rs",
+        "crates/mako-mongodb/tests/fixtures/schema_duplicates.hex"
       ]
     },
     "findAndModify": {
@@ -3437,10 +3445,15 @@
         "tests/mongodb/schema_semantic_precedence_cases.py",
         "tests/mongodb/schema_precedence_provenance.json",
         "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
-        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex",
+        "tests/mongodb/schema_duplicate_cases.py",
+        "tests/mongodb/schema_duplicate_provenance.json",
+        "crates/mako-mongodb/src/wire_schema.rs",
+        "crates/mako-mongodb/tests/fixtures/schema_duplicates.hex"
       ],
       "gaps": [
-        "Remaining BSON values, schema combinations, duplicate fields, parser limits and error-size behavior need further audits.",
+        "Duplicate schema keywords have captured coverage for create.validator and find.filter; other commands, duplicate property names and literal BSON descendants need audits.",
+        "Remaining BSON values, schema combinations, parser limits and error-size behavior need further audits.",
         "MongoDB schema lowering, explain output, query planning and cache behavior remain incomplete.",
         "Authorization, distributed execution and the complete operator audit remain pending."
       ]
@@ -7155,7 +7168,8 @@
     "Session TTL repair keeps its normalized specification and ordered description consistent. The captured 72cb7e605 full-run failure is retained and recovery is verified against its stopped database. Passed 35510 distinct targeted Python checks, 383 native tests and 85 Node scenarios. The registered expectation is unchanged; complete compatibility remains false.",
     "Collection validation passes 2773 new reference comparisons, 78091 distinct targeted Python checks, 386 native tests and 86 Node scenarios. Query validators, strict/moderate/off levels, error/warn actions and write bypass are covered by the captured matrices. JSON Schema supports initial required/properties/bsonType constraints; the standalone query operator and remaining keywords still need work. The registered full expectation is 1983574 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/collection_validator_provenance.json.",
     "JSON Schema execution passes 5892 new reference comparisons, 83983 distinct targeted Python checks, 389 native tests and 87 Node scenarios. The captured cases cover documented keyword families, query consumers, validation diagnostics and object-order-insensitive equality. The registered full expectation is 1989466 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_keyword_provenance.json.",
-    "JSON Schema parser precedence passes 6400 new reference comparisons, 90383 distinct targeted Python checks, 391 native tests and 87 Node scenarios. Recognized keywords follow fixed validation phases; unknown keywords retain source-order rejection. Non-finite divisors are checked in the numeric phase. The registered full expectation is 1995866 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_precedence_provenance.json."
+    "JSON Schema parser precedence passes 6400 new reference comparisons, 90383 distinct targeted Python checks, 391 native tests and 87 Node scenarios. Recognized keywords follow fixed validation phases; unknown keywords retain source-order rejection. Non-finite divisors are checked in the numeric phase. The registered full expectation is 1995866 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_precedence_provenance.json.",
+    "Duplicate JSON Schema keywords pass 1260 new reference comparisons, 109501 distinct targeted Python checks, 394 distinct native tests and 87 Node scenarios. Captured command scope is create.validator and find.filter. Native execution includes one repeated depth check, for 395 executions. The registered full expectation is 1997126 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_duplicate_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

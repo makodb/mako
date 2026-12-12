@@ -7,6 +7,9 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
 
+#[path = "wire_schema.rs"]
+mod schema;
+
 pub const OP_REPLY: i32 = 1;
 pub const OP_QUERY: i32 = 2004;
 pub const OP_COMPRESSED: i32 = 2012;
@@ -611,11 +614,17 @@ impl<'a> Input<'a> {
                 }
             }
         }
+        let schema_documents = if ordered.is_some() {
+            schema::documents(raw)?
+        } else {
+            HashSet::new()
+        };
         if !validate_document(
             raw,
             0,
             preserve_duplicates,
             &ordered_documents,
+            &schema_documents,
             collection_read,
         )? {
             *command_error = Some(Error::new(
@@ -639,6 +648,7 @@ fn validate_document(
     depth: usize,
     preserve_duplicates: bool,
     ordered_documents: &[&bson::RawDocument],
+    schema_documents: &HashSet<usize>,
     read_metadata_duplicates: bool,
 ) -> io::Result<bool> {
     if depth > MAX_WIRE_DEPTH {
@@ -648,17 +658,25 @@ fn validate_document(
         || ordered_documents
             .iter()
             .any(|raw| std::ptr::eq(*raw, document));
+    let schema_duplicates = schema_documents.contains(&(document.as_bytes().as_ptr() as usize));
     let mut fields = HashSet::new();
     for element in document.iter_elements() {
         let element = element.map_err(|error| invalid(error.to_string()))?;
         if !preserve_duplicates
+            && !schema_duplicates
             && !fields.insert(element.key_bytes())
             && !(read_metadata_duplicates
                 && matches!(element.key_bytes(), b"readConcern" | b"$readPreference"))
         {
             return Err(invalid("duplicate BSON field"));
         }
-        if !validate_element(element, depth, preserve_duplicates, ordered_documents)? {
+        if !validate_element(
+            element,
+            depth,
+            preserve_duplicates,
+            ordered_documents,
+            schema_documents,
+        )? {
             return Ok(false);
         }
     }
@@ -670,6 +688,7 @@ fn validate_element(
     depth: usize,
     preserve_duplicates: bool,
     ordered_documents: &[&bson::RawDocument],
+    schema_documents: &HashSet<usize>,
 ) -> io::Result<bool> {
     // The structural validator has already checked these scalar payloads.
     // The client BSON model cannot decode all server-accepted legacy bytes.
@@ -699,6 +718,7 @@ fn validate_element(
             depth + 2,
             preserve_duplicates,
             ordered_documents,
+            schema_documents,
             false,
         );
     }
@@ -709,6 +729,7 @@ fn validate_element(
         depth,
         preserve_duplicates,
         ordered_documents,
+        schema_documents,
     )
 }
 
@@ -717,6 +738,7 @@ fn validate_value(
     depth: usize,
     preserve_duplicates: bool,
     ordered_documents: &[&bson::RawDocument],
+    schema_documents: &HashSet<usize>,
 ) -> io::Result<bool> {
     match value {
         bson::RawBsonRef::Document(document) => validate_document(
@@ -724,6 +746,7 @@ fn validate_value(
             depth + 1,
             preserve_duplicates,
             ordered_documents,
+            schema_documents,
             false,
         ),
         bson::RawBsonRef::Array(array) => {
@@ -739,6 +762,7 @@ fn validate_value(
                     depth + 1,
                     preserve_duplicates,
                     ordered_documents,
+                    schema_documents,
                 )? {
                     return Ok(false);
                 }
@@ -751,6 +775,7 @@ fn validate_value(
             depth + 2,
             preserve_duplicates,
             ordered_documents,
+            schema_documents,
             false,
         ),
         _ => Ok(true),

@@ -10,16 +10,15 @@ use std::{
     ops::Index,
 };
 
-use ahash::RandomState;
 use crate::FieldName;
+use ahash::RandomState;
 use indexmap::IndexMap;
 
 use crate::{
     bson::{Array, Bson, Timestamp},
     oid::ObjectId,
     spec::BinarySubtype,
-    Binary,
-    Decimal128,
+    Binary, Decimal128,
 };
 
 /// Error to indicate that either a value was empty or it contained an unexpected
@@ -59,10 +58,17 @@ impl Display for ValueAccessError {
 impl error::Error for ValueAccessError {}
 
 /// A BSON document represented as an associative HashMap with insertion ordering.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 #[cfg_attr(feature = "hashable", derive(Eq))]
 pub struct Document {
     inner: IndexMap<FieldName, Bson, RandomState>,
+    source_field_names: Option<std::sync::Arc<Vec<FieldName>>>,
+}
+
+impl PartialEq for Document {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
 }
 
 impl Default for Document {
@@ -254,7 +260,40 @@ impl Document {
     pub fn new() -> Document {
         Document {
             inner: IndexMap::default(),
+            source_field_names: None,
         }
+    }
+
+    /// Decode fields while retaining their original names when keys repeat.
+    /// Values keep the map's ordinary last-value semantics. Ordered parsers can
+    /// inspect the names before using those values. Mutating the map discards
+    /// this source metadata.
+    pub fn from_source_fields(fields: impl IntoIterator<Item = (FieldName, Bson)>) -> Self {
+        let mut document = Self::new();
+        let mut names: Option<Vec<FieldName>> = None;
+        for (key, value) in fields {
+            let (index, previous) = document.inner.insert_full(key, value);
+            if names.is_none() && previous.is_some() {
+                names = Some(document.inner.keys().cloned().collect());
+            }
+            if let Some(names) = &mut names {
+                names.push(
+                    document
+                        .inner
+                        .get_index(index)
+                        .expect("inserted field")
+                        .0
+                        .clone(),
+                );
+            }
+        }
+        document.source_field_names = names.map(std::sync::Arc::new);
+        document
+    }
+
+    /// Original field order, including repeated names, for an unmodified decode.
+    pub fn source_field_names(&self) -> Option<&[FieldName]> {
+        self.source_field_names.as_deref().map(Vec::as_slice)
     }
 
     /// Gets an iterator over the entries of the map.
@@ -264,6 +303,7 @@ impl Document {
 
     /// Gets an iterator over pairs of keys and mutable values.
     pub fn iter_mut(&mut self) -> IterMut {
+        self.source_field_names = None;
         IterMut {
             inner: self.inner.iter_mut(),
         }
@@ -271,6 +311,7 @@ impl Document {
 
     /// Clears the document, removing all values.
     pub fn clear(&mut self) {
+        self.source_field_names = None;
         self.inner.clear();
     }
 
@@ -281,6 +322,7 @@ impl Document {
 
     /// Gets a mutable reference to the Bson corresponding to the key
     pub fn get_mut(&mut self, key: impl AsRef<[u8]>) -> Option<&mut Bson> {
+        self.source_field_names = None;
         self.inner.get_mut(key.as_ref())
     }
 
@@ -453,7 +495,10 @@ impl Document {
 
     /// Get a mutable reference to a time stamp value for this key if it exists and has the correct
     /// type.
-    pub fn get_timestamp_mut(&mut self, key: impl AsRef<[u8]>) -> ValueAccessResult<&mut Timestamp> {
+    pub fn get_timestamp_mut(
+        &mut self,
+        key: impl AsRef<[u8]>,
+    ) -> ValueAccessResult<&mut Timestamp> {
         match self.get_mut(key) {
             Some(&mut Bson::Timestamp(ref mut timestamp)) => Ok(timestamp),
             Some(_) => Err(ValueAccessError::UnexpectedType),
@@ -563,17 +608,24 @@ impl Document {
     /// Sets the value of the entry with the OccupiedEntry's key,
     /// and returns the entry's old value. Accepts any type that
     /// can be converted into Bson.
-    pub fn insert<KT: Into<FieldName>, BT: Into<Bson>>(&mut self, key: KT, val: BT) -> Option<Bson> {
+    pub fn insert<KT: Into<FieldName>, BT: Into<Bson>>(
+        &mut self,
+        key: KT,
+        val: BT,
+    ) -> Option<Bson> {
+        self.source_field_names = None;
         self.inner.insert(key.into(), val.into())
     }
 
     /// Takes the value of the entry out of the document, and returns it.
     /// Computes in **O(n)** time (average).
     pub fn remove(&mut self, key: impl AsRef<[u8]>) -> Option<Bson> {
+        self.source_field_names = None;
         self.inner.shift_remove(key.as_ref())
     }
 
     pub fn entry(&mut self, k: impl Into<FieldName>) -> Entry {
+        self.source_field_names = None;
         match self.inner.entry(k.into()) {
             indexmap::map::Entry::Occupied(o) => Entry::Occupied(OccupiedEntry { inner: o }),
             indexmap::map::Entry::Vacant(v) => Entry::Vacant(VacantEntry { inner: v }),

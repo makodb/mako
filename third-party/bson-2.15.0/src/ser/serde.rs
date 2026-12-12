@@ -1,14 +1,6 @@
 use serde::ser::{
-    self,
-    Error as SerdeError,
-    Serialize,
-    SerializeMap,
-    SerializeSeq,
-    SerializeStruct,
-    SerializeStructVariant,
-    SerializeTuple,
-    SerializeTupleStruct,
-    SerializeTupleVariant,
+    self, Error as SerdeError, Serialize, SerializeMap, SerializeSeq, SerializeStruct,
+    SerializeStructVariant, SerializeTuple, SerializeTupleStruct, SerializeTupleVariant,
 };
 
 use crate::{
@@ -21,8 +13,7 @@ use crate::{
     serde_helpers::HUMAN_READABLE_NEWTYPE,
     spec::BinarySubtype,
     uuid::UUID_NEWTYPE_NAME,
-    Binary,
-    Decimal128,
+    Binary, Decimal128,
 };
 
 use super::{to_bson_with_options, Error};
@@ -62,8 +53,12 @@ impl Serialize for Bson {
         match self {
             Bson::Double(v) => serializer.serialize_f64(*v),
             Bson::String(v) => serializer.serialize_str(v),
-            Bson::RawString(_) => Err(ser::Error::custom("raw BSON strings require the server codec")),
-            Bson::RawLegacy(_) => Err(ser::Error::custom("raw legacy BSON values require the server codec")),
+            Bson::RawString(_) => Err(ser::Error::custom(
+                "raw BSON strings require the server codec",
+            )),
+            Bson::RawLegacy(_) => Err(ser::Error::custom(
+                "raw legacy BSON values require the server codec",
+            )),
             Bson::Array(v) => v.serialize(serializer),
             Bson::Document(v) => v.serialize(serializer),
             Bson::Boolean(v) => serializer.serialize_bool(*v),
@@ -561,7 +556,7 @@ impl SerializeMap for MapSerializer {
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> crate::ser::Result<()> {
         self.next_key = match to_bson_with_options(&key, self.options.clone())? {
             Bson::String(s) => Some(s),
-            other => return Err(Error::InvalidDocumentKey(other)),
+            other => return Err(Error::InvalidDocumentKey(Box::new(other))),
         };
         Ok(())
     }

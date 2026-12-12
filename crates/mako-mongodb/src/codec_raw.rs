@@ -65,7 +65,7 @@ fn values(raw: &RawDocument, depth: usize) -> Result<Vec<(FieldName, Bson)>> {
 }
 
 fn document(raw: &RawDocument, depth: usize) -> Result<Document> {
-    Ok(values(raw, depth)?.into_iter().collect())
+    Ok(Document::from_source_fields(values(raw, depth)?))
 }
 fn values_from_array(bytes: &[u8], depth: usize) -> Result<Vec<Bson>> {
     Ok(
