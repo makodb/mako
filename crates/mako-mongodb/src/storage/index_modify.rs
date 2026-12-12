@@ -155,6 +155,10 @@ impl DocumentTransaction<'_> {
             .map(|change| select(&metadata, change, database, collection))
             .transpose()?;
         request.collection_options()?;
+        let context = crate::expression::Context::with_cluster_time(self.clock.current())
+            .with_database(database)
+            .with_api_strict(request.strict);
+        let validation_changed = self.apply_validation_options(&mut metadata, request, &context)?;
         let mut reply = Document::new();
         if let (Some(position), Some(change)) = (selected, &request.index) {
             if position == 0 {
@@ -167,6 +171,13 @@ impl DocumentTransaction<'_> {
                         "Location9037800",
                         "Should not be refreshing the _id index",
                     ));
+                }
+                if validation_changed && !request.dry_run {
+                    self.inner.put(
+                        self.table,
+                        &catalog_key(database, collection)?,
+                        &metadata.encode()?,
+                    )?;
                 }
                 return Ok(doc! {"ok":1.0});
             }
@@ -259,6 +270,13 @@ impl DocumentTransaction<'_> {
                         collection.into(),
                     ));
             }
+        }
+        if validation_changed {
+            self.inner.put(
+                self.table,
+                &catalog_key(database, collection)?,
+                &metadata.encode()?,
+            )?;
         }
         reply.insert("ok", 1.0);
         Ok(reply)

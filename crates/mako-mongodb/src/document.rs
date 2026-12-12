@@ -1219,6 +1219,7 @@ impl Context {
             documents,
             ordered,
             bypass_timestamps: bypass,
+            bypass_validation,
             acknowledged,
             ..
         } = write_request::Request::parse(command, "insert")?;
@@ -1248,6 +1249,7 @@ impl Context {
             }
             for (index, prepared) in group {
                 match self.engine.store.transaction(&mut self.worker, |tx| {
+                    tx.bypass_document_validation(bypass_validation);
                     tx.insert_prepared(database, collection, &prepared)
                 }) {
                     Ok(_) => inserted += 1,
@@ -1301,6 +1303,7 @@ impl Context {
             ordered,
             strict,
             bypass_timestamps: bypass,
+            bypass_validation,
             acknowledged,
             ..
         } = write_request::Request::parse(command, "update")?;
@@ -1362,6 +1365,7 @@ impl Context {
                     upsert,
                     strict,
                     bypass_timestamps: bypass,
+                    bypass_validation,
                     deadline: None,
                 }
                 .prepare(&self.engine.store, &context)?;
@@ -1481,6 +1485,7 @@ impl Context {
                     upsert: false,
                     strict,
                     bypass_timestamps: true,
+                    bypass_validation: false,
                     deadline: None,
                 }
                 .prepare(&self.engine.store, &context)?;

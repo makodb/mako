@@ -72,6 +72,11 @@ not claim full API support.
 
 ## Implemented subset
 
+- Collection query validators with strict/moderate/off levels, error/warn actions,
+  write bypass and durable catalog options. Initial JSON Schema validation covers
+  required fields, properties and BSON types. Remaining schema keywords, the
+  standalone query operator and the full validation audit remain pending.
+
 - MongoDB 8.0 `bulkWrite` across namespaces, including inserts, replacements,
   pipeline/modifier updates, deletes, upserts, command bindings and literal
   operation constants. The complete typed envelope is checked before writes;
@@ -585,7 +590,8 @@ not claim full API support.
   uniqueness on ready indexes selected by name or key pattern. Preparation blocks
   new duplicate keys, conversion checks existing duplicates, and dry runs preserve
   metadata. Combined index changes commit atomically and preserve open cursor
-  identities. Other collection options and the remaining command audit are pending.
+  identities. Collection validation options persist with these changes. Other
+  collection options and the remaining command audit are pending.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
@@ -2998,3 +3004,43 @@ Evidence is recorded in `tests/mongodb/index_information_repair_provenance.json`
 The registered full-suite expectation remains 1980801 Python checks, including
 24 safety checks, and 85 Node scenarios. A full run of the repaired checkpoint is
 still required. Complete compatibility and the inventory audit remain unfinished.
+
+
+## Collection validation
+
+`create` and `collMod` accept `validator`, `validationLevel` and
+`validationAction`. Catalog format 3 persists these options with collection
+identity and indexes. Existing catalog formats remain readable. Creation retains
+whether defaults were supplied explicitly; modifying validation options records
+the effective defaults. `listCollections` returns the retained options.
+
+Writes enforce query validators in the storage transaction before changing
+records or indexes. Strict validation checks inserts and modified documents.
+Moderate validation allows an already-invalid document to remain invalid, while
+still checking inserts and changes to previously valid documents. No-op updates
+retain the reference behavior. Off disables validation; warn admits a rejected
+document and logs its diagnostic. Ordinary writes, bulk writes and
+findAndModify carry `bypassDocumentValidation` through to their transactions.
+
+Failure replies preserve the original predicate, failing identifier, clause
+indices and considered BSON values. Covered predicates include comparisons,
+type and existence checks, membership, regex, modulo, array and bit predicates,
+logical combinations, dotted paths and expressions. Expression execution errors
+become validation diagnostics; cancellation and deadlines still propagate.
+Initial JSON Schema validation covers `required`, `properties` and `bsonType`.
+Other schema keywords and general `$jsonSchema` query support remain pending.
+
+The checkpoint passes 2773 new comparisons against MongoDB 8.0.38, 78091
+distinct targeted Python checks, 386 native tests and all 86 Node driver
+scenarios. The Python total includes unique-index regressions, 75 shared groups
+and the session suite, with repeated protocol and session-activity checks
+excluded. Native tests compare 104 option cases and 629 validation outcomes as
+BSON, and exercise transaction rollback, bypass isolation and durable reopen.
+The first candidate's 48 command differences, two failing native tests and
+Clippy findings remain retained with its source and diagnostic build.
+
+The registered full expectation is 1983574 Python checks, including 24 safety
+checks, and 86 Node scenarios. It is not a completed full-suite result.
+Remaining validator syntax, error-size limits, protected namespaces, remaining schema
+keywords, combined option precedence, authorization and distributed execution
+still need work. Complete MongoDB 8.0 compatibility remains unfinished.

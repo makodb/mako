@@ -11,6 +11,8 @@ mod catalog;
 mod codec;
 mod collation;
 mod collection_stats;
+mod collection_validation_options;
+mod collection_validator;
 pub mod command;
 mod command_catalog;
 mod command_listing;

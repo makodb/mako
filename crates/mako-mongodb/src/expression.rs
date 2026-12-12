@@ -532,6 +532,13 @@ impl Expression {
                         message.push(b'\'');
                         Error::from_bytes(168, "InvalidPipelineOperator", message)
                     })?;
+                    if operator == "$function" && context.is_validator() {
+                        return Err(Error::new(
+                            4660800,
+                            "Location4660800",
+                            "$function cannot be used inside a validator.",
+                        ));
+                    }
                     match operator {
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
                         "$zip" => Ok(Self::Zip(Box::new(zip::Function::parse(value, context)?))),

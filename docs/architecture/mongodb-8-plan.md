@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and initial schema constraints implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -7414,3 +7414,43 @@ Evidence is recorded in `tests/mongodb/index_information_repair_provenance.json`
 The registered full-suite expectation remains 1980801 Python checks, including
 24 safety checks, and 85 Node scenarios. A full run of the repaired checkpoint is
 still required. Complete compatibility and the inventory audit remain unfinished.
+
+
+## Collection validation
+
+`create` and `collMod` accept `validator`, `validationLevel` and
+`validationAction`. Catalog format 3 persists these options with collection
+identity and indexes. Existing catalog formats remain readable. Creation retains
+whether defaults were supplied explicitly; modifying validation options records
+the effective defaults. `listCollections` returns the retained options.
+
+Writes enforce query validators in the storage transaction before changing
+records or indexes. Strict validation checks inserts and modified documents.
+Moderate validation allows an already-invalid document to remain invalid, while
+still checking inserts and changes to previously valid documents. No-op updates
+retain the reference behavior. Off disables validation; warn admits a rejected
+document and logs its diagnostic. Ordinary writes, bulk writes and
+findAndModify carry `bypassDocumentValidation` through to their transactions.
+
+Failure replies preserve the original predicate, failing identifier, clause
+indices and considered BSON values. Covered predicates include comparisons,
+type and existence checks, membership, regex, modulo, array and bit predicates,
+logical combinations, dotted paths and expressions. Expression execution errors
+become validation diagnostics; cancellation and deadlines still propagate.
+Initial JSON Schema validation covers `required`, `properties` and `bsonType`.
+Other schema keywords and general `$jsonSchema` query support remain pending.
+
+The checkpoint passes 2773 new comparisons against MongoDB 8.0.38, 78091
+distinct targeted Python checks, 386 native tests and all 86 Node driver
+scenarios. The Python total includes unique-index regressions, 75 shared groups
+and the session suite, with repeated protocol and session-activity checks
+excluded. Native tests compare 104 option cases and 629 validation outcomes as
+BSON, and exercise transaction rollback, bypass isolation and durable reopen.
+The first candidate's 48 command differences, two failing native tests and
+Clippy findings remain retained with its source and diagnostic build.
+
+The registered full expectation is 1983574 Python checks, including 24 safety
+checks, and 86 Node scenarios. It is not a completed full-suite result.
+Remaining validator syntax, error-size limits, protected namespaces, remaining schema
+keywords, combined option precedence, authorization and distributed execution
+still need work. Complete MongoDB 8.0 compatibility remains unfinished.

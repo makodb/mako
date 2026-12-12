@@ -61,17 +61,25 @@ pub(crate) struct ElementMatcher {
 enum ParseMode<'a> {
     Query(&'a Context),
     Catalog(&'a Context),
-    CatalogNested,
+    CatalogNested(bool),
     Nested,
     Upsert,
     Restricted,
 }
 
 impl ParseMode<'_> {
+    fn validator(self) -> bool {
+        match self {
+            Self::Catalog(context) => context.is_validator(),
+            Self::CatalogNested(validator) => validator,
+            _ => false,
+        }
+    }
+
     fn nested(self) -> Self {
         match self {
             Self::Query(_) | Self::Upsert => Self::Nested,
-            Self::Catalog(_) => Self::CatalogNested,
+            Self::Catalog(context) => Self::CatalogNested(context.is_validator()),
             other => other,
         }
     }
@@ -510,7 +518,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                         .filter(|values| !values.is_empty())
                         .ok_or_else(|| {
                             Error::bad_value(
-                                if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested)
+                                if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_))
                                 {
                                     format!("{name} argument must be a non-empty array")
                                 } else {
@@ -561,7 +569,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     ))
                 }
                 Some("$where") | Some("$text")
-                    if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested) =>
+                    if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_)) =>
                 {
                     return Err(Error::bad_value(format!(
                         "{name} is not allowed in this context"
@@ -792,6 +800,9 @@ fn parse_operators(
                     return Err(Error::bad_value("$options needs a $regex"));
                 }
                 continue;
+            }
+            Some("$near" | "$nearSphere") if mode.validator() => {
+                return Err(Error::new(5626500, "Location5626500", "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider using $geoWithin instead. Check out https://dochub.mongodb.org/core/near-sort-operation and https://dochub.mongodb.org/core/nearSphere-sort-operationfor more details."));
             }
             Some("$geoWithin") | Some("$geoIntersects") | Some("$near") | Some("$nearSphere") => {
                 return Err(Error::unsupported(format!(
@@ -1361,4 +1372,34 @@ fn visit_value(
     } else {
         visitor(None, false, outer)
     }
+}
+
+pub(crate) fn validation_values(
+    document: &Document,
+    field: &bson::FieldName,
+    expand: bool,
+) -> Result<(bool, Vec<Bson>)> {
+    let path: Vec<bson::FieldName> = field
+        .as_bytes()
+        .split(|byte| *byte == b'.')
+        .map(Into::into)
+        .collect();
+    let mut present = false;
+    let mut values = Vec::new();
+    visit_document(document.into(), &path, None, &mut |value, _, _| {
+        if let Some(value) = value {
+            present = true;
+            if expand {
+                if let Some(array) = value.array() {
+                    for value in array.iter() {
+                        values.push(value.to_value()?.materialize(crate::MAX_BSON_BYTES)?);
+                    }
+                    return Ok(false);
+                }
+            }
+            values.push(value.to_value()?.materialize(crate::MAX_BSON_BYTES)?);
+        }
+        Ok(false)
+    })?;
+    Ok((present, values))
 }

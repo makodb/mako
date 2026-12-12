@@ -173,6 +173,7 @@ fn indexed_multi_updates_remember_moved_records_across_external_changes() {
         upsert: false,
         strict: false,
         bypass_timestamps: false,
+        bypass_validation: false,
         deadline: None,
     }
     .prepare(&fixture.store, &fixture.store.expression_context())

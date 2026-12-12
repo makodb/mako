@@ -47,6 +47,7 @@ impl Prepared<'_> {
                 });
             }
             let result = store.transaction(worker, |tx| {
+                tx.bypass_document_validation(self.request.bypass_validation);
                 self.check_deadline()?;
                 for index in &self.selection_indexes {
                     tx.validate_secondary_cursor(
@@ -167,6 +168,7 @@ impl Prepared<'_> {
             loop {
                 let retry_record = selected.as_ref().map(|(record, _)| record.clone());
                 let result = store.transaction(worker, |tx| {
+                    tx.bypass_document_validation(self.request.bypass_validation);
                     self.check_deadline()?;
                     cursor.validate(tx, self.request.database, self.request.collection)?;
                     if !tx.matches_write_guard(

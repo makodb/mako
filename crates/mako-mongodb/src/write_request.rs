@@ -11,6 +11,7 @@ pub(super) struct Request<'a> {
     pub ordered: bool,
     pub strict: bool,
     pub bypass_timestamps: bool,
+    pub bypass_validation: bool,
     pub acknowledged: bool,
 }
 
@@ -32,6 +33,7 @@ impl<'a> Request<'a> {
             ordered: true,
             strict: command.get_bool("apiStrict").unwrap_or(false),
             bypass_timestamps: false,
+            bypass_validation: false,
             acknowledged: true,
         };
         let mut supplied = false;
@@ -74,13 +76,12 @@ impl<'a> Request<'a> {
                     }
                 }
                 Some("bypassDocumentValidation") => {
-                    crate::write_concern::safe_bool(
+                    request.bypass_validation = crate::write_concern::safe_bool(
                         &path,
                         value,
                         "bool, long, double, int, decimal",
-                    )?;
-                    // Collection creation currently rejects validators, so the
-                    // validation step is empty with either bypass setting.
+                    )?
+                    .unwrap_or(false);
                 }
                 Some("bypassEmptyTsReplacement") => {
                     if request.strict {

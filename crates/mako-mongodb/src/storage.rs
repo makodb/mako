@@ -30,6 +30,7 @@ mod database_stats;
 mod deletion;
 mod find_modify;
 pub(crate) use deletion::DeleteCursor;
+mod collection_validation;
 mod index_build;
 mod index_drop;
 mod index_modify;
@@ -176,6 +177,7 @@ impl Store {
                 cache_invalidations: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
+                bypass_validation: false,
             };
             let result = match operation(&mut transaction) {
                 Ok(result) => result,
@@ -279,6 +281,7 @@ impl Store {
                 cache_invalidations: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
+                bypass_validation: false,
             };
             let result = match operation(&mut transaction) {
                 Ok(result) => result,
@@ -375,6 +378,7 @@ pub struct DocumentTransaction<'worker> {
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     open_databases: &'worker BTreeSet<String>,
     database_changes: BTreeMap<String, bool>,
+    bypass_validation: bool,
 }
 
 impl DocumentTransaction<'_> {
@@ -1283,6 +1287,7 @@ impl DocumentTransaction<'_> {
         let metadata = self
             .metadata(database, collection, true)?
             .expect("created collection");
+        self.validate_document(database, &metadata, None, &ordered)?;
         let namespace = metadata.id;
         let (key, existing) = self.locate(&namespace, &encoded_id)?;
         if existing.is_some() {
@@ -1891,6 +1896,7 @@ impl DocumentTransaction<'_> {
             let modified = new.modified;
             if modified {
                 let metadata = metadata.as_ref().expect("matched collection");
+                self.validate_document(database, metadata, Some(&old), &new.document)?;
                 self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
                 self.insert_secondary_indexes(

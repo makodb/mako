@@ -11,6 +11,7 @@ pub(super) struct Request<'a> {
     pub batch_size: usize,
     pub variables: Option<&'a Document>,
     pub bypass_timestamps: bool,
+    pub bypass_validation: bool,
     pub strict: bool,
     pub deadline: Option<Instant>,
     pub help: bool,
@@ -114,6 +115,7 @@ impl<'a> Request<'a> {
             batch_size: usize::MAX,
             variables: None,
             bypass_timestamps: false,
+            bypass_validation: false,
             strict: command.get_bool("apiStrict").unwrap_or(false),
             deadline,
             help,
@@ -197,7 +199,12 @@ impl<'a> Request<'a> {
                     {
                         return Err(Error::new(14, "TypeMismatch", format!("BSON field '{path}' is the wrong type '{}', expected types '[long, double, decimal, int, bool']", bson_type_name(value))));
                     }
-                    // This adapter currently rejects collection validators at creation.
+                    request.bypass_validation = crate::write_concern::safe_bool(
+                        &path,
+                        value,
+                        "long, double, decimal, int, bool",
+                    )?
+                    .unwrap_or(false);
                 }
                 Some("let") => request.variables = object(&path, value)?,
                 Some("cursor") => {

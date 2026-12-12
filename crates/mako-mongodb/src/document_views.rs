@@ -6,10 +6,26 @@ impl Context {
         crate::ddl_request::fields(
             command,
             "create",
-            &["create", "viewOn", "pipeline", "writeConcern"],
+            &[
+                "create",
+                "viewOn",
+                "pipeline",
+                "writeConcern",
+                "maxTimeMS",
+                "validator",
+                "validationLevel",
+                "validationAction",
+            ],
         )?;
         let collection = crate::ddl_request::collection(command, "create")?;
+        let deadline = crate::read_metadata::deadline(command)?;
+        crate::operation::set_deadline(deadline);
+        crate::session_cache::check_interrupt()?;
         let options = crate::view::Options::parse(command, "create")?;
+        let mut validation = crate::collection_validation_options::Options::default();
+        for (field, value) in command {
+            validation.field(field, value, "create")?;
+        }
         crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
@@ -39,7 +55,7 @@ impl Context {
                 if let Some(view) = tx.view_definition(database, collection)? {
                     return view.equivalent(database, "", &[]);
                 }
-                tx.create_collection(database, collection)
+                tx.create_validated_collection(database, collection, &validation, &context)
             })?;
         }
         Ok(doc! {"ok":1.0})
@@ -80,6 +96,11 @@ impl Context {
                 return Err(crate::index_modify::invalid(
                     "option not supported on a view: index",
                 ));
+            }
+            if let Some(field) = request.validation.first() {
+                return Err(crate::index_modify::invalid(format!(
+                    "option not supported on a view: {field}"
+                )));
             }
             if let Some(source) = request.view.source {
                 definition.source = source;

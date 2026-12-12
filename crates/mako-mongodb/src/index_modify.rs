@@ -87,6 +87,8 @@ pub(crate) struct Request {
     pub view: crate::view::Options,
     pub index: Option<Change>,
     pub dry_run: bool,
+    pub strict: bool,
+    pub validation: crate::collection_validation_options::Options,
 }
 
 impl Request {
@@ -96,6 +98,8 @@ impl Request {
             view: crate::view::Options::default(),
             index: None,
             dry_run: false,
+            strict,
+            validation: crate::collection_validation_options::Options::default(),
         };
         for (field, value) in command {
             ddl_request::field(
@@ -103,6 +107,9 @@ impl Request {
                 field,
                 &[
                     "collMod",
+                    "validator",
+                    "validationLevel",
+                    "validationAction",
                     "viewOn",
                     "pipeline",
                     "index",
@@ -123,7 +130,9 @@ impl Request {
             } else if field == "dryRun" {
                 request.dry_run = flag("collMod.dryRun", value, strict)?.unwrap_or(false);
             } else {
-                request.view.field(field, value, "collMod")?;
+                if !request.validation.field(field, value, "collMod")? {
+                    request.view.field(field, value, "collMod")?;
+                }
             }
         }
         crate::command::validate_generic_fields(command)?;

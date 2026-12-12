@@ -55,8 +55,7 @@ impl DocumentTransaction<'_> {
             return existing.equivalent(database, &definition.source, &definition.pipeline);
         }
         if let Some(existing) = self.lookup_collection(database, &definition.name)? {
-            return Err(Error::new(48,"NamespaceExists",format!(
-                "namespace {database}.{} already exists, but with different options: {{ uuid: UUID(\"{}\") }}",definition.name,existing.uuid)));
+            return existing.creation_conflict(database, &definition.name);
         }
         let mut views = self.view_definitions(database)?;
         views.insert(definition.name.clone(), definition.clone());

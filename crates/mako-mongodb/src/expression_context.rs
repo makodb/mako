@@ -21,6 +21,7 @@ pub(crate) struct Context {
     next_local: Arc<AtomicUsize>,
     binding: bool,
     query: bool,
+    validator: bool,
     foreign_pipeline: bool,
     api_strict: bool,
     database: Option<String>,
@@ -48,6 +49,7 @@ impl Default for Context {
             next_local: Arc::new(AtomicUsize::new(0)),
             binding: false,
             query: false,
+            validator: false,
             foreign_pipeline: false,
             api_strict: false,
             database: None,
@@ -57,6 +59,16 @@ impl Default for Context {
 }
 
 impl Context {
+    pub(crate) fn for_validator(&self) -> Self {
+        let mut context = self.for_query();
+        context.validator = true;
+        context
+    }
+
+    pub(crate) fn is_validator(&self) -> bool {
+        self.validator
+    }
+
     pub(crate) fn for_lookup_pipeline(&self) -> Self {
         let mut context = self.clone();
         context.foreign_pipeline = true;

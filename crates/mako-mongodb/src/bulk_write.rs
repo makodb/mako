@@ -249,6 +249,7 @@ impl Context {
                 request.bypass_timestamps,
             )?;
             self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.bypass_document_validation(request.bypass_validation);
                 tx.insert_prepared(database, collection, &prepared)
             })?;
             return Ok(Outcome {
@@ -277,6 +278,7 @@ impl Context {
             upsert: operation.upsert,
             strict: request.strict,
             bypass_timestamps: request.bypass_timestamps,
+            bypass_validation: request.bypass_validation,
             deadline: request.deadline,
         }
         .prepare(&self.engine.store, context)?;

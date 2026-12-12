@@ -39,6 +39,7 @@ pub(crate) struct Request<'a> {
     hint: Hint,
     strict: bool,
     bypass_timestamps: bool,
+    bypass_validation: bool,
     deadline: Option<Instant>,
 }
 
@@ -76,6 +77,7 @@ pub(crate) struct Write<'a> {
     pub upsert: bool,
     pub strict: bool,
     pub bypass_timestamps: bool,
+    pub bypass_validation: bool,
     pub deadline: Option<Instant>,
 }
 
@@ -101,6 +103,7 @@ impl<'a> Write<'a> {
             hint: Hint::parse(self.hint)?,
             strict: self.strict,
             bypass_timestamps: self.bypass_timestamps,
+            bypass_validation: self.bypass_validation,
             deadline: self.deadline,
         }
         .prepare_in_context(store, context.clone(), self.constants, self.multi)
@@ -208,6 +211,7 @@ impl<'a> Request<'a> {
             hint: Hint::None,
             strict: command.get_bool("apiStrict").unwrap_or(false),
             bypass_timestamps: false,
+            bypass_validation: false,
             deadline,
         };
         for (field, value) in command {
@@ -255,7 +259,7 @@ impl<'a> Request<'a> {
                 Some("new") => request.new = flag(field, value)?,
                 Some("upsert") => request.upsert = flag(field, value)?,
                 Some("bypassDocumentValidation") => {
-                    flag(field, value)?;
+                    request.bypass_validation = flag(field, value)?;
                 }
                 Some("bypassEmptyTsReplacement") => {
                     if request.strict {
