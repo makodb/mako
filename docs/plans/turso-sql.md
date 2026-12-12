@@ -34,6 +34,15 @@ the maintained 120-patch series reconstructs
 `e9b8d1b8a41b4451881cadfd2fe11db759669205`. All 126 exported functions now have
 public declarations. This does not change the missing API or stub counts.
 
+Zero-BLOB parameter bindings have an isolated draft with 991 matching C
+observations and passing standalone core, integration and SQL selections. A
+separate memory-limit test exposes a process abort where SQLite completes
+constant-space length/type reads. The draft must not be integrated yet. A
+second worktree adds an explicit lazy value representation; its evaluation,
+serialization and C access paths remain incomplete. The memory failure and all
+prior observations remain required checks. See the
+[zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
+
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate
 callbacks during schema retry. A full model run also exposed a selected-table
