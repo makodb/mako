@@ -6,7 +6,8 @@ Strict binding lint and PostgreSQL compilation pass; core lint retains the
 104 preserved baseline findings. All 29 rollback/publication/reload scenarios,
 103 original trace modes, 11 ALTER validation modes and three peer retry modes
 match the reference results. Source hashes remain unchanged at completion.
-Logical catalog reloads and rollback-cache timing remain open. This draft is
+Logical main catalog callbacks pass the later 191-case model run. Attached
+logical reloads and logical rollback-cache timing remain open. This draft is
 outside the integrated frontend patch series and has not been qualified
 against native Mako storage.
 
@@ -509,8 +510,25 @@ files changed. Stage04 has no standalone library qualification of its own.
 A fresh 86-file candidate combines stage04 with the corrected checkpoint,
 logical statement rollback and compound ordering drafts. The sole merge conflict
 was at the end of the logical test file; both independent test additions remain.
-Both input checkouts verify unchanged. Combined standalone and provider checks
-are in progress. The managed frontend remains unchanged.
+Both input checkouts verify unchanged. Its captured library matches all 146
+tracing/schema/rollback modes in 1,923 observations. The combined model passes
+208 cases. The broader standalone run exposes one old native-extension assertion
+that expects an interrupted writer transaction to survive; remaining checks are
+still running. Native Mako qualification is also in progress. The managed
+frontend remains unchanged.
+
+A nested-writer C probe distinguishes requesting interruption from observing
+`SQLITE_INTERRUPT`. In its first version SQLite completes near the end of a
+callback, while Turso reports interruption. The pinned header explicitly permits
+completion before a nearly finished operation observes the request. That probe's
+exact-comparison result remains false. In the second version the helper itself
+returns `SQLITE_INTERRUPT`. Both SQLite references and Turso then roll back the
+entire writer transaction, including prior writes, in both explicit and automatic
+transactions. The original Rust test already requires that interruption result;
+its transaction-survival expectation is incorrect. A fresh frontend copy changes
+only that expectation and passes all 48 native-extension tests. Production code
+is byte-identical to the combined candidate. The contract
+analysis does not waive native failures or establish full interrupt compatibility.
 
 Reopened native schema loading passes its scoped standalone regression run.
 Custom-type index publication remains deferred. Native ALTER CHECK validation

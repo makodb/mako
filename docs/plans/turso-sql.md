@@ -27,8 +27,10 @@ existing writer while emitting actual catalog-row callbacks and avoids duplicate
 callbacks during schema retry. A full model run also exposed a selected-table
 integrity contract error. Mako storage now has a separate selected-tree operation;
 all 55 storage tests and strict owned lint pass. Full-database ownership checks
-retain their original contract. The next integration step is Mako adapter routing
-and native private-schema/corruption controls on both engines.
+retain their original contract. The isolated adapter routes selected checks and passes all 12 targeted native
+private-schema/corruption cases across both engines. Strict lint found one
+needless borrow in a new test; a fresh provider copy removes it. Wider native
+qualification is running before integration.
 
 An isolated candidate combines these changes and tracing with the corrected
 checkpoint, logical rollback and compound ordering drafts. Both sets of appended
