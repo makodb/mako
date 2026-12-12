@@ -27,6 +27,13 @@ macro_rules! fixtures {
 }
 
 fixtures! {
+    logical_checkpoint: "logical-checkpoint" {
+        idle: "idle",
+        transaction: "transaction",
+        reader: "reader",
+        peer: "peer",
+        attachment: "attachment",
+    },
     synchronous_controls: "synchronous-controls" {
         levels: "levels",
         schemas: "schemas",

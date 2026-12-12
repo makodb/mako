@@ -39,6 +39,9 @@ impl Backend for support::Cluster {
     ) -> mako_kv::Result<mako_kv::MetadataRead> {
         self.backend.read_sql_metadata(scope, key)
     }
+    fn checkpoint_sql(&self, scope: mako_kv::SqlScope) -> mako_kv::Result<Vec<mako_kv::Checkpoint>> {
+        self.backend.checkpoint_sql(scope)
+    }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)
     }

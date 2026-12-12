@@ -45,7 +45,6 @@ fn sql_native_journal_controls_fail_before_changing_a_reserved_transaction() {
         "PRAGMA locking_mode=EXCLUSIVE",
         "PRAGMA wal_autocheckpoint",
         "PRAGMA wal_autocheckpoint=1",
-        "PRAGMA wal_checkpoint",
     ] {
         assert!(
             matches!(a.execute(sql), Err(LimboError::InvalidArgument(_))),
@@ -59,6 +58,12 @@ fn sql_native_journal_controls_fail_before_changing_a_reserved_transaction() {
             5
         );
     }
+    assert_eq!(
+        a.execute("PRAGMA wal_checkpoint")
+            .unwrap_err()
+            .sqlite_result_code(),
+        6
+    );
     assert_eq!(query(&a, "PRAGMA synchronous"), vec![vec![json!(2)]]);
     assert_eq!(
         a.execute("PRAGMA synchronous=OFF")

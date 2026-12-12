@@ -5,6 +5,8 @@ mod blob;
 pub(crate) use blob::BlobPin;
 #[path = "catalogs.rs"]
 mod catalogs;
+#[path = "checkpoint.rs"]
+mod checkpoint;
 #[path = "journal.rs"]
 mod journal;
 #[path = "page_size.rs"]
@@ -864,6 +866,10 @@ impl Session {
     }
 }
 impl logical::Catalog for Session {
+    fn checkpoint(&self, mode: turso_core::CheckpointMode) -> Result<()> {
+        self.checkpoint_catalog(mode)
+    }
+
     fn prepare_schema(&self) -> Result<Option<logical::AttachmentSchema>> {
         self.prepare_catalog_schema().map(Some)
     }

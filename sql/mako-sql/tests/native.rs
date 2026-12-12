@@ -70,6 +70,9 @@ mod journal_policy;
 #[cfg(feature = "test-hooks")]
 #[path = "support/synchronous.rs"]
 mod synchronous;
+#[cfg(feature = "test-hooks")]
+#[path = "support/checkpoint.rs"]
+mod checkpoint;
 #[path = "support/journal_transitions.rs"]
 mod journal_transitions;
 #[path = "support/query_only.rs"]
@@ -120,6 +123,9 @@ impl Backend for support::Cluster {
         key: &[u8],
     ) -> mako_kv::Result<mako_kv::MetadataRead> {
         self.backend.read_sql_metadata(scope, key)
+    }
+    fn checkpoint_sql(&self, scope: mako_kv::SqlScope) -> mako_kv::Result<Vec<mako_kv::Checkpoint>> {
+        self.backend.checkpoint_sql(scope)
     }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
         self.backend.resolve(id)

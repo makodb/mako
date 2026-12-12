@@ -1642,3 +1642,6 @@ fn certified_scan_pages_keep_the_original_view_after_a_peer_write() {
     assert_eq!(reverse.last().unwrap().key, [66]);
     reader.commit().unwrap();
 }
+
+#[path = "support/checkpoint.rs"]
+mod checkpoint;

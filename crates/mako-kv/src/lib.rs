@@ -104,6 +104,15 @@ pub struct MetadataRead {
     pub value: Option<Vec<u8>>,
 }
 
+/// One shard's durable recovery checkpoint. These are Mako log positions,
+/// not SQLite WAL frames. Cuts from different shards are not one atomic image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Checkpoint {
+    pub owner: u32,
+    pub index: u64,
+    pub term: u64,
+}
+
 /// Shared coordinator resources. Connecting a client must not bypass the
 /// distributed transaction path or open a second engine transaction.
 pub trait Backend: Send + Sync {
@@ -146,6 +155,16 @@ pub trait Backend: Send + Sync {
         } else {
             Err(Error::unsupported("multiple SQL scopes are unsupported"))
         }
+    }
+    /// Durably checkpoint the captured participant topology after validating
+    /// SQL ownership. Checkpoints cover whole shards, including shared recovery
+    /// metadata; the scope authorizes this request but is not a storage cut.
+    /// Preserve live transactions and retained readers. Do not commit or replay
+    /// caller writes. Success confirms every returned cut; failure may follow
+    /// partial maintenance and must not be reported as an unknown SQL commit.
+    /// This is recovery-log compaction, not a portable or atomic cluster backup.
+    fn checkpoint_sql(&self, _scope: SqlScope) -> Result<Vec<Checkpoint>> {
+        Err(Error::unsupported("SQL recovery checkpoints are unsupported"))
     }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;

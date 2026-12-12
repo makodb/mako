@@ -334,7 +334,7 @@ setters, `sqlite3_result_blob64`, `sqlite3_bind_blob64` and `sqlite3_bind_value`
 Rejected input cleanup and VALUES syntax diagnostics match the selected SQLite
 regressions. Zero-BLOB results still allocate their bytes eagerly.
 
-The maintained 115-patch series reconstructs frontend tree
+The 115-patch checkpoint reconstructed frontend tree
 `0a83f22b6078b5b31b6847f94523fd5f5190e3e6`. Both native Mako engines pass the
 scoped runtime, callback, reader and binding gates recorded in the
 [runtime qualification](../../docs/testing/turso-sql/runtime-limits.md).
@@ -348,3 +348,20 @@ The preceding BLOB-binding run retains one Masstree catalog-initialization BUSY
 failure. The latest selection repeats every parent control, including that
 case. Passing the latest selection does not establish the original cause or
 close the runtime initialization issue.
+
+Patches 0116 through 0118 add schema-helper statement tracing, retain a failed
+DDL description until schema reload, and implement SQLite synchronous controls.
+The 118-patch checkpoint reconstructs
+`c541a2b411f03dfa6946a0368e3029d71684fb95`. A fresh replay matches all captured
+frontend sources. The standalone frontend passes 24,489 SQL cases and all 727
+selected integration cases. Both Mako engines pass the 45-case cache correction
+and 13 synchronous cases, including 208 C observations. Original failures remain
+retained. See the [synchronous qualification](../../docs/testing/turso-sql/synchronous.md).
+
+Patch 0119 adds the opt-in logical catalog recovery-checkpoint callback. The
+maintained 119-patch series reconstructs
+`6be6c532dbc3f1bb76ece20c13fd287d80220a31`. All 226 logical models pass. The
+composed Mako provider passes twelve native cases, 47 C observations and eighteen
+selected corpus occurrences on each engine. Strict owned lint passes. The
+parent full SQL result remains separate, and historical backend RPC failures
+remain open. See the [checkpoint evidence](../../docs/testing/turso-sql/recovery-checkpoints.md).

@@ -76,14 +76,23 @@ and qualified provider changes are integrated; a fresh replay reconstructs
 source hash.
 See the [synchronous-control evidence](../testing/turso-sql/synchronous.md).
 
-The next isolated frontend adds an opt-in recovery-checkpoint callback for
+The next frontend change adds an opt-in recovery-checkpoint callback for
 logical catalogs. Six regressions fail before the change and pass afterward;
 all 226 logical models pass. Both SQLite references agree on 47 C observations
 for databases without a public WAL. PostgreSQL compilation and strict binding
-lint pass, and core lint preserves its baseline. The 91-file export is ready for
-Mako adapter/backend composition. It reports unavailable SQLite frame counts
-instead of converting Mako recovery-log positions. Native integration and the
-historical backend RPC failures remain open.
+lint pass, and core lint preserves its baseline. The adapter now passes all
+twelve selected native cases and 47 C observations on each engine, including
+restart and original commit identity. Strict SQL/C API, shared-KV and runtime
+lint pass. A fresh corpus runner passes eighteen affected occurrences per
+engine, including the original foreign-key deferral failure. The 119-patch
+series reconstructs `6be6c532dbc3f1bb76ece20c13fd287d80220a31`; its nineteen
+provider/backend files are integrated with verified source hashes.
+
+Logical checkpoints report unavailable SQLite frame counts, without converting
+Mako recovery-log positions. The implementation remains experimental. Historical
+backend RPC failures, migration during maintenance, malformed/rejected replies
+and the full compatibility gates remain open. See the
+[checkpoint qualification](../testing/turso-sql/recovery-checkpoints.md).
 
 The RocksDB discovery selection has now completed across four retained
 segments. The occurrence audit covers all 601 selected files and 25,342
@@ -119,8 +128,8 @@ passes fresh histories, but the original cause is unresolved. Managed membership
 changes, prepared intents, and unknown commits now pass on both engines. A
 separate Masstree recovery GET timeout remains open despite fresh passing
 histories. Final strict KV and runtime library lint pass. SQLite checkpoint
-mode and counter behavior is implemented in the isolated frontend bridge;
-the native Mako callback still needs qualification. A reduced corpus failure
+mode and counter behavior now passes its scoped frontend and native adapter
+checks, as recorded above. A reduced corpus failure
 reaches `PRAGMA wal_checkpoint` inside the foreign-key deferral test and
 reports that logical-storage checkpoints are unimplemented. The same captured
 runner and unchanged fixture reproduce it on a new private history in

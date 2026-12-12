@@ -205,8 +205,20 @@ records these lifetimes and original connection-lease ownership. The
 adds OFF, abbreviated names and numeric arguments. OFF retains Mako's durable
 atomic commit, rollback and recovery guarantees. Mako's configured transaction
 log owns durability; no SQLite WAL or Turso pager stores authoritative user data.
-Native `locking_mode`, `synchronous`, `wal_autocheckpoint` and WAL checkpoint
-controls are rejected because they do not configure Mako's log or reservations.
+`PRAGMA synchronous` keeps a connection-local setting for each catalog and
+matches SQLite's level reads, aliases and transaction restrictions. Mako's
+configured commit durability remains in force at every setting. TEMP stays OFF.
+See the [synchronous-control qualification](../docs/testing/turso-sql/synchronous.md).
+Native `locking_mode` and `wal_autocheckpoint` controls remain unsupported.
+SQL `wal_checkpoint` and the C checkpoint API now request Mako recovery
+maintenance. They do not create a SQLite WAL. SQL success reports `0|-1|-1`,
+and the C frame counters remain unavailable. An owned transaction on the
+selected catalog returns LOCKED; peer readers and private writes survive
+maintenance. Modes request the existing Mako shard checkpoint operation and
+retain its configured durability. A failed request can follow completed
+maintenance on some shards, so it is not an atomic backup. Historical RPC
+failures remain open. See the
+[checkpoint evidence](../docs/testing/turso-sql/recovery-checkpoints.md).
 
 `PRAGMA page_size` uses SQLite format metadata, separate from logical tree-node
 sizes and the execution pager. Valid initial sizes are powers of two from 512
@@ -277,19 +289,20 @@ Constraint errors retain `LimboError::ConstraintViolation` and its kind.
 Use `sqlite_extended_result_code()` for the subtype, such as 2067 for UNIQUE.
 Messages remain unchanged. The CLI reports the same codes in `sqlite_code`.
 The [constraint qualification](../docs/testing/turso-sql/constraint-codes.md)
-covers seven classes and transaction outcomes. SQLite C bindings and their
-reset/finalize contract remain open.
+covers seven classes and transaction outcomes. The [C binding](mako-sql-capi/README.md)
+has separate reset/finalize, callback and error-lifetime qualification; its full
+compatibility gate remains open.
 
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
 - Defensive connection configuration and remaining cancellation cases.
 - Broader two-engine recovery, sanitizer coverage and writer scaling.
-- Larger records, persistent attachment integration, storage-facing pragmas,
-  full compatibility coverage, C bindings and external SQL session transport.
+- Larger records, storage-facing pragmas, the remaining SQL corpus failures,
+  missing C APIs and external SQL session transport.
 
-The logical frontend supports connection-private TEMP tables, indexes and
-transaction undo. Persistent ATTACH, VACUUM and remaining native page operations
-still require implementation. The
+The logical frontend supports connection-private TEMP tables, indexes,
+transaction undo and registered persistent attachments. VACUUM and remaining
+native page operations still require work. The
 full target and remaining exit checks are in
 [the implementation plan](../docs/plans/turso-sql.md).

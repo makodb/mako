@@ -1794,5 +1794,20 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "logical-checkpoint",
+    "file": "sqlite3_logical_checkpoint_tests.c",
+    "modes": {
+      "idle": 12,
+      "transaction": 10,
+      "reader": 7,
+      "peer": 6,
+      "attachment": 12
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false,
+    "aux_suffix": ".aux"
   }
 ]

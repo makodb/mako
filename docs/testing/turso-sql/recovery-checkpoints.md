@@ -1,12 +1,14 @@
 # SQL recovery checkpoints
 
-Status: isolated implementation under test. Persistent SQL checkpoint calls
-still report unsupported. This work does not establish SQLite compatibility.
+Status: experimental logical checkpoint support is integrated. Both engines
+pass the scoped native and corpus checks. Historical RPC failures and full
+SQLite compatibility remain open.
 
 The full Mako corpus exposed an unsupported `PRAGMA wal_checkpoint` in
 `foreign_keys.sqltest::fk-defer-pragma-resets-after-statements-without-transaction`.
-The unchanged captured runner reproduces that failure. The later foreign-key
-assertions have not yet run successfully in that case.
+The unchanged captured runner reproduces that failure. The current candidate
+passes the unchanged case, including its later foreign-key assertions, on both
+engines. The original failing runner and history remain retained.
 
 ## Storage contract
 
@@ -16,7 +18,7 @@ operation through the participant control service to the local or Raft log
 host. SQL must use that operation; adding a frontend WAL would introduce a
 second persistence authority.
 
-The private implementation adds `Backend::checkpoint_sql(scope)` and a runtime
+The implementation adds `Backend::checkpoint_sql(scope)` and a runtime
 client operation. It validates SQL table ownership, captures the participant
 topology, discovers replicated owners' leaders, and requests each shard's
 existing checkpoint. It retains coordinator authority and checks for a changed
@@ -31,18 +33,20 @@ readers and caller-private writes. An error may follow completed maintenance
 on some shards. It must not claim an unknown SQL commit or authorize replaying
 the caller's transaction.
 
-The default backend implementation refuses the operation. The SQL frontend
-does not call the new method yet.
+The default backend implementation refuses the operation. The Mako SQL adapter
+calls the runtime backend through the logical catalog callback.
 
 ## Logical frontend bridge
 
-The isolated frontend `/build/turso-sql-logical-checkpoint-bridge-draft` adds an
+The preserved frontend `/build/turso-sql-logical-checkpoint-bridge-draft` adds an
 opt-in `Catalog::checkpoint` operation. SQL and the C checkpoint API dispatch
 through the selected logical catalog. The provider must check its connection
 fence and refuse its own open catalog transaction, preserve other connections'
 views and private writes, and avoid starting or completing SQL transactions.
-The default implementation remains unsupported. The Mako adapter has not yet
-implemented this callback.
+The default implementation remains unsupported. The Mako adapter checks its
+original fence before maintenance, rejects a selected catalog with an owned
+view or writer, and rejects SQLite WAL frame bounds. Other catalogs and peer
+connections keep their existing ownership.
 
 These logical catalogs have no public SQLite WAL. Success returns `0|-1|-1`
 through SQL and unavailable frame outputs through the C API. Mako recovery-log
@@ -62,18 +66,37 @@ without rerunning or overwriting the original record.
 
 The unchanged C fixture has five modes and 47 observations. Both pinned SQLite
 libraries agree on idle calls, explicit transactions, paused readers, peer
-private writes and selected attachments. Native Mako execution remains required.
+private writes and selected attachments. All five modes match on both native
+Mako engines, with 47 observations per engine.
 PostgreSQL compilation and strict binding lint pass; core lint has the same 104
 baseline findings. Owned formatting changes no production Rust bytes.
 `sql-logical-checkpoint-bridge-stage-01.json` exports 91 files at tree
-`6be6c532dbc3f1bb76ece20c13fd287d80220a31`. Its patch passes a read-only apply
-check. The 24,489-case full SQL result belongs to the parent synchronous stage;
+`6be6c532dbc3f1bb76ece20c13fd287d80220a31`. The maintained 119-patch series
+reconstructs that tree exactly. The 24,489-case full SQL result belongs to the
+parent synchronous stage;
 this bridge has scoped model and compiler qualification.
 
-The [bridge evidence manifest](logical-checkpoint-bridge-logs.sha256) records
-terminal results. The next step is an isolated Mako provider using the existing
-eleven-file checkpoint backend patch, with native ownership, recovery and C
-comparisons. Active native campaigns continue using their frozen runtime.
+The Mako adapter's original native test fails at the unsupported callback.
+After the implementation, all twelve selected cases pass on each engine. They
+cover idle modes, both journal policies across restart, attached-catalog
+ownership, peer readers and private writes, and preservation of the original
+commit identity after a lost reply. Production and consumer builds, fixture
+compilation and strict SQL/C API lint pass. Strict shared-KV and runtime lint
+also pass on the composed backend.
+
+A fresh corpus runner passes eighteen selected occurrences per engine. It uses
+the unchanged synchronous, TEMP checkpoint, active-transaction and foreign-key
+cases, with no failures, errors or skips in that selection. These checks do not
+cover SQLite file-WAL frame counts, remaining recovery faults or the full corpus.
+
+Integration replays all 119 frontend patches from the pinned revision and
+checks every captured source hash. It stages nineteen provider/backend files
+while retaining the previously qualified C diagnostic and DDL groups. The
+[bridge evidence manifest](logical-checkpoint-bridge-logs.sha256) records the
+terminal qualification, preflight and verified integration. The first provider
+preparation encountered an occupied record name after preparing its private
+copy. The old record remained untouched; recovery verified the prepared files
+and saved metadata under the new logical-checkpoint prefix.
 
 ## Evidence and unresolved failure
 
@@ -115,8 +138,8 @@ history are retained in `sql-checkpoint-backend-after-01.json` and
 `sql-checkpoint-backend-follow-01.json`. The read-only WAL inspection verifies
 record checksums and reports its scope in
 `sql-checkpoint-backend-journal-inspection-01.json`. Fresh passing runs do not
-close this failure. The implementation is not integrated into the feature
-branch's production sources.
+close this failure. The later integration provides experimental support while
+this original failure remains a recovery qualification gap.
 
 `sql-checkpoint-replication-01.json` records the replicated check. It preserves
 the existing gateway receipt and distributed transaction assertions, adds

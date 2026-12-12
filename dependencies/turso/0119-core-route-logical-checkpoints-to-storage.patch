@@ -1,0 +1,526 @@
+diff --git a/bindings/c/tests/sqlite3_logical_checkpoint_tests.c b/bindings/c/tests/sqlite3_logical_checkpoint_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..030c38e93d6530fc2a20e89616ad6a8e8615a6bb
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_logical_checkpoint_tests.c
+@@ -0,0 +1,131 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++static void setup(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc != SQLITE_OK) fprintf(stderr, "setup %s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++
++static void checkpoint(sqlite3 *db, const char *label, const char *schema, int mode) {
++    int log = 777, done = 888;
++    int rc = sqlite3_wal_checkpoint_v2(db, schema, mode, &log, &done);
++    printf("{\"label\":\"%s\",\"mode\":%d,\"rc\":%d,\"log\":%d,\"done\":%d,\"error\":%d,\"autocommit\":%d}\n",
++           label, mode, rc, log, done, sqlite3_extended_errcode(db), sqlite3_get_autocommit(db));
++}
++
++static void pragma(sqlite3 *db, const char *label, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    int prepare = sqlite3_prepare_v2(db, sql, -1, &s, NULL);
++    int step = prepare, rows = 0, values[3] = {777, 777, 777};
++    if (prepare == SQLITE_OK) {
++        while ((step = sqlite3_step(s)) == SQLITE_ROW) {
++            assert(sqlite3_column_count(s) == 3);
++            ++rows;
++            for (int i = 0; i < 3; ++i) values[i] = sqlite3_column_int(s, i);
++        }
++    }
++    int error = sqlite3_extended_errcode(db);
++    int finish = sqlite3_finalize(s);
++    printf("{\"label\":\"%s\",\"prepare\":%d,\"step\":%d,\"rows\":%d,\"values\":[%d,%d,%d],\"error\":%d,\"finalize\":%d,\"autocommit\":%d}\n",
++           label, prepare, step, rows, values[0], values[1], values[2], error, finish, sqlite3_get_autocommit(db));
++}
++
++static void scalar(sqlite3 *db, const char *label, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    int value = sqlite3_column_int(s, 0);
++    assert(sqlite3_step(s) == SQLITE_DONE);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    printf("{\"label\":\"%s\",\"value\":%d,\"autocommit\":%d}\n", label, value, sqlite3_get_autocommit(db));
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    /* The reference has no SQLite WAL. A logical provider also has no public
++     * SQLite WAL, even when its own recovery log needs a checkpoint. */
++    setup(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t(k INTEGER PRIMARY KEY,v BLOB); INSERT INTO t VALUES(1,x'01'),(2,x'02')");
++    if (!strcmp(argv[1], "idle")) {
++        for (int mode = 0; mode < 4; ++mode) checkpoint(db, "idle", "main", mode);
++        const char *sql[] = {"PRAGMA wal_checkpoint", "PRAGMA wal_checkpoint(FULL)",
++                             "PRAGMA wal_checkpoint(RESTART)", "PRAGMA wal_checkpoint(TRUNCATE)"};
++        for (unsigned i = 0; i < sizeof(sql) / sizeof(sql[0]); ++i) pragma(db, "idle-pragma", sql[i]);
++        checkpoint(db, "all", NULL, SQLITE_CHECKPOINT_PASSIVE);
++        checkpoint(db, "unknown", "absent", SQLITE_CHECKPOINT_PASSIVE);
++        checkpoint(db, "invalid-mode", "main", 99);
++        scalar(db, "unchanged", "SELECT count(*) FROM t");
++    } else if (!strcmp(argv[1], "transaction")) {
++        setup(db, "BEGIN");
++        checkpoint(db, "empty", "main", SQLITE_CHECKPOINT_FULL);
++        pragma(db, "empty-pragma", "PRAGMA wal_checkpoint");
++        scalar(db, "read", "SELECT count(*) FROM t");
++        checkpoint(db, "read-checkpoint", "main", SQLITE_CHECKPOINT_PASSIVE);
++        pragma(db, "read-pragma", "PRAGMA wal_checkpoint");
++        setup(db, "INSERT INTO t VALUES(3,x'03')");
++        checkpoint(db, "write-checkpoint", "main", SQLITE_CHECKPOINT_TRUNCATE);
++        pragma(db, "write-pragma", "PRAGMA wal_checkpoint(TRUNCATE)");
++        scalar(db, "private", "SELECT count(*) FROM t");
++        setup(db, "ROLLBACK");
++        scalar(db, "rolled-back", "SELECT count(*) FROM t");
++        checkpoint(db, "after", "main", SQLITE_CHECKPOINT_FULL);
++    } else if (!strcmp(argv[1], "reader")) {
++        sqlite3_stmt *s = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT k FROM t ORDER BY k", -1, &s, NULL) == SQLITE_OK);
++        assert(sqlite3_step(s) == SQLITE_ROW);
++        checkpoint(db, "own-reader", "main", SQLITE_CHECKPOINT_PASSIVE);
++        pragma(db, "own-reader-pragma", "PRAGMA wal_checkpoint");
++        assert(sqlite3_step(s) == SQLITE_ROW);
++        printf("{\"label\":\"second-row\",\"value\":%d}\n", sqlite3_column_int(s, 0));
++        assert(sqlite3_step(s) == SQLITE_DONE);
++        assert(sqlite3_finalize(s) == SQLITE_OK);
++        checkpoint(db, "after-reader", "main", SQLITE_CHECKPOINT_PASSIVE);
++        assert(sqlite3_prepare_v2(db, "SELECT 11 UNION ALL SELECT 12", -1, &s, NULL) == SQLITE_OK);
++        assert(sqlite3_step(s) == SQLITE_ROW);
++        checkpoint(db, "constant-reader", "main", SQLITE_CHECKPOINT_FULL);
++        pragma(db, "constant-pragma", "PRAGMA wal_checkpoint(FULL)");
++        assert(sqlite3_step(s) == SQLITE_ROW);
++        printf("{\"label\":\"second-constant\",\"value\":%d}\n", sqlite3_column_int(s, 0));
++        assert(sqlite3_step(s) == SQLITE_DONE);
++        assert(sqlite3_finalize(s) == SQLITE_OK);
++    } else if (!strcmp(argv[1], "peer")) {
++        sqlite3 *peer = NULL;
++        assert(sqlite3_open(argv[2], &peer) == SQLITE_OK);
++        setup(peer, "BEGIN; INSERT INTO t VALUES(3,x'03')");
++        checkpoint(db, "peer-writer", "main", SQLITE_CHECKPOINT_FULL);
++        pragma(db, "peer-writer-pragma", "PRAGMA wal_checkpoint(TRUNCATE)");
++        scalar(db, "committed-only", "SELECT count(*) FROM t");
++        scalar(peer, "peer-private", "SELECT count(*) FROM t");
++        setup(peer, "COMMIT");
++        scalar(db, "peer-committed", "SELECT count(*) FROM t");
++        checkpoint(db, "after-peer", "main", SQLITE_CHECKPOINT_RESTART);
++        assert(sqlite3_close(peer) == SQLITE_OK);
++    } else if (!strcmp(argv[1], "attachment")) {
++        char sql[1024];
++        int n = snprintf(sql, sizeof(sql), "ATTACH '%s.aux' AS aux; CREATE TABLE aux.a(v); INSERT INTO aux.a VALUES(7)", argv[2]);
++        assert(n > 0 && (size_t)n < sizeof(sql));
++        setup(db, sql);
++        checkpoint(db, "idle-aux", "aux", SQLITE_CHECKPOINT_FULL);
++        checkpoint(db, "idle-all", NULL, SQLITE_CHECKPOINT_FULL);
++        setup(db, "BEGIN; SELECT * FROM aux.a");
++        checkpoint(db, "unused-main", "main", SQLITE_CHECKPOINT_PASSIVE);
++        checkpoint(db, "used-aux", "aux", SQLITE_CHECKPOINT_PASSIVE);
++        checkpoint(db, "used-all", NULL, SQLITE_CHECKPOINT_PASSIVE);
++        pragma(db, "unused-main-pragma", "PRAGMA main.wal_checkpoint");
++        pragma(db, "used-aux-pragma", "PRAGMA aux.wal_checkpoint");
++        setup(db, "ROLLBACK; BEGIN; INSERT INTO t VALUES(3,x'03')");
++        checkpoint(db, "unused-aux", "aux", SQLITE_CHECKPOINT_PASSIVE);
++        pragma(db, "unused-aux-pragma", "PRAGMA aux.wal_checkpoint");
++        checkpoint(db, "used-main", "main", SQLITE_CHECKPOINT_PASSIVE);
++        setup(db, "ROLLBACK");
++        scalar(db, "main-unchanged", "SELECT count(*) FROM t");
++        scalar(db, "aux-unchanged", "SELECT v FROM aux.a");
++    } else assert(!"unknown mode");
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index ae8c94c244b04072fa588a7f9da09dcafdbd677f..d9b63e9ab018c0d6ce155eabd3cc82f33cbea473 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -2684,8 +2684,10 @@ impl Connection {
+         mode: CheckpointMode,
+         busy: &mut dyn FnMut() -> bool,
+     ) -> Result<Option<CheckpointResult>> {
+-        if self.logical_catalog(database).is_some() {
+-            self.require_native_storage("WAL checkpoint")?;
++        if let Some(catalog) = self.logical_catalog(database) {
++            self.check_logical_connection()?;
++            catalog.checkpoint(mode)?;
++            return Ok(None);
+         }
+         if database == TEMP_DB_ID && self.temp.database.read().is_none() {
+             return Ok(None);
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 2c39a7d7d53bf0fef18a959bba0726b6cb882c36..02587d559bfb0b7826cca01e842c6612fe785b6d 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -133,6 +133,21 @@ pub trait Catalog: Send + Sync {
+             "journal policy is not implemented for logical storage".into(),
+         ))
+     }
++    /// Perform the provider's recovery checkpoint without a public SQLite WAL.
++    /// The provider must check connection fencing and refuse an existing read
++    /// or write transaction on this catalog with TableLocked. An empty BEGIN
++    /// does not own a catalog view. Other connections' readers and private
++    /// writes keep their original ownership. Do not begin, commit or replace
++    /// a SQL transaction, and do not report backend log positions as WAL frames.
++    /// A failed call may have completed some maintenance; it never authorizes
++    /// replaying SQL. Busy remains distinct from storage and authority failures.
++    /// Native WAL access and bounded frame checkpoints remain separate APIs.
++    fn checkpoint(&self, _mode: crate::CheckpointMode) -> Result<()> {
++        Err(crate::LimboError::InvalidArgument(
++            "recovery checkpoint is not implemented for logical storage".into(),
++        ))
++    }
++
+     /// Return the connection's cached SQLite format page size, in bytes.
+     /// A request changes that cache only before this connection has opened a
+     /// materialized database or begun its first write. Valid sizes are powers
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index c017fe478d8310d158b4ad00036c9eccfd2e3996..1a3f82088e9b9e4f6c59c52279f2d1d265f58e31 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -592,7 +592,16 @@ pub fn op_checkpoint(
+         insn
+     );
+     if connection.logical_catalog(*database).is_some() {
+-        connection.require_native_storage("WAL checkpoint")?;
++        let result = connection.checkpoint_database(*database, *checkpoint_mode, &mut || false);
++        set_not_in_wal_result(state, *dest);
++        match result {
++            Ok(None) => {}
++            Ok(Some(_)) => unreachable!("logical checkpoint has no public SQLite WAL"),
++            Err(LimboError::Busy) => state.registers[*dest].set_int(1),
++            Err(error) => return Err(error.into()),
++        }
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
+     }
+     if *database == crate::TEMP_DB_ID && connection.temp.database.read().is_none() {
+         set_not_in_wal_result(state, *dest);
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index e5027d0801e89007e2664908f2566681ee08c7d3..2bb1834ee987424d2092117d63c1c748a4461cd7 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -430,8 +430,9 @@ For Mako, WAL compatibility describes SQL transaction behavior. Mako's own
+ logging configuration controls durability; no SQLite WAL file stores user data.
+ Logical connections support connection-local `synchronous` settings and reads.
+ Mako retains its configured commit durability at every setting. Logical
+-connections still reject `locking_mode`, `wal_autocheckpoint` and native WAL
+-checkpoint controls. Those controls remain compatibility work.
++connections still reject `locking_mode` and `wal_autocheckpoint`. Those controls
++remain compatibility work. Providers can implement recovery checkpoints through
++the logical catalog contract without exposing a SQLite WAL file.
+ 
+ <Info>
+ **Turso Extension**: Turso supports an experimental MVCC journal mode for concurrent writes:
+@@ -875,6 +876,20 @@ PRAGMA wal_checkpoint;
+ 
+ A checkpoint writes pages from the WAL file back to the database file.
+ 
++For logical storage, a provider can route this request to its recovery-checkpoint
++operation. These providers have no public SQLite WAL frame counts: successful
++SQL calls return `0|-1|-1`, and `sqlite3_wal_checkpoint_v2` leaves both frame
++outputs at -1. Backend log positions are not SQLite frame counts. PASSIVE, FULL,
++RESTART and TRUNCATE select provider maintenance; they do not create or truncate
++a frontend WAL. Providers without this capability return an unsupported error.
++
++The selected catalog refuses a read or write transaction on the calling
++connection with `SQLITE_LOCKED`, including a suspended data reader. A plain
++BEGIN without data access is allowed. Maintenance preserves other connections'
++views and private writes. It does not commit or replay SQL. A provider Busy
++result produces `1|-1|-1` through the pragma; storage and authority failures
++remain errors. Native Mako integration has separate qualification requirements.
++
+ Inside a transaction, the checkpoint fails with `database table is locked` once the transaction has read or written the database. Right after `BEGIN`, before any read, it runs normally.
+ 
+ In MVCC mode, `FULL`, `RESTART` and `TRUNCATE` all run as a `TRUNCATE` checkpoint. If another checkpoint is in progress, the checkpoint fails with a busy error (`SQLITE_BUSY`) in every mode, `PASSIVE` included, and does not change the logical log.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 6aa5f2aecb71eab0499942db16a23629a19f014a..c0ceb4d4e9ee22effc32a089607e936f65a69ebf 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -403,6 +403,8 @@ struct Model {
+     reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
+     journal_calls: Arc<Mutex<Option<Vec<Option<String>>>>>,
+     journal_transaction: Arc<AtomicUsize>,
++    checkpoint_calls: Arc<Mutex<Option<Vec<String>>>>,
++    checkpoint_failure: Arc<AtomicUsize>,
+ }
+ impl Model {
+     fn new() -> Self {
+@@ -442,6 +444,8 @@ impl Model {
+             reservation_calls: Arc::new(Mutex::new(None)),
+             journal_calls: Arc::new(Mutex::new(None)),
+             journal_transaction: Arc::new(AtomicUsize::new(0)),
++            checkpoint_calls: Arc::new(Mutex::new(None)),
++            checkpoint_failure: Arc::new(AtomicUsize::new(0)),
+         }
+     }
+     fn open(&self) -> Arc<Connection> {
+@@ -584,6 +588,52 @@ impl ModelSession {
+     }
+ }
+ impl Catalog for ModelSession {
++    fn checkpoint(&self, mode: turso_core::CheckpointMode) -> Result<()> {
++        let local = self.local.lock().unwrap();
++        if local.failed_cleanup || local.pending_commit.is_some() {
++            return Err(LimboError::IoBackendUnavailable(
++                "model outcome unresolved".into(),
++            ));
++        }
++        let mut calls = self.model.checkpoint_calls.lock().unwrap();
++        let Some(calls) = calls.as_mut() else {
++            return Err(LimboError::InvalidArgument(
++                "model checkpoint disabled".into(),
++            ));
++        };
++        if local.image.is_some() || local.write {
++            return Err(LimboError::TableLocked);
++        }
++        use turso_core::CheckpointMode;
++        let name = match mode {
++            CheckpointMode::Passive {
++                upper_bound_inclusive: None,
++            } => "passive",
++            CheckpointMode::Full => "full",
++            CheckpointMode::Restart => "restart",
++            CheckpointMode::Truncate {
++                upper_bound_inclusive: None,
++            } => "truncate",
++            _ => {
++                return Err(LimboError::InvalidArgument(
++                    "logical storage has no WAL frames".into(),
++                ))
++            }
++        };
++        calls.push(name.to_owned());
++        match self
++            .model
++            .checkpoint_failure
++            .swap(0, AtomicOrdering::SeqCst)
++        {
++            0 => Ok(()),
++            1 => Err(LimboError::Busy),
++            2 => Err(LimboError::IoBackendUnavailable(
++                "injected checkpoint failure".into(),
++            )),
++            _ => unreachable!("model checkpoint failure selector"),
++        }
++    }
+     fn page_count(&self) -> IOResultOr<u32> {
+         if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
+             return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
+@@ -9761,3 +9811,211 @@ fn check_synchronous_prepared_getter(connection: &Arc<Connection>) {
+         );
+     }
+ }
++
++#[test]
++fn logical_checkpoint_sql_has_no_public_wal() {
++    let model = Model::new();
++    *model.checkpoint_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    for mode in ["PASSIVE", "FULL", "RESTART", "TRUNCATE"] {
++        let sql = format!("PRAGMA wal_checkpoint({mode})");
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, &sql),
++            super::common::sqlite_exec_rows(&sqlite, &sql),
++            "{mode}"
++        );
++    }
++    assert_eq!(
++        model.checkpoint_calls.lock().unwrap().as_ref().unwrap(),
++        &["passive", "full", "restart", "truncate"]
++    );
++    assert!(conn.get_auto_commit());
++    assert_eq!(model.store.lock().unwrap().version, 0);
++}
++
++#[test]
++fn logical_checkpoint_preserves_explicit_transaction() {
++    let model = Model::new();
++    *model.checkpoint_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7)")
++        .unwrap();
++    for begin in ["BEGIN", "SAVEPOINT s"] {
++        conn.execute(begin).unwrap();
++        assert!(conn.execute("PRAGMA wal_checkpoint").is_ok());
++        assert!(!conn.get_auto_commit());
++        conn.execute("SELECT * FROM t").unwrap();
++        assert_eq!(
++            logical_temp_execute_structured(&conn, "PRAGMA wal_checkpoint")
++                .unwrap_err()
++                .sqlite_result_code(),
++            6
++        );
++        assert!(!conn.get_auto_commit());
++        conn.execute("INSERT INTO t VALUES(8)").unwrap();
++        assert_eq!(
++            logical_temp_execute_structured(&conn, "PRAGMA wal_checkpoint(TRUNCATE)")
++                .unwrap_err()
++                .sqlite_result_code(),
++            6
++        );
++        assert!(!conn.get_auto_commit());
++        conn.execute("ROLLBACK").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(7)]]
++        );
++    }
++    assert_eq!(
++        model.checkpoint_calls.lock().unwrap().as_ref().unwrap(),
++        &["passive", "passive"]
++    );
++}
++
++#[test]
++fn logical_checkpoint_refuses_own_reader_but_allows_constants() {
++    let model = Model::new();
++    *model.checkpoint_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(1),(2)")
++        .unwrap();
++    let mut reader = conn.prepare("SELECT v FROM t ORDER BY v").unwrap();
++    assert!(matches!(reader.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(
++        logical_temp_execute_structured(&conn, "PRAGMA wal_checkpoint")
++            .unwrap_err()
++            .sqlite_result_code(),
++        6
++    );
++    assert!(conn.get_auto_commit());
++    assert!(matches!(reader.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 2);
++    assert!(matches!(reader.step().unwrap(), turso_core::StepResult::Done));
++    let mut constant = conn.prepare("SELECT 1 UNION ALL SELECT 2").unwrap();
++    assert!(matches!(constant.step().unwrap(), turso_core::StepResult::Row));
++    conn.execute("PRAGMA wal_checkpoint").unwrap();
++    assert!(matches!(constant.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(constant.row().unwrap().get::<i64>(0).unwrap(), 2);
++    assert_eq!(
++        model.checkpoint_calls.lock().unwrap().as_ref().unwrap(),
++        &["passive"]
++    );
++}
++
++#[test]
++fn logical_checkpoint_does_not_publish_peer_private_writes() {
++    let model = Model::new();
++    *model.checkpoint_calls.lock().unwrap() = Some(Vec::new());
++    let writer = model.open();
++    writer
++        .execute("CREATE TABLE t(v); INSERT INTO t VALUES(1)")
++        .unwrap();
++    let checkpointer = model.open();
++    writer.execute("BEGIN; INSERT INTO t VALUES(2)").unwrap();
++    let version = model.store.lock().unwrap().version;
++    checkpointer.execute("PRAGMA wal_checkpoint(FULL)").unwrap();
++    assert_eq!(model.store.lock().unwrap().version, version);
++    assert!(!writer.get_auto_commit());
++    assert_eq!(
++        super::common::limbo_exec_rows(&checkpointer, "SELECT * FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    writer.execute("COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&checkpointer, "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(2)]]
++    );
++    assert_eq!(
++        model.checkpoint_calls.lock().unwrap().as_ref().unwrap(),
++        &["full"]
++    );
++}
++
++#[test]
++fn logical_checkpoint_database_api_keeps_transaction_ownership() {
++    use turso_core::CheckpointMode;
++    let model = Model::new();
++    *model.checkpoint_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v)").unwrap();
++    let mut busy_calls = 0;
++    for mode in [
++        CheckpointMode::Passive {
++            upper_bound_inclusive: None,
++        },
++        CheckpointMode::Full,
++        CheckpointMode::Restart,
++        CheckpointMode::Truncate {
++            upper_bound_inclusive: None,
++        },
++    ] {
++        assert!(conn
++            .checkpoint_database(0, mode, &mut || {
++                busy_calls += 1;
++                false
++            })
++            .unwrap()
++            .is_none());
++    }
++    conn.execute("BEGIN; INSERT INTO t VALUES(9)").unwrap();
++    assert_eq!(
++        conn.checkpoint_database(0, CheckpointMode::Full, &mut || false)
++            .unwrap_err()
++            .sqlite_result_code(),
++        6
++    );
++    assert!(!conn.get_auto_commit());
++    conn.execute("COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(9)]]
++    );
++    assert_eq!(busy_calls, 0);
++    assert_eq!(
++        model.checkpoint_calls.lock().unwrap().as_ref().unwrap(),
++        &["passive", "full", "restart", "truncate"]
++    );
++}
++
++#[test]
++fn logical_checkpoint_reports_busy_and_propagates_storage_failure() {
++    let model = Model::new();
++    *model.checkpoint_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("PRAGMA wal_checkpoint").unwrap();
++    model.checkpoint_failure.store(1, AtomicOrdering::SeqCst);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA wal_checkpoint"),
++        vec![vec![
++            rusqlite::types::Value::Integer(1),
++            rusqlite::types::Value::Integer(-1),
++            rusqlite::types::Value::Integer(-1)
++        ]]
++    );
++    model.checkpoint_failure.store(2, AtomicOrdering::SeqCst);
++    assert_eq!(
++        logical_temp_execute_structured(&conn, "PRAGMA wal_checkpoint")
++            .unwrap_err()
++            .sqlite_result_code(),
++        10
++    );
++    assert!(conn.get_auto_commit());
++    model.checkpoint_failure.store(1, AtomicOrdering::SeqCst);
++    assert_eq!(
++        conn.checkpoint_database(0, turso_core::CheckpointMode::Full, &mut || false)
++            .unwrap_err()
++            .sqlite_result_code(),
++        5
++    );
++    model.checkpoint_failure.store(2, AtomicOrdering::SeqCst);
++    assert_eq!(
++        conn.checkpoint_database(0, turso_core::CheckpointMode::Full, &mut || false)
++            .unwrap_err()
++            .sqlite_result_code(),
++        10
++    );
++    assert!(conn.get_auto_commit());
++    assert_eq!(model.store.lock().unwrap().version, 0);
++    conn.execute("PRAGMA wal_checkpoint").unwrap();
++}

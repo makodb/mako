@@ -449,6 +449,56 @@ impl Backend for RuntimeBackend {
         session.commit()?;
         Ok(crate::MetadataRead { transaction, value })
     }
+    fn checkpoint_sql(&self, scope: SqlScope) -> Result<Vec<crate::Checkpoint>> {
+        let spec = self
+            .shared
+            .node
+            .schema
+            .spec(scope.table())
+            .map_err(convert)?;
+        if spec.access != TableAccess::Sql {
+            return Err(Error::invalid("SQL requires a configured SQL-owned table"));
+        }
+        let mut client = Client::new(
+            self.shared.node.network.clone(),
+            self.shared.config.peers.clone(),
+            w::Stream {
+                node: self.shared.config.owner,
+                worker: 0,
+            },
+            0,
+            TIMEOUT,
+        )
+        .map_err(convert)?;
+        for (&owner, replicas) in &self.shared.config.replica_groups {
+            client
+                .set_replicas(owner, replicas.clone())
+                .map_err(convert)?;
+        }
+        // No coordinator lane or transaction identity is allocated. Native
+        // checkpoints execute through the participant control service.
+        client
+            .checkpoint(self.shared.node.store.clone())
+            .map(|cuts| {
+                cuts.into_iter()
+                    .map(|cut| crate::Checkpoint {
+                        owner: cut.owner,
+                        index: cut.index,
+                        term: cut.term,
+                    })
+                    .collect()
+            })
+            .map_err(|error| {
+                if matches!(
+                    error.code,
+                    w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure
+                ) {
+                    Error::new(ErrorKind::Incomplete, error.to_string())
+                } else {
+                    convert(error)
+                }
+            })
+    }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         if id.coordinator != self.shared.config.owner
             || id.worker >= self.shared.config.workers

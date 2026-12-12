@@ -1481,3 +1481,12 @@ pub mod completion_pause {
         Ok(())
     }
 }
+
+#[path = "checkpoint_client.rs"]
+mod checkpoint_client;
+pub use checkpoint_client::ShardCheckpoint;
+
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+#[path = "checkpoint_pause.rs"]
+pub mod checkpoint_pause;

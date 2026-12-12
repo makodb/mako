@@ -1355,3 +1355,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     replacement_process.stop();
     manager.stop();
 }
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/checkpoint_managed.rs"]
+mod checkpoint_managed;

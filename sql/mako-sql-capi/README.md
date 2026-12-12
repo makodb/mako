@@ -18,7 +18,7 @@ table and namespace. Unregistering prevents future opens; existing SQL handles
 retain the binding. Closing the caller's runtime handle releases only that
 reference. SQL connections and owned error records can keep the runtime alive.
 
-The 115-patch frontend includes runtime limit checks, callback error/result
+The 119-patch frontend includes runtime limit checks, callback error/result
 ownership, 64-bit BLOB binding/results and `sqlite3_bind_value`. Value binding
 copies its source; the source statement or protected duplicate can be released
 after the call. Callback-driven rollback preserves other readers' retained
@@ -26,9 +26,18 @@ views. Both storage engines pass the selected runtime and binding checks,
 including persistent table writes and reads after source-value cleanup.
 See the [runtime qualification](../../docs/testing/turso-sql/runtime-limits.md)
 for exact selections and source identities.
+Patches 0116 through 0118 add schema-helper tracing, failed-DDL cache lifetimes
+and SQLite synchronous controls. Both engines pass the corrected native
+selections. See the [synchronous evidence](../../docs/testing/turso-sql/synchronous.md)
+and [current symbol inventory](../../docs/testing/turso-sql/c-api-symbols.md).
+Patch 0119 routes checkpoint calls to Mako recovery maintenance. Its five C
+modes and native ownership/restart checks pass on both engines. Logical catalogs
+have no SQLite WAL frame counts; the output counters remain -1. Full backend
+recovery qualification remains open. See the
+[checkpoint evidence](../../docs/testing/turso-sql/recovery-checkpoints.md).
 
 The C API remains incomplete. The current inventory has 152 missing reference
-functions, three missing globals and eight aborting stubs. Instruction-budget
+functions, three missing globals and seven aborting stubs. Instruction-budget
 enforcement, some schema diagnostics and deferred zero-BLOB allocation remain
 open. The full fixture manifest retains known failing runtime categories;
 selected native passes do not imply that `ci/sql.sh capi` is fully passing.

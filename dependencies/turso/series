@@ -117,3 +117,4 @@
 0116-core-preserve-checkpoint-trace-and-statement-lifetimes.patch
 0117-core-retain-failed-logical-schema-until-reload.patch
 0118-core-match-sqlite-synchronous-controls.patch
+0119-core-route-logical-checkpoints-to-storage.patch
