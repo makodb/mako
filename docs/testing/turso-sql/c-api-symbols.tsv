@@ -30,7 +30,7 @@
 "sqlite3_blob_read"	"function"	"function"	"same"	"0"	"int (sqlite3_blob *, void *, int, int)"	"int (sqlite3_blob *, void *, int, int)"	"function"	"function"	"function"
 "sqlite3_blob_reopen"	"function"	"function"	"different"	"0"	"int (sqlite3_blob *, sqlite3_int64)"	"int (sqlite3_blob *, sqlite3_int64)"	"function"	"function"	"function"
 "sqlite3_blob_write"	"function"	"function"	"same"	"0"	"int (sqlite3_blob *, const void *, int, int)"	"int (sqlite3_blob *, const void *, int, int)"	"function"	"function"	"function"
-"sqlite3_busy_handler"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *, int (*)(void *, int), void *)"	""	"function"	"function"	"function"
+"sqlite3_busy_handler"	"function"	"function"	"same"	"0"	"int (sqlite3 *, int (*)(void *, int), void *)"	"int (sqlite3 *, int (*)(void *, int), void *)"	"function"	"function"	"function"
 "sqlite3_busy_timeout"	"function"	"function"	"same"	"0"	"int (sqlite3 *, int)"	"int (sqlite3 *, int)"	"function"	"function"	"function"
 "sqlite3_cancel_auto_extension"	"function"	""	"missing_frontend_declaration"	"0"	"int (void (*)(void))"	""	"function"	""	""
 "sqlite3_changes"	"function"	"function"	"same"	"0"	"int (sqlite3 *)"	"int (sqlite3 *)"	"function"	"function"	"function"

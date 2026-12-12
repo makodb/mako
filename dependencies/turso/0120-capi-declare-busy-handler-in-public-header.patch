@@ -1,0 +1,11 @@
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -110,6 +110,8 @@
+                      void *_context);
+ 
+ void sqlite3_progress_handler(sqlite3 *_db, int _n, int (*_callback)(void *), void *_context);
++
++int sqlite3_busy_handler(sqlite3 *db, int (*callback)(void *, int), void *context);
+ 
+ int sqlite3_busy_timeout(sqlite3 *_db, int _ms);
+ int sqlite3_db_readonly(sqlite3 *_db, const char *_db_name);

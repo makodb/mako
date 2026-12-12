@@ -28,6 +28,12 @@ serialization entry points still abort. There are 41 declaration differences
 to review. These gaps remain required work. See the
 [current C inventory](../testing/turso-sql/c-api-symbols.md).
 
+Header-only patch 0120 declares the already exported `sqlite3_busy_handler`.
+Strict C/C++ consumers and the type inventory match SQLite's declaration, and
+the maintained 120-patch series reconstructs
+`e9b8d1b8a41b4451881cadfd2fe11db759669205`. All 126 exported functions now have
+public declarations. This does not change the missing API or stub counts.
+
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate
 callbacks during schema retry. A full model run also exposed a selected-table

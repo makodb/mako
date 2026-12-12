@@ -359,9 +359,17 @@ and 13 synchronous cases, including 208 C observations. Original failures remain
 retained. See the [synchronous qualification](../../docs/testing/turso-sql/synchronous.md).
 
 Patch 0119 adds the opt-in logical catalog recovery-checkpoint callback. The
-maintained 119-patch series reconstructs
+119-patch checkpoint reconstructs
 `6be6c532dbc3f1bb76ece20c13fd287d80220a31`. All 226 logical models pass. The
 composed Mako provider passes twelve native cases, 47 C observations and eighteen
 selected corpus occurrences on each engine. Strict owned lint passes. The
 parent full SQL result remains separate, and historical backend RPC failures
 remain open. See the [checkpoint evidence](../../docs/testing/turso-sql/recovery-checkpoints.md).
+
+Patch 0120 adds the missing public `sqlite3_busy_handler` declaration. The
+maintained 120-patch series reconstructs
+`e9b8d1b8a41b4451881cadfd2fe11db759669205`. Strict C/C++ consumers compile
+with SQLite's exact callback type and link to both captured Mako libraries.
+No Rust or runtime code changes. The [C inventory](../../docs/testing/turso-sql/c-api-symbols.md)
+now records declarations for all 126 exported functions; the remaining missing
+APIs and aborting stubs are still open.

@@ -1,2 +1,6 @@
 47263fcbf35b7aed794b3a99edc52667879e80c1de08ee3aba35b5f43a17c9fc  logs/sql-synchronous-capi-inventory-01.json
 1c054485bd583c1806579c526c7f3a6ccb252f588d98fdd32536aa01b11a9bc6  artifacts/sql-synchronous-capi-inventory-01/inventory.json
+11ba76f62048a80c32f91e8f272c23e537815cec2e95d61e7eff736b4aadb800  logs/sql-busy-handler-header-01.json
+3517052fabe03737033a14714957f86d7982908d9f0c58eed04cb896eda0427b  logs/sql-busy-handler-header-audit-01.json
+705e3eb7a9937a14b7219783de8131f0a99c9d7076d1347dabb32bb4f43c6338  logs/sql-busy-handler-header-integration-01.json
+49ea1de73d564dcd1aa1a7d4bbe7256ede76a4b43f52029ee37f8aeb8f996442  artifacts/sql-busy-handler-header-01/inventory/inventory.json

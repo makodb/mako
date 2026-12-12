@@ -18,7 +18,7 @@ table and namespace. Unregistering prevents future opens; existing SQL handles
 retain the binding. Closing the caller's runtime handle releases only that
 reference. SQL connections and owned error records can keep the runtime alive.
 
-The 119-patch frontend includes runtime limit checks, callback error/result
+The 120-patch frontend includes runtime limit checks, callback error/result
 ownership, 64-bit BLOB binding/results and `sqlite3_bind_value`. Value binding
 copies its source; the source statement or protected duplicate can be released
 after the call. Callback-driven rollback preserves other readers' retained
@@ -55,7 +55,8 @@ cargo clippy --locked --manifest-path sql/Cargo.toml -p mako-sql-capi \
 The package builds shared and static C libraries, plus its Rust library. Include
 `mako_sql.h` with the official SQLite header for the pinned version in
 `dependencies/sqlite-oracle/pin.toml`. The oracle build extracts that header;
-Turso's bundled header lacks declarations for some exported entry points.
+Turso's bundled header now declares all 126 exported functions, including
+`sqlite3_busy_handler`; broader API and declaration compatibility remain open.
 `tests/c_smoke.c` is a standalone C consumer. Its shared C checks cover signed
 integer and allocation widths, statement error retention, unread callbacks,
 RETURNING completion, cleanup after a busy writer releases its lock, failed-open
