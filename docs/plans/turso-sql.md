@@ -241,10 +241,19 @@ the corrected WITHOUT ROWID ALTER error expectation.
 Build30 separates a failed native main DDL description from the surviving
 schema used for commit publication and savepoint snapshots. Five publication
 and rollback scenarios match, along with the two exact main lifecycle modes.
-All 103 original trace modes, 11 ALTER validation modes and three peer-retry
-modes still match; broader checks are running. TEMP, attached and logical
-rollback-cache timing remains open. These standalone results do not qualify
-the changes against native Mako. See the
+The broader build30 run passes 24,471 SQL cases, 1,882 core tests, 18 binding
+tests and 204 integration tests, with unchanged core lint findings and passing
+strict binding lint. Build32 extends deferred caches and actual catalog reloads
+to TEMP and attached databases. All 29 rollback, publication and reload
+scenarios now match both SQLite references, alongside the original 103 trace
+modes, 11 ALTER validation modes and three peer retry modes. Build31's three
+edge-case failures and source remain preserved. Build32's broader run stopped
+at one new clone-assignment lint.
+Build33 corrects it and passes the same focused modes. Its broader run passes
+24,471 SQL cases, 1,882 core tests, 18 binding tests and 204 integration tests,
+plus strict binding lint and PostgreSQL compilation. Core lint retains the
+104 baseline findings; source hashes remain unchanged. Logical catalog reloads and rollback-cache timing remain open. These
+standalone results do not qualify the changes against native Mako. See the
 [tracing evidence](../testing/turso-sql/trace-v2.md).
 
 The corrected broader native run also times out in the original function-access

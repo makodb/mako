@@ -1,14 +1,13 @@
 # SQLite tracing over Turso
 
-Status: isolated build29 passes 24,471 SQL cases, 1,882 core tests, 18 binding
+Status: isolated build33 passes 24,471 SQL cases, 1,882 core tests, 18 binding
 tests and 204 integration tests, with 873 SQL skips and nine core ignores.
-Strict binding lint passes; core lint matches the 104 preserved baseline
-findings. Build30 adds deferred native main rollback-cache handling. Its five
-publication/savepoint cases and two exact rollback lifecycle modes match
-SQLite. All 103 original trace modes, 11 ALTER validation modes and three peer
-schema-retry modes still match. Broader build30 checks are running. TEMP,
-attached and logical rollback-cache timing remains open. These drafts are
-outside the integrated frontend patch series and have not been qualified
+Strict binding lint and PostgreSQL compilation pass; core lint retains the
+104 preserved baseline findings. All 29 rollback/publication/reload scenarios,
+103 original trace modes, 11 ALTER validation modes and three peer retry modes
+match the reference results. Source hashes remain unchanged at completion.
+Logical catalog reloads and rollback-cache timing remain open. This draft is
+outside the integrated frontend patch series and has not been qualified
 against native Mako storage.
 
 SQLite's [trace interface](https://www.sqlite.org/c3ref/c_trace.html) exposes
@@ -273,7 +272,38 @@ All five publication/savepoint cases match in 74 observations. Native main
 rollback and commit-before-read tracing match in 21 and 24 observations. The
 TEMP and attached variants retain their earlier differences. All 103 original
 modes, 11 ALTER validation modes and three peer-retry modes still match on
-build30. Its broader regression run is in progress.
+build30. Its broader regression run passes 24,471 SQL cases, 1,882 core tests,
+18 binding tests and 204 integration tests. PostgreSQL compilation and strict
+binding lint pass; core lint retains the same 104 baseline findings.
+
+Build31 extends the surviving-schema slots to TEMP and attached databases.
+Their schema-cookie retries execute the existing ParseSchema catalog VM,
+including real row callbacks, under the caller's storage snapshot. All three
+rollback lifecycle modes and all six reentrant/interrupted reload modes match.
+Nine of ten secondary publication cases match. An attached commit omits one
+catalog-row callback, and a later empty rollback discards cached metadata too
+early. A further probe fails when main ALTER reloads a stale TEMP schema: the
+nested reader starts another reload and reports that the table already exists.
+Both SQLite references agree on these failing-before cases.
+
+Build32 moves the failed attached DDL description into the connection's read
+cache at commit while publishing only the surviving schema to other connections.
+An empty rollback then leaves the cached description available until execution
+checks its cookie. Full native secondary catalog reloads compile their reader
+with the surviving cookie. A completed reload clears the rollback snapshot so
+later DDL cannot publish an obsolete schema. The build31 source and binaries
+remain preserved.
+
+All 29 rollback/publication/reload scenarios now match: five main publication
+cases, ten secondary publication cases, three rollback and three commit trace
+cases, six callback actions and two intervening-reload cases. The 103 original
+trace modes, 11 ALTER validation modes and three peer retry modes also match.
+Build32 broader qualification stops at one new `assigning_clones` lint.
+Build33 uses `clone_from` for the helper's optional statement factory. The
+same focused modes pass again. Broader build33 qualification passes 24,471
+SQL cases, 1,882 core tests, 18 binding tests and 204 integration tests. Strict
+binding lint and PostgreSQL compilation pass, core lint matches the 104
+baseline findings, and source hashes remain unchanged.
 
 ## Evidence and remaining work
 
@@ -394,6 +424,45 @@ The local evidence records are:
 | `sql-trace-reopen-after-09.json` | All 103 original modes still match |
 | `sql-trace-alter-validation-after-04.json` | All 11 validation modes still match |
 | `sql-trace-schema-retry-after-02.json` | All three peer-retry modes still match |
+| `sql-trace-validation-regressions-03.json` | Build30 broader checks pass; source unchanged; core lint retains 104 baseline findings |
+| `sql-secondary-rollback-publication-before-01.json` | Ten secondary publication cases fail cached metadata timing; SQLite references agree |
+| `sql-trace-rollback-reload-actions-before-01.json` | Main callback controls pass; four secondary modes fail before deferred reload |
+| `sql-secondary-rollback-cache-preview-01.json` | Nonmutating preview of secondary cache and actual catalog VM changes |
+| `sql-secondary-rollback-cache-edit-01.json` | Preserves build30 before adding TEMP/attached deferred caches and catalog VM reloads |
+| `sql-secondary-rollback-cache-format-01.json` | Formats only owned Rust changes |
+| `sql-trace-v2-build-31.json` | Captured secondary rollback implementation |
+| `sql-trace-alter-rollback-reprepare-after-02.json` | All three rollback lifecycle modes match |
+| `sql-trace-alter-rollback-commit-after-02.json` | Main/TEMP match; attached commit omits one catalog-row callback |
+| `sql-secondary-rollback-publication-after-01.json` | Nine of ten match; attached empty next rollback discards cached metadata early |
+| `sql-trace-rollback-reload-actions-after-01.json` | All six reentrant/interrupted reload modes match |
+| `sql-secondary-rollback-intervening-reload-before-01.json` | TEMP sequence fails; attached control matches both references |
+| `sql-secondary-rollback-reload-diagnostic-01.json` | TEMP failure isolated to unrelated main ALTER reporting duplicate table |
+| `sql-secondary-rollback-refinement-edit-01.json` | Preserves build31 before attached read-cache publication and secondary full reload corrections |
+| `sql-secondary-rollback-refinement-format-01.json` | Formats only owned Rust changes |
+| `sql-trace-v2-build-32.json` | Captured correction for the three secondary edge cases |
+| `sql-secondary-rollback-publication-after-02.json` | All ten secondary publication cases match |
+| `sql-trace-alter-rollback-commit-after-03.json` | All three commit lifecycle modes match |
+| `sql-trace-alter-rollback-reprepare-after-03.json` | All three rollback lifecycle modes match |
+| `sql-trace-rollback-reload-actions-after-02.json` | All six callback modes still match |
+| `sql-secondary-rollback-intervening-reload-after-01.json` | Both intervening reload cases now match |
+| `sql-main-rollback-publication-after-02.json` | All five main publication cases still match |
+| `sql-trace-reopen-after-10.json` | All 103 original modes match build32 |
+| `sql-trace-alter-validation-after-05.json` | All 11 validation modes match build32 |
+| `sql-trace-schema-retry-after-03.json` | All three peer retry modes match build32 |
+| `sql-trace-validation-regressions-04.json` | Stops at one new assigning_clones lint; failure preserved |
+| `sql-secondary-reload-lint-edit-01.json` | Preserves build32 before clone_from correction; lint baseline unchanged |
+| `sql-trace-v2-build-33.json` | Captured lint correction |
+| `sql-secondary-rollback-publication-after-03.json` | All ten secondary publication cases match build33 |
+| `sql-trace-alter-rollback-commit-after-04.json` | All three commit lifecycle modes match build33 |
+| `sql-trace-alter-rollback-reprepare-after-04.json` | All three rollback lifecycle modes match build33 |
+| `sql-trace-rollback-reload-actions-after-03.json` | All six callback modes match build33 |
+| `sql-secondary-rollback-intervening-reload-after-02.json` | Both intervening reload cases match build33 |
+| `sql-main-rollback-publication-after-03.json` | All five main publication cases match build33 |
+| `sql-trace-reopen-after-11.json` | All 103 original modes match build33 |
+| `sql-trace-alter-validation-after-06.json` | All 11 validation modes match build33 |
+| `sql-trace-schema-retry-after-04.json` | All three peer retry modes match build33 |
+| `sql-trace-writer-metadata-oracle-01.json` | Both SQLite references and build33 emit a catalog row while preserving the existing writer |
+| `sql-trace-validation-regressions-05.json` | Build33 broader checks pass with unchanged source and the original lint baseline |
 
 The first internal-row probe stopped at source-identity preflight because it
 selected the library from before the existing lint cleanup. No C consumer ran.
@@ -409,10 +478,17 @@ only the two compatibility documents change to describe the remaining gaps.
 `d62cdc71e5fcafdad8daaad6bed85e8fad9f86f0`, including that documentation-only
 delta. The patch is not applied to the managed frontend.
 
+After build33 qualification, `sql-trace-v2-stage-03.json` exports the complete
+62-file draft with tree `fef85b930dacdae0e8fc4788bd4a2275adfcbc6f`. Its temporary
+index leaves the original index and source unchanged. The patch and every
+changed source file are retained for later integration. Stage02 remains the
+historical nineteen-file capture; neither patch is applied to the managed
+frontend.
+
 Reopened-schema loading passes the scoped standalone regression run. Custom-type index
-publication remains deferred. CHECK validation and direct
-transactional/attached logical catalog refresh still need actual internal
-execution with SQLite's callback timing. The unconfigured attachment failure remains preserved alongside the
+publication remains deferred. Native ALTER CHECK validation now runs through
+the actual pragma helper. Direct transactional/attached logical catalog refresh
+still needs internal statement execution with SQLite's callback timing. The unconfigured attachment failure remains preserved alongside the
 configured passing cases. Native-provider qualification, further reentrant
 metadata coverage, allocation failures and database-library sanitizer checks
 remain required. The captured libraries are not sanitizer-instrumented.
