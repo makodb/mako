@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 606" width="1060" height="606" role="img" aria-labelledby="t d">
+  <title id="t">Mako component dependencies</title>
+  <desc id="d">Dependency graph of the eleven Mako components. An arrow from A to B means A uses B. The node runtime uses Distributed STO, sharding, SRPC, Raft and the two storage transaction components. Distributed STO, sharding, SRPC and the Masstree engine use no other component. Dashed arrows exist only with the named Cargo feature.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d5dbe3; stroke-width: 1; }
+    .box { fill: #eef1f5; stroke: #7c8a9b; stroke-width: 1.2; }
+    .core { fill: #dfe9fa; stroke: #1f5fbf; stroke-width: 1.8; }
+    .ext { fill: #ffffff; stroke: #7c8a9b; stroke-width: 1.2; stroke-dasharray: 3 3; }
+    .e { stroke: #18212c; stroke-width: 1.3; fill: none; }
+    .o { stroke-dasharray: 6 4; }
+    .ah { fill: #18212c; }
+    text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; }
+    .t { font-size: 13px; font-weight: bold; fill: #18212c; }
+    .s { font-size: 11px; fill: #5b6878; }
+    .l { font-size: 10.5px; fill: #5b6878; font-family: Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="ah" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="1059" height="605" rx="6"/>
+
+  <!-- SRPC is a side bar because components at three levels use it -->
+  <rect class="box" x="10" y="24" width="58" height="404" rx="3"/>
+  <text class="t" transform="rotate(-90 34 226)" x="34" y="226" text-anchor="middle">SRPC</text>
+  <text class="s" transform="rotate(-90 52 226)" x="52" y="226" text-anchor="middle">RPC, fibers, reactor, serialization</text>
+
+  <!-- row 0: leaves -->
+  <rect class="box" x="100" y="24" width="200" height="58" rx="3"/>
+  <text class="t" x="200" y="48" text-anchor="middle">Rust workloads</text>
+  <text class="s" x="200" y="66" text-anchor="middle">mako-workloads · mako_bench</text>
+
+  <rect class="box" x="820" y="24" width="220" height="58" rx="3"/>
+  <text class="t" x="930" y="48" text-anchor="middle">RocksDB-compatible Rust API</text>
+  <text class="s" x="930" y="66" text-anchor="middle">mako-rocksdb · embedded library</text>
+
+  <!-- row 1 -->
+  <rect class="box" x="300" y="132" width="660" height="58" rx="3"/>
+  <text class="t" x="630" y="156" text-anchor="middle">Mako node runtime</text>
+  <text class="s" x="630" y="174" text-anchor="middle">mako-runtime · mako-storage-api · mako-storage-rocksdb · mako-storage-masstree</text>
+
+  <!-- row 2 -->
+  <rect class="box" x="100" y="250" width="170" height="58" rx="3"/>
+  <text class="t" x="185" y="274" text-anchor="middle">Raft and durable log</text>
+  <text class="s" x="185" y="292" text-anchor="middle">raft-core, -store, -host</text>
+
+  <rect class="box" x="285" y="250" width="185" height="58" rx="3"/>
+  <text class="t" x="377.5" y="274" text-anchor="middle">Sharding and migration</text>
+  <text class="s" x="377.5" y="292" text-anchor="middle">mako-sharding, shard-host-core</text>
+
+  <rect class="box" x="485" y="250" width="227" height="58" rx="3"/>
+  <text class="t" x="598.5" y="274" text-anchor="middle">RocksDB transaction support</text>
+  <text class="s" x="598.5" y="292" text-anchor="middle">sto-rocksdb</text>
+
+  <rect class="box" x="740" y="250" width="250" height="58" rx="3"/>
+  <text class="t" x="865" y="274" text-anchor="middle">Masstree transaction adapter</text>
+  <text class="s" x="865" y="292" text-anchor="middle">sto-masstree(-api) · C++ rows</text>
+
+  <!-- row 3 -->
+  <rect class="ext" x="205" y="370" width="190" height="58" rx="3"/>
+  <text class="t" x="300" y="394" text-anchor="middle">RocksDB</text>
+  <text class="s" x="300" y="412" text-anchor="middle">external · crate vendored</text>
+
+  <rect class="box" x="478" y="370" width="210" height="58" rx="3"/>
+  <text class="t" x="583" y="394" text-anchor="middle">RocksDB storage contracts</text>
+  <text class="s" x="583" y="412" text-anchor="middle">mako-rocksdb-store</text>
+
+  <rect class="box" x="795" y="370" width="145" height="58" rx="3"/>
+  <text class="t" x="867.5" y="394" text-anchor="middle">Masstree engine</text>
+  <text class="s" x="867.5" y="412" text-anchor="middle">C++ index · masstree</text>
+
+  <!-- row 4 -->
+  <rect class="ext" x="10" y="490" width="180" height="58" rx="3"/>
+  <text class="t" x="100" y="514" text-anchor="middle">Lion</text>
+  <text class="s" x="100" y="532" text-anchor="middle">executor, reactor · submodule</text>
+
+  <rect class="core" x="505" y="490" width="535" height="58" rx="3"/>
+  <text class="t" x="772" y="514" text-anchor="middle">Distributed STO</text>
+  <text class="s" x="772" y="532" text-anchor="middle">sto-core · OCC, clocks, OCC+2PC driver, range locks, verified decisions</text>
+
+  <!-- edges: A to B means A uses B -->
+  <line class="e" x1="100" y1="53" x2="69" y2="53" marker-end="url(#ah)"/>
+  <line class="e" x1="250" y1="82" x2="338" y2="131" marker-end="url(#ah)"/>
+  <line class="e o" x1="900" y1="82" x2="900" y2="131" marker-end="url(#ah)"/>
+  <text class="l" x="893" y="111" text-anchor="end">rocksdb-engine</text>
+  <line class="e" x1="1010" y1="82" x2="1010" y2="489" marker-end="url(#ah)"/>
+  <text class="l" transform="rotate(90 1020 286)" x="1020" y="286" text-anchor="middle">wire, journal and clock types</text>
+
+  <line class="e" x1="300" y1="161" x2="69" y2="161" marker-end="url(#ah)"/>
+  <line class="e o" x1="330" y1="190" x2="215" y2="249" marker-end="url(#ah)"/>
+  <text class="l" x="260" y="217" text-anchor="end">logging</text>
+  <line class="e" x1="378" y1="190" x2="378" y2="249" marker-end="url(#ah)"/>
+  <line class="e o" x1="598" y1="190" x2="598" y2="249" marker-end="url(#ah)"/>
+  <text class="l" x="591" y="224" text-anchor="end">rocksdb-engine | logging</text>
+  <line class="e" x1="725" y1="190" x2="725" y2="489" marker-end="url(#ah)"/>
+  <line class="e o" x1="865" y1="190" x2="865" y2="249" marker-end="url(#ah)"/>
+  <text class="l" x="872" y="224">masstree-engine</text>
+
+  <line class="e" x1="100" y1="279" x2="69" y2="279" marker-end="url(#ah)"/>
+  <line class="e" x1="235" y1="308" x2="258" y2="369" marker-end="url(#ah)"/>
+  <text class="l" x="239" y="345" text-anchor="end">log</text>
+  <line class="e" x1="345" y1="308" x2="332" y2="369" marker-end="url(#ah)"/>
+  <text class="l" x="348" y="345">metadata</text>
+
+  <line class="e" x1="583" y1="308" x2="583" y2="369" marker-end="url(#ah)"/>
+  <line class="e" x1="700" y1="308" x2="700" y2="489" marker-end="url(#ah)"/>
+  <line class="e" x1="760" y1="308" x2="760" y2="489" marker-end="url(#ah)"/>
+  <line class="e" x1="868" y1="308" x2="868" y2="369" marker-end="url(#ah)"/>
+  <line class="e" x1="478" y1="399" x2="396" y2="399" marker-end="url(#ah)"/>
+  <line class="e" x1="39" y1="428" x2="39" y2="489" marker-end="url(#ah)"/>
+
+  <!-- legend -->
+  <line class="e" x1="12" y1="582" x2="52" y2="582" marker-end="url(#ah)"/>
+  <text class="s" x="60" y="586">A uses B in every build</text>
+  <line class="e o" x1="232" y1="582" x2="272" y2="582" marker-end="url(#ah)"/>
+  <text class="s" x="280" y="586">only with the named Cargo feature</text>
+  <rect class="ext" x="512" y="574" width="26" height="16" rx="2"/>
+  <text class="s" x="546" y="586">outside the eleven components</text>
+</svg>

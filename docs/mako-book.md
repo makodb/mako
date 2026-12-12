@@ -166,6 +166,14 @@ component ownership graph and the Cargo graph are acyclic. `sto-core` is the
 distributed transaction engine. `mako-runtime` connects it to node services and
 concrete effects. `sto_core::Runtime` is the OCC owner inside that engine.
 
+![Dependency graph of the eleven components: the node runtime uses Distributed STO, sharding, SRPC, Raft and the two storage transaction components](figures/mako-component-dependencies.svg)
+
+The figure and the text tree show the same graph. A dashed arrow in the figure
+and an `[optional: ...]` tag in the tree both mark an edge that exists only when
+the named Cargo feature of the consumer is enabled. `logging` brings in Raft
+even for one unreplicated node, because the local log and the replicated log
+both run on the Raft host.
+
 ```text
 Rust workloads (TPC-C / micro / mako_bench) [leaf application]
  +--> Mako node runtime
@@ -173,19 +181,19 @@ Rust workloads (TPC-C / micro / mako_bench) [leaf application]
  |     +--> Sharding and migration
  |     |     `--> upstream rocksdb crate [metadata, engine-host profile]
  |     +--> SRPC
- |     +--> Raft and durable log
+ |     +--> Raft and durable log [optional: logging]
  |     |     +--> SRPC
  |     |     `--> upstream rocksdb crate --> RocksDB
- |     +--> RocksDB transaction support
+ |     +--> RocksDB transaction support [optional: rocksdb-engine or logging]
  |     |     +--> Distributed STO
  |     |     `--> RocksDB storage contracts
  |     |           `--> upstream rocksdb crate --> RocksDB
- |     `--> Masstree transaction adapter [optional]
+ |     `--> Masstree transaction adapter [optional: masstree-engine]
  |           +--> Distributed STO
  |           `--> Masstree engine [index + ABI/RCU/allocator]
  `--> SRPC [workload process helpers]
 
-RocksDB-compatible Rust API --> Mako node runtime
+RocksDB-compatible Rust API --> Mako node runtime [optional: rocksdb-engine]
                            `--> Distributed STO [wire/journal contracts]
 ```
 
@@ -1553,6 +1561,15 @@ Masstree. Its dedicated build requires Rust SRPC and the RocksDB local/Raft log.
            RocksDB [+ Masstree]         RocksDB [+ Masstree]
                      direct transaction and row-transfer RPC
 ```
+
+![Processes at run time: clients reach a data shard, data shards run two-phase commit and row transfer among themselves, and the manager exchanges registry and migration messages with each shard](figures/mako-runtime-processes.svg)
+
+The figure shows one data shard in detail and names the messages on each path.
+A transaction is coordinated inside a data shard and reaches the other shards
+directly; the manager is not on that path. Shard A exchanges the same messages
+with the manager as shard B. Every arrow between Mako programs is SRPC. Redis
+clients speak RESP over TCP to the listener that `mako_redis` opens beside the
+shard it hosts.
 
 The manager reuses the existing verified migration coordinator. Its host
 interface supplies current quorum authority, atomic metadata batches and peer
