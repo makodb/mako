@@ -1161,15 +1161,24 @@ impl DocumentTransaction<'_> {
         metadata: &Collection,
         document: &Document,
         record: &[u8],
+        previous: Option<&Document>,
     ) -> Result<()> {
         if metadata.indexes.is_empty() {
             return Ok(());
         }
         let locator = self.record_locator(record, true)?.expect("created locator");
         for index in &metadata.indexes {
-            let unique = index.build.is_none() && index.spec.get_bool("unique").unwrap_or(false);
+            let prepared =
+                index.build.is_none() && index.spec.get_bool("prepareUnique").unwrap_or(false);
+            let unique = index.build.is_none()
+                && (prepared || index.spec.get_bool("unique").unwrap_or(false));
             Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
-                .insert_secondary(document, &locator, unique)
+                .insert_secondary_with_previous(
+                    document,
+                    &locator,
+                    unique,
+                    if prepared { previous } else { None },
+                )
                 .map_err(|error| error.with_duplicate_context(database, collection, &index.spec))?;
         }
         Ok(())
@@ -1306,7 +1315,7 @@ impl DocumentTransaction<'_> {
         self.inner
             .put(self.table, &record_generation_key(&key)?, &generation)?;
         Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
-        self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key)?;
+        self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key, None)?;
         self.touch_collection(&metadata.id)?;
         Ok(id)
     }
@@ -1884,7 +1893,14 @@ impl DocumentTransaction<'_> {
                 let metadata = metadata.as_ref().expect("matched collection");
                 self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
-                self.insert_secondary_indexes(database, collection, metadata, &new.document, &key)?;
+                self.insert_secondary_indexes(
+                    database,
+                    collection,
+                    metadata,
+                    &new.document,
+                    &key,
+                    Some(&old),
+                )?;
                 self.touch_collection(&metadata.id)?;
             }
             return Ok(Some(UpdateStep {
@@ -2427,6 +2443,7 @@ mod tests {
         let index = crate::catalog::Index {
             id: ObjectId::new().bytes(),
             spec: crate::index_spec::normalize(&spec)?,
+            information: None,
             build: None,
         };
         Tree::secondary(&mut tx.inner, tx.table, index.id, &index.spec, false)?.initialize(true)?;

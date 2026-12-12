@@ -18,6 +18,7 @@ pub(crate) struct Collection {
 pub(crate) struct Index {
     pub id: [u8; 12],
     pub spec: Document,
+    pub information: Option<Document>,
     pub build: Option<IndexBuild>,
 }
 
@@ -27,8 +28,17 @@ pub(crate) struct IndexBuild {
 }
 
 impl Index {
+    pub fn information(&self) -> Document {
+        self.information
+            .clone()
+            .unwrap_or_else(|| crate::index_spec::information(&self.spec))
+    }
+
     fn encode(&self) -> Document {
         let mut value = doc! {"id": ObjectId::from_bytes(self.id), "spec": &self.spec};
+        if let Some(information) = &self.information {
+            value.insert("information", information.clone());
+        }
         if let Some(build) = &self.build {
             let mut progress = doc! {"uuid": build.uuid};
             if let Some(after) = &build.after {
@@ -66,7 +76,21 @@ impl Index {
             }
             _ => return None,
         };
-        Some(Self { id, spec, build })
+        let information = match value.get("information") {
+            None => None,
+            Some(Bson::Document(information))
+                if crate::index_spec::normalize(information).ok()? == spec =>
+            {
+                Some(information.clone())
+            }
+            _ => return None,
+        };
+        Some(Self {
+            id,
+            spec,
+            build,
+            information,
+        })
     }
 }
 
@@ -327,11 +351,13 @@ mod tests {
             Index {
                 id: ObjectId::new().bytes(),
                 spec: ready_spec.clone(),
+                information: None,
                 build: None,
             },
             Index {
                 id: ObjectId::new().bytes(),
                 spec: pending_spec.clone(),
+                information: None,
                 build: Some(IndexBuild {
                     uuid: Uuid::new(),
                     after: Some(after.clone()),

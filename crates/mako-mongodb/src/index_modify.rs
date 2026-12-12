@@ -11,16 +11,33 @@ pub(crate) struct Change {
     pub key: Option<Document>,
     pub hidden: Option<bool>,
     pub expiration: Option<i32>,
+    pub unique: Option<bool>,
+    pub prepared: Option<bool>,
+    pub non_unique: Option<bool>,
+}
+
+fn flag(path: &str, value: &Bson, strict: bool) -> Result<Option<bool>> {
+    let parsed = crate::write_concern::safe_bool(path, value, "double, decimal, bool, long, int")?;
+    if strict && parsed.is_some() {
+        return Err(Error::new(
+            323,
+            "APIStrictError",
+            format!("BSON field '{path}' is not allowed with apiStrict:true."),
+        ));
+    }
+    Ok(parsed)
 }
 
 impl Change {
-    fn parse(document: &Document) -> Result<Self> {
+    fn parse(document: &Document, strict: bool) -> Result<Self> {
         let mut change = Self::default();
         for (field, value) in document {
             let path = format!("collMod.index.{field}");
             match field.as_str() {
-                Some("name" | "keyPattern" | "hidden" | "expireAfterSeconds")
-                    if matches!(value, Bson::Null | Bson::Undefined) => {}
+                Some(
+                    "name" | "keyPattern" | "hidden" | "expireAfterSeconds" | "unique"
+                    | "prepareUnique" | "forceNonUnique",
+                ) if matches!(value, Bson::Null | Bson::Undefined) => {}
                 Some("name") => {
                     change.name = Some(
                         value
@@ -37,13 +54,10 @@ impl Change {
                             .clone(),
                     );
                 }
-                Some("hidden") => {
-                    change.hidden = crate::write_concern::safe_bool(
-                        &path,
-                        value,
-                        "double, decimal, bool, long, int",
-                    )?;
-                }
+                Some("hidden") => change.hidden = flag(&path, value, false)?,
+                Some("unique") => change.unique = flag(&path, value, strict)?,
+                Some("prepareUnique") => change.prepared = flag(&path, value, strict)?,
+                Some("forceNonUnique") => change.non_unique = flag(&path, value, strict)?,
                 Some("expireAfterSeconds") => {
                     change.expiration = Some(crate::key::numeric_i32(value)?.ok_or_else(|| {
                         ddl_request::wrong_types(&path, value, "int, decimal, double, long")
@@ -54,18 +68,34 @@ impl Change {
         }
         Ok(change)
     }
+
+    pub fn modifications(&self) -> usize {
+        [
+            self.hidden.is_some(),
+            self.expiration.is_some(),
+            self.unique.is_some(),
+            self.prepared.is_some(),
+            self.non_unique.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count()
+    }
 }
 
 pub(crate) struct Request {
     pub view: crate::view::Options,
     pub index: Option<Change>,
+    pub dry_run: bool,
 }
 
 impl Request {
     pub fn parse(command: &Document) -> Result<Self> {
+        let strict = command.get_bool("apiStrict").unwrap_or(false);
         let mut request = Self {
             view: crate::view::Options::default(),
             index: None,
+            dry_run: false,
         };
         for (field, value) in command {
             ddl_request::field(
@@ -78,20 +108,49 @@ impl Request {
                     "index",
                     "writeConcern",
                     "maxTimeMS",
+                    "dryRun",
                 ],
             )?;
             if field == "index" {
                 if !matches!(value, Bson::Null | Bson::Undefined) {
-                    request.index = Some(Change::parse(value.as_document().ok_or_else(|| {
-                        ddl_request::wrong_type("collMod.index", value, "object")
-                    })?)?);
+                    request.index = Some(Change::parse(
+                        value.as_document().ok_or_else(|| {
+                            ddl_request::wrong_type("collMod.index", value, "object")
+                        })?,
+                        strict,
+                    )?);
                 }
+            } else if field == "dryRun" {
+                request.dry_run = flag("collMod.dryRun", value, strict)?.unwrap_or(false);
             } else {
                 request.view.field(field, value, "collMod")?;
             }
         }
         crate::command::validate_generic_fields(command)?;
         Ok(request)
+    }
+
+    pub fn unique_conversion(&self) -> bool {
+        !self.dry_run
+            && self
+                .index
+                .as_ref()
+                .is_some_and(|change| change.unique == Some(true))
+    }
+
+    pub fn validate_mode(&self) -> Result<()> {
+        if self.dry_run {
+            let index = self
+                .index
+                .as_ref()
+                .ok_or_else(|| invalid("dry run mode requires an valid index modification."))?;
+            if index.unique != Some(true) {
+                return Err(invalid(
+                    "dry run mode requires an index modification with unique: true.",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn collection_options(&self) -> Result<()> {

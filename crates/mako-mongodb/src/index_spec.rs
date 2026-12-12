@@ -113,6 +113,26 @@ fn key_pattern(pattern: &Document) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn information(spec: &Document) -> Document {
+    let mut output = Document::new();
+    for field in ["v", "unique", "hidden", "prepareUnique"] {
+        if let Some(value) = spec.get(field) {
+            output.insert(field, value.clone());
+        }
+    }
+    output.extend(
+        spec.iter()
+            .filter(|(field, _)| {
+                !matches!(
+                    field.as_str(),
+                    Some("v" | "unique" | "hidden" | "prepareUnique")
+                )
+            })
+            .map(|(field, value)| (field.clone(), value.clone())),
+    );
+    output
+}
+
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
     finish_ttl(input, normalize_base(input)?)
 }
@@ -154,6 +174,9 @@ fn finish_ttl(input: &Document, mut output: Document) -> Result<Document> {
             return Err(Error::from_bytes(67, "CannotCreateIndex", message));
         }
         output.insert("expireAfterSeconds", seconds);
+    }
+    if let Some(prepared) = output.remove("prepareUnique") {
+        output.insert("prepareUnique", prepared);
     }
     Ok(output)
 }
@@ -243,6 +266,24 @@ fn normalize_base(input: &Document) -> Result<Document> {
                     options.insert(field, value);
                 }
             }
+            Some("prepareUnique") => {
+                let prepared = flag(value, field).map_err(|_| {
+                    let mut message =
+                        b"The field 'prepareUnique has value prepareUnique: ".to_vec();
+                    if let Err(error) = crate::bson_diagnostic::value(&mut message, value) {
+                        return error;
+                    }
+                    message.extend_from_slice(b", which is not convertible to bool");
+                    let mut context = b"Error in specification ".to_vec();
+                    if let Err(error) = crate::bson_diagnostic::document(&mut context, input) {
+                        return error;
+                    }
+                    Error::from_bytes(14, "TypeMismatch", message).with_context_bytes(&context)
+                })?;
+                if prepared {
+                    options.insert(field, true);
+                }
+            }
             Some("hidden") => {
                 let value = value
                     .as_bool()
@@ -271,6 +312,16 @@ fn normalize_base(input: &Document) -> Result<Document> {
                 )))
             }
         }
+    }
+    if options.get_bool("unique").unwrap_or(false)
+        && options.get_bool("prepareUnique").unwrap_or(false)
+    {
+        let mut message = b"Invalid index specification ".to_vec();
+        crate::bson_diagnostic::document(&mut message, input)?;
+        message.extend_from_slice(
+            b"; cannot create an index with the 'unique' option and the 'prepareUnique' option",
+        );
+        return Err(Error::from_bytes(67, "CannotCreateIndex", message));
     }
     let pattern = match pattern {
         Some(pattern) => pattern,
@@ -324,7 +375,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
         return Err(cannot_create("index name cannot be empty or contain NUL"));
     }
     let mut output = doc! {"v": version, "key": pattern.clone(), "name": name};
-    for field in ["background", "unique", "hidden", "sparse"] {
+    for field in ["background", "unique", "hidden", "sparse", "prepareUnique"] {
         if let Some(value) = options.remove(field) {
             output.insert(field, value);
         }

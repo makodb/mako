@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 use bson::FieldPath;
 use bson::{Bson, Document};
 use std::collections::BTreeSet;
+mod retained;
 
 pub(crate) type MultikeyPaths = Vec<BTreeSet<usize>>;
 
@@ -135,7 +136,10 @@ impl Pattern {
                     let Cursor::Value(value) = cursor else {
                         unreachable!("complete index tuple");
                     };
-                    values.insert(path.join_names("."), value.unwrap_or(&Bson::Null).clone());
+                    values.insert(
+                        path.join_names("."),
+                        retained::normalized_nan(value.unwrap_or(&Bson::Null)),
+                    );
                 }
                 found = Some(values);
                 Ok(false)

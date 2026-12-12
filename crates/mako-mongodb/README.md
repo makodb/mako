@@ -581,10 +581,11 @@ not claim full API support.
   UUID lookup ignores stale database generations. Remaining catalog formats,
   time-series, positive command deadlines and causal read concerns need further
   coverage.
-- `collMod` updates ordinary views and changes visibility or TTL expiration on
-  ready indexes selected by name or key pattern. Combined index changes commit
-  atomically and preserve open cursor identities. Unique conversion, other
-  collection options and the remaining command audit are pending.
+- `collMod` updates ordinary views and changes visibility, TTL expiration or
+  uniqueness on ready indexes selected by name or key pattern. Preparation blocks
+  new duplicate keys, conversion checks existing duplicates, and dry runs preserve
+  metadata. Combined index changes commit atomically and preserve open cursor
+  identities. Other collection options and the remaining command audit are pending.
 - `w: 0` and `w: 1` writes; journaled local storage. No majority or replicated
   durability claims.
 
@@ -2929,3 +2930,43 @@ Unique conversion and preparation, other collection options, document
 validation, protected namespaces and remaining command validation, resource,
 authorization and distributed behavior still need work. Complete MongoDB 8.0
 compatibility remains unfinished.
+
+
+## Unique-index preparation and conversion
+
+`collMod` accepts `prepareUnique`, `unique`, `forceNonUnique` and `dryRun` for
+ordinary ready indexes. Preparation preserves existing duplicates while rejecting
+new conflicting keys. An update can retain a conflicting key already owned by
+that document. Retention preserves BSON numeric types, signed zero and decimal
+representations; NaN representations within one numeric type share retention
+semantics. Inserts, updates, upserts, findAndModify and statement execution use
+the same enforcement.
+
+Conversion checks existing keys before changing the catalog. Failed conversion
+reports duplicate groups in index and record order, preserves identifier BSON
+types and applies the reference's diagnostic size boundary. Dry runs leave index
+metadata unchanged. Successful conversion clears preparation, and forceNonUnique
+removes uniqueness. Index identity survives these changes, so existing cursors
+continue. Catalog updates and plan-cache invalidation commit atomically.
+
+`createIndexes` also accepts preparation. Index information preserves option
+field order through changes and restart. Existing catalog entries without the
+new information field retain their normalized fallback. Native tests cover
+rollback, reopen, identity, numeric key retention and exact duplicate diagnostics.
+
+This checkpoint passes 5704 new comparisons against MongoDB 8.0.38, 64405
+distinct targeted Python checks across the focused and 75 shared groups, 381
+native tests, and all 85 Node driver scenarios. Repeated protocol checks and the
+separately repeated unique-index driver scenario are excluded from those totals.
+The first candidate's 82 differences remain archived. The second candidate fixes
+TTL/preparation catalog order, dry-run errors on views and NaN diagnostic values.
+Raw BSON observations, test bodies and binary bindings are recorded in
+`tests/mongodb/index_unique_provenance.json`.
+
+The registered full-suite expectation is 1980801 Python checks, including 24
+safety checks, and 85 Node scenarios. This is not a completed full-suite result.
+The pending competing-index planner matrix remains outside passing coverage.
+Collection validators, other collection options, protected namespaces,
+authorization, distributed behavior and remaining validation, cancellation and
+resource audits still need work. Complete MongoDB 8.0 compatibility remains
+unfinished.

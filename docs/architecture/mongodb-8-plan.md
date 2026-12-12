@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, ready-index visibility and TTL changes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
@@ -7346,3 +7346,43 @@ Unique conversion and preparation, other collection options, document
 validation, protected namespaces and remaining command validation, resource,
 authorization and distributed behavior still need work. Complete MongoDB 8.0
 compatibility remains unfinished.
+
+
+## Unique-index preparation and conversion
+
+`collMod` accepts `prepareUnique`, `unique`, `forceNonUnique` and `dryRun` for
+ordinary ready indexes. Preparation preserves existing duplicates while rejecting
+new conflicting keys. An update can retain a conflicting key already owned by
+that document. Retention preserves BSON numeric types, signed zero and decimal
+representations; NaN representations within one numeric type share retention
+semantics. Inserts, updates, upserts, findAndModify and statement execution use
+the same enforcement.
+
+Conversion checks existing keys before changing the catalog. Failed conversion
+reports duplicate groups in index and record order, preserves identifier BSON
+types and applies the reference's diagnostic size boundary. Dry runs leave index
+metadata unchanged. Successful conversion clears preparation, and forceNonUnique
+removes uniqueness. Index identity survives these changes, so existing cursors
+continue. Catalog updates and plan-cache invalidation commit atomically.
+
+`createIndexes` also accepts preparation. Index information preserves option
+field order through changes and restart. Existing catalog entries without the
+new information field retain their normalized fallback. Native tests cover
+rollback, reopen, identity, numeric key retention and exact duplicate diagnostics.
+
+This checkpoint passes 5704 new comparisons against MongoDB 8.0.38, 64405
+distinct targeted Python checks across the focused and 75 shared groups, 381
+native tests, and all 85 Node driver scenarios. Repeated protocol checks and the
+separately repeated unique-index driver scenario are excluded from those totals.
+The first candidate's 82 differences remain archived. The second candidate fixes
+TTL/preparation catalog order, dry-run errors on views and NaN diagnostic values.
+Raw BSON observations, test bodies and binary bindings are recorded in
+`tests/mongodb/index_unique_provenance.json`.
+
+The registered full-suite expectation is 1980801 Python checks, including 24
+safety checks, and 85 Node scenarios. This is not a completed full-suite result.
+The pending competing-index planner matrix remains outside passing coverage.
+Collection validators, other collection options, protected namespaces,
+authorization, distributed behavior and remaining validation, cancellation and
+resource audits still need work. Complete MongoDB 8.0 compatibility remains
+unfinished.

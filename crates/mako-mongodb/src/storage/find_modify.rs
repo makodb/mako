@@ -158,6 +158,7 @@ impl DocumentTransaction<'_> {
                 &metadata,
                 &new.document,
                 &record.key,
+                Some(&old),
             )?;
         }
         Ok((
@@ -207,6 +208,7 @@ impl DocumentTransaction<'_> {
                         &metadata,
                         &new.document,
                         &key,
+                        Some(&old),
                     )?;
                 }
                 if return_new {

@@ -42,6 +42,23 @@ fn same_signature(left: &Document, right: &Document) -> Result<bool> {
         }))
 }
 
+fn conflict(code: i32, prefix: &str, requested: &Document, existing: &Document) -> Result<Error> {
+    let mut message = prefix.as_bytes().to_vec();
+    message.extend_from_slice(b" Requested index: ");
+    crate::bson_diagnostic::document(&mut message, &crate::index_spec::information(requested))?;
+    message.extend_from_slice(b", existing index: ");
+    crate::bson_diagnostic::document(&mut message, existing)?;
+    Ok(Error::from_bytes(
+        code,
+        if code == 86 {
+            "IndexKeySpecsConflict"
+        } else {
+            "IndexOptionsConflict"
+        },
+        message,
+    ))
+}
+
 impl Store {
     pub(crate) fn create_indexes(
         &self,
@@ -173,6 +190,10 @@ impl DocumentTransaction<'_> {
         if let Some(metadata) = &metadata {
             existing.extend(metadata.indexes.iter().map(|index| index.spec.clone()));
         }
+        let mut information = vec![Collection::identifier_index_spec()];
+        if let Some(metadata) = &metadata {
+            information.extend(metadata.indexes.iter().map(Index::information));
+        }
         let before = existing.len();
         let mut reused = 0;
         let mut joining = Vec::new();
@@ -182,11 +203,7 @@ impl DocumentTransaction<'_> {
             for (position, other) in existing.iter().enumerate() {
                 let same = same_signature(spec, other)?;
                 if other.get_str("name") == Ok(name) && !same {
-                    return Err(Error::new(
-                        86,
-                        "IndexKeySpecsConflict",
-                        "index name has a different key specification",
-                    ));
+                    return Err(conflict(86, "An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation.", spec, &information[position])?);
                 }
                 if same {
                     equivalent = Some(position);
@@ -194,15 +211,27 @@ impl DocumentTransaction<'_> {
             }
             if let Some(position) = equivalent {
                 let other = &existing[position];
-                if other.get_str("name") != Ok(name)
-                    || other.get_bool("hidden").unwrap_or(false)
-                        != spec.get_bool("hidden").unwrap_or(false)
-                    || other.get("expireAfterSeconds") != spec.get("expireAfterSeconds")
-                {
+                let different_name = other.get_str("name") != Ok(name);
+                let different_options = ["hidden", "prepareUnique"].iter().any(|field| {
+                    other.get_bool(field).unwrap_or(false) != spec.get_bool(field).unwrap_or(false)
+                }) || other.get("expireAfterSeconds")
+                    != spec.get("expireAfterSeconds");
+                if different_options {
+                    let prefix = if different_name {
+                        "An equivalent index already exists with a different name and options."
+                    } else {
+                        "An equivalent index already exists with the same name but different options."
+                    };
+                    return Err(conflict(85, prefix, spec, &information[position])?);
+                }
+                if different_name {
                     return Err(Error::new(
                         85,
                         "IndexOptionsConflict",
-                        "equivalent index has a different name or options",
+                        format!(
+                            "Index already exists with a different name: {}",
+                            other.get_str("name").unwrap()
+                        ),
                     ));
                 }
                 if position >= before {
@@ -222,6 +251,7 @@ impl DocumentTransaction<'_> {
                 }
             } else {
                 existing.push(spec.clone());
+                information.push(crate::index_spec::information(spec));
             }
         }
         if existing.len() > 64 {
@@ -245,6 +275,7 @@ impl DocumentTransaction<'_> {
                 let index = Index {
                     id: ObjectId::new().bytes(),
                     spec: spec.clone(),
+                    information: Some(crate::index_spec::information(spec)),
                     build: populated.then_some(IndexBuild { uuid, after: None }),
                 };
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
@@ -343,7 +374,7 @@ impl DocumentTransaction<'_> {
                     let index = &metadata.indexes[*position];
                     if index.spec.get_bool("unique").unwrap_or(false) {
                         Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-                            .validate_unique()?;
+                            .validate_unique().map_err(|error| error.with_duplicate_context(database, collection, &index.spec).with_context(&format!("Index build failed: {}: Collection {database}.{collection} ( {} )", build.uuid, metadata.uuid)))?;
                     }
                 }
                 for position in &positions {

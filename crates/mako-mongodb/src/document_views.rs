@@ -54,6 +54,7 @@ impl Context {
         crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
+        request.validate_mode()?;
         let context = self
             .engine
             .store
@@ -64,6 +65,17 @@ impl Context {
             let Some(mut definition) = tx.view_definition(database, collection)? else {
                 return tx.modify_collection(database, collection, &request);
             };
+            if request
+                .index
+                .as_ref()
+                .is_some_and(|change| change.unique == Some(true))
+            {
+                return Err(Error::new(
+                    166,
+                    "CommandNotSupportedOnView",
+                    format!("Namespace {database}.{collection} is a view, not a collection"),
+                ));
+            }
             if request.index.is_some() {
                 return Err(crate::index_modify::invalid(
                     "option not supported on a view: index",

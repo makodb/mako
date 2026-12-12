@@ -57,7 +57,14 @@ impl DocumentTransaction<'_> {
             }
             self.remove_secondary_indexes(&metadata, &old, &key)?;
             self.inner.put(self.table, &key, &bytes)?;
-            self.insert_secondary_indexes("config", "system.sessions", &metadata, &new, &key)?;
+            self.insert_secondary_indexes(
+                "config",
+                "system.sessions",
+                &metadata,
+                &new,
+                &key,
+                Some(&old),
+            )?;
             self.touch_collection(&metadata.id)?;
         } else {
             self.insert(

@@ -10,6 +10,8 @@ use bson::{doc, oid::ObjectId, Bson, Document};
 use std::cmp::Ordering;
 use sto_rocksdb::Transaction;
 
+mod unique;
+
 type Id = [u8; 12];
 const NIL: Id = [0; 12];
 const PREFIX: usize = 8192;
@@ -31,6 +33,7 @@ struct Node {
     height: u32,
 }
 
+#[derive(Clone)]
 struct Entry {
     prefix: Vec<u8>,
     complete: bool,
@@ -434,9 +437,28 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         locator: &[u8],
         unique: bool,
     ) -> Result<()> {
+        self.insert_secondary_with_previous(document, locator, unique, None)
+    }
+
+    pub fn insert_secondary_with_previous(
+        &mut self,
+        document: &Document,
+        locator: &[u8],
+        unique: bool,
+        previous: Option<&Document>,
+    ) -> Result<()> {
         if locator.len() != 25 || locator[0] != crate::storage::RECORD_LOCATOR_KIND {
             return Err(invalid());
         }
+        let retained = previous
+            .map(|old| {
+                self.pattern
+                    .as_ref()
+                    .ok_or_else(invalid)?
+                    .retained_keys(old, document)
+            })
+            .transpose()?
+            .unwrap_or_default();
         let keys = self
             .pattern
             .as_ref()
@@ -460,7 +482,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         for (ordinal, mut key) in keys.values.into_iter().enumerate() {
             // The root is published within this transaction after each key so
             // duplicate checks and resumable builds see earlier staged entries.
-            if unique && self.conflicting_record(&key, locator)? {
+            if unique && !retained.contains(&key) && self.conflicting_record(&key, locator)? {
                 return Err(Error::duplicate(
                     self.pattern
                         .as_ref()
@@ -843,15 +865,17 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             crate::index_bounds::Endpoint::new(vec![255], true),
         );
         let mut previous: Option<Vec<u8>> = None;
-        self.visit_entries(&bounds, None, false, false, |_, key, _, _| {
+        self.visit_entries(&bounds, None, false, false, |tree, key, entry, _| {
             let key = key
                 .get(..key.len().checked_sub(12).ok_or_else(invalid)?)
                 .ok_or_else(invalid)?;
             if previous.as_deref() == Some(key) {
-                return Err(Error::new(
-                    11000,
-                    "DuplicateKey",
-                    "duplicate secondary index key",
+                let document = tree.document(entry)?;
+                return Err(Error::duplicate(
+                    tree.pattern
+                        .as_ref()
+                        .ok_or_else(invalid)?
+                        .document_for_key(&document, key)?,
                 ));
             }
             previous = Some(key.to_vec());

@@ -2,21 +2,6 @@
 use super::*;
 use crate::index_modify::{invalid, Change, Request};
 
-fn information(spec: &Document) -> Document {
-    let mut result = Document::new();
-    for field in ["v", "unique", "hidden"] {
-        if let Some(value) = spec.get(field) {
-            result.insert(field, value.clone());
-        }
-    }
-    result.extend(
-        spec.iter()
-            .filter(|(field, _)| !matches!(field.as_str(), Some("v" | "unique" | "hidden")))
-            .map(|(field, value)| (field.clone(), value.clone())),
-    );
-    result
-}
-
 fn select(
     metadata: &Collection,
     change: &Change,
@@ -29,9 +14,14 @@ fn select(
     if change.name.is_none() && change.key.is_none() {
         return Err(invalid("Must specify either index name or key pattern."));
     }
-    if change.hidden.is_none() && change.expiration.is_none() {
+    if change.modifications() == 0 {
         return Err(invalid(
             "no expireAfterSeconds, hidden, unique, or prepareUnique field",
+        ));
+    }
+    if change.unique.is_some() && change.non_unique.is_some() {
+        return Err(invalid(
+            "collMod does not support 'unique' and 'forceNonUnique' options at the same time",
         ));
     }
     if change.expiration.is_some_and(|seconds| seconds < 0) {
@@ -82,9 +72,23 @@ fn select(
             )
             .as_bytes(),
         );
-        crate::bson_diagnostic::document(&mut message, &information(found[0].1))?;
+        crate::bson_diagnostic::document(
+            &mut message,
+            &if found[0].0 == 0 {
+                found[0].1.clone()
+            } else {
+                metadata.indexes[found[0].0 - 1].information()
+            },
+        )?;
         message.extend_from_slice(b", ");
-        crate::bson_diagnostic::document(&mut message, &information(found[1].1))?;
+        crate::bson_diagnostic::document(
+            &mut message,
+            &if found[1].0 == 0 {
+                found[1].1.clone()
+            } else {
+                metadata.indexes[found[1].0 - 1].information()
+            },
+        )?;
         return Err(Error::from_bytes(181, "AmbiguousIndexKeyPattern", message));
     }
     let (position, spec) = found[0];
@@ -98,6 +102,17 @@ fn select(
             ));
         }
     }
+    let unique = position == 0 || spec.get_bool("unique").unwrap_or(false);
+    if let Some(requested) = change.unique {
+        if !requested {
+            return Err(Error::bad_value("Cannot make index non-unique"));
+        }
+        if !unique && !spec.get_bool("prepareUnique").unwrap_or(false) {
+            return Err(invalid(
+                "Cannot make index unique with 'prepareUnique=false'. Run collMod to set it first.",
+            ));
+        }
+    }
     if change.hidden.is_some() {
         if collection.starts_with("system.") && !collection.starts_with("system.buckets.") {
             return Err(Error::bad_value("Can't hide index on system collection"));
@@ -105,6 +120,9 @@ fn select(
         if position == 0 {
             return Err(Error::bad_value("can't hide _id index"));
         }
+    }
+    if change.non_unique == Some(false) {
+        return Err(Error::bad_value("'forceNonUnique: false' is not supported"));
     }
     Ok(position)
 }
@@ -116,9 +134,21 @@ impl DocumentTransaction<'_> {
         collection: &str,
         request: &Request,
     ) -> Result<Document> {
-        let mut metadata = self
-            .metadata(database, collection, false)?
-            .ok_or_else(|| Error::new(26, "NamespaceNotFound", "ns does not exist"))?;
+        let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
+            if request.dry_run {
+                invalid("option not supported on a view: index")
+            } else if request.unique_conversion() {
+                Error::new(
+                    26,
+                    "NamespaceNotFound",
+                    format!(
+                        "ns does not exist for unique index conversion: {database}.{collection}"
+                    ),
+                )
+            } else {
+                Error::new(26, "NamespaceNotFound", "ns does not exist")
+            }
+        })?;
         let selected = request
             .index
             .as_ref()
@@ -127,29 +157,94 @@ impl DocumentTransaction<'_> {
         request.collection_options()?;
         let mut reply = Document::new();
         if let (Some(position), Some(change)) = (selected, &request.index) {
+            if position == 0 {
+                if request.dry_run && change.modifications() > 1 {
+                    return Err(invalid("unique: true cannot be combined with any other modification in dry run mode."));
+                }
+                if change.non_unique == Some(true) {
+                    return Err(Error::new(
+                        9037800,
+                        "Location9037800",
+                        "Should not be refreshing the _id index",
+                    ));
+                }
+                return Ok(doc! {"ok":1.0});
+            }
             let index = &mut metadata.indexes[position - 1];
             let before = index.spec.clone();
+            let mut information = index.information();
+            let unique = before.get_bool("unique").unwrap_or(false);
+            let prepared = before.get_bool("prepareUnique").unwrap_or(false);
+            let change_prepared = !unique
+                && change
+                    .prepared
+                    .is_some_and(|requested| requested != prepared);
+            if change_prepared && change.modifications() > 1 {
+                return Err(invalid(
+                    "prepareUnique cannot be combined with any other modification.",
+                ));
+            }
+            if request.dry_run && change.modifications() > 1 {
+                return Err(invalid(
+                    "unique: true cannot be combined with any other modification in dry run mode.",
+                ));
+            }
+            if change.unique == Some(true) {
+                Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
+                    .check_conversion()?;
+            }
+            if request.dry_run {
+                return Ok(doc! {"ok":1.0});
+            }
             if let Some(seconds) = change.expiration {
                 if let Ok(old) = index.spec.get_i32("expireAfterSeconds") {
                     reply.insert("expireAfterSeconds_old", i64::from(old));
                 }
                 reply.insert("expireAfterSeconds_new", i64::from(seconds));
                 index.spec.insert("expireAfterSeconds", seconds);
+                information.insert("expireAfterSeconds", seconds);
             }
             if let Some(hidden) = change.hidden {
                 let old = index.spec.get_bool("hidden").unwrap_or(false);
                 if old != hidden {
                     if hidden {
                         index.spec.insert("hidden", true);
+                        information.insert("hidden", true);
                     } else {
                         index.spec.remove("hidden");
+                        information.remove("hidden");
                     }
                     reply.insert("hidden_old", old);
                     reply.insert("hidden_new", hidden);
                 }
             }
+            if change.unique == Some(true) && !unique {
+                index.spec.insert("unique", true);
+                information.insert("unique", true);
+                index.spec.remove("prepareUnique");
+                information.remove("prepareUnique");
+                reply.insert("unique_new", true);
+            }
+            if change_prepared {
+                let requested = change.prepared.unwrap();
+                if requested {
+                    index.spec.insert("prepareUnique", true);
+                    information.insert("prepareUnique", true);
+                } else {
+                    index.spec.remove("prepareUnique");
+                    information.remove("prepareUnique");
+                }
+                reply.insert("prepareUnique_old", prepared);
+                reply.insert("prepareUnique_new", requested);
+            }
+            if change.non_unique == Some(true) && unique {
+                index.spec.remove("unique");
+                information.remove("unique");
+                reply.insert("forceNonUnique_new", true);
+            }
             let changed = before != index.spec;
             if changed {
+                index.information = Some(information);
                 self.inner.put(
                     self.table,
                     &catalog_key(database, collection)?,
@@ -322,5 +417,233 @@ mod tests {
             .transaction(&mut worker, |tx| tx.get("modify", "rows", &1.into()))
             .unwrap()
             .is_some());
+    }
+    fn unique_request(options: Document, dry: bool) -> Request {
+        let mut index = doc! {"name":"candidate"};
+        index.extend(options);
+        Request::parse(&doc! {"collMod":"rows","index":index,"dryRun":dry,"$db":"unique"}).unwrap()
+    }
+
+    #[test]
+    fn prepared_constraints_commit_with_identity_and_survive_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("unique", "rows", &doc! {"_id":0,"key":0})?;
+                tx.insert("unique", "rows", &doc! {"_id":1,"key":0})?;
+                Ok(())
+            })
+            .unwrap();
+        let spec =
+            crate::index_spec::normalize(&doc! {"key":{"key":1},"name":"candidate"}).unwrap();
+        store
+            .create_indexes(&mut worker, "unique", "rows", &[spec])
+            .unwrap();
+        let before = store
+            .transaction(&mut worker, |tx| tx.metadata("unique", "rows", false))
+            .unwrap()
+            .unwrap();
+        let epoch = store.cache_epoch().unwrap();
+        let aborted: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.modify_collection(
+                "unique",
+                "rows",
+                &unique_request(doc! {"prepareUnique":true}, false),
+            )?;
+            Err(Error::bad_value("roll back preparation"))
+        });
+        assert!(aborted.is_err());
+        assert!(Arc::ptr_eq(&epoch, &store.cache_epoch().unwrap()));
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.metadata("unique", "rows", false)?.unwrap().encode()?,
+                    before.encode()?
+                );
+                tx.modify_collection(
+                    "unique",
+                    "rows",
+                    &unique_request(doc! {"prepareUnique":true}, false),
+                )
+            })
+            .unwrap();
+        assert!(!Arc::ptr_eq(&epoch, &store.cache_epoch().unwrap()));
+        store
+            .transaction(&mut worker, |tx| {
+                let update =
+                    Update::parse(&Bson::Document(doc! {"$set":{"payload":1}}), false, &[])?;
+                tx.update_next(
+                    "unique",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":0})?,
+                    &update,
+                    false,
+                )
+            })
+            .unwrap();
+        let error = store
+            .transaction(&mut worker, |tx| {
+                let update = Update::parse(
+                    &Bson::Document(doc! {"$set":{"key":0.0,"payload":2}}),
+                    false,
+                    &[],
+                )?;
+                tx.update_next(
+                    "unique",
+                    "rows",
+                    None,
+                    &Query::parse(&doc! {"_id":0})?,
+                    &update,
+                    false,
+                )
+            })
+            .err()
+            .unwrap();
+        assert_eq!(error.code, 11000);
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.get("unique", "rows", &0.into())?
+                        .unwrap()
+                        .get_i32("payload"),
+                    Ok(1)
+                );
+                tx.delete("unique", "rows", &1.into())
+            })
+            .unwrap();
+        let prepared = store
+            .transaction(&mut worker, |tx| {
+                tx.metadata("unique", "rows", false)?.unwrap().encode()
+            })
+            .unwrap();
+        let epoch = store.cache_epoch().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.modify_collection(
+                    "unique",
+                    "rows",
+                    &unique_request(doc! {"unique":true}, true),
+                )
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&epoch, &store.cache_epoch().unwrap()));
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(
+                    tx.metadata("unique", "rows", false)?.unwrap().encode()?,
+                    prepared
+                );
+                tx.modify_collection(
+                    "unique",
+                    "rows",
+                    &unique_request(doc! {"unique":true}, false),
+                )
+            })
+            .unwrap();
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        assert_eq!(
+            store
+                .transaction(&mut worker, |tx| tx.insert(
+                    "unique",
+                    "rows",
+                    &doc! {"_id":2,"key":0}
+                ))
+                .unwrap_err()
+                .code,
+            11000
+        );
+        store
+            .transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("unique", "rows", false)?.unwrap();
+                assert_eq!(metadata.id, before.id);
+                assert_eq!(metadata.indexes[0].id, before.indexes[0].id);
+                assert_eq!(metadata.indexes[0].spec.get_bool("unique"), Ok(true));
+                assert!(!metadata.indexes[0].spec.contains_key("prepareUnique"));
+                tx.validate_secondary_cursor("unique", "rows", &before.indexes[0].id)?;
+                tx.modify_collection(
+                    "unique",
+                    "rows",
+                    &unique_request(doc! {"forceNonUnique":true}, false),
+                )
+            })
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("unique", "rows", &doc! {"_id":2,"key":0})
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn conversion_reports_reference_duplicate_groups_without_mutating_catalog() {
+        for line in include_str!("../../tests/fixtures/index_unique_violations.hex").lines() {
+            let bytes: Vec<u8> = line
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            let case = crate::codec::decode(&bytes).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    for document in case.get_array("documents").unwrap() {
+                        tx.insert("unique", "rows", document.as_document().unwrap())?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let spec = crate::index_spec::normalize(case.get_document("spec").unwrap()).unwrap();
+            store
+                .create_indexes(&mut worker, "unique", "rows", &[spec])
+                .unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.modify_collection(
+                        "unique",
+                        "rows",
+                        &unique_request(doc! {"prepareUnique":true}, false),
+                    )
+                })
+                .unwrap();
+            let before = store
+                .transaction(&mut worker, |tx| {
+                    tx.metadata("unique", "rows", false)?.unwrap().encode()
+                })
+                .unwrap();
+            let epoch = store.cache_epoch().unwrap();
+            let error = store
+                .transaction(&mut worker, |tx| {
+                    tx.modify_collection(
+                        "unique",
+                        "rows",
+                        &unique_request(doc! {"unique":true}, false),
+                    )
+                })
+                .unwrap_err();
+            assert_eq!(
+                crate::codec::encode(&error.response()).unwrap(),
+                crate::codec::encode(case.get_document("error").unwrap()).unwrap(),
+                "{:?}",
+                case.get("case")
+            );
+            assert!(Arc::ptr_eq(&epoch, &store.cache_epoch().unwrap()));
+            store
+                .transaction(&mut worker, |tx| {
+                    assert_eq!(
+                        tx.metadata("unique", "rows", false)?.unwrap().encode()?,
+                        before
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        }
     }
 }

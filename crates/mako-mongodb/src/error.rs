@@ -36,6 +36,11 @@ impl Error {
         }
     }
 
+    pub(crate) fn with_details(mut self, details: Document) -> Self {
+        self.extra = Some(Box::new(details));
+        self
+    }
+
     pub(crate) fn with_code(mut self, code: i32, name: &'static str) -> Self {
         self.code = code;
         self.name = name;
