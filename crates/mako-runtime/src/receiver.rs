@@ -109,10 +109,10 @@ impl ParticipantService {
                     let result = (|| {
                         store.health()?;
                         let status = store.log.replica_status(store.owner);
-                        // Discovery's nonblocking `healthy` flag may be
-                        // false while the apply mutex is merely occupied.
-                        // This worker already performed the authoritative
-                        // blocking health check above.
+                        // The status's `healthy` flag reports recorded
+                        // faults only and never waits for the log gate.
+                        // This worker relies on the authoritative blocking
+                        // health check above.
                         if !status.leader {
                             return Err(Error::new(
                                 ErrorCode::RouteChanged,

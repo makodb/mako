@@ -152,6 +152,42 @@ fn rocks_local_checkpoint_reopens_atomic_data_and_metadata() {
 }
 
 #[test]
+fn replica_status_reports_recorded_faults_but_not_a_busy_log_gate() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    let id = sto_core::protocol::journal::TransactionId {
+        coordinator: 0,
+        worker: 0,
+        incarnation: 1,
+        attempt: 1,
+    };
+    assert!(store.log.replica_status(0).healthy);
+    // Publication runs its effect under the gate that log application, flushes
+    // and checkpoints also hold. A probe arriving then must still see a healthy
+    // replica: leader discovery treats an unhealthy leader as no leader at all.
+    let mut while_held = None;
+    store
+        .log
+        .publish(id, &mut || {
+            while_held = Some(store.log.replica_status(0).healthy);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(while_held, Some(true));
+    // A failed publication is a recorded fault, and status keeps reporting it.
+    let error = store
+        .log
+        .publish(id, &mut || {
+            Err(Error::new(ErrorCode::Unknown, "injected publication fault"))
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unknown);
+    assert!(!store.log.replica_status(0).healthy);
+    assert!(store.log.health().is_err());
+    stop(log, store);
+}
+
+#[test]
 fn persistent_log_rejects_a_proposal_from_another_admission_term() {
     use sto_core::protocol::{
         contracts::CommitLog,

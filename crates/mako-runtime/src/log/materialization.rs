@@ -120,7 +120,7 @@ impl State {
             Ok(())
         })();
         if let Err(error) = &result {
-            gate.fault = Some(error.to_string());
+            self.fail(gate, error);
         }
         result
     }

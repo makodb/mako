@@ -17,7 +17,7 @@ use std::{
     io::Read,
     path::Path,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, OnceLock,
     },
     thread::JoinHandle,
@@ -226,6 +226,7 @@ impl Drop for Replay {
 #[derive(Default)]
 struct Gate {
     active: usize,
+    /// Permanent once set. Assign only through `State::fail`.
     fault: Option<String>,
     pending: BTreeMap<(u64, u64), Vec<u8>>,
     materialization: materialization::Pending,
@@ -234,6 +235,9 @@ struct State {
     owner: u32,
     durable_transactions: bool,
     gate: Mutex<Gate>,
+    /// Whether `Gate::fault` is set, for status probes. They must neither wait
+    /// for an apply, flush or checkpoint that holds the gate nor take it for a fault.
+    faulted: AtomicBool,
     persistent: Arc<dyn mako_storage_api::PersistentApplication>,
     index: Mutex<Index>,
     identity: Vec<u8>,
@@ -325,6 +329,10 @@ impl State {
             Ok(())
         }
     }
+    fn fail(&self, gate: &mut Gate, error: &Error) {
+        gate.fault = Some(error.to_string());
+        self.faulted.store(true, Ordering::Release);
+    }
 }
 impl StateMachine for State {
     fn applied_position(&self) -> std::result::Result<Position, String> {
@@ -386,7 +394,7 @@ impl StateMachine for State {
             Ok(())
         });
         if let Err(error) = &result {
-            gate.fault = Some(error.to_string());
+            self.fail(&mut gate, error);
         }
         result.map_err(|error| error.to_string())
     }
@@ -456,7 +464,7 @@ impl StateMachine for State {
             self.load_persistent()
         })();
         if let Err(error) = &result {
-            gate.fault = Some(error.to_string());
+            self.fail(&mut gate, error);
         }
         result.map_err(|error| error.to_string())
     }
@@ -632,6 +640,7 @@ impl<C: Into<Mode>> Log<C> {
             accelerated,
             limits,
             gate: Mutex::new(Gate::default()),
+            faulted: AtomicBool::new(false),
             persistent,
             replay,
             schema,
@@ -867,7 +876,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
         match effect() {
             Ok(()) => Ok(()),
             Err(error) => {
-                gate.fault = Some(error.to_string());
+                binding.state.fail(&mut gate, &error);
                 Err(error)
             }
         }
@@ -904,12 +913,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             group: binding.group,
             leader: status.is_leader,
             term: status.term,
-            healthy: status.failure.is_none()
-                && binding
-                    .state
-                    .gate
-                    .try_lock()
-                    .is_some_and(|gate| gate.fault.is_none()),
+            healthy: status.failure.is_none() && !binding.state.faulted.load(Ordering::Acquire),
             durable_receipts: true,
         }
     }
