@@ -123,3 +123,47 @@ WITHOUT ROWID, virtual and shadow tables, invalid UTF-8 text, fully shadowed
 hidden rowids and physical corruption fixtures remain
 open. The full applicable Mako corpus, broader API compatibility and sanitizer
 campaign remain incomplete.
+
+## Preserving legacy view catalogs
+
+The legacy unquoted-view fixture contains a malformed definition that SQLite
+normally rejects while loading the schema. Reconstructing that definition with
+`CREATE VIEW` also fails. The importer now enables permissive schema parsing on
+its private read-only SQLite copy and retains the physical integrity check.
+Ordinary tables, indexes, rows and sequences still use SQL reconstruction.
+View catalog rows preserve their original SQL bytes in an unpublished Mako
+namespace through the existing shared-KV and logical-tree interfaces. A fresh
+ordinary SQL connection then loads the catalog before triggers are restored.
+The malformed view remains unavailable, while its catalog row and table data
+remain accessible as the upstream test requires.
+
+The catalog transaction also initializes the source page size. A view-only
+fixture has no table DDL to perform that initialization. The unchanged candidate
+reproduced failures for 512-byte and 8192-byte files, with a passing 4096-byte
+control. All three unchanged cases pass after the correction, preserving the
+view result, page size, user version, application ID and integrity result.
+
+Qualification in `sql-legacy-view-import-after-03.json` passes six corpus
+occurrences per engine: the three original legacy-view cases and the three
+view-only geometry cases. Both full runner unit tests pass on RocksDB and
+Masstree. The fixture history checks exact legacy SQL, independent clones,
+`DROP VIEW`, valid `INSTEAD OF` triggers, malformed-table refusal, read-only and
+writable view-only imports, and unchanged source fingerprints. Production and
+unit builds and strict corpus Clippy pass. Source hashes remain unchanged
+through qualification. Integration record 02 verifies all five applied files.
+The frontend remains the 119-patch tree
+`6be6c532dbc3f1bb76ece20c13fd287d80220a31`.
+
+Earlier evidence is retained: an initial compile failure in transaction-ID
+diagnostic formatting, and two failed unit histories where the test's own
+SQLite inspection created an empty WAL beside its source. The test now inspects
+a separate copy and retains the source fingerprint assertions. Those failures
+are recorded separately from the passing correction. No uncertain transaction
+is replayed and no failure deadline is extended.
+
+The [evidence manifest](legacy-view-import-logs.sha256) binds the preparation,
+source edits, before/after results and integrations. Captured binaries, SQL
+inputs, source copies and durable histories remain under the recorded artifact
+paths. This focused importer qualification does not replace the full corpus
+or close production SQL and application API gaps. Production packages and
+their storage interfaces are unchanged.

@@ -1,4 +1,5 @@
 //! Immutable source files and cached logical objects for isolated SQL test cases.
+mod catalog;
 mod import;
 mod template;
 
@@ -172,7 +173,12 @@ impl Cache {
                 let load = load.join("input.sqlite");
                 copy_input(&input, &load, &fingerprint)?;
                 let database = Database::new(backend.runtime.clone(), 1, namespace(template_id));
-                let imported = import::load(&load, &database)?;
+                let imported = import::load(
+                    &load,
+                    &database,
+                    backend.runtime.as_ref(),
+                    namespace(template_id),
+                )?;
                 let template =
                     template::Template::capture(backend.runtime.as_ref(), namespace(template_id))?;
                 if Fingerprint::read(source)? != fingerprint {

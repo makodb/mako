@@ -121,6 +121,18 @@ its text as CREATE VIEW would fail again. The diagnostic records are
 `sql-corpus10-error-details-01.json`, `sql-corpus10-error-details-02.json` and
 `sql-legacy-view-fixture-inspection-01.json`.
 
+The importer now preserves view catalog rows through the shared transactional KV
+interface in an unpublished namespace. It loads ordinary tables and data first,
+then opens a fresh SQL connection before restoring triggers. The original three
+legacy-view cases pass on both engines without changing their fixture or SQL
+expectations. Review also reproduced lost page-size settings for view-only
+fixtures; initializing the format in the catalog transaction fixes both failures.
+All six selected corpus occurrences and both runner unit tests pass on each
+engine, with strict corpus lint and immutable source checks passing. Earlier
+compile and test-inspection failures remain recorded. This is a corpus importer
+change, with no new production SQL API. See the
+[fixture import evidence](../testing/turso-sql/corpus-fixtures.md#preserving-legacy-view-catalogs).
+
 Checkpoint support now has an isolated shared-KV implementation using Mako's
 existing durable shard checkpoints. RocksDB histories pass. Masstree's first
 run failed on a subsequent metadata-read RPC timeout; the same captured binary

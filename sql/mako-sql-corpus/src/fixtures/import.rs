@@ -205,10 +205,19 @@ fn insert_batch(
     statement.reset().map_err(|e| sql_error(destination, e))
 }
 
-pub(super) fn load(path: &Path, database: &Database) -> Result<Imported, BackendError> {
+pub(super) fn load(
+    path: &Path,
+    database: &Database,
+    backend: &dyn mako_kv::Backend,
+    namespace: [u8; 16],
+) -> Result<Imported, BackendError> {
     let source =
         Sqlite::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fixture)?;
-    source.execute_batch("BEGIN").map_err(fixture)?;
+    // This read-only copy can contain a legacy malformed view definition.
+    // Keep page integrity checks, then copy each view's original catalog text.
+    source
+        .execute_batch("PRAGMA writable_schema=ON; BEGIN")
+        .map_err(fixture)?;
     let integrity: String = source
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .map_err(fixture)?;
@@ -227,8 +236,8 @@ pub(super) fn load(path: &Path, database: &Database) -> Result<Imported, Backend
             JournalPolicy::Rollback
         })
         .map_err(super::super::open_error)?;
-    let destination = database.connect().map_err(super::super::open_error)?;
-    let result = load_schema_and_rows(&source, &destination);
+    let mut destination = database.connect().map_err(super::super::open_error)?;
+    let result = load_schema_and_rows(&source, &mut destination, database, backend, namespace);
     if let Err(operation) = result {
         let uncertain = destination.last_storage_error().is_some_and(|e| {
             matches!(
@@ -248,13 +257,17 @@ pub(super) fn load(path: &Path, database: &Database) -> Result<Imported, Backend
 }
 fn load_schema_and_rows(
     source: &Sqlite,
-    destination: &Connection,
+    destination: &mut Connection,
+    database: &Database,
+    backend: &dyn mako_kv::Backend,
+    namespace: [u8; 16],
 ) -> Result<Imported, BackendError> {
     let page_size = scalar(source, "PRAGMA page_size")?;
     let materialized = scalar(source, "PRAGMA page_count")? != 0;
     run(destination, format!("PRAGMA page_size={page_size}"))?;
+    let views = read_views(source)?;
     let mut schema = source
-        .prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid")
+        .prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND type != 'view' ORDER BY rowid")
         .map_err(fixture)?;
     let schema: Vec<(String, String, String)> = schema
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -305,9 +318,20 @@ fn load_schema_and_rows(
         run(destination, "DELETE FROM sqlite_sequence")?;
         copy_rows(source, destination, "sqlite_sequence")?;
     }
+    super::catalog::append_views(
+        backend,
+        namespace,
+        page_size.try_into().map_err(fixture)?,
+        &views,
+    )?;
+    if !views.is_empty() {
+        // Load the preserved catalog through the ordinary SQL schema loader.
+        // No connection with the earlier cached schema escapes fixture setup.
+        *destination = database.connect().map_err(super::super::open_error)?;
+    }
     // Imported rows must not execute the fixture's triggers a second time.
     for (kind, _, sql) in &schema {
-        if kind == "view" || kind == "trigger" {
+        if kind == "trigger" {
             run(destination, sql)?;
         }
     }
@@ -319,7 +343,11 @@ fn load_schema_and_rows(
             destination,
             format!("PRAGMA user_version={user_version}; PRAGMA application_id={application_id}; PRAGMA schema_version={schema_version}"),
         )?;
-    } else if user_version != 0 || application_id != 0 || schema_version != 0 || !schema.is_empty()
+    } else if user_version != 0
+        || application_id != 0
+        || schema_version != 0
+        || !schema.is_empty()
+        || !views.is_empty()
     {
         return Err(fixture(
             "unmaterialized SQLite fixture contains persistent metadata",
@@ -349,4 +377,24 @@ fn load_schema_and_rows(
         page_size,
         materialized,
     })
+}
+
+fn read_views(source: &Sqlite) -> Result<Vec<super::catalog::ViewRow>, BackendError> {
+    let mut statement = source.prepare("SELECT name,tbl_name,rootpage,sql FROM sqlite_schema WHERE type='view' AND sql IS NOT NULL ORDER BY rowid").map_err(fixture)?;
+    let mut rows = statement.query([]).map_err(fixture)?;
+    let mut views = Vec::new();
+    while let Some(row) = rows.next().map_err(fixture)? {
+        if row.get::<_, i64>(2).map_err(fixture)? != 0 {
+            return Err(fixture("view catalog row owns a physical root page"));
+        }
+        let ValueRef::Text(sql) = row.get_ref(3).map_err(fixture)? else {
+            return Err(fixture("view catalog SQL is not TEXT"));
+        };
+        views.push(super::catalog::ViewRow {
+            name: row.get(0).map_err(fixture)?,
+            table: row.get(1).map_err(fixture)?,
+            sql: sql.to_vec(),
+        });
+    }
+    Ok(views)
 }

@@ -367,6 +367,7 @@ pub(crate) async fn exercise(backend: &Mako) {
     }
 
     raw_text_fixture(backend).await;
+    legacy_view_fixture(backend).await;
     let corrupt = backend.directory.join("corrupt.sqlite");
     std::fs::write(&corrupt, b"not a SQLite database").unwrap();
     assert!(matches!(
@@ -536,4 +537,160 @@ async fn page_size_imports(backend: &Mako) {
         assert_eq!(Fingerprint::read(&path).unwrap(), original);
         drop(source);
     }
+}
+
+async fn legacy_view_fixture(backend: &Mako) {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../build_sql/turso/sqlite/conformance/database/testing_legacy_unquoted_view_columns.db",
+    );
+    let path = backend.directory.join("legacy-view.sqlite");
+    std::fs::copy(&input, &path).unwrap();
+    let original = Fingerprint::read(&path).unwrap();
+    // SQLite can create an empty WAL even for a read-only inspection. Keep
+    // that inspection separate from the immutable source passed to Mako.
+    let inspection = backend.directory.join("legacy-view-inspection.sqlite");
+    std::fs::copy(&path, &inspection).unwrap();
+    let source =
+        Sqlite::open_with_flags(&inspection, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert!(source.prepare("SELECT * FROM t").is_err());
+    source.execute_batch("PRAGMA writable_schema=ON").unwrap();
+    let original_sql: String = source
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='v' AND type='view'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    drop(source);
+    assert_eq!(Fingerprint::read(&path).unwrap(), original);
+    let mut readonly = backend.create_database(&config(&path, true)).await.unwrap();
+    let mut writable = backend
+        .create_database(&config(&path, false))
+        .await
+        .unwrap();
+    for database in [&mut readonly, &mut writable] {
+        assert_eq!(
+            rows(database.as_mut(), "SELECT a FROM t").await,
+            vec![vec!["42"]]
+        );
+        assert_eq!(
+            rows(
+                database.as_mut(),
+                "SELECT sql FROM sqlite_schema WHERE name='v'"
+            )
+            .await,
+            vec![vec![original_sql.clone()]]
+        );
+        assert_eq!(
+            rows(
+                database.as_mut(),
+                "SELECT type,name,tbl_name,rootpage FROM sqlite_schema WHERE name='v'"
+            )
+            .await,
+            vec![vec!["view", "v", "v", "0"]]
+        );
+        let failure = database.execute("SELECT * FROM v").await.unwrap();
+        assert!(failure.error.unwrap().contains("could not be loaded"));
+    }
+    writable.execute_setup("DROP VIEW v").await.unwrap();
+    assert_eq!(
+        rows(
+            writable.as_mut(),
+            "SELECT name FROM sqlite_schema ORDER BY name"
+        )
+        .await,
+        vec![vec!["t"]]
+    );
+    assert_eq!(
+        rows(writable.as_mut(), "SELECT a FROM t").await,
+        vec![vec!["42"]]
+    );
+    assert_eq!(
+        rows(
+            readonly.as_mut(),
+            "SELECT sql FROM sqlite_schema WHERE name='v'"
+        )
+        .await,
+        vec![vec![original_sql]]
+    );
+    readonly.close().await.unwrap();
+    writable.close().await.unwrap();
+    assert_eq!(Fingerprint::read(&path).unwrap(), original);
+    assert_eq!(Fingerprint::read(&input).unwrap(), original);
+
+    // A valid view must load before its INSTEAD OF trigger is recreated.
+    let path = backend.directory.join("view-trigger.sqlite");
+    let source = Sqlite::open(&path).unwrap();
+    source.execute_batch("CREATE TABLE t(v); INSERT INTO t VALUES(7); CREATE VIEW v AS SELECT v FROM t; CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(new.v); END;").unwrap();
+    let original_sql: String = source
+        .query_row("SELECT sql FROM sqlite_schema WHERE name='v'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    drop(source);
+    let original = Fingerprint::read(&path).unwrap();
+    let mut database = backend
+        .create_database(&config(&path, false))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows(
+            database.as_mut(),
+            "SELECT sql FROM sqlite_schema WHERE name='v'"
+        )
+        .await,
+        vec![vec![original_sql]]
+    );
+    database
+        .execute_setup("INSERT INTO v VALUES(9)")
+        .await
+        .unwrap();
+    assert_eq!(
+        rows(database.as_mut(), "SELECT v FROM v ORDER BY v").await,
+        vec![vec!["7"], vec!["9"]]
+    );
+    database.close().await.unwrap();
+    assert_eq!(Fingerprint::read(&path).unwrap(), original);
+
+    // With no table DDL, catalog import must still preserve the source format.
+    for size in [512, 4096, 8192] {
+        let path = backend.directory.join(format!("view-only-{size}.sqlite"));
+        let source = Sqlite::open(&path).unwrap();
+        source.execute_batch(&format!("PRAGMA page_size={size}; CREATE VIEW v AS SELECT 42 AS answer; PRAGMA user_version=7; PRAGMA application_id=123;")).unwrap();
+        drop(source);
+        let original = Fingerprint::read(&path).unwrap();
+        for readonly in [false, true] {
+            let mut database = backend
+                .create_database(&config(&path, readonly))
+                .await
+                .unwrap();
+            for (query, expected) in [
+                ("SELECT answer FROM v", "42".to_owned()),
+                ("PRAGMA page_size", size.to_string()),
+                ("PRAGMA user_version", "7".to_owned()),
+                ("PRAGMA application_id", "123".to_owned()),
+                ("PRAGMA integrity_check", "ok".to_owned()),
+            ] {
+                assert_eq!(
+                    rows(database.as_mut(), query).await,
+                    vec![vec![expected]],
+                    "{query}, page size {size}, readonly {readonly}"
+                );
+            }
+            database.close().await.unwrap();
+        }
+        assert_eq!(Fingerprint::read(&path).unwrap(), original);
+    }
+
+    // Permissive view parsing must not turn a malformed table into a valid import.
+    let path = backend.directory.join("malformed-table.sqlite");
+    let source = Sqlite::open(&path).unwrap();
+    source.execute_batch("CREATE TABLE t(v); INSERT INTO t VALUES(1); PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql='CREATE TABLE t invalid' WHERE name='t'; PRAGMA schema_version=2;").unwrap();
+    drop(source);
+    let original = Fingerprint::read(&path).unwrap();
+    assert!(matches!(
+        backend.create_database(&config(&path, false)).await,
+        Err(BackendError::CreateDatabase(_)) | Err(BackendError::NotAvailable(_))
+    ));
+    assert_eq!(Fingerprint::read(&path).unwrap(), original);
 }

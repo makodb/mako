@@ -32,8 +32,8 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,061 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,116 | 77,759 |
-| **Total** | | 185,319 | 404,618 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,329 | 78,125 |
+| **Total** | | 185,532 | 404,984 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.

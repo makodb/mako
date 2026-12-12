@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "7746b2e7d740cd5ea2e16ec206200e643e803bf933607b771dba50a1da7031a1",
+  "source_sha256": "4056a7b633f17bd6531937f8728b15dab443cbc652e18450270e72f769e7c0d0",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -208,14 +208,14 @@
     "mako-sql-corpus": {
       "path": "sql/mako-sql-corpus",
       "kind": "cargo",
-      "source": 1114,
-      "tests": 850,
+      "source": 1327,
+      "tests": 1003,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 8,
-      "lines": 2020,
-      "nloc": 1964,
+      "files": 9,
+      "lines": 2396,
+      "nloc": 2330,
       "pub_hits": 8,
       "out": [
         "mako-kv",
@@ -3915,10 +3915,11 @@
     {"path": "sql/mako-sql-corpus/sqltests/logical-triggers.sqltest", "component": "mako-sql-corpus", "category": "tests", "lines": 141, "nloc": 115, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/backend.rs", "component": "mako-sql-corpus", "category": "source", "lines": 311, "nloc": 307, "pub_hits": 2},
     {"path": "sql/mako-sql-corpus/src/backend_tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 210, "nloc": 201, "pub_hits": 0},
-    {"path": "sql/mako-sql-corpus/src/fixtures/import.rs", "component": "mako-sql-corpus", "category": "source", "lines": 352, "nloc": 347, "pub_hits": 0},
-    {"path": "sql/mako-sql-corpus/src/fixtures/mod.rs", "component": "mako-sql-corpus", "category": "source", "lines": 234, "nloc": 231, "pub_hits": 3},
+    {"path": "sql/mako-sql-corpus/src/fixtures/catalog.rs", "component": "mako-sql-corpus", "category": "source", "lines": 165, "nloc": 160, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/import.rs", "component": "mako-sql-corpus", "category": "source", "lines": 400, "nloc": 394, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/mod.rs", "component": "mako-sql-corpus", "category": "source", "lines": 240, "nloc": 237, "pub_hits": 3},
     {"path": "sql/mako-sql-corpus/src/fixtures/template.rs", "component": "mako-sql-corpus", "category": "source", "lines": 177, "nloc": 174, "pub_hits": 3},
-    {"path": "sql/mako-sql-corpus/src/fixtures/tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 539, "nloc": 534, "pub_hits": 0},
+    {"path": "sql/mako-sql-corpus/src/fixtures/tests.rs", "component": "mako-sql-corpus", "category": "tests", "lines": 696, "nloc": 687, "pub_hits": 0},
     {"path": "sql/mako-sql-corpus/src/main.rs", "component": "mako-sql-corpus", "category": "source", "lines": 56, "nloc": 55, "pub_hits": 0},
     {"path": "src/cluster/bytes.rs", "component": "mako-sharding", "category": "source", "lines": 133, "nloc": 132, "pub_hits": 12},
     {"path": "src/cluster/catalog.rs", "component": "mako-sharding", "category": "source", "lines": 101, "nloc": 99, "pub_hits": 13},

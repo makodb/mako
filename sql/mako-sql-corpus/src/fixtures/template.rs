@@ -23,7 +23,7 @@ fn scope(namespace: [u8; 16]) -> Result<SqlScope, BackendError> {
     )
     .map_err(fixture)
 }
-fn end(prefix: &[u8]) -> Bound {
+pub(super) fn end(prefix: &[u8]) -> Bound {
     let mut key = prefix.to_vec();
     while key.last() == Some(&u8::MAX) {
         key.pop();
