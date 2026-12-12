@@ -45,10 +45,16 @@ impl SqlError {
     }
     #[cfg(feature = "native")]
     pub(crate) fn initialization(error: mako_sql::OpenError, database: Database) -> Self {
+        // This owned Mako diagnostic must retain the cause of a known abort;
+        // its SQLite code alone cannot distinguish contention from transport loss.
+        let message = match &error.storage {
+            Some(storage) => format!("{}; {storage}", error.sql),
+            None => error.sql.to_string(),
+        };
         Self {
             storage: error.storage,
             database: Some(Box::new(database)),
-            ..Self::new(error.sql.sqlite_result_code(), error.sql.to_string())
+            ..Self::new(error.sql.sqlite_result_code(), message)
         }
     }
 }

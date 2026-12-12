@@ -22,6 +22,26 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The broader RocksDB-backed Mako corpus reached 9,254 passes, 23 failures,
+40 errors and 53 skips before its four-hour discovery bound. It stopped within
+`parenthesized-joins.sqltest`, so the full selection remains incomplete. The
+terminal audit verifies the frozen sources, captured runner, fixtures and logs.
+It also corrects the driver's counters, which missed ANSI-colored status
+markers. `sql-full-mako-discovery-05.json` retains the original result;
+`sql-full-mako-discovery-audit-05.json` records the verified counts and every
+failure, error and skip. Next, diagnose the functional failures and continue
+the unexecuted selection without changing expectations or treating skips as
+passes.
+
+Initialization diagnostics now retain the underlying storage message alongside
+the SQL description, error kind and transaction identity. The regression first
+failed because that message was lost; all five C API unit tests and strict
+owned lint pass after the fix. The patch was applied only after the corpus
+became terminal and its source audit passed. Records are
+`sql-initialization-diagnostics-01.json` and
+`sql-initialization-diagnostics-applied-01.json`. This improves diagnostics;
+the historical initialization failures still need root-cause fixes.
+
 The current frontend checkpoint, `8f233f15a316f3c356fe762394adbc07881d08d2`,
 adds `sqlite3_bind_value`. It copies protected and unprotected values, preserves
 their current type and bytes, and leaves source destructors and JSON subtypes
@@ -32,7 +52,7 @@ C/C++ headers and C fixture sanitizer checks pass. The native selection has
 Both engines pass that complete selection, including every parent binding
 control, plus strict owned lint. All 108 terminal rows and the artifact audit
 pass. The 115-patch series and four provider changes are integrated. The parent
-initialization failure remains open. Next, run the broader Mako SQL corpus.
+initialization failure remains open. The broader corpus result is recorded above.
 
 Parent `a2cd264f8d164fe71ed36cd6f08e257bf9a28c75`
 adds `sqlite3_bind_blob64` and corrects destructor calls when text/BLOB bindings
@@ -120,7 +140,7 @@ difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
 The frontend inventory still has 152
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
-62 found `ad12db5ee` already included; no merge was required.
+64 found `ad12db5ee` already included; no merge was required.
 
 The maintained series now includes all 26 runtime frontend commits and four
 provider changes. The 115 patches reconstruct tree
@@ -214,8 +234,8 @@ Original and unbounded diagnostic runs on both engines are retained in
 `sql-physical-page-counts-result-01.json`; this is not a disk-exhaustion failure.
 The original corpus failure remains open.
 
-After integrating the current runtime checkpoints, resume the full SQL corpus
-over actual Mako storage. Run all upstream directories and owned SQL regressions
+Continue the full SQL corpus over actual Mako storage after the bounded run
+recorded above. Cover all upstream directories and owned SQL regressions
 on RocksDB with failure reporting throughout the run. This lets discovery
 continue past the known page-count mismatch without changing its expectations
 or marking it passed. Preserve each failure and its native history. Bound the

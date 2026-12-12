@@ -17,6 +17,25 @@ The preparation and application records are
 `sql-fixture-failure-diagnostics-01.json` and
 `sql-fixture-failure-diagnostics-applied-01.json`.
 
+The owned initialization error now also includes its retained storage cause.
+A public C API regression uses a backend that refuses scoped admission with a
+specific transport message and transaction identity. It failed before the fix
+with only `Database is busy`; afterwards all five C API unit tests and strict
+owned lint pass. The test verifies one admission attempt, no automatic outcome
+resolution, and ownership of the diagnostic after unregistering the backend.
+The qualified patch was applied after the full corpus's terminal source audit.
+See `sql-initialization-diagnostics-01.json` and
+`sql-initialization-diagnostics-applied-01.json`.
+
+The archived BLOB-binding initialization history contains a durable Abort for
+transaction `0:0:808980203029960472:1`. Both repeated resolutions of a copied
+history return Abort. Its WAL records were decoded without opening the original
+database and checked against their CRC32C values. The original storage message
+was not retained by the old constructor, so the exact reason for that abort
+remains unknown. `sql-bind-blob64-journal-inspection-01.json` and
+`sql-bind-blob64-native-recovery-01.json` preserve this evidence. A later passing
+run does not replace the original failed result.
+
 The reference is the pinned SQLite 3.50.4 library. Its twelve limit categories
 are the contract for this checkpoint. SQLite's current
 [category list](https://www.sqlite.org/c3ref/c_limit_attached.html) includes

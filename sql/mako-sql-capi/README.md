@@ -57,6 +57,13 @@ configured peer and a node configuration file for its embedded runtime. Native R
 also require fresh processes and exclusive listener ranges. Use
 `masstree-engine` for the alternate storage engine.
 
+A failed `mako_sql_catalog_initialize` call returns an owned Mako diagnostic
+containing both the SQLite description and its underlying storage cause, when
+available. `SQLITE_BUSY` can represent a confirmed abort after a transport
+failure as well as contention. Inspect the diagnostic and original transaction
+identity before deciding what to do next. Reporting the error does not retry
+initialization or resolve the transaction.
+
 Read the ordinary SQLite error first. `mako_sql_storage_error` copies any Mako
 storage diagnostic. A failed catalog open returns a closable SQLite handle
 with its opening error and any original Mako outcome authority. It has no SQL

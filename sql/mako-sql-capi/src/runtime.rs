@@ -212,3 +212,7 @@ pub unsafe extern "C" fn mako_sql_catalog_unregister(catalog: *mut Registration)
         drop(unsafe { Box::from_raw(catalog) });
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/initialization_error.rs"]
+mod initialization_error_tests;
