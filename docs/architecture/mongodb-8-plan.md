@@ -7801,7 +7801,7 @@ Automatic find and aggregation reads can compare captured multikey alternatives
 for one ordinary or sparse index, including a point bound competing with a range
 bound. Unsorted cursors use this eligibility rule for explicit hints too. Two
 point bounds can require RID-ordered self-intersection and remain outside this
-rule. Sorted reads and other consumers retain their previous point eligibility.
+rule. At that checkpoint, sorted reads and other consumers retained their previous point eligibility.
 
 The cache uses the index identity, multikey paths and Stable API mode. Each read
 reconstructs its bounds and predicates; the cached winner and work budget guide
@@ -7829,7 +7829,54 @@ failed baselines and validation records are in
 `tests/mongodb/index_secondary_unsorted_trial_provenance.json`.
 
 Identifier and multiple-index competition, general OR and self-intersection
-plans, broader compound/merge, cache and resource behavior, sorted ordinary and
-sparse multikey competition, full explain output and other automatic partial
+plans, broader compound/merge, cache and resource behavior, broader sorted ordinary and
+sparse multikey cases, full explain output and other automatic partial
 index consumers remain pending. Specialized indexes, nonbinary collation and
 complete MongoDB 8.0 API support are still open.
+
+
+## Sorted ordinary and sparse index alternatives
+
+Find and aggregation reads can select one bounded index and sort its results,
+including a sparse index with a single bound assignment. Captured multikey range
+and point/range alternatives can each use a blocking sort. Ordinary indexes can
+also compare those alternatives with an ordered scan of the whole index. Sparse
+indexes do not provide that whole-index fallback.
+
+Automatic trials can promote, reuse and replan cached winners. Cache keys retain
+the sort, projection, index identity, multikey paths and Stable API mode. Explicit
+hints use the captured bounded alternatives without automatic cache promotion.
+The new point/range rule belongs to read cursors; writes, count and distinct keep
+their previous point-plan eligibility.
+
+A native fixture checks 32 captured index choices. Another checks 24 candidate
+work traces, including limits and collections large enough to reach the trial
+budget. The first build caught a renamed fixture path. The next candidate failed
+the sparse single-plan selection case; the repaired selector also permits one
+bounded scan followed by sorting. Those failures remain archived. Runtime testing then found that a blocking winner
+left its cursor open when the limit was smaller than the requested batch. The
+repaired cursor closes in that case while retaining the extra EOF pull after a
+full batch; the failed candidate and replanning case are retained.
+
+The runtime matrices add 512 plan/cursor, 360 cache/error, 160 replanning, 288
+error-timing and 512 cursor-lifetime comparisons. The baseline binary differed
+in 330, 270, 136, 96 and 312 cases respectively. Raw captures and explain replies
+remain available. Lifetime comparisons retain the code and name of
+QueryPlanKilled failures; detailed wording remains pending.
+
+The validated candidate passes 410 distinct native tests, 75,420 targeted Python
+checks and 93 Node scenarios. The totals exclude eight repeated native tests,
+70 repeated protocol checks and 24 repeated session-activity checks. Regressions
+cover prior unsorted and partial-index behavior, secondary scans, catalog/cache,
+sparse API, writes, sessions and 5,040 view/builtin cases. Earlier checkpoints retain their other results
+on their own binaries.
+
+The full runner expects 2,014,810 Python checks including 24 reference-abort
+safety checks, plus 93 Node scenarios. These are registered expectations, not a
+completed full-suite result. Source and executable hashes, retained failures and
+validation records are in `tests/mongodb/index_secondary_sorted_trial_provenance.json`.
+
+Identifier and multiple-index competition, general OR and self-intersection,
+broader compound/merge, cache and resource cases, full explain output and other
+automatic partial-index consumers remain pending. Specialized indexes, nonbinary
+collation and complete MongoDB 8.0 API support are still open.

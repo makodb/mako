@@ -12,7 +12,27 @@ use std::collections::BTreeMap;
 
 impl Query {
     pub(crate) fn secondary_fetch_plans(&self, index: &Index) -> Result<Vec<(Plan, u64, Query)>> {
-        if let Some(plans) = self.secondary_trial_plans(index)? {
+        self.secondary_fetch_plans_inner(index, false)
+    }
+
+    pub(crate) fn secondary_read_fetch_plans(
+        &self,
+        index: &Index,
+    ) -> Result<Vec<(Plan, u64, Query)>> {
+        self.secondary_fetch_plans_inner(index, true)
+    }
+
+    fn secondary_fetch_plans_inner(
+        &self,
+        index: &Index,
+        read: bool,
+    ) -> Result<Vec<(Plan, u64, Query)>> {
+        let plans = if read {
+            self.secondary_read_trial_plans(index)?
+        } else {
+            self.secondary_trial_plans(index)?
+        };
+        if let Some(plans) = plans {
             return Ok(plans);
         }
         let mut score = 0;
@@ -33,9 +53,9 @@ impl Query {
         self.secondary_trial_plans_inner(index, true, false)
     }
 
-    /// Unsorted scans can compare a point bound with range bounds without
-    /// introducing a blocking sort or RID-ordered self-intersection.
-    pub(crate) fn secondary_unsorted_trial_plans(
+    /// Read cursors can compare a point bound with range bounds.
+    /// Two point bounds may require RID-ordered self-intersection.
+    pub(crate) fn secondary_read_trial_plans(
         &self,
         index: &Index,
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
@@ -53,7 +73,7 @@ impl Query {
         &self,
         index: &Index,
         expressions: bool,
-        unsorted: bool,
+        read_point_range: bool,
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
         // Ordinary multikey indexes keep inexact covered predicates on FETCH:
         // testing one array key would otherwise discard matching documents.
@@ -74,7 +94,7 @@ impl Query {
         }
         // One point alternative can compete with range scans and a sort.
         // Two point alternatives may need a RID-ordered self-intersection.
-        let without_self_intersection = (unsorted
+        let without_self_intersection = (read_point_range
             || index.spec.contains_key("partialFilterExpression"))
             && assignments
                 .iter()

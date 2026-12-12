@@ -86,9 +86,9 @@ impl DocumentTransaction<'_> {
         Ok(selected)
     }
 
-    /// Resolve a single sorted secondary plan without changing an explicit
-    /// hint. Competing access paths require a trial executor; retain the
-    /// existing planner for those shapes until it can compare their work.
+    /// Resolve one eligible index for a sorted read. Its bounded and ordered
+    /// alternatives share the trial executor. Multiple indexes and identifier
+    /// competition retain their existing planner.
     pub(crate) fn automatic_sort_index(
         &mut self,
         database: &str,
@@ -129,14 +129,6 @@ impl DocumentTransaction<'_> {
             if index.spec.get_bool("sparse").unwrap_or(false) && !bounded {
                 continue;
             }
-            if query.secondary_trial_plans(&index)?.is_some()
-                && !index.spec.contains_key("partialFilterExpression")
-            {
-                // Automatic alternatives also need cache promotion and trials
-                // against other access paths. The hinted trial is not a
-                // substitute for that planner.
-                return Ok(None);
-            }
             let plan = crate::secondary_bounds::Plan::new(&index, query)?;
             let ordered = crate::secondary_scan::index_order(&index, sort, &plan)?.is_some()
                 || crate::secondary_merge::Merge::plan(&index, &plan, sort).is_some();
@@ -148,7 +140,7 @@ impl DocumentTransaction<'_> {
                     return Ok(None);
                 }
             }
-            if ordered || fallback {
+            if bounded || ordered || fallback {
                 selected = Some(index);
             }
         }

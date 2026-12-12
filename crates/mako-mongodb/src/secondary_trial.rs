@@ -863,11 +863,21 @@ mod tests {
 
     #[test]
     fn partial_sort_candidate_work_matches_reference() {
+        check_sort_candidate_work(include_str!(
+            "../tests/fixtures/index_partial_sort_trials.hex"
+        ));
+    }
+
+    #[test]
+    fn ordinary_sort_candidate_work_matches_reference() {
+        check_sort_candidate_work(include_str!(
+            "../tests/fixtures/index_secondary_sorted_trial_work.hex"
+        ));
+    }
+
+    fn check_sort_candidate_work(fixtures: &str) {
         let mut failures = Vec::new();
-        for (number, line) in include_str!("../tests/fixtures/index_partial_sort_trials.hex")
-            .lines()
-            .enumerate()
-        {
+        for (number, line) in fixtures.lines().enumerate() {
             let bytes: Vec<_> = (0..line.len())
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
@@ -917,7 +927,7 @@ mod tests {
         }
         assert!(
             failures.is_empty(),
-            "{} partial sort trial differences:\n{}",
+            "{} sort trial differences:\n{}",
             failures.len(),
             failures.join("\n")
         );

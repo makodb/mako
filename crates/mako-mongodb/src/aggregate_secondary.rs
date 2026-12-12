@@ -63,11 +63,7 @@ impl Secondary {
             .as_ref()
             .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()));
         if allow_trials {
-            let plans = if sort.is_none() {
-                query.secondary_unsorted_trial_plans(&index)?
-            } else {
-                query.secondary_trial_plans(&index)?
-            };
+            let plans = query.secondary_read_trial_plans(&index)?;
             if let Some(plans) = plans {
                 let mut candidates = Vec::with_capacity(plans.len());
                 let mut blocking = Vec::new();
@@ -78,13 +74,9 @@ impl Secondary {
                     };
                     let reverse = match direction {
                         Some(reverse) => reverse,
-                        None if index.spec.contains_key("partialFilterExpression") => {
+                        None => {
                             blocking.push(candidates.len());
                             false
-                        }
-                        None => {
-                            candidates.clear();
-                            break;
                         }
                     };
                     candidates.push((plan, prefix, reverse, filter));
@@ -433,8 +425,13 @@ impl Pipeline {
         };
         let key = if !hint.explicit()
             && (sort.is_some() && index.spec.contains_key("partialFilterExpression")
-                || sort.is_none() && query.secondary_unsorted_trial_plans(&index)?.is_some())
-        {
+                || query.secondary_read_trial_plans(&index)?.is_some()
+                || match sort {
+                    Some(sort) => {
+                        crate::secondary_sort_trial::fallback(&index, &query, sort)?.is_some()
+                    }
+                    None => false,
+                }) {
             let key = match sort {
                 Some(sort) => crate::plan_cache::Key::sorted(
                     &query,

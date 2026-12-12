@@ -94,8 +94,13 @@ impl Cursor {
     pub fn resolve_automatic_index(&mut self, index: Index, api_strict: bool) -> Result<()> {
         self.query.prepare_secondary_expression_constants(&index)?;
         let key = if self.sort.is_some() && index.spec.contains_key("partialFilterExpression")
-            || self.sort.is_none() && self.query.secondary_unsorted_trial_plans(&index)?.is_some()
-        {
+            || self.query.secondary_read_trial_plans(&index)?.is_some()
+            || match &self.sort {
+                Some(sort) => {
+                    crate::secondary_sort_trial::fallback(&index, &self.query, sort)?.is_some()
+                }
+                None => false,
+            } {
             let key = match &self.sort {
                 Some(sort) => crate::plan_cache::Key::sorted(
                     &self.query,
@@ -151,11 +156,7 @@ impl Cursor {
         self.query.prepare_secondary_expression_constants(&index)?;
         self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
         if !self.plan_eof {
-            let plans = if self.sort.is_none() {
-                self.query.secondary_unsorted_trial_plans(&index)?
-            } else {
-                self.query.secondary_trial_plans(&index)?
-            };
+            let plans = self.query.secondary_read_trial_plans(&index)?;
             if let Some(plans) = plans {
                 let mut candidates = Vec::with_capacity(plans.len());
                 let mut blocking = Vec::new();
@@ -166,13 +167,9 @@ impl Cursor {
                     };
                     let reverse = match reverse {
                         Some(reverse) => reverse,
-                        None if index.spec.contains_key("partialFilterExpression") => {
+                        None => {
                             blocking.push(candidates.len());
                             false
-                        }
-                        None => {
-                            candidates.clear();
-                            break;
                         }
                     };
                     candidates.push((plan, prefix, reverse, filter));
@@ -246,6 +243,9 @@ impl Cursor {
             if let Some(remaining) = remaining {
                 *remaining -= batch.len();
             }
+            // A blocking winner needs another pull only when it filled the
+            // requested batch. A smaller limit closes this cursor now.
+            let more = more && (*remaining != Some(0) || batch.len() == batch_size);
             return Ok((batch, more));
         }
         if size == 0 {

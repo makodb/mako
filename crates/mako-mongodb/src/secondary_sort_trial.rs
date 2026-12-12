@@ -20,15 +20,13 @@ pub(crate) fn fallback(index: &Index, query: &Query, sort: &Sort) -> Result<Opti
     // intervals. Inspect the candidate family before treating that aggregate
     // as an ordered plan: bounded alternatives may still require a sort.
     let mut blocking_alternative = false;
-    if index.spec.contains_key("partialFilterExpression") {
-        for (plan, _, _) in query.secondary_fetch_plans(index)? {
-            crate::session_cache::check_interrupt()?;
-            if index_order(index, sort, &plan)?.is_none()
-                && crate::secondary_merge::Merge::plan(index, &plan, sort).is_none()
-            {
-                blocking_alternative = true;
-                break;
-            }
+    for (plan, _, _) in query.secondary_read_fetch_plans(index)? {
+        crate::session_cache::check_interrupt()?;
+        if index_order(index, sort, &plan)?.is_none()
+            && crate::secondary_merge::Merge::plan(index, &plan, sort).is_none()
+        {
+            blocking_alternative = true;
+            break;
         }
     }
     let bounded = Plan::new(index, query)?;
@@ -51,7 +49,7 @@ pub(crate) fn executor(
     allow_disk: bool,
 ) -> Result<Executor> {
     let (whole, reverse) = fallback(index, query, sort)?.expect("eligible ordered fallback");
-    let plans = query.secondary_fetch_plans(index)?;
+    let plans = query.secondary_read_fetch_plans(index)?;
     let dedup = index
         .paths
         .as_ref()
