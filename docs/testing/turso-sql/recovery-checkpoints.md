@@ -136,7 +136,7 @@ failures exposed unrelated paused-statement exclusion, missing busy callbacks
 and partial frame counts, and FULL returning before obtaining writer authority
 when a previous PASSIVE checkpoint had already copied every frame.
 
-The current draft retains checkpoint ownership during callbacks and passive
+The contention draft retains checkpoint ownership during callbacks and passive
 fallback. It acquires writer authority for blocking modes even with no work
 to copy. Refused waits return partial progress with BUSY, and the pager syncs
 and publishes that progress without restarting or truncating the log. Busy
@@ -161,7 +161,7 @@ SQLite's unopened WAL on a fresh competing connection. Separate warmed
 competitor controls pass; the cold cases remain required.
 
 The separate 21-mode lifecycle probe agrees between pinned SQLite release and
-debug builds. The current draft matches 15 modes. A fresh open, plain BEGIN,
+debug builds. Build07 matches 15 modes. A fresh open, plain BEGIN,
 and prepared but unstepped schema-version or user-version pragmas leave
 SQLite's WAL unopened. Preparing a constant SELECT, consulting table metadata,
 and a schema rollback leave it open. This rules out using only the schema-cache
@@ -179,7 +179,7 @@ retained. The earlier aborting implementation and databases are preserved in
 `sql-checkpoint-api-contention-failure-01.json`.
 
 `bindings/c/tests/checkpoint_differential.py` is a reproducible driver in that
-draft. Its default selection now includes all 26 modes and returns failure
+draft. Its build07 selection includes all 26 modes and returns failure
 for the seven open cases. The earlier selected nine-mode check exits with
 failure on the original library and success on the first draft. Records are
 `sql-checkpoint-api-driver-01.json` and `sql-checkpoint-api-driver-02.json`;
@@ -198,6 +198,82 @@ source and library hashes to these records. Full frontend SQL, fault and
 multiprocess checks of the new API path, sanitizers, native provider checks
 and the differential failures remain open. This draft is not integrated into
 the maintained frontend patch series.
+
+## WAL visibility and statement ownership
+
+Build10 matches all 60 C differential modes in 261 observations. The expanded
+driver includes 35 checkpoint cases and 25 WAL-lifecycle cases. Pinned SQLite
+release and debug controls agree on the newly added cases. The earlier failed
+comparisons remain archived.
+
+The pager now records when application work opens its WAL. Connection setup's
+internal statistics reads do not set that public state, and rollback does not
+clear it. This distinguishes an unopened connection from one that prepared a
+constant SELECT or consulted schema metadata.
+
+Active statements retain their prepared program's database dependencies.
+Reset, finalization, errors and schema reprepare update that ownership. A
+checkpoint can proceed while a constant, TEMP or unrelated attached reader is
+paused. It still refuses readers of its target database. SELECT uses each
+table's own catalog instead of acquiring an extra main-database read merely
+to coordinate a secondary reader. Existing internal checkpoint exclusion
+continues to use its global statement count.
+
+`sql-checkpoint-api-statement-after-02.json` records the 60-mode comparison.
+`sql-checkpoint-api-qualification-03.json` passes 18 binding tests, 1,882 core
+tests with nine existing ignores, strict binding lint and four C/C++ header
+checks. `sql-checkpoint-api-core-clippy-audit-02.json` retains the same 104 core
+diagnostics, with none added or removed. Strict core lint still fails.
+
+`sql-checkpoint-api-regressions-01.json` passes 53 statement-lifecycle tests,
+11 reset tests, 20 statement tests, 187 logical-storage tests, 89 external API
+tests, 48 native-extension tests and 18 WAL tests. PostgreSQL frontend
+compilation passes. The native SQL selection reports 24,464 passes and 873
+skips. These are native Turso results, not Mako corpus results.
+
+All five suspended-checkpoint tests fail in that same run. The new execution
+guard rejects the checkpoint statement itself when it resumes after I/O.
+`sql-checkpoint-api-resume-fix-01.json` preserves the failing source and patch.
+The correction passes the statement's retained checkpoint guard into the
+execution check, allowing that owner to resume while excluding unrelated
+statements. It does not identify persistent ownership by a movable statement
+address.
+
+Build11 retains all 60 matching modes in 261 observations. Qualification04
+repeats the binding, core, lint and header checks successfully; the core lint
+audit still reports the same 104 baseline diagnostics. Regression02 now
+passes all five suspension tests. Its 483 passing integration tests include
+the earlier groups plus four checkpoint write-failure tests, seven crash
+atomicity tests and 41 multiprocess tests. These existing fault and process
+tests exercise the internal checkpoint paths. The repeated full native SQL
+selection also passes 24,464 cases with 873 skips. Its frozen source hashes
+match build11.
+
+`sql-checkpoint-api-sanitizers-01.json` repeats all 60 C differential modes
+with ASan, UBSan and leak detection enabled. All 261 observations match. The
+linked SQLite and Rust database libraries are uninstrumented; this result
+covers the C fixtures rather than library or native Mako sanitizers.
+
+Ten additional tests now call the database-selecting API directly, while
+retaining the existing assertions for failed and short writes, simulated
+power loss and readers in another process. The four process cases cover
+PASSIVE, FULL, RESTART and TRUNCATE, including refused busy callbacks. Their
+qualification passes in `sql-checkpoint-api-fault-tests-01.json`: eight
+write-failure cases, nine crash cases and 45 multiprocess cases. This includes
+all ten new histories and all 52 prior cases. Production Rust and the
+differential C fixtures remain byte-identical to build11.
+
+`sql-checkpoint-api-stage-03.json` preserves the sixteen-file patch, updated
+README, source hashes, captured library and qualification records. It retains
+the failing build10 source and its five suspension failures alongside the
+successful correction. It does not mark the draft ready for production
+integration.
+
+The draft remains isolated. Native-provider checks, library sanitizers and
+the logical Mako checkpoint contract remain required. The new fallible
+dependency-map replacement during schema reprepare also needs an allocation
+failure test: it occurs after resetting execution state but before installing
+the new program. This is a review concern, not a reproduced failure.
 
 ## Remaining work
 

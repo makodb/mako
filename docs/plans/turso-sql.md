@@ -38,17 +38,32 @@ histories. Final strict KV and runtime library lint pass. SQLite checkpoint
 mode and counter behavior remains unimplemented. See the
 [checkpoint contract and gates](../testing/turso-sql/recovery-checkpoints.md).
 
-The C checkpoint API has a separate frontend draft. Its latest comparison
-matches 19 of 26 modes in 99 observations. It preserves checkpoint ownership
-during busy callbacks, reports partial progress, and retains the correct WAL
-generation after RESTART. Seven modes still fail on fresh connections' WAL
-visibility or unrelated paused statements. The default differential driver
-includes those failures and exits unsuccessfully. The current draft passes
-1,882 core and 18 binding tests, strict binding lint and four header checks.
-Core lint adds no findings to its 104-diagnostic baseline. Full SQL, fault,
-multiprocess API, sanitizer and provider checks remain open. Persistent Mako
-SQL checkpointing is still unsupported. Mainline fetch 68
+The C checkpoint API has a separate frontend draft. Build11 matches all 60
+differential modes in 261 observations, including fresh WAL visibility,
+paused readers, callbacks, reset and schema reprepare. It passes 1,882 core
+and 18 binding tests, strict binding lint and four header checks. Core lint
+adds no findings to its 104-diagnostic baseline. The broader run exposed an
+execution guard that rejected the checkpoint's own resumption after I/O.
+The ownership correction passes all five suspension tests and 478 other
+integration tests, including existing fault, crash and multiprocess cases.
+The corrected build's native SQL run reports 24,464 passes with 873 skips.
+All 60 C modes also pass with fixture ASan, UBSan and leak detection; the
+linked database libraries are uninstrumented. Ten new direct API fault and
+multiprocess cases pass with all 52 prior cases. Stage03 retains the
+sixteen-file draft and its evidence. Allocation-failure qualification,
+library sanitizers and provider checks remain open. Persistent Mako SQL
+checkpointing is still unsupported.
+Mainline fetch 70
 finds `ad12db5ee` already included; no merge is required.
+
+The Mako continuation also exposes a record-limit cleanup defect. Reduced
+INSERT and UPDATE cases return clean errors in autocommit but panic inside
+BEGIN or SAVEPOINT after exceeding the current 1 MiB record limit. The
+provider advances its write-generation marker before rejecting the record,
+which the frontend interprets as a write without statement rollback coverage.
+`sql-record-limit-before-02.json` retains four reduced failures and two
+autocommit controls. Both cleanup correctness and larger-record support
+remain open.
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
