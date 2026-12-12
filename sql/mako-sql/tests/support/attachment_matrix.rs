@@ -29,6 +29,13 @@ fn value(value: &SqlValue) -> Value {
         }
         SqlValue::Text(text) => json!(["text", hex(text.as_bytes())]),
         SqlValue::Blob(blob) => json!(["blob", hex(blob)]),
+        SqlValue::ZeroBlob(length) => {
+            let mut materialized = SqlValue::ZeroBlob(*length);
+            materialized
+                .materialize_zero_blob()
+                .expect("test BLOB allocation");
+            json!(["blob", hex(materialized.as_blob())])
+        }
     }
 }
 

@@ -227,6 +227,14 @@ fn value(value: &Value) -> Result<String, mako_sql::LimboError> {
         Value::Numeric(Numeric::Float(n)) => sqltest::format_real::format_real(f64::from(*n)),
         Value::Text(text) => text.as_str()?.to_owned(),
         Value::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        Value::ZeroBlob(length) => {
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(*length as usize)
+                .map_err(|_| mako_sql::LimboError::OutOfMemory)?;
+            bytes.resize(*length as usize, 0);
+            String::from_utf8(bytes).expect("zero bytes are valid UTF-8")
+        }
     })
 }
 fn framework_error(
@@ -309,3 +317,20 @@ impl DatabaseInstance for Instance {
 #[cfg(test)]
 #[path = "backend_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod zero_blob_output {
+    use super::*;
+
+    #[test]
+    fn lazy_blob_text_matches_materialized_blob() {
+        for length in [0, 1, 16, 257, 8192] {
+            let bytes = vec![0; length as usize];
+            let materialized = Value::from_slice(&bytes).unwrap();
+            assert_eq!(
+                value(&Value::ZeroBlob(length)).unwrap(),
+                value(&materialized).unwrap()
+            );
+        }
+    }
+}

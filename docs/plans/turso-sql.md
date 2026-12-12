@@ -22,8 +22,8 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The latest integrated C inventory has 126 exported functions on both engines.
-It still lacks 152 reference functions and three globals; seven backup and
+The latest integrated C inventory has 128 exported functions on both engines.
+It still lacks 150 reference functions and three globals; seven backup and
 serialization entry points still abort. There are 41 declaration differences
 to review. These gaps remain required work. See the
 [current C inventory](../testing/turso-sql/c-api-symbols.md).
@@ -34,21 +34,17 @@ the maintained 120-patch series reconstructs
 `e9b8d1b8a41b4451881cadfd2fe11db759669205`. All 126 exported functions now have
 public declarations. This does not change the missing API or stub counts.
 
-Zero-BLOB parameter bindings remain isolated from the integrated frontend. The
-lazy draft passes 1,327 C observations, including memory checks under the unchanged
-384 MiB ceiling. It passes 1,894 core tests with Serde, 18 binding tests and strict
-binding lint. Another 448 scalar observations have no lazy/materialized differences; eight existing
-`soundex` differences remain. SDK, Rust conversion and hashing checks pass.
-Date/time conversion now passes 119 added observations, including null and invalid
-argument evaluation order. The vector correction passes all 96 focused
-observations. The `instr` byte-position and empty-needle corrections pass 80 new
-observations; UUID and array consumer regressions also pass. Rowid ordering now
-matches SQLite in 96 table/index observations. This exact revision passes 733
-integration cases, seven allocation tests and 24,496 SQL cases with 874 skips.
-Core lint matches its 104 baseline findings exactly. The isolated Mako provider
-passes the SQL workspace's all-target compile. Native qualification on both
-engines remains open. Do not integrate this draft yet. See the
-[zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
+Patch 0121 integrates zero-BLOB bindings and lazy values. The 121-patch series
+reconstructs `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. Its frontend passes
+1,327 C observations under the unchanged memory limits, 1,894 core tests,
+18 binding tests, 733 integration cases, seven allocation tests and 24,496 SQL
+cases with 874 skips. Strict binding lint passes; core lint retains its 104
+baseline findings. Both Mako engines pass 36 selected native cases and 13,988 C
+observations each, plus strict owned lint. Six selected corpus cases pass on
+each engine. CLI and corpus output preserve ordinary BLOB encoding and propagate
+allocation failures. Two patch-format failures and eight corpus setup errors
+remain retained with their corrections. The new C inventory declares all 128
+exported functions. See the [zero-BLOB evidence](../testing/turso-sql/zero-blobs.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

@@ -72,6 +72,13 @@ fn values(row: &turso_core::connection::Row) -> Vec<Value> {
                 json!(v.as_str().expect("JSON fixture projection requires UTF-8"))
             }
             turso_core::Value::Blob(v) => json!(v.as_slice()),
+            turso_core::Value::ZeroBlob(length) => {
+                let mut materialized = turso_core::Value::ZeroBlob(*length);
+                materialized
+                    .materialize_zero_blob()
+                    .expect("test BLOB allocation");
+                json!(materialized.as_blob().as_slice())
+            }
         })
         .collect()
 }

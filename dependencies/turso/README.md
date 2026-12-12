@@ -373,3 +373,13 @@ with SQLite's exact callback type and link to both captured Mako libraries.
 No Rust or runtime code changes. The [C inventory](../../docs/testing/turso-sql/c-api-symbols.md)
 now records declarations for all 126 exported functions; the remaining missing
 APIs and aborting stubs are still open.
+
+
+Patch 0121 adds both zero-BLOB parameter APIs and retains lazy zero-filled values
+through VM execution. Content reads allocate fallibly; records, extension ABI
+values and serialization retain ordinary BLOB encoding. The 121-patch series
+reconstructs `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. The frontend passes
+24,496 SQL cases with 874 skips and all 733 selected integration cases. Both
+Mako engines pass 36 native cases, 13,988 C observations and six selected corpus
+cases each, with strict owned lint. The [zero-BLOB qualification](../../docs/testing/turso-sql/zero-blobs.md)
+retains the earlier failures and records the allocation and compatibility gaps.

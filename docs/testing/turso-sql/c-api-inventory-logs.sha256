@@ -5,3 +5,7 @@
 705e3eb7a9937a14b7219783de8131f0a99c9d7076d1347dabb32bb4f43c6338  logs/sql-busy-handler-header-integration-01.json
 49ea1de73d564dcd1aa1a7d4bbe7256ede76a4b43f52029ee37f8aeb8f996442  artifacts/sql-busy-handler-header-01/inventory/inventory.json
 323752b55b0e4d6fe77803ea3107b1bbf9d6582ad9873b2919b2a4bd8b5a1dde  logs/sql-busy-handler-patch-format-01.json
+9e72639da28c1ca67ea9ed76a75ce902bd9986e1d0f75e94778b8a30d6da1910  logs/sql-zero-blob-capi-inventory-01.json
+99f148fe4b964b4db88e29cb1bff300005a7a2e11208bf21a01226ab4f5d4586  artifacts/sql-zero-blob-capi-inventory-01/inventory.json
+0e86768204497942764a8b19768c845fbd2d8f101bc37eff86a9268c6fb36925  logs/sql-zero-blob-native-01.json
+f827ae7176087e0a392853b788a8a82fc0b1374792805b7772c11ea406ac383a  logs/sql-zero-blob-integration-land-01.json

@@ -52,6 +52,13 @@ fn values(row: &turso_core::connection::Row) -> Vec<Value> {
                 json!(v.as_str().expect("JSON fixture projection requires UTF-8"))
             }
             mako_sql::Value::Blob(v) => json!(v.as_slice()),
+            mako_sql::Value::ZeroBlob(length) => {
+                let mut materialized = mako_sql::Value::ZeroBlob(*length);
+                materialized
+                    .materialize_zero_blob()
+                    .expect("test BLOB allocation");
+                json!(materialized.as_blob().as_slice())
+            }
         })
         .collect()
 }

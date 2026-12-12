@@ -4,6 +4,9 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[path = "support/zero_blob.rs"]
+mod zero_blob;
+
 #[path = "support/cdc.rs"]
 mod cdc;
 
@@ -406,6 +409,13 @@ fn statement_rows(stmt: &mut turso_core::Statement) -> Vec<Vec<Value>> {
                     }
                     turso_core::Value::Text(v) => json!(v.as_str().expect("JSON fixture projection requires UTF-8")),
                     turso_core::Value::Blob(v) => json!(v.as_slice()),
+                    turso_core::Value::ZeroBlob(length) => {
+                        let mut materialized = turso_core::Value::ZeroBlob(*length);
+                        materialized
+                            .materialize_zero_blob()
+                            .expect("test BLOB allocation");
+                        json!(materialized.as_blob().as_slice())
+                    }
                 })
                 .collect(),
         );

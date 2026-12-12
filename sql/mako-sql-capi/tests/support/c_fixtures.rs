@@ -27,6 +27,14 @@ macro_rules! fixtures {
 }
 
 fixtures! {
+    bind_zeroblob_lifecycle: "bind-zeroblob-lifecycle" {
+        all: "all",
+    },
+    bind_zeroblob_storage: "bind-zeroblob-storage" {
+        write: "write",
+        reentry: "reentry",
+        clear: "clear",
+    },
     logical_checkpoint: "logical-checkpoint" {
         idle: "idle",
         transaction: "transaction",

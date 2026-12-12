@@ -1,9 +1,10 @@
 # Zero-BLOB parameter bindings
 
-The integrated C API still lacks `sqlite3_bind_zeroblob` and
-`sqlite3_bind_zeroblob64`. The implementation below is isolated and must not be
-integrated in its current state. Memory, date/time and vector failures have
-focused corrections. Further consumer checks and native qualification remain.
+Patch 0121 integrates `sqlite3_bind_zeroblob` and `sqlite3_bind_zeroblob64`,
+with lazy zero-filled values through SQL execution and fallible conversion when
+contents are needed. The maintained 121-patch series reconstructs
+`ac1c36c6a6529ae7359318d9adb8fc71c522192e`. Both Mako engines pass the scoped
+native and corpus checks below. Full SQLite compatibility remains incomplete.
 
 ## Binding behavior
 
@@ -212,21 +213,44 @@ of the broader allocation audit. A formatting command failed before changing
 provider source; its artifacts and source verification are preserved. The
 corrected provider passes the entire Mako SQL workspace's all-target compile.
 
-Four native C fixture modes reuse the frontend sources and expect 32
-observations. Three added native SQL tests cover bound rowid/index comparisons,
-savepoint rollback and table/index restart under both journal policies. They
-still require execution against both storage engines. The large standalone
+Four native C fixture modes reuse the frontend sources and cover 32 observations.
+Three added native SQL tests cover bound rowid/index comparisons, savepoint
+rollback and table/index restart under both journal policies. Both engines pass
+all 36 selected fresh-process cases, including 13,988 C observations per engine.
+Strict owned lint passes on both engines, and the two CLI/corpus output tests
+pass. Source and protected archive hashes remain unchanged. The large standalone
 binding and seek grids exceed the native fixture's catalog limit and are not
 claimed as native coverage.
+
+The native corpus run passes both new rowid-seek cases on each engine. Its first
+date/time and `instr` runs stop before SQL because the runner lacks the default
+fixture path. All eight setup errors and histories remain retained. The corrected
+invocation supplies the existing, hash-verified default fixtures and uses the
+same captured binary. All four affected cases pass on each engine under the
+original 180-second file and 90-second query deadlines. The combined audit
+verifies twelve passing case occurrences, six per engine, without replaying
+uncertain SQL.
+
+The added seek fixture also passes 96 observations per implementation with
+ASan, UBSan and leak checking. The database libraries remain uninstrumented.
+A temporary index captures the full 71-file frontend change. Two patch-format
+attempts fail before integration: an incorrect expected diff exit code, then
+blank trailing context removed in a way that changes Git's end-of-file handling.
+Both failures are retained. The corrected patch trims blank context at hunk
+edges, adjusts hunk ranges and represents internal blank context as explicit
+empty-line replacements. A fresh replay of all 121 patches reconstructs the
+exact qualified tree and source hashes. Integration verifies that tree and all
+843 provider files against the captured qualification sources.
 
 The byte-access inventory contains 583 sites, including tests. Borrowed-byte
 getters and wildcard matches still need review. Some content-producing Rust
 helpers now return `Result`; their callers must propagate allocation failures.
-Native qualification and the remaining compatibility gates are open.
+The broader allocation audit and remaining compatibility gates are open.
 
 The [evidence manifest](zero-blobs-logs.sha256) records terminal probe, edit and
 qualification records. Paths are relative to
 `/var/tmp/mako-turso-sql-build`. The eager draft is
-`/build/turso-bind-zeroblob-draft`; the unfinished lazy-value draft is
-`/build/turso-zero-blob-values-draft`. The integrated frontend remains the
-120-patch tree `e9b8d1b8a41b4451881cadfd2fe11db759669205`.
+`/build/turso-bind-zeroblob-draft`; the qualified lazy-value source is
+`/build/turso-zero-blob-values-draft`. The integration record is
+`sql-zero-blob-integration-land-01.json`. Earlier failures remain evidence of
+those revisions and do not become passes when a later revision passes.

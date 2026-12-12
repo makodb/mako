@@ -174,15 +174,18 @@ fn execute_sql(conn: &Connection, sql: &str, output: &mut impl Write) -> Result<
             .run_one_step_blocking(|| Ok(()), || Ok(()))
             .map_err(|e| Failure::sql(e, conn))?
         {
-            let values = row.get_values().map(value).collect::<Vec<_>>();
+            let values = row
+                .get_values()
+                .map(value)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| Failure::sql(error, conn))?;
             // Metadata can change during the first step's schema reprepare.
             let columns = (0..stmt.num_columns())
                 .map(|i| stmt.get_column_name(i).into_owned())
                 .collect::<Vec<_>>();
-            emit(
-                output,
-                json!({"type":"row","columns":columns,"values":values}),
-            )?;
+            let mut output_row = json!({"type":"row","columns":columns});
+            output_row["values"] = serde_json::Value::Array(values);
+            emit(output, output_row)?;
             rows += 1;
         }
         emit(
@@ -193,8 +196,8 @@ fn execute_sql(conn: &Connection, sql: &str, output: &mut impl Write) -> Result<
     }
     Ok(())
 }
-fn value(value: &Value) -> serde_json::Value {
-    match value {
+fn value(value: &Value) -> Result<serde_json::Value, LimboError> {
+    Ok(match value {
         Value::Null => serde_json::Value::Null,
         Value::Numeric(Numeric::Integer(n)) => json!(n),
         Value::Numeric(Numeric::Float(n)) => {
@@ -207,18 +210,40 @@ fn value(value: &Value) -> serde_json::Value {
         }
         Value::Text(text) => match text.as_str() {
             Ok(text) => json!(text),
-            Err(_) => json!({"text_hex":hex(text.as_bytes())}),
+            Err(_) => encoded_bytes("text_hex", hex(text.as_bytes())?),
         },
-        Value::Blob(bytes) => json!({"blob":hex(bytes)}),
-    }
+        Value::Blob(bytes) => encoded_bytes("blob", hex(bytes)?),
+        Value::ZeroBlob(length) => {
+            let size = (*length as usize)
+                .checked_mul(2)
+                .ok_or(LimboError::OutOfMemory)?;
+            let mut encoded = String::new();
+            encoded
+                .try_reserve_exact(size)
+                .map_err(|_| LimboError::OutOfMemory)?;
+            encoded.extend(std::iter::repeat_n('0', size));
+            encoded_bytes("blob", encoded)
+        }
+    })
 }
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut hex = String::with_capacity(bytes.len() * 2);
+fn encoded_bytes(kind: &str, bytes: String) -> serde_json::Value {
+    // json! serializes a borrowed String and would allocate the payload again.
+    let mut fields = serde_json::Map::new();
+    fields.insert(kind.to_owned(), serde_json::Value::String(bytes));
+    serde_json::Value::Object(fields)
+}
+fn hex(bytes: &[u8]) -> Result<String, LimboError> {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let size = bytes.len().checked_mul(2).ok_or(LimboError::OutOfMemory)?;
+    let mut encoded = String::new();
+    encoded
+        .try_reserve_exact(size)
+        .map_err(|_| LimboError::OutOfMemory)?;
     for byte in bytes {
-        write!(&mut hex, "{byte:02x}").unwrap();
+        encoded.push(DIGITS[(byte >> 4) as usize] as char);
+        encoded.push(DIGITS[(byte & 15) as usize] as char);
     }
-    hex
+    Ok(encoded)
 }
 
 fn emit(output: &mut impl Write, value: serde_json::Value) -> Result<(), Failure> {
@@ -356,5 +381,22 @@ mod tests {
         ));
         assert_eq!(error.exit_code(), 5);
         assert_eq!(error.json(), report);
+    }
+}
+
+#[cfg(test)]
+mod zero_blob_output {
+    use super::*;
+
+    #[test]
+    fn lazy_blob_json_matches_materialized_blob() {
+        for length in [0, 1, 16, 257, 8192] {
+            let bytes = vec![0; length as usize];
+            let materialized = Value::from_slice(&bytes).unwrap();
+            assert_eq!(
+                value(&Value::ZeroBlob(length)).unwrap(),
+                value(&materialized).unwrap()
+            );
+        }
     }
 }

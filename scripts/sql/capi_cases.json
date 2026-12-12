@@ -1809,5 +1809,27 @@
     "paths": 1,
     "void": false,
     "aux_suffix": ".aux"
+  },
+  {
+    "name": "bind-zeroblob-lifecycle",
+    "file": "sqlite3_bind_zeroblob_lifecycle_tests.c",
+    "modes": {
+      "all": 14
+    },
+    "guard": null,
+    "paths": 0,
+    "void": true
+  },
+  {
+    "name": "bind-zeroblob-storage",
+    "file": "sqlite3_bind_zeroblob_storage_tests.c",
+    "modes": {
+      "write": 10,
+      "reentry": 4,
+      "clear": 4
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

@@ -100,3 +100,16 @@ a6bcf35070f2c734eec57af796e2e2d3cfe567cd845ffc40b9d246a4ccdc3055  logs/sql-zero-
 84265bc88c7cabcbe9ca4a780cc1d6a584d98af0570eda9a6309aeeecd9d6427  logs/sql-zero-blob-provider-edit-05.json
 891cd9f4e64641898994c3a35096deb0f62ef77c28d8aa390ab89e1323e37bf0  logs/sql-zero-blob-standalone-02.json
 f53922b619df3ee871e686d9e750ae2cf0ee0b3973f943cf547f669ed1b34648  logs/sql-zero-blob-provider-check-02.json
+0e86768204497942764a8b19768c845fbd2d8f101bc37eff86a9268c6fb36925  logs/sql-zero-blob-native-01.json
+7d105ffa10ebb961f18c9d0c50cf0664254fbcff1780a2f45ee0ee4bc48583bf  logs/sql-zero-blob-native-pipeline-01.json
+6c03ae6ec5d02d3d1fe21ddc333c3737f42acd7263c1f19fc5bcc1d72e60fbdb  logs/sql-zero-blob-seek-sanitizers-01.json
+e674d85ae119a50a2916ea155bbe38d770e276c150f1d74b0dcee4af64f46395  logs/sql-zero-blob-stage-01.json
+0b0178158b364817193bbbae9e15367def47c51811b66ba6f7c9b9e27f7326a3  logs/sql-zero-blob-integration-preflight-01.json
+2c1ef2de4596dfd61d9c3d08e36983f36d98124361c2cdf7be38c029563a3476  logs/sql-zero-blob-integration-preflight-02.json
+a6dcba26d151db28575f54770a7ca4095de5445a2f5cc099c3d4e4949e649ff2  logs/sql-zero-blob-integration-preflight-03.json
+e2c1da665166fb54dc0943696b353d71a1d9e7c8cf2cc51d67c734273e59d3cc  logs/sql-zero-blob-integration-preflight-04.json
+00657e7cf578b843c5ff44f1b7ab0322ed37d47eb7c89651f4c17a7f823ad9c2  logs/sql-zero-blob-corpus-01.json
+ad64d078386d26630b2838ab034236670c4cb2cfd4593354aad378bf824e7e81  logs/sql-zero-blob-corpus-02.json
+ccf3f60358b42aaa4f4be66177044fd7eea96d68e7fcaa80ed97321f5b59ed9b  logs/sql-zero-blob-corpus-03.json
+9e72639da28c1ca67ea9ed76a75ce902bd9986e1d0f75e94778b8a30d6da1910  logs/sql-zero-blob-capi-inventory-01.json
+f827ae7176087e0a392853b788a8a82fc0b1374792805b7772c11ea406ac383a  logs/sql-zero-blob-integration-land-01.json

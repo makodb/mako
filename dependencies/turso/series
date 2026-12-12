@@ -119,3 +119,4 @@
 0118-core-match-sqlite-synchronous-controls.patch
 0119-core-route-logical-checkpoints-to-storage.patch
 0120-capi-declare-busy-handler-in-public-header.patch
+0121-core-preserve-lazy-zero-blobs.patch
