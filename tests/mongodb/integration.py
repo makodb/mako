@@ -119,6 +119,42 @@ from date_to_string_raw_cases import date_to_string_raw
 from date_to_string_update_cases import date_to_string_updates
 from date_to_string_boundary_cases import date_to_string_boundaries
 from date_to_string_precision_cases import date_to_string_precision
+from date_arithmetic_value_cases import date_arithmetic_values
+from date_arithmetic_parser_cases import date_arithmetic_parser
+from date_arithmetic_amount_cases import date_arithmetic_amounts
+from date_arithmetic_boundary_cases import date_arithmetic_boundaries
+from date_arithmetic_calendar_cases import date_arithmetic_calendars
+from date_arithmetic_timezone_cases import date_arithmetic_timezones
+from date_arithmetic_context_cases import date_arithmetic_contexts
+from date_arithmetic_option_cases import date_arithmetic_options
+from date_arithmetic_raw_cases import date_arithmetic_raw
+from date_arithmetic_update_cases import date_arithmetic_updates
+from date_diff_value_cases import date_diff_values
+from date_diff_parser_cases import date_diff_parser
+from date_diff_option_cases import date_diff_options
+from date_diff_calendar_cases import date_diff_calendars
+from date_diff_timezone_cases import date_diff_timezones
+from date_diff_week_cases import date_diff_weeks
+from date_diff_context_cases import date_diff_contexts
+from date_diff_raw_cases import date_diff_raw
+from date_diff_update_cases import date_diff_updates
+from date_trunc_value_cases import date_trunc_values
+from date_trunc_bin_cases import date_trunc_bins
+from date_trunc_boundary_cases import date_trunc_boundaries
+from date_trunc_timezone_cases import date_trunc_timezones
+from date_trunc_week_cases import date_trunc_weeks
+from date_trunc_parser_cases import date_trunc_parser
+from date_trunc_option_cases import date_trunc_options
+from date_trunc_context_cases import date_trunc_contexts
+from date_trunc_raw_cases import date_trunc_raw
+from date_trunc_update_cases import date_trunc_updates
+from hashed_index_value_cases import hashed_index_values
+from hashed_index_numeric_cases import hashed_index_numeric
+from hashed_index_parser_cases import hashed_index_parser
+from hashed_index_context_cases import hashed_index_contexts
+from hashed_index_raw_cases import hashed_index_raw
+from hashed_index_boundary_cases import hashed_index_boundaries
+from hashed_index_update_cases import hashed_index_updates
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
 from facet_rotation_cases import facet_rotation
@@ -1566,6 +1602,42 @@ def main():
                                     + date_to_string_updates(addresses, client)
                                     + date_to_string_boundaries(addresses, client)
                                     + date_to_string_precision(addresses, client)
+                                    + date_arithmetic_values(addresses, client)
+                                    + date_arithmetic_parser(addresses, client)
+                                    + date_arithmetic_amounts(addresses, client)
+                                    + date_arithmetic_boundaries(addresses, client)
+                                    + date_arithmetic_calendars(addresses, client)
+                                    + date_arithmetic_timezones(addresses, client)
+                                    + date_arithmetic_contexts(addresses, client)
+                                    + date_arithmetic_options(addresses, client)
+                                    + date_arithmetic_raw(addresses, client)
+                                    + date_arithmetic_updates(addresses, client)
+                                    + date_diff_values(addresses, client)
+                                    + date_diff_parser(addresses, client)
+                                    + date_diff_options(addresses, client)
+                                    + date_diff_calendars(addresses, client)
+                                    + date_diff_timezones(addresses, client)
+                                    + date_diff_weeks(addresses, client)
+                                    + date_diff_contexts(addresses, client)
+                                    + date_diff_raw(addresses, client)
+                                    + date_diff_updates(addresses, client)
+                                    + date_trunc_values(addresses, client)
+                                    + date_trunc_bins(addresses, client)
+                                    + date_trunc_boundaries(addresses, client)
+                                    + date_trunc_timezones(addresses, client)
+                                    + date_trunc_weeks(addresses, client)
+                                    + date_trunc_parser(addresses, client)
+                                    + date_trunc_options(addresses, client)
+                                    + date_trunc_contexts(addresses, client)
+                                    + date_trunc_raw(addresses, client)
+                                    + date_trunc_updates(addresses, client)
+                                    + hashed_index_values(addresses, client)
+                                    + hashed_index_numeric(addresses, client)
+                                    + hashed_index_parser(addresses, client)
+                                    + hashed_index_contexts(addresses, client)
+                                    + hashed_index_raw(addresses, client)
+                                    + hashed_index_boundaries(addresses, client)
+                                    + hashed_index_updates(addresses, client)
                                     + facet_memory(addresses, client)
                                     + replace_diagnostics(addresses, client)
                                     + facet_rotation(addresses, client)
@@ -1829,7 +1901,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_date_to_string_scenarios": 1, "node_date_from_string_scenarios": 1, "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_date_arithmetic_scenarios": 1, "node_date_diff_scenarios": 1, "node_date_trunc_scenarios": 1, "node_hashed_index_scenarios": 1, "node_date_to_string_scenarios": 1, "node_date_from_string_scenarios": 1, "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

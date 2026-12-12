@@ -2802,3 +2802,43 @@ source snapshot. Test registration and documentation were added after validation
 checks including 24 safety checks and 77 Node scenarios. It is not a full-suite
 pass. Expressions now have 145 partial and eight pending entries; completion and
 inventory audit remain false.
+
+
+## Calendar operations and hashed keys
+
+`$dateAdd` and `$dateSubtract` support calendar and elapsed-time units, timezone
+offsets and month-end clamping. `$dateDiff` counts calendar boundaries with signed
+reverse differences and configurable week starts. `$dateTrunc` uses bins anchored
+to local midnight at the beginning of 2000. Their classic and native plans retain
+the observed differences in null handling, operand evaluation and error order.
+
+`$toHashedIndexKey` preserves MongoDB numeric conversion, ordered BSON fields and
+legacy BSON payloads. It defers child optimization and forces classic grouping.
+Classic group inputs activate caches in materialized nested BSON values, so
+repeated operands retain the same field-cache changes.
+Evaluated DBPointer namespaces truncate at the first NUL before size validation
+and hashing. Uncached object fields and raw JavaScript scopes retain BSON bytes. Shared values remain shared
+while normalization and size validation avoid constructing oversized documents.
+
+| Feature | New comparisons |
+| --- | ---: |
+| Date addition and subtraction | 114,056 |
+| Date differences | 94,512 |
+| Date truncation | 95,980 |
+| Hashed-key expressions | 31,320 |
+
+The combined checkpoint passes 335,868 new comparisons, 605,997 distinct targeted
+Python checks, 370 native tests and 81 Node scenarios. The Python total excludes
+70 repeated protocol checks. Focused matrices rerun every candidate case against
+sealed MongoDB 8.0.38 captures, with matching test-body and helper hashes. Shared
+regressions use both live servers. Calendar fixtures cover 2,275 arithmetic inputs,
+3,693 difference inputs and 1,601 truncation inputs. Hash fixtures cover 925 value
+encodings and 200 raw BSON encodings.
+
+`tests/mongodb/calendar_hash_provenance.json` binds the tested source, binary,
+reference captures and retained failures. Executable inputs and test bodies match the
+validated snapshot. Registration and documentation changes have separate hashes. The
+registered full expectation is 1,954,518 Python checks, including 24 safety checks,
+and 81 Node scenarios. This is not a full-suite pass. Expressions have 150 partial
+and three pending entries. Complete compatibility and the inventory audit remain
+unfinished.

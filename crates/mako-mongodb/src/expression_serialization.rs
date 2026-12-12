@@ -70,6 +70,9 @@ impl Expression {
             Self::Slice(values) => nary("$slice", values)?,
             Self::Compare(operator, values, _) => nary(operator.name(), values.as_slice())?,
             Self::Inspect(operator, value) => unary(operator.name(), value)?,
+            Self::HashedIndex(value) => {
+                object([("$toHashedIndexKey", value.serialize_for_plan()?)])
+            }
             Self::ArrayFunction(function) => match function {
                 Function::At(values) => nary("$arrayElemAt", values.as_slice())?,
                 Function::In(values) => nary("$in", values.as_slice())?,
@@ -143,6 +146,33 @@ impl Expression {
                     }
                 }
                 object([("$dateToString", object(fields))])
+            }
+            Self::DateArithmetic(function) => {
+                let mut fields = Vec::new();
+                for (name, child) in super::date_arithmetic::NAMES.iter().zip(&function.children) {
+                    if let Some(child) = child {
+                        fields.push((*name, child.serialize_for_plan()?));
+                    }
+                }
+                object([(function.name(), object(fields))])
+            }
+            Self::DateDiff(function) => {
+                let mut fields = Vec::new();
+                for (name, child) in super::date_diff::NAMES.iter().zip(&function.children) {
+                    if let Some(child) = child {
+                        fields.push((*name, child.serialize_for_plan()?));
+                    }
+                }
+                object([("$dateDiff", object(fields))])
+            }
+            Self::DateTrunc(function) => {
+                let mut fields = Vec::new();
+                for (name, child) in super::date_trunc::NAMES.iter().zip(&function.children) {
+                    if let Some(child) = child {
+                        fields.push((*name, child.serialize_for_plan()?));
+                    }
+                }
+                object([("$dateTrunc", object(fields))])
             }
             Self::DateParts(function) => {
                 let mut fields = vec![("date", function.input.serialize_for_plan()?)];

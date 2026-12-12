@@ -106,6 +106,9 @@ impl Expression {
             Self::DateFromParts(function) => function.classic = classic,
             Self::DateFromString(function) => function.classic = classic,
             Self::DateToString(function) => function.classic = classic,
+            Self::DateArithmetic(function) => function.classic = classic,
+            Self::DateDiff(function) => function.classic = classic,
+            Self::DateTrunc(function) => function.classic = classic,
             Self::SortArray(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
@@ -150,6 +153,9 @@ impl Expression {
                 function.group_key = true;
             }
             if let Self::DateFromString(function) = expression {
+                function.group_key = true;
+            }
+            if let Self::DateArithmetic(function) = expression {
                 function.group_key = true;
             }
             if let Self::Let(function) = expression {
@@ -210,7 +216,7 @@ impl Expression {
                     part.visit_if(visitor);
                 }
             }
-            Self::Inspect(_, operand) => operand.visit_if(visitor),
+            Self::Inspect(_, operand) | Self::HashedIndex(operand) => operand.visit_if(visitor),
             Self::Accumulator(function) => {
                 for operand in &mut function.operands {
                     operand.visit_if(visitor);
@@ -259,6 +265,21 @@ impl Expression {
                 }
             }
             Self::DateToString(function) => {
+                for child in function.children.iter_mut().flatten() {
+                    child.visit_if(visitor);
+                }
+            }
+            Self::DateArithmetic(function) => {
+                for child in function.children.iter_mut().flatten() {
+                    child.visit_if(visitor);
+                }
+            }
+            Self::DateDiff(function) => {
+                for child in function.children.iter_mut().flatten() {
+                    child.visit_if(visitor);
+                }
+            }
+            Self::DateTrunc(function) => {
                 for child in function.children.iter_mut().flatten() {
                     child.visit_if(visitor);
                 }

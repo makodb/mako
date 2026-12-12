@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 145 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 150 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -7224,3 +7224,43 @@ source snapshot. Test registration and documentation were added after validation
 checks including 24 safety checks and 77 Node scenarios. It is not a full-suite
 pass. Expressions now have 145 partial and eight pending entries; completion and
 inventory audit remain false.
+
+
+## Calendar operations and hashed keys
+
+`$dateAdd` and `$dateSubtract` support calendar and elapsed-time units, timezone
+offsets and month-end clamping. `$dateDiff` counts calendar boundaries with signed
+reverse differences and configurable week starts. `$dateTrunc` uses bins anchored
+to local midnight at the beginning of 2000. Their classic and native plans retain
+the observed differences in null handling, operand evaluation and error order.
+
+`$toHashedIndexKey` preserves MongoDB numeric conversion, ordered BSON fields and
+legacy BSON payloads. It defers child optimization and forces classic grouping.
+Classic group inputs activate caches in materialized nested BSON values, so
+repeated operands retain the same field-cache changes.
+Evaluated DBPointer namespaces truncate at the first NUL before size validation
+and hashing. Uncached object fields and raw JavaScript scopes retain BSON bytes. Shared values remain shared
+while normalization and size validation avoid constructing oversized documents.
+
+| Feature | New comparisons |
+| --- | ---: |
+| Date addition and subtraction | 114,056 |
+| Date differences | 94,512 |
+| Date truncation | 95,980 |
+| Hashed-key expressions | 31,320 |
+
+The combined checkpoint passes 335,868 new comparisons, 605,997 distinct targeted
+Python checks, 370 native tests and 81 Node scenarios. The Python total excludes
+70 repeated protocol checks. Focused matrices rerun every candidate case against
+sealed MongoDB 8.0.38 captures, with matching test-body and helper hashes. Shared
+regressions use both live servers. Calendar fixtures cover 2,275 arithmetic inputs,
+3,693 difference inputs and 1,601 truncation inputs. Hash fixtures cover 925 value
+encodings and 200 raw BSON encodings.
+
+`tests/mongodb/calendar_hash_provenance.json` binds the tested source, binary,
+reference captures and retained failures. Executable inputs and test bodies match the
+validated snapshot. Registration and documentation changes have separate hashes. The
+registered full expectation is 1,954,518 Python checks, including 24 safety checks,
+and 81 Node scenarios. This is not a full-suite pass. Expressions have 150 partial
+and three pending entries. Complete compatibility and the inventory audit remain
+unfinished.

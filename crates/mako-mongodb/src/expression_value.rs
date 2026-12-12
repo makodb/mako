@@ -364,13 +364,77 @@ impl Value {
     }
 
     pub fn enable_cursor_cache(&self) {
-        self.0.budget.enable();
-        if let Data::Array(values) = self.data() {
-            for value in values {
-                value.enable_cursor_cache();
+        // A computed document already holds its child Values. Enable nested
+        // BSON documents there as well as cached fields of backing BSON.
+        // Keep one frame per level and visit shared containers only once.
+        let mut visited = std::collections::HashSet::new();
+        let mut pending = vec![(self, 0usize, None)];
+        while let Some((value, index, cached)) = pending.last_mut() {
+            let value = *value;
+            if *index == 0 {
+                if !visited.insert(value.identity()) {
+                    pending.pop();
+                    continue;
+                }
+                value.0.budget.enable();
+                *cached = value.serialized_fields();
+            }
+            let child = match value.data() {
+                Data::Array(values) => values.get(*index),
+                Data::Object { fields, .. } => {
+                    let position = cached
+                        .as_ref()
+                        .map_or(Some(*index), |indices| indices.get(*index).copied());
+                    position
+                        .and_then(|index| fields.get(index))
+                        .map(|(_, child)| child)
+                }
+                _ => None,
+            };
+            *index += 1;
+            if let Some(child) = child {
+                if matches!(child.data(), Data::Array(_) | Data::Object { .. }) {
+                    pending.push((child, 0, None));
+                }
+            } else {
+                pending.pop();
             }
         }
     }
+    /// None means every object field is evaluated; otherwise only listed
+    /// fields are evaluated and the remaining fields retain backing BSON.
+    pub fn serialized_fields(&self) -> Option<Vec<usize>> {
+        self.0.budget.serialized_fields(self)
+    }
+
+    /// Replace evaluated children while preserving which object fields are
+    /// copied directly from backing BSON during serialization.
+    pub fn map_serialized_children(&self, mut map: impl FnMut(&Self) -> Self) -> Self {
+        match self.data() {
+            Data::Array(values) => Self::array(values.iter().map(map).collect()),
+            Data::Object { fields, .. } => {
+                let cached = self.serialized_fields();
+                let fields = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (name, value))| {
+                        let value = if cached
+                            .as_ref()
+                            .is_none_or(|indices| indices.contains(&index))
+                        {
+                            map(value)
+                        } else {
+                            value.clone()
+                        };
+                        (name.clone(), value)
+                    })
+                    .collect();
+                Self::build_object(fields, self.0.budget.clone())
+            }
+            _ => self.clone(),
+        }
+    }
+
     /// The classic serializer copies uncached BSON fields without descending
     /// into them. Computed containers and cached fields consume nesting levels.
     pub fn serialization_depth(&self) -> usize {
@@ -379,7 +443,7 @@ impl Value {
                 Data::Missing | Data::Scalar(_) => Vec::new(),
                 Data::Array(values) => values.iter().collect(),
                 Data::Object { fields, .. } => {
-                    if let Some(cached) = value.0.budget.serialized_fields(value) {
+                    if let Some(cached) = value.serialized_fields() {
                         cached.into_iter().map(|index| &fields[index].1).collect()
                     } else {
                         fields.iter().map(|(_, value)| value).collect()

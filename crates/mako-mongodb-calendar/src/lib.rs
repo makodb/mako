@@ -2,6 +2,15 @@
 //! BSON coercion, numeric offset syntax and expression errors belong to the server.
 use std::ffi::{c_char, CString};
 
+mod truncation;
+pub use truncation::{truncate_date, TruncError};
+
+mod difference;
+pub use difference::{diff_dates, DiffError};
+
+mod arithmetic;
+pub use arithmetic::{add_date, AddError, Unit};
+
 mod formatting;
 pub use formatting::{format_date, FormatError};
 
@@ -9,6 +18,13 @@ mod parsing;
 pub use parsing::{from_string, ParseDiagnostic, ParseError};
 
 unsafe extern "C" {
+    fn mako_calendar_add_interval(
+        milliseconds: i64,
+        zone: *const c_char,
+        fixed_offset: i32,
+        interval: *const i64,
+        output: *mut i64,
+    ) -> i32;
     fn mako_calendar_offset(
         milliseconds: i64,
         zone: *const c_char,

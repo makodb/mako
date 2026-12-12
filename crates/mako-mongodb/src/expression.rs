@@ -30,6 +30,10 @@ mod comparison;
 mod control;
 #[path = "expression_conversion.rs"]
 mod conversion;
+#[path = "expression_date_arithmetic.rs"]
+mod date_arithmetic;
+#[path = "expression_date_diff.rs"]
+mod date_diff;
 #[path = "expression_date_from_parts.rs"]
 mod date_from_parts;
 #[path = "expression_date_from_string.rs"]
@@ -38,8 +42,12 @@ mod date_from_string;
 mod date_parts;
 #[path = "expression_date_to_string.rs"]
 mod date_to_string;
+#[path = "expression_date_trunc.rs"]
+mod date_trunc;
 #[path = "expression_field.rs"]
 mod fields;
+#[path = "expression_hashed_index.rs"]
+mod hashed_index;
 #[path = "expression_initializer.rs"]
 mod initializer;
 #[path = "expression_type.rs"]
@@ -130,6 +138,7 @@ pub(crate) enum Expression {
     Control(control::Control),
     Compare(comparison::Operator, Box<[Expression; 2]>, bool),
     Inspect(inspection::Operator, Box<Expression>),
+    HashedIndex(Box<Expression>),
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
     Accumulator(accumulators::Function),
@@ -150,6 +159,9 @@ pub(crate) enum Expression {
     DateFromParts(Box<date_from_parts::Function>),
     DateFromString(Box<date_from_string::Function>),
     DateToString(Box<date_to_string::Function>),
+    DateArithmetic(Box<date_arithmetic::Function>),
+    DateDiff(Box<date_diff::Function>),
+    DateTrunc(Box<date_trunc::Function>),
     FieldFunction(fields::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
@@ -224,6 +236,7 @@ impl Expression {
             | Self::Cast(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
+            Self::HashedIndex(_) => true,
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
@@ -243,6 +256,21 @@ impl Expression {
                 .flatten()
                 .any(Self::parsed_classic_group),
             Self::DateToString(function) => function
+                .children
+                .iter()
+                .flatten()
+                .any(Self::parsed_classic_group),
+            Self::DateArithmetic(function) => function
+                .children
+                .iter()
+                .flatten()
+                .any(Self::parsed_classic_group),
+            Self::DateDiff(function) => function
+                .children
+                .iter()
+                .flatten()
+                .any(Self::parsed_classic_group),
+            Self::DateTrunc(function) => function
                 .children
                 .iter()
                 .flatten()
@@ -353,6 +381,9 @@ impl Expression {
             Self::DateFromParts(function) => function.optimize(classic)?,
             Self::DateFromString(function) => function.optimize(classic)?,
             Self::DateToString(function) => function.optimize(classic)?,
+            Self::DateArithmetic(function) => function.optimize(classic)?,
+            Self::DateDiff(function) => function.optimize(classic)?,
+            Self::DateTrunc(function) => function.optimize(classic)?,
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -438,7 +469,7 @@ impl Expression {
             Self::Strings(function) => function.is_constant(),
             Self::StringPositions(function) => function.is_constant(),
             Self::Trim(function) => function.is_constant(),
-            Self::Replace(_) | Self::Regex(_) => false,
+            Self::Replace(_) | Self::Regex(_) | Self::HashedIndex(_) => false,
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
@@ -447,6 +478,9 @@ impl Expression {
             Self::DateFromParts(function) => function.is_constant(),
             Self::DateFromString(function) => function.is_constant(),
             Self::DateToString(function) => function.is_constant(),
+            Self::DateArithmetic(function) => function.is_constant(),
+            Self::DateDiff(function) => function.is_constant(),
+            Self::DateTrunc(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -548,6 +582,15 @@ impl Expression {
                         "$dateToString" => Ok(Self::DateToString(Box::new(
                             date_to_string::Function::parse(value, context)?,
                         ))),
+                        "$dateAdd" | "$dateSubtract" => Ok(Self::DateArithmetic(Box::new(
+                            date_arithmetic::Function::parse(operator, value, context)?,
+                        ))),
+                        "$dateDiff" => Ok(Self::DateDiff(Box::new(date_diff::Function::parse(
+                            value, context,
+                        )?))),
+                        "$dateTrunc" => Ok(Self::DateTrunc(Box::new(date_trunc::Function::parse(
+                            value, context,
+                        )?))),
                         "$year" | "$month" | "$dayOfMonth" | "$dayOfWeek" | "$dayOfYear"
                         | "$hour" | "$minute" | "$second" | "$millisecond" | "$week"
                         | "$isoDayOfWeek" | "$isoWeek" | "$isoWeekYear" | "$dateToParts" => {
@@ -592,6 +635,9 @@ impl Expression {
                         "$arrayElemAt" | "$first" | "$last" | "$size" | "$in" => Ok(
                             Self::ArrayFunction(arrays::Function::parse(operator, value, context)?),
                         ),
+                        "$toHashedIndexKey" => {
+                            Ok(Self::HashedIndex(Box::new(Self::parse(value, context)?)))
+                        }
                         "$type" | "$isNumber" | "$isArray" => {
                             inspection::parse(operator, value, context)
                         }
@@ -690,6 +736,10 @@ impl Expression {
             Self::DateFromParts(function) => Some(function.evaluate(root)?),
             Self::DateFromString(function) => Some(function.evaluate(root)?),
             Self::DateToString(function) => Some(function.evaluate(root)?),
+            Self::DateArithmetic(function) => Some(function.evaluate(root)?),
+            Self::DateDiff(function) => Some(function.evaluate(root)?),
+            Self::DateTrunc(function) => Some(function.evaluate(root)?),
+            Self::HashedIndex(operand) => Some(hashed_index::evaluate(operand.eval(root, None)?)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,
@@ -1005,11 +1055,17 @@ fn validate_field_name(part: impl AsRef<[u8]>) -> Result<()> {
         ));
     }
     if part.contains(&b'.') {
-        return Err(Error::new(
+        return Err(Error::from_bytes(
             16412,
             "Location16412",
-            "expression field names must not contain '.'",
-        ));
+            [
+                b"FieldPath field names may not contain '.', given '".as_slice(),
+                part,
+                b"'.",
+            ]
+            .concat(),
+        )
+        .with_context("Consider using $getField or $setField for a field path with '.' or '$'."));
     }
     Ok(())
 }

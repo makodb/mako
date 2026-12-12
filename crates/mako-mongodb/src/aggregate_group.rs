@@ -230,6 +230,11 @@ impl Grouping {
 
     pub fn push(&mut self, row: Value) -> Result<()> {
         crate::session_cache::check_interrupt()?;
+        if self.classic {
+            // Classic expressions share cached BSON field values within an
+            // input document, including aliases retained by earlier operands.
+            row.enable_cursor_cache();
+        }
         let key = self.key.evaluate(&row, None)?.unwrap_or_else(Value::null);
         let key = match &self.key_field {
             Some(field) => Value::object(vec![(field.clone(), key)]),
@@ -493,6 +498,45 @@ fn digest(value: &Value) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classic_group_hashes_share_cached_fields_under_projected_roots() {
+        // Captured MongoDB 8.0.38 hash for an array containing the same object
+        // before and after reading its embedded-NUL DBPointer field.
+        let expected = -4_046_659_482_023_778_997i64;
+        for key in [false, true] {
+            let expression = doc! {"$toHashedIndexKey": ["$obj", "$obj.x", "$obj"]};
+            let operand = if key {
+                doc! {"_id": expression}
+            } else {
+                doc! {"_id": Bson::Null, "r": {"$first": expression}}
+            };
+            let mut grouped =
+                Grouping::parse(&Bson::Document(operand), &Context::default(), false).unwrap();
+            grouped.optimize().unwrap();
+            grouped.set_classic(false);
+            assert!(grouped.classic);
+            let pointer = Bson::RawLegacy(Box::new(bson::RawLegacy::DbPointer {
+                namespace: b"a\0".to_vec(),
+                id: bson::oid::ObjectId::from_bytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+            }));
+            let object = Value::from_bson(Bson::Document(doc! {"x": pointer})).unwrap();
+            // Source projection builds this outer document while retaining
+            // the nested BSON object as a shared value.
+            grouped
+                .push(Value::object(vec![("obj".into(), object)]))
+                .unwrap();
+            grouped.finish().unwrap();
+            let row = grouped.next().unwrap().unwrap().materialize(1024).unwrap();
+            assert_eq!(
+                row.as_document()
+                    .unwrap()
+                    .get_i64(if key { "_id" } else { "r" }),
+                Ok(expected)
+            );
+            assert!(grouped.next().unwrap().is_none());
+        }
+    }
 
     #[test]
     fn group_keys_and_accumulators_keep_missing_slots_across_spills() {
