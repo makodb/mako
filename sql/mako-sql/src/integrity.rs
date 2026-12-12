@@ -7,7 +7,11 @@ use turso_core::types::ValueIterator;
 use turso_core::{LimboError, Result};
 
 impl Session {
-    pub(crate) fn check_integrity(&self, roots: &[(i64, Tree)]) -> Result<Option<String>> {
+    pub(crate) fn check_integrity(
+        &self,
+        roots: &[(i64, Tree)],
+        selected: bool,
+    ) -> Result<Option<String>> {
         let kinds: Vec<_> = roots
             .iter()
             .map(|(id, tree)| {
@@ -22,24 +26,25 @@ impl Session {
             .collect();
         let descriptors: BTreeMap<_, _> = roots.iter().map(|(id, tree)| (*id, tree)).collect();
         self.read(|store, database| {
-            let result = database.integrity_check(
-                store,
-                &kinds,
-                |id, left, right| {
-                    record::compare(
-                        left,
-                        right,
-                        match descriptors[&id] {
-                            Tree::Table { .. } => None,
-                            Tree::Index { info } | Tree::WithoutRowid { info, .. } => Some(info),
-                        },
-                    )
-                },
-                |id, record| {
-                    validate(record, descriptors[&id])
-                        .map_err(|error| Error::Backend(Failure::Sql(error)))
-                },
-            );
+            let compare = |id: i64, left: &[u8], right: &[u8]| {
+                record::compare(
+                    left,
+                    right,
+                    match descriptors[&id] {
+                        Tree::Table { .. } => None,
+                        Tree::Index { info } | Tree::WithoutRowid { info, .. } => Some(info),
+                    },
+                )
+            };
+            let validate_record = |id: i64, record: &Record| {
+                validate(record, descriptors[&id])
+                    .map_err(|error| Error::Backend(Failure::Sql(error)))
+            };
+            let result = if selected {
+                database.integrity_check_selected(store, &kinds, compare, validate_record)
+            } else {
+                database.integrity_check(store, &kinds, compare, validate_record)
+            };
             match result {
                 Ok(()) => Ok(None),
                 Err(Error::Corrupt(message)) => Ok(Some(message.into())),

@@ -1,15 +1,14 @@
 # SQLite tracing over Turso
 
-Status: isolated build33 passes 24,471 SQL cases, 1,882 core tests, 18 binding
-tests and 204 integration tests, with 873 SQL skips and nine core ignores.
-Strict binding lint and PostgreSQL compilation pass; core lint retains the
-104 preserved baseline findings. All 29 rollback/publication/reload scenarios,
-103 original trace modes, 11 ALTER validation modes and three peer retry modes
-match the reference results. Source hashes remain unchanged at completion.
-Logical main catalog callbacks pass the later 191-case model run. Attached
-logical reloads and logical rollback-cache timing remain open. This draft is
-outside the integrated frontend patch series and has not been qualified
-against native Mako storage.
+Status: integrated in patch 0116, with the logical cache correction in 0117.
+The combined standalone candidate passes 24,485 SQL cases and all selected
+trace modes. The first native run passes 194 of 209 cases on each engine;
+all 30 failures remain preserved. The cache and attachment-fixture correction
+passes all 45 selected cases on each engine, including every failed mode.
+The subsequent synchronous candidate passes its standalone and native gates
+and is integrated as the 118-patch series. See the
+[synchronous integration evidence](synchronous.md). The historical development
+results below retain their original scope and failures.
 
 SQLite's [trace interface](https://www.sqlite.org/c3ref/c_trace.html) exposes
 the prepared statement responsible for each row event. The pinned SQLite

@@ -30,7 +30,7 @@ static int run_case(int argc, char **argv) {
     assert(argc==4); int window=atoi(argv[1]),allocation=atoi(argv[2]),failure=atoi(argv[3]);
     Owner o={.allocation=allocation,.failure=failure}; sqlite3 *db=NULL;sqlite3_stmt *stmt=NULL;
     assert(sqlite3_open(window_catalog,&db)==0);
-    assert(sqlite3_exec(db,"DROP TABLE IF EXISTS mako_window_input; CREATE TABLE mako_window_input(x); INSERT INTO mako_window_input VALUES(1),(2),(3)",NULL,NULL,NULL)==0);
+    assert(window_exec_setup(db,"DROP TABLE IF EXISTS mako_window_input; CREATE TABLE mako_window_input(x); INSERT INTO mako_window_input VALUES(1),(2),(3)")==0);
     int registration=window?sqlite3_create_window_function(db,"observe",1,SQLITE_UTF8,&o,step,final,value,inverse,destroy):sqlite3_create_function_v2(db,"observe",1,SQLITE_UTF8,&o,NULL,step,final,destroy);
     const char *sql=window?(failure==3?"SELECT observe(CASE WHEN x=2 THEN abs(-9223372036854775808) ELSE x END) OVER(ORDER BY x ROWS 1 PRECEDING) FROM mako_window_input":"SELECT observe(x) OVER(ORDER BY x ROWS 1 PRECEDING) FROM mako_window_input"):(failure==3?"SELECT observe(CASE WHEN x=2 THEN abs(-9223372036854775808) ELSE x END) FROM mako_window_input":"SELECT observe(x) FROM mako_window_input");
     int prepare=sqlite3_prepare_v2(db,sql,-1,&stmt,NULL),terminal=prepare,rows=0;

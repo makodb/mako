@@ -352,6 +352,25 @@ fn c_deterministic_functions_define_generated_columns_and_indexes() {
     run_c_application(Some("ddl"), 192, "function determinism passed");
 }
 
+// Keep the complete history above. These groups also exercise its late
+// scenarios when that history reaches the native runner's time limit.
+macro_rules! deterministic_ddl_group {
+    ($test:ident, $suite:literal) => {
+        #[test]
+        fn $test() {
+            run_c_application(Some($suite), 24, "function determinism passed");
+        }
+    };
+}
+deterministic_ddl_group!(c_deterministic_ddl_app_det, "ddl-app_det");
+deterministic_ddl_group!(c_deterministic_ddl_abs, "ddl-abs");
+deterministic_ddl_group!(c_deterministic_ddl_random, "ddl-random");
+deterministic_ddl_group!(c_deterministic_ddl_current_timestamp, "ddl-current_timestamp");
+deterministic_ddl_group!(c_deterministic_ddl_count, "ddl-count");
+deterministic_ddl_group!(c_deterministic_ddl_row_number, "ddl-row_number");
+deterministic_ddl_group!(c_deterministic_ddl_like, "ddl-like");
+deterministic_ddl_group!(c_deterministic_ddl_glob, "ddl-glob");
+
 #[test]
 fn c_function_registrations_validate_reopened_schemas() {
     run_c_application(Some("reopen"), 90, "function determinism passed");

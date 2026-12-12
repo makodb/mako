@@ -45,8 +45,6 @@ fn sql_native_journal_controls_fail_before_changing_a_reserved_transaction() {
         "PRAGMA locking_mode=EXCLUSIVE",
         "PRAGMA wal_autocheckpoint",
         "PRAGMA wal_autocheckpoint=1",
-        "PRAGMA synchronous",
-        "PRAGMA synchronous=OFF",
         "PRAGMA wal_checkpoint",
     ] {
         assert!(
@@ -61,6 +59,20 @@ fn sql_native_journal_controls_fail_before_changing_a_reserved_transaction() {
             5
         );
     }
+    assert_eq!(query(&a, "PRAGMA synchronous"), vec![vec![json!(2)]]);
+    assert_eq!(
+        a.execute("PRAGMA synchronous=OFF")
+            .unwrap_err()
+            .sqlite_result_code(),
+        1
+    );
+    assert!(!a.get_auto_commit());
+    assert_eq!(
+        b.execute("BEGIN IMMEDIATE")
+            .unwrap_err()
+            .sqlite_result_code(),
+        5
+    );
     a.execute("COMMIT").unwrap();
     assert_eq!(query(&b, "SELECT v FROM t"), vec![vec![json!(11)]]);
     b.execute("BEGIN IMMEDIATE; ROLLBACK").unwrap();

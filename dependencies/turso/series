@@ -114,3 +114,6 @@
 0113-parser-reject-ordering-after-values-at-its-keyword.patch
 0114-capi-add-64-bit-blob-binding-and-release-rejected-inputs.patch
 0115-capi-copy-sqlite-values-into-parameter-bindings.patch
+0116-core-preserve-checkpoint-trace-and-statement-lifetimes.patch
+0117-core-retain-failed-logical-schema-until-reload.patch
+0118-core-match-sqlite-synchronous-controls.patch

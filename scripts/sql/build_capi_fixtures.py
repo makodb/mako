@@ -76,6 +76,10 @@ def main():
                 '#define main fixture_main\n#include ' + json.dumps(str(source)) + '\n')
             binary = output / (name + "-mako")
             mode_flags = ["-DFIXTURE_VOID"] if spec["void"] else ["-DFIXTURE_PATHS=" + str(spec["paths"])]
+            if suffix := spec.get("aux_suffix"):
+                if spec["paths"] != 1 or not re.fullmatch(r"\.[A-Za-z0-9_-]+", suffix):
+                    raise ValueError(f"invalid derived attachment suffix for {name}: {suffix!r}")
+                mode_flags.append("-DFIXTURE_AUX_SUFFIX=" + json.dumps(suffix))
             run(name + "-mako-build", common + defines + mode_flags + [
                 "-I" + str(ROOT / "sql/mako-sql-capi/include"), str(adapted), str(wrapper),
                 "-Wl,--no-as-needed", str(library), "-Wl,--as-needed",

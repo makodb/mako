@@ -884,7 +884,10 @@ impl logical::Catalog for Session {
         Ok(IOResult::Done(self.maximum_page_count(requested)?))
     }
     fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
-        Ok(IOResult::Done(self.check_integrity(roots)?))
+        Ok(IOResult::Done(self.check_integrity(roots, false)?))
+    }
+    fn integrity_check_selected(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
+        Ok(IOResult::Done(self.check_integrity(roots, true)?))
     }
     fn begin(&self, write: bool) -> IOResultOr<()> {
         self.begin_storage_access(if write { Access::Write } else { Access::Read })?;

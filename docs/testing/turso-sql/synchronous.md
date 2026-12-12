@@ -1,7 +1,7 @@
 # SQLite synchronous controls
 
-Status: isolated frontend correction; broad standalone qualification passes.
-Native Mako qualification and integration remain required.
+Status: integrated after standalone and native qualification on both engines.
+Full SQLite compatibility remains in progress.
 
 The Mako corpus reports failures for ordinary `PRAGMA synchronous` reads,
 attachment settings and table-valued queries. The frontend rejects these
@@ -54,21 +54,28 @@ removed; strict binding lint passes. Source hashes match before and after the
 run. `sql-synchronous-standalone-01.json` records all 36 checks.
 
 `sql-synchronous-stage-01.json` exports the 90-file candidate at tree
-`c541a2b411f03dfa6946a0368e3029d71684fb95`. Its patch passes a read-only apply
-check against the managed frontend. It is not integrated.
+`c541a2b411f03dfa6946a0368e3029d71684fb95`. The integrated 118-patch series reconstructs this exact tree from the pinned
+upstream revision. A fresh replay and all 5,060 captured frontend source hashes
+agree with the qualified candidate.
 
 A fresh Mako provider registers the five C modes and adds six native tests:
 restart under both journal policies, plus unresolved commits at OFF, NORMAL,
 FULL and EXTRA. The reserved-transaction regression now checks successful reads
 and the SQLite error for assignments. Production provider code is unchanged.
-Thirteen cases per engine are queued after the corrected-cache native campaign,
-using the existing 180-second case limit and one native worker. An initial runner
+All thirteen cases pass on each engine, using the existing 180-second case
+limit and one native worker. Production, consumer and fixture builds and strict
+owned lint also pass. The preceding cache correction passes all 45 selected
+cases on each engine, including every previously failing mode. An initial runner
 launch occurred before the preparation record existed; it stopped before any
 build or SQL. That orchestration failure is retained separately. The replacement
-queue uses the completed, frozen preparation.
+run uses the completed, frozen preparation and preserves its source hashes.
 
-The draft is `/build/turso-sql-synchronous-draft`. Its preparation derives from
-the 88-file logical rollback-cache candidate, so that earlier candidate's native
-gates also remain required. The [evidence manifest](synchronous-logs.sha256)
-records terminal results under `/build/logs` and their immutable hashes. Live
-native results are excluded until they finish.
+The preserved draft is `/build/turso-sql-synchronous-draft`. Integration adds
+patches 0116 through 0118 and the qualified provider changes. The retained C
+window diagnostics pass strict syntax checks. The newer logical-checkpoint
+bridge and shared-KV checkpoint draft remain isolated.
+
+The [evidence manifest](synchronous-logs.sha256) records terminal results under
+`/build/logs` and their immutable hashes, including native qualification, fresh
+patch replay and the verified integration. Historical timeout failures remain
+open in their original records.

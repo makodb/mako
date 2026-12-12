@@ -67,6 +67,9 @@ mod constraint_codes;
 mod journal_options;
 #[path = "support/journal_policy.rs"]
 mod journal_policy;
+#[cfg(feature = "test-hooks")]
+#[path = "support/synchronous.rs"]
+mod synchronous;
 #[path = "support/journal_transitions.rs"]
 mod journal_transitions;
 #[path = "support/query_only.rs"]
@@ -77,6 +80,8 @@ mod readonly;
 mod rollback_policy;
 #[path = "support/rollback_variants.rs"]
 mod rollback_variants;
+#[path = "support/record_limits.rs"]
+mod record_limits;
 #[path = "support/schema_cookie.rs"]
 mod schema_cookie;
 #[path = "support/analyze.rs"]

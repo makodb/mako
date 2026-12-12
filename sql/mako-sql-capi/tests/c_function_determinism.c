@@ -258,6 +258,16 @@ int mako_sql_check_function_determinism(const char *name, const char *suite) {
         failed_load(name);
     }
     else if (!strcmp(suite, "ddl")) check_scenarios(name, suite, ddl_scenarios, sizeof ddl_scenarios / sizeof ddl_scenarios[0]);
+    else if (!strncmp(suite, "ddl-", 4)) {
+        size_t matched = 0;
+        for (size_t n = 0; n < sizeof ddl_scenarios / sizeof ddl_scenarios[0]; n++) {
+            if (strcmp(ddl_scenarios[n].function, suite + 4)) continue;
+            /* Each scenario opens and cleans up its own connections and tables. */
+            check_scenarios(name, "ddl", &ddl_scenarios[n], 1);
+            matched++;
+        }
+        if (!matched) return 1;
+    }
     else if (!strcmp(suite, "lookup")) lookup(name);
     else return 1;
     return 0;

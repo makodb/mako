@@ -29,8 +29,8 @@ integrity contract error. Mako storage now has a separate selected-tree operatio
 all 55 storage tests and strict owned lint pass. Full-database ownership checks
 retain their original contract. The isolated adapter routes selected checks and passes all 12 targeted native
 private-schema/corruption cases across both engines. Strict lint found one
-needless borrow in a new test; a fresh provider copy removes it. Wider native
-qualification is running before integration.
+needless borrow in a new test; a fresh provider copy removes it. The combined native qualification and subsequent cache correction are recorded
+below; the qualified provider changes are now integrated.
 
 An isolated candidate combines these changes and tracing with the corrected
 checkpoint, logical rollback and compound ordering drafts. Both sets of appended
@@ -39,7 +39,7 @@ integration cases and 146 tracing modes. It preserves an old cancellation-test
 expectation failure and a driver count failure alongside the oracle and occurrence
 audits that resolve them. The original native candidate finishes 209 cases per
 engine: each passes 194 and fails the same 15, with no new case timeouts. All 30
-failed histories remain preserved. The frontend is not yet integrated. See the
+failed histories remain preserved. The later correction and integration are recorded below. See the
 [trace evidence](../testing/turso-sql/trace-v2.md) and
 [selected-tree integrity evidence](../testing/turso-sql/selected-integrity.md).
 
@@ -62,9 +62,12 @@ The final candidate matches the pinned SQLite release and debug libraries on
 all 208 observations. It also passes 1,882 core tests, 18 binding tests, all 727
 selected integration cases, 24,489 SQL cases, checkpoint and allocation checks,
 PostgreSQL compilation and strict binding lint. Core lint preserves its 104
-baseline findings. The 90-file export is ready; native Mako verification remains
-required. A frozen provider queues 13 cases per engine, covering the C modes,
-restart durability and original commit identity after a lost reply.
+baseline findings. All 13 native cases pass on each engine, covering the C
+modes, restart durability and original commit identity after a lost reply.
+Production and consumer builds and strict owned lint pass. The 118-patch series
+and qualified provider changes are integrated; a fresh replay reconstructs
+`c541a2b411f03dfa6946a0368e3029d71684fb95` and matches every captured frontend
+source hash.
 See the [synchronous-control evidence](../testing/turso-sql/synchronous.md).
 
 The next isolated frontend adds an opt-in recovery-checkpoint callback for
@@ -110,7 +113,8 @@ passes fresh histories, but the original cause is unresolved. Managed membership
 changes, prepared intents, and unknown commits now pass on both engines. A
 separate Masstree recovery GET timeout remains open despite fresh passing
 histories. Final strict KV and runtime library lint pass. SQLite checkpoint
-mode and counter behavior remains unimplemented. A reduced corpus failure
+mode and counter behavior is implemented in the isolated frontend bridge;
+the native Mako callback still needs qualification. A reduced corpus failure
 reaches `PRAGMA wal_checkpoint` inside the foreign-key deferral test and
 reports that logical-storage checkpoints are unimplemented. The same captured
 runner and unchanged fixture reproduce it on a new private history in

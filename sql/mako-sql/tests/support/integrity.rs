@@ -19,7 +19,7 @@ fn sql_integrity_uses_retained_view_and_reports_damaged_objects() {
     db.initialize().unwrap();
     let conn = db.connect().unwrap();
     conn.execute(
-        "CREATE TABLE t(id INTEGER PRIMARY KEY, v); INSERT INTO t VALUES(1,'one'),(2,'two')",
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, v); INSERT INTO t VALUES(1,'one'),(2,'two'); CREATE TABLE healthy(x); INSERT INTO healthy VALUES(3)",
     )
     .unwrap();
     let old = db.connect_readonly().unwrap();
@@ -50,6 +50,22 @@ fn sql_integrity_uses_retained_view_and_reports_damaged_objects() {
     raw.delete(1, &value.key).unwrap();
     raw.commit().unwrap();
     assert_clean(&old);
+    for pragma in ["integrity_check", "quick_check"] {
+        assert_eq!(
+            query(&old, &format!("PRAGMA {pragma}('t')")),
+            vec![vec![json!("ok")]]
+        );
+        assert_eq!(
+            query(&conn, &format!("PRAGMA {pragma}('healthy')")),
+            vec![vec![json!("ok")]]
+        );
+        assert_eq!(
+            query(&conn, &format!("PRAGMA {pragma}('t')")),
+            vec![vec![json!(
+                "*** in database main ***\nmissing record value"
+            )]]
+        );
+    }
     for pragma in ["integrity_check", "quick_check", "integrity_check(1)"] {
         let result = query(&conn, &format!("PRAGMA {pragma}"));
         assert_eq!(
@@ -121,4 +137,64 @@ fn assert_clean(conn: &Connection) {
             vec![vec![json!("ok")]]
         );
     }
+}
+
+#[test]
+fn sql_selected_integrity_private_rowid_schema() {
+    selected_private_schema("");
+}
+
+#[test]
+fn sql_selected_integrity_private_without_rowid_schema() {
+    selected_private_schema(" WITHOUT ROWID");
+}
+
+fn selected_private_schema(suffix: &str) {
+    let db = database();
+    let conn = db.connect().unwrap();
+    conn.execute(format!("CREATE TABLE t(id INTEGER PRIMARY KEY, v INTEGER CHECK(v>0)){suffix}; CREATE INDEX tv ON t(v); INSERT INTO t VALUES(1,10),(2,20); CREATE TABLE other(x); INSERT INTO other VALUES('untouched')")).unwrap();
+    let old = db.connect_readonly().unwrap();
+    old.execute("BEGIN; SELECT * FROM t").unwrap();
+    conn.execute("BEGIN; UPDATE t SET v=11 WHERE id=1").unwrap();
+    for pragma in ["integrity_check", "quick_check"] {
+        assert_eq!(
+            query(&conn, &format!("PRAGMA {pragma}('t')")),
+            vec![vec![json!("ok")]]
+        );
+    }
+    assert_eq!(
+        query(&old, "SELECT v FROM t WHERE id=1"),
+        vec![vec![json!(10)]]
+    );
+    conn.execute("SAVEPOINT s; ALTER TABLE t ADD COLUMN good INTEGER DEFAULT 7 CHECK(good>0)")
+        .unwrap();
+    assert_eq!(
+        query(&conn, "PRAGMA quick_check('t')"),
+        vec![vec![json!("ok")]]
+    );
+    assert_eq!(
+        query(&conn, "SELECT sum(good) FROM t"),
+        vec![vec![json!(14)]]
+    );
+    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
+    old.execute("COMMIT").unwrap();
+    assert_eq!(
+        query(&old, "SELECT v FROM t WHERE id=1"),
+        vec![vec![json!(11)]]
+    );
+    assert!(conn
+        .execute("ALTER TABLE t ADD COLUMN bad INTEGER DEFAULT 0 CHECK(bad>0)")
+        .is_err());
+    let reopened = db.connect().unwrap();
+    assert!(reopened.prepare("SELECT good FROM t").is_err());
+    assert!(reopened.prepare("SELECT bad FROM t").is_err());
+    assert_eq!(
+        query(&reopened, "PRAGMA integrity_check('t')"),
+        vec![vec![json!("ok")]]
+    );
+    assert_eq!(
+        query(&reopened, "SELECT x FROM other"),
+        vec![vec![json!("untouched")]]
+    );
+    assert_clean(&reopened);
 }

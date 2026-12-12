@@ -1425,5 +1425,374 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "trace-trace",
+    "file": "sqlite3_trace_v2_tests.c",
+    "modes": {
+      "mask0": 16,
+      "mask1": 19,
+      "mask2": 19,
+      "mask3": 22,
+      "mask4": 20,
+      "mask5": 23,
+      "mask6": 23,
+      "mask7": 26,
+      "mask8": 17,
+      "mask9": 20,
+      "mask10": 20,
+      "mask11": 23,
+      "mask12": 21,
+      "mask13": 24,
+      "mask14": 24,
+      "mask15": 27,
+      "disabled-null": 17,
+      "late-profile": 20,
+      "nested-stmt": 31,
+      "nested-profile": 31,
+      "replace-stmt": 28,
+      "replace-row": 28,
+      "disable-stmt": 18,
+      "close-busy": 29,
+      "close-v2": 11,
+      "triggers": 29,
+      "errors": 18,
+      "cold": 18
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "trace-extended",
+    "file": "sqlite3_trace_v2_extended_tests.c",
+    "modes": {
+      "inspect": 41,
+      "trigger-when": 27,
+      "trigger-case": 27,
+      "trigger-recursive": 25,
+      "never-step": 6,
+      "explain": 9,
+      "explain-plan": 9,
+      "automatic-reset": 18
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "trace-interrupt",
+    "file": "sqlite3_trace_v2_interrupt_tests.c",
+    "modes": {
+      "interrupt-stmt": 18,
+      "interrupt-row": 21,
+      "interrupt-profile": 21
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "trace-internal",
+    "file": "sqlite3_trace_internal_rows_tests.c",
+    "modes": {
+      "cold-create": 4,
+      "warm-create": 4,
+      "index": 4,
+      "view": 4,
+      "trigger": 4,
+      "alter": 4,
+      "reopen-read": 5
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-alter",
+    "file": "sqlite3_trace_alter_schema_tests.c",
+    "modes": {
+      "add-basic": 5,
+      "add-related": 10,
+      "add-unique": 7,
+      "add-temp": 5,
+      "add-attached": 5,
+      "add-temp-trigger": 8,
+      "add-rollback": 7,
+      "add-savepoint": 9,
+      "add-check": 6,
+      "add-twice": 8,
+      "rename-table": 5,
+      "rename-column": 5,
+      "drop-column": 5
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-lifecycle",
+    "file": "sqlite3_trace_internal_lifecycle_tests.c",
+    "modes": {
+      "two-rows": 6,
+      "nested": 8,
+      "replace": 7,
+      "disable": 6,
+      "close-busy": 8,
+      "close-v2": 7,
+      "interrupt": 6,
+      "prepare-sibling": 9,
+      "nested-all": 10,
+      "prepare-sibling-all": 11
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "trace-reentry",
+    "file": "sqlite3_trace_alter_reentry_tests.c",
+    "modes": {
+      "add-basic": 5,
+      "add-related": 10,
+      "add-rollback": 7,
+      "add-savepoint": 9
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-alter-interrupt",
+    "file": "sqlite3_trace_alter_interrupt_tests.c",
+    "modes": {
+      "main": 7,
+      "temp-table": 8,
+      "temp-trigger": 9,
+      "explicit-temp-table": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-attached",
+    "file": "sqlite3_trace_alter_attachment_enabled.c",
+    "modes": {
+      "add-attached": 5,
+      "add-attached-quoted": 5
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-reentry-metadata",
+    "file": "sqlite3_trace_alter_reentry_metadata_tests.c",
+    "modes": {
+      "index": 10,
+      "view": 10
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-reopen-lifecycle",
+    "file": "sqlite3_trace_reopen_lifecycle_tests.c",
+    "modes": {
+      "two-rows": 9,
+      "nested": 11,
+      "replace": 10,
+      "disable": 8,
+      "close-busy": 11,
+      "interrupt": 7,
+      "prepare-sibling": 12,
+      "nested-all": 13,
+      "prepare-sibling-all": 14
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-reopen-metadata",
+    "file": "sqlite3_trace_reopen_metadata_tests.c",
+    "modes": {
+      "index": 10,
+      "view": 10
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-reopen-index",
+    "file": "sqlite3_trace_reopen_index_tests.c",
+    "modes": {
+      "automatic": 4,
+      "automatic-two": 5,
+      "without-rowid": 4,
+      "expression": 4
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-reopen-index-enabled",
+    "file": "sqlite3_trace_reopen_index_enabled_tests.c",
+    "modes": {
+      "automatic": 4,
+      "automatic-two": 5,
+      "without-rowid": 4,
+      "expression": 4
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-reopen-unresolved",
+    "file": "sqlite3_trace_reopen_unresolved_tests.c",
+    "modes": {
+      "immediate": 6,
+      "retained": 6,
+      "reset": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-alter-validation",
+    "file": "sqlite3_trace_alter_validation_tests.c",
+    "modes": {
+      "new-valid": 10,
+      "new-invalid": 10,
+      "existing-invalid": 7,
+      "ignore-check": 7,
+      "generated-valid": 10,
+      "generated-invalid": 10,
+      "strict-valid": 10,
+      "strict-invalid": 10,
+      "temp": 10,
+      "unrelated-invalid": 11,
+      "transaction": 11
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-schema-retry",
+    "file": "sqlite3_trace_schema_retry_tests.c",
+    "modes": {
+      "peer-ddl": 12,
+      "reentry": 15,
+      "interrupt": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "main-rollback-publication",
+    "file": "sqlite3_main_rollback_publication_tests.c",
+    "modes": {
+      "commit": 14,
+      "prior-ddl": 18,
+      "savepoint": 15,
+      "rollback": 12,
+      "next-rollback": 15
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "secondary-rollback-publication",
+    "file": "sqlite3_secondary_rollback_publication_tests.c",
+    "modes": {
+      "temp-commit": 10,
+      "temp-prior-ddl": 11,
+      "temp-savepoint": 11,
+      "temp-rollback": 9,
+      "temp-next-rollback": 11,
+      "attached-commit": 14,
+      "attached-prior-ddl": 18,
+      "attached-savepoint": 15,
+      "attached-rollback": 12,
+      "attached-next-rollback": 15
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false,
+    "aux_suffix": ".aux"
+  },
+  {
+    "name": "trace-alter-rollback-reprepare",
+    "file": "sqlite3_trace_alter_rollback_reprepare_tests.c",
+    "modes": {
+      "transaction": 21,
+      "transaction-temp": 21,
+      "transaction-attached": 21
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-alter-rollback-commit",
+    "file": "sqlite3_trace_alter_rollback_commit_tests.c",
+    "modes": {
+      "transaction-commit": 24,
+      "transaction-temp-commit": 24,
+      "transaction-attached-commit": 24
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "trace-rollback-reload-actions",
+    "file": "sqlite3_trace_rollback_reload_actions_tests.c",
+    "modes": {
+      "transaction#reentry": 24,
+      "transaction#interrupt": 17,
+      "transaction-temp#reentry": 24,
+      "transaction-temp#interrupt": 17,
+      "transaction-attached#reentry": 24,
+      "transaction-attached#interrupt": 17
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "secondary-rollback-intervening-reload",
+    "file": "sqlite3_secondary_rollback_intervening_reload_tests.c",
+    "modes": {
+      "temp-reload": 11,
+      "attached-reload": 15
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false,
+    "aux_suffix": ".aux"
+  },
+  {
+    "name": "synchronous-controls",
+    "file": "sqlite3_synchronous_controls_tests.c",
+    "modes": {
+      "levels": 161,
+      "schemas": 11,
+      "transaction": 18,
+      "connection": 6,
+      "prepared": 12
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

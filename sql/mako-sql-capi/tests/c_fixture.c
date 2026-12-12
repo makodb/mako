@@ -28,10 +28,12 @@ static void check_at(int rc, mako_sql_error *error,
     exit(1);
 }
 #define check(rc, error) check_at((rc), (error), __func__, __LINE__)
-static const char *new_catalog(void) {
+static const char *new_named_catalog(const char *name) {
     unsigned id = catalog_count;
     assert(id < sizeof(catalogs) / sizeof(catalogs[0]));
-    snprintf(names[id], sizeof(names[id]), "fixture-%u", id);
+    int length = name ? snprintf(names[id], sizeof(names[id]), "%s", name)
+                      : snprintf(names[id], sizeof(names[id]), "fixture-%u", id);
+    assert(length > 0 && (size_t)length < sizeof(names[id]));
     uint8_t namespace_id[16] = {0x72, (uint8_t)id};
     mako_sql_error *error = NULL;
     int rc = mako_sql_catalog_register(runtime, names[id], 1, namespace_id,
@@ -47,6 +49,10 @@ static const char *new_catalog(void) {
         check(rc, error);
     }
     return names[id];
+}
+
+static const char *new_catalog(void) {
+    return new_named_catalog(NULL);
 }
 
 /* Separate :memory: opens must remain separate databases. Only explicit open
@@ -92,6 +98,15 @@ int main(int argc, char **argv) {
     char *args[] = {argv[0], argv[2], NULL, NULL, NULL};
 #if FIXTURE_PATHS > 0
     args[2] = (char *)new_catalog();
+#ifdef FIXTURE_AUX_SUFFIX
+    /* Some unchanged fixtures derive an attachment path from argv[2].
+     * Register that exact name before opening the main connection. */
+    char auxiliary[sizeof(names[0])];
+    int length = snprintf(auxiliary, sizeof(auxiliary), "%s%s",
+                          args[2], FIXTURE_AUX_SUFFIX);
+    assert(length > 0 && (size_t)length < sizeof(auxiliary));
+    new_named_catalog(auxiliary);
+#endif
 #endif
 #if FIXTURE_PATHS > 1
     args[3] = (char *)new_catalog();

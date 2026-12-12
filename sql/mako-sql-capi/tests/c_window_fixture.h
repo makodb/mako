@@ -10,6 +10,17 @@ static const char *window_catalog;
 static char window_observation[65536];
 static size_t window_observation_size;
 
+/* Keep the database diagnostic before a setup assertion aborts the consumer. */
+static inline int window_exec_setup(sqlite3 *db, const char *sql) {
+    char *message = NULL;
+    int rc = sqlite3_exec(db, sql, NULL, NULL, &message);
+    if (rc != SQLITE_OK)
+        fprintf(stderr, "window fixture setup: rc=%d extended=%d error=%s\n",
+                rc, sqlite3_extended_errcode(db), message ? message : sqlite3_errmsg(db));
+    sqlite3_free(message);
+    return rc;
+}
+
 static void window_append(const char *format, ...) {
     va_list args;
     va_start(args, format);

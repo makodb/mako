@@ -1,0 +1,849 @@
+diff --git a/bindings/c/tests/sqlite3_synchronous_controls_tests.c b/bindings/c/tests/sqlite3_synchronous_controls_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..59fae0a7426edc3fe5f5ef2b7957eaed36075d2e
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_synchronous_controls_tests.c
+@@ -0,0 +1,153 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++static void text(const char *value) {
++    if (!value) { fputs("null", stdout); return; }
++    putchar('"');
++    for (const unsigned char *p = (const unsigned char *)value; *p; ++p) {
++        if (*p == '"' || *p == '\\') printf("\\%c", *p);
++        else if (*p < 32) printf("\\u%04x", *p);
++        else putchar(*p);
++    }
++    putchar('"');
++}
++
++static void query(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *statement = NULL;
++    int prepare = sqlite3_prepare_v2(db, sql, -1, &statement, NULL);
++    int result = prepare;
++    printf("{\"sql\":"); text(sql);
++    printf(",\"prepare\":%d,\"rows\":[", prepare);
++    int row = 0;
++    if (prepare == SQLITE_OK && statement) {
++        while ((result = sqlite3_step(statement)) == SQLITE_ROW) {
++            if (row++) putchar(',');
++            putchar('[');
++            for (int i = 0; i < sqlite3_column_count(statement); ++i) {
++                if (i) putchar(',');
++                text((const char *)sqlite3_column_text(statement, i));
++            }
++            putchar(']');
++        }
++    }
++    printf("],\"result\":%d,\"autocommit\":%d,\"message\":",
++           result, sqlite3_get_autocommit(db));
++    text(sqlite3_errmsg(db));
++    printf(",\"finalize\":%d}\n", sqlite3_finalize(statement));
++}
++
++static void setup(sqlite3 *db, const char *sql) {
++    int result = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (result != SQLITE_OK) {
++        fprintf(stderr, "setup %s: %d %s\n", sql, result, sqlite3_errmsg(db));
++    }
++    assert(result == SQLITE_OK);
++}
++
++static void step_level(sqlite3_stmt *statement, const char *label) {
++    int first = sqlite3_step(statement);
++    int value = first == SQLITE_ROW ? sqlite3_column_int(statement, 0) : -1;
++    int terminal = first == SQLITE_ROW ? sqlite3_step(statement) : first;
++    int count = sqlite3_stmt_status(statement, SQLITE_STMTSTATUS_REPREPARE, 0);
++    printf("{\"label\":\"%s\",\"first\":%d,\"value\":%d,\"terminal\":%d,\"reprepares\":%d,\"reset\":%d}\n",
++           label, first, value, terminal, count, sqlite3_reset(statement));
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (!strcmp(argv[1], "levels")) {
++        const char *values[] = {
++            "OFF", "NORMAL", "FULL", "EXTRA", "ON", "YES", "NO", "TRUE", "FALSE",
++            "'full'", "'normal'", "'extra'", "'bogus'", "''", "0", "1", "2", "3", "4", "5",
++            "6", "7", "8", "9", "255", "256", "257", "-1", "+2", "1.5", "3e2", "0x3",
++            "'3suffix'", "' 3'", "'+3'", "'-3'", "'2147483648'", "'4294967296'", "'0x3'", "'3_0'"
++        };
++        query(db, "PRAGMA synchronous");
++        for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
++            char sql[128];
++            int length = snprintf(sql, sizeof(sql), "PRAGMA synchronous=%s", values[i]);
++            assert(length > 0 && (size_t)length < sizeof(sql));
++            query(db, sql);
++            query(db, "PRAGMA synchronous");
++            query(db, "SELECT * FROM pragma_synchronous");
++            query(db, "SELECT * FROM pragma_synchronous('main')");
++        }
++    } else if (!strcmp(argv[1], "schemas")) {
++        setup(db, "ATTACH ':memory:' AS aux");
++        query(db, "PRAGMA main.synchronous=EXTRA");
++        query(db, "PRAGMA aux.synchronous=OFF");
++        query(db, "PRAGMA temp.synchronous=FULL");
++        const char *queries[] = {
++            "PRAGMA synchronous", "PRAGMA main.synchronous", "PRAGMA aux.synchronous",
++            "PRAGMA temp.synchronous", "SELECT * FROM pragma_synchronous('aux')",
++            "SELECT schema IS NULL FROM pragma_synchronous('aux')",
++            "SELECT * FROM pragma_synchronous('main')", "SELECT * FROM pragma_synchronous('temp')"
++        };
++        for (unsigned i = 0; i < sizeof(queries) / sizeof(queries[0]); ++i) query(db, queries[i]);
++    } else if (!strcmp(argv[1], "transaction")) {
++        setup(db, "ATTACH ':memory:' AS aux; PRAGMA synchronous=EXTRA");
++        const char *begins[] = {"BEGIN", "SAVEPOINT s"};
++        for (unsigned i = 0; i < sizeof(begins) / sizeof(begins[0]); ++i) {
++            query(db, begins[i]);
++            query(db, "PRAGMA main.synchronous=OFF");
++            query(db, "PRAGMA temp.synchronous=OFF");
++            query(db, "PRAGMA aux.synchronous=OFF");
++            query(db, "PRAGMA synchronous");
++            query(db, "PRAGMA temp.synchronous");
++            query(db, "PRAGMA aux.synchronous");
++            query(db, "ROLLBACK");
++            query(db, "PRAGMA synchronous");
++        }
++    } else if (!strcmp(argv[1], "connection")) {
++        setup(db, "CREATE TABLE t(x)");
++        query(db, "PRAGMA synchronous=OFF");
++        query(db, "PRAGMA synchronous");
++        sqlite3 *peer = NULL;
++        assert(sqlite3_open(argv[2], &peer) == SQLITE_OK);
++        query(peer, "PRAGMA synchronous");
++        query(db, "INSERT INTO t VALUES(7)");
++        query(peer, "SELECT * FROM t");
++        assert(sqlite3_close(peer) == SQLITE_OK);
++        assert(sqlite3_close(db) == SQLITE_OK);
++        db = NULL;
++        assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++        query(db, "PRAGMA synchronous");
++    } else if (!strcmp(argv[1], "prepared")) {
++        setup(db, "CREATE TABLE t(x); INSERT INTO t VALUES(1),(2)");
++        sqlite3_stmt *getter = NULL;
++        assert(sqlite3_prepare_v2(db, "PRAGMA synchronous", -1, &getter, NULL) == SQLITE_OK);
++        query(db, "PRAGMA synchronous=NORMAL");
++        step_level(getter, "prepared-before-setting");
++        query(db, "PRAGMA synchronous=OFF");
++        step_level(getter, "reused-after-setting");
++        assert(sqlite3_finalize(getter) == SQLITE_OK);
++        sqlite3_stmt *reader = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT x FROM t ORDER BY x", -1, &reader, NULL) == SQLITE_OK);
++        assert(sqlite3_step(reader) == SQLITE_ROW);
++        printf("{\"reader_first\":%d}\n", sqlite3_column_int(reader, 0));
++        query(db, "PRAGMA synchronous=FULL");
++        int step = sqlite3_step(reader);
++        printf("{\"reader_second_result\":%d,\"value\":%d,\"reprepares\":%d}\n", step,
++               step == SQLITE_ROW ? sqlite3_column_int(reader, 0) : -1,
++               sqlite3_stmt_status(reader, SQLITE_STMTSTATUS_REPREPARE, 0));
++        printf("{\"reader_terminal\":%d}\n", sqlite3_step(reader));
++        assert(sqlite3_finalize(reader) == SQLITE_OK);
++        const char *statements[] = {"EXPLAIN PRAGMA synchronous=OFF", "PRAGMA synchronous=FULL"};
++        for (unsigned i = 0; i < sizeof(statements) / sizeof(statements[0]); ++i) {
++            sqlite3_stmt *setter = NULL;
++            int rc = sqlite3_prepare_v2(db, statements[i], -1, &setter, NULL);
++            printf("{\"prepare_only\":"); text(statements[i]);
++            printf(",\"prepare\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(setter));
++            query(db, "PRAGMA synchronous");
++        }
++    } else {
++        assert(!"unknown mode");
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index 78f92e7f637d47f2c6e999fe320f43f35b2c8338..ae8c94c244b04072fa588a7f9da09dcafdbd677f 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -30,12 +30,11 @@ use crate::{
+     translate,
+     translate::collate::TextCollation,
+     util::IOExt,
+-    vdbe, AtomicSyncMode, AtomicTempStore, BusyHandler, BusyHandlerCallback,
+-    CaptureDataChangesInfo, CheckpointMode, CheckpointResult, CipherMode, Cmd, Completion,
+-    ConnectOpts, ConnectionMetrics, Database, DatabaseCatalog, DatabaseOpts, Duration,
+-    EncryptionKey, EncryptionOpts, IndexMethod, LimboError, MvStore, OpenFlags, PageSize, Pager,
+-    Program, QueryMode, Result, Schema, Statement, SyncMode, TransactionMode, Trigger, Value,
+-    VirtualTable, WalAutoActions, WallClockInstant,
++    vdbe, AtomicTempStore, BusyHandler, BusyHandlerCallback, CaptureDataChangesInfo,
++    CheckpointMode, CheckpointResult, CipherMode, Cmd, Completion, ConnectOpts, ConnectionMetrics,
++    Database, DatabaseCatalog, DatabaseOpts, Duration, EncryptionKey, EncryptionOpts, IndexMethod,
++    LimboError, MvStore, OpenFlags, PageSize, Pager, Program, QueryMode, Result, Schema, Statement,
++    SyncMode, TransactionMode, Trigger, Value, VirtualTable, WalAutoActions, WallClockInstant,
+ };
+ use crate::{is_memory_like, turso_assert};
+ use crate::{MAIN_DB_ID, TEMP_DB_ID};
+@@ -597,7 +596,9 @@ pub struct Connection {
+     /// Only prevents the same trigger from firing again, allowing different triggers on the same table to fire
+     pub executing_triggers: RwLock<Vec<Arc<Trigger>>>,
+     pub(crate) encryption_key: Option<EncryptionKey>,
+-    pub(super) sync_mode: AtomicSyncMode,
++    /// SQLite's connection-local safety level. Values above NORMAL use FULL
++    /// for native I/O; logical providers retain their own durability policy.
++    pub(super) synchronous_level: AtomicU8,
+     pub(super) temp_store: AtomicTempStore,
+     pub(super) data_sync_retry: AtomicBool,
+     /// Busy handler for lock contention
+@@ -4390,24 +4391,39 @@ impl Connection {
+     }
+ 
+     pub fn get_sync_mode(&self) -> SyncMode {
+-        self.sync_mode.get()
++        Self::io_sync_mode(self.synchronous_level.load(Ordering::SeqCst))
+     }
+ 
+     pub fn set_sync_mode(&self, mode: SyncMode) {
+-        self.sync_mode.set(mode);
++        self.synchronous_level.store(mode as u8, Ordering::SeqCst);
+         self.bump_prepare_context_generation();
+     }
+ 
+     pub(crate) fn get_sync_mode_for_database(&self, database_id: usize) -> Result<SyncMode> {
++        self.get_synchronous_level_for_database(database_id)
++            .map(Self::io_sync_mode)
++    }
++
++    // EXTRA and SQLite's other accepted high levels require at least FULL.
++    // Native WAL has no deleted rollback-journal directory to sync separately.
++    fn io_sync_mode(level: u8) -> SyncMode {
++        match level {
++            0 => SyncMode::Off,
++            1 => SyncMode::Normal,
++            _ => SyncMode::Full,
++        }
++    }
++
++    pub(crate) fn get_synchronous_level_for_database(&self, database_id: usize) -> Result<u8> {
+         match database_id {
+-            MAIN_DB_ID => Ok(self.get_sync_mode()),
+-            TEMP_DB_ID => Ok(SyncMode::Off),
++            MAIN_DB_ID => Ok(self.synchronous_level.load(Ordering::SeqCst)),
++            TEMP_DB_ID => Ok(0),
+             _ => self
+                 .attached_databases
+                 .read()
+                 .index_to_data
+                 .get(&database_id)
+-                .map(|entry| entry.sync_mode)
++                .map(|entry| entry.synchronous_level)
+                 .ok_or_else(|| {
+                     LimboError::InternalError(format!(
+                         "database index {database_id} is missing from the attached catalog"
+@@ -4416,13 +4432,17 @@ impl Connection {
+         }
+     }
+ 
+-    pub(crate) fn set_sync_mode_for_database(
++    pub(crate) fn set_synchronous_level_for_database(
+         &self,
+         database_id: usize,
+-        mode: SyncMode,
++        level: u8,
+     ) -> Result<()> {
++        assert!(
++            level <= 6,
++            "SQLite synchronous level is masked before assignment"
++        );
+         match database_id {
+-            MAIN_DB_ID => self.sync_mode.set(mode),
++            MAIN_DB_ID => self.synchronous_level.store(level, Ordering::SeqCst),
+             // SQLite fixes temp databases at synchronous=OFF.
+             TEMP_DB_ID => return Ok(()),
+             _ => {
+@@ -4435,10 +4455,11 @@ impl Connection {
+                             "database index {database_id} is missing from the attached catalog"
+                         ))
+                     })?;
+-                entry.sync_mode = mode;
++                entry.synchronous_level = level;
+             }
+         }
+-        self.bump_prepare_context_generation();
++        // An unexecuted PRAGMA getter keeps the value compiled before this
++        // assignment. Its own Expire instruction requests reprepare on reuse.
+         Ok(())
+     }
+ 
+diff --git a/core/database.rs b/core/database.rs
+index d41eb16037fe62dc50ac839e629d10547175b8c7..d1b84709e7ff6562db37b8027b4389b70b948336 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -53,8 +53,8 @@ use crate::{
+     turso_assert, turso_assert_greater_than_or_equal,
+     types::{self, IOCompletions},
+     vdbe::metrics::ConnectionMetrics,
+-    AtomicSyncMode, AtomicTempStore, AtomicTransactionState, Buffer, BufferPool, CipherMode,
+-    Completion, CompletionError, Connection, DatabaseStorage, Dialect, EncryptionKey, IOResult,
++    AtomicTempStore, AtomicTransactionState, Buffer, BufferPool, CipherMode, Completion,
++    CompletionError, Connection, DatabaseStorage, Dialect, EncryptionKey, IOResult,
+     InternalVirtualTable, LimboError, MemoryIO, MvStore, OpenFlags, PageCodec, PageCodecId,
+     PageRef, Pager, PlatformIO, Result, SymbolTable, SyncMode, SyscallIO, TempStore,
+     TransactionState, VirtualTable, Wal, WalAutoActions, WalFile, WalFileShared, IO,
+@@ -3139,7 +3139,7 @@ impl Database {
+             compiling_triggers: RwLock::new(Vec::new()),
+             executing_triggers: RwLock::new(Vec::new()),
+             encryption_key,
+-            sync_mode: AtomicSyncMode::new(SyncMode::Full),
++            synchronous_level: AtomicU8::new(SyncMode::Full as u8),
+             temp_store: AtomicTempStore::new(TempStore::Default),
+             data_sync_retry: AtomicBool::new(false),
+             busy_handler: RwLock::new(BusyHandler::None),
+@@ -4245,7 +4245,7 @@ pub(crate) struct AttachedDatabase {
+     /// connection may still prepare against its failed DDL description.
+     pub(crate) rolled_back_schema: Mutex<Option<Arc<Schema>>>,
+     pub(crate) pager: Arc<Pager>,
+-    pub(crate) sync_mode: SyncMode,
++    pub(crate) synchronous_level: u8,
+     pub(crate) logical: Option<LogicalCatalog>,
+     pub(crate) private: Option<PrivateCatalog>,
+ }
+@@ -4299,7 +4299,7 @@ impl DatabaseCatalog {
+                 read_schema,
+                 rolled_back_schema: Mutex::new(None),
+                 pager,
+-                sync_mode: SyncMode::Full,
++                synchronous_level: SyncMode::Full as u8,
+                 logical: None,
+                 private: None,
+             },
+@@ -4348,7 +4348,7 @@ impl DatabaseCatalog {
+                 read_schema,
+                 rolled_back_schema: Mutex::new(None),
+                 pager,
+-                sync_mode: SyncMode::Full,
++                synchronous_level: SyncMode::Full as u8,
+                 logical: Some(logical),
+                 private: None,
+             },
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 7cfb81d04f8d118ced2f71d229c240e0b80b9c6b..afdf9ea88832decd6710a695ce003c3c42bdcf2a 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -299,7 +299,7 @@ pub fn translate_pragma(
+     let schema_was_explicit = name.namespace.is_some();
+     if matches!(
+         pragma,
+-        PragmaName::LockingMode | PragmaName::WalAutocheckpoint | PragmaName::Synchronous
++        PragmaName::LockingMode | PragmaName::WalAutocheckpoint
+     ) && (database_id != crate::TEMP_DB_ID || matches!(pragma, PragmaName::WalAutocheckpoint))
+     {
+         connection.require_native_storage("native journal controls")?;
+@@ -796,29 +796,11 @@ fn update_pragma(
+             ))
+         }
+         PragmaName::Synchronous => {
+-            if database_id == crate::TEMP_DB_ID && !connection.get_auto_commit() {
++            if !connection.get_auto_commit() {
+                 bail_parse_error!("Safety level may not be changed inside a transaction");
+             }
+-            use crate::SyncMode;
+-            let mode = if let Expr::Literal(Literal::Numeric(n)) = &value {
+-                match n.as_str() {
+-                    "0" => SyncMode::Off,
+-                    "1" => SyncMode::Normal,
+-                    _ => SyncMode::Full, // SQLite defaults to NORMAL for invalid values, but we want to default to a higher durability level so deviating here.
+-                }
+-            } else {
+-                let name_bytes = match &value {
+-                    Expr::Literal(Literal::Keyword(name)) => name.as_bytes(),
+-                    Expr::Name(name) | Expr::Id(name) => name.as_str().as_bytes(),
+-                    _ => b"",
+-                };
+-                match_ignore_ascii_case!(match name_bytes {
+-                    b"OFF" | b"0" => SyncMode::Off,
+-                    b"NORMAL" | b"1" => SyncMode::Normal,
+-                    _ => SyncMode::Full,
+-                })
+-            };
+-            connection.set_sync_mode_for_database(database_id, mode)?;
++            let level = synchronous_pragma_level(&value)?;
++            connection.set_synchronous_level_for_database(database_id, level)?;
+             Ok(TransactionMode::None)
+         }
+         PragmaName::DataSyncRetry => {
+@@ -1940,9 +1922,9 @@ fn query_pragma(
+             Ok(TransactionMode::None)
+         }
+         PragmaName::Synchronous => {
+-            let mode = connection.get_sync_mode_for_database(database_id)?;
++            let level = connection.get_synchronous_level_for_database(database_id)?;
+             let register = program.alloc_register();
+-            program.emit_int(mode as i64, register);
++            program.emit_int(i64::from(level), register);
+             program.emit_result_row(register, 1);
+             program.add_pragma_result_column(pragma.to_string());
+             Ok(TransactionMode::None)
+@@ -2362,6 +2344,27 @@ fn schema_pragma_integer(expr: &ast::Expr) -> crate::Result<i32> {
+     Ok(header_integer(&pragma_token(expr, "schema_version")?))
+ }
+ 
++// SQLite preserves the masked safety level for SQL readback, including EXTRA.
++// Its numeric path uses sqlite3Atoi only when the first token byte is a digit.
++fn synchronous_pragma_level(expr: &ast::Expr) -> crate::Result<u8> {
++    let value = pragma_token(expr, "synchronous")?;
++    let requested = if value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
++        header_integer(&value) as u8
++    } else if value.eq_ignore_ascii_case("off")
++        || value.eq_ignore_ascii_case("no")
++        || value.eq_ignore_ascii_case("false")
++    {
++        0
++    } else if value.eq_ignore_ascii_case("full") {
++        2
++    } else if value.eq_ignore_ascii_case("extra") {
++        3
++    } else {
++        1
++    };
++    Ok((requested.wrapping_add(1) & 7).saturating_sub(1))
++}
++
+ fn boolean_pragma_value(expr: &ast::Expr, pragma: &str) -> crate::Result<bool> {
+     let value = pragma_token(expr, pragma)?;
+     if value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 5855df7cc562d7c9b22a8dd76c415f5846ff17bf..e5027d0801e89007e2664908f2566681ee08c7d3 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -428,9 +428,10 @@ transaction. A lost commit reply remains owned by the original backend attempt.
+ 
+ For Mako, WAL compatibility describes SQL transaction behavior. Mako's own
+ logging configuration controls durability; no SQLite WAL file stores user data.
+-Logical connections reject `locking_mode`, `synchronous`, `wal_autocheckpoint`
+-and native WAL checkpoint controls because those native pager settings do not
+-configure the provider. These controls remain compatibility work.
++Logical connections support connection-local `synchronous` settings and reads.
++Mako retains its configured commit durability at every setting. Logical
++connections still reject `locking_mode`, `wal_autocheckpoint` and native WAL
++checkpoint controls. Those controls remain compatibility work.
+ 
+ <Info>
+ **Turso Extension**: Turso supports an experimental MVCC journal mode for concurrent writes:
+@@ -487,24 +488,36 @@ PRAGMA cache_spill = 1;    -- enable
+ 
+ ### synchronous
+ 
+-Controls the fsync behavior for durability guarantees.
++Reads or changes the connection's safety level for one database. The default is
++`FULL`, or 2. TEMP always reports `OFF`, or 0. Each attachment has its own level.
+ 
+ ```sql
+ PRAGMA synchronous;
+-PRAGMA synchronous = OFF;    -- no fsync (fastest, risk of corruption on crash)
+-PRAGMA synchronous = NORMAL; -- no fsync on commit, fsync at checkpoint
+-PRAGMA synchronous = FULL;   -- fsync after every transaction (safest)
+-```
+-
+-Turso accepts `OFF`, `NORMAL`, and `FULL`, by name or by number (`0`, `1`, `2`).
+-Anything else becomes `FULL`. `PRAGMA synchronous;` returns the number of the mode
+-you set.
+-
+-With `NORMAL`, a commit does not fsync the WAL. The fsyncs happen at checkpoint
+-time instead.
+-
+-SQLite has a fourth level, `EXTRA`. Turso does not have it, and sets `FULL` for any
+-value it does not know, `EXTRA` included.
++PRAGMA synchronous = OFF;
++PRAGMA synchronous = NORMAL;
++PRAGMA synchronous = FULL;
++PRAGMA synchronous = EXTRA;
++PRAGMA aux.synchronous = NORMAL;
++SELECT * FROM pragma_synchronous('aux');
++```
++
++Names, numeric tokens, boolean aliases and unrecognized values follow SQLite's
++parsing rules. Unrecognized names select `NORMAL`. `EXTRA` reads back as 3.
++Assignments take effect during preparation, including EXPLAIN. They return an
++error inside an explicit transaction, even before that transaction reads data.
++
++An unexecuted getter keeps the value captured when it was prepared. Reusing the
++getter after reset recompiles it and reads the current level. A setting belongs
++to the connection and returns to the default after close and reopen.
++
++For native WAL storage, `OFF` omits synchronization, `NORMAL` synchronizes at
++checkpoint, and `FULL` synchronizes each commit. `EXTRA` and higher accepted
++levels use at least the same I/O policy as `FULL`; native WAL has no deleted
++rollback-journal directory to synchronize separately.
++
++On logical Mako storage, Mako's runtime configuration determines commit
++durability. This connection setting does not weaken Mako's storage or
++replication guarantees.
+ 
+ ### temp_store
+ 
+diff --git a/sqlite/conformance/sqlite-sqltests/pragma/synchronous-levels.sqltest b/sqlite/conformance/sqlite-sqltests/pragma/synchronous-levels.sqltest
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a2b035955528613760b1883de28dfb3337c3788
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/pragma/synchronous-levels.sqltest
+@@ -0,0 +1,77 @@
++@database :memory:
++
++test synchronous-extra-and-schema-readback {
++    PRAGMA synchronous=EXTRA;
++    PRAGMA synchronous;
++    SELECT * FROM pragma_synchronous('main');
++    PRAGMA temp.synchronous=EXTRA;
++    PRAGMA temp.synchronous;
++}
++expect {
++    3
++    3
++    0
++}
++
++test synchronous-boolean-and-unknown-aliases {
++    PRAGMA synchronous=ON;
++    PRAGMA synchronous;
++    PRAGMA synchronous=NO;
++    PRAGMA synchronous;
++    PRAGMA synchronous=TRUE;
++    PRAGMA synchronous;
++    PRAGMA synchronous=FALSE;
++    PRAGMA synchronous;
++    PRAGMA synchronous='bogus';
++    PRAGMA synchronous;
++    PRAGMA synchronous='';
++    PRAGMA synchronous;
++}
++expect {
++    1
++    0
++    1
++    0
++    1
++    1
++}
++
++test synchronous-numeric-token-normalization {
++    PRAGMA synchronous=4;
++    PRAGMA synchronous;
++    PRAGMA synchronous=7;
++    PRAGMA synchronous;
++    PRAGMA synchronous=257;
++    PRAGMA synchronous;
++    PRAGMA synchronous=-1;
++    PRAGMA synchronous;
++    PRAGMA synchronous=3e2;
++    PRAGMA synchronous;
++    PRAGMA synchronous=0x3;
++    PRAGMA synchronous;
++    PRAGMA synchronous='3suffix';
++    PRAGMA synchronous;
++    PRAGMA synchronous=' 3';
++    PRAGMA synchronous;
++    PRAGMA synchronous='2147483648';
++    PRAGMA synchronous;
++}
++expect {
++    4
++    0
++    1
++    1
++    3
++    3
++    3
++    1
++    0
++}
++
++test synchronous-refuses-empty-explicit-transaction {
++    BEGIN;
++    PRAGMA synchronous=OFF;
++}
++expect error {
++    Safety level may not be changed inside a transaction
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 17db95ce751c089283abf6dbc40f47f63e01ce40..6aa5f2aecb71eab0499942db16a23629a19f014a 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1666,8 +1666,6 @@ fn logical_unmapped_sql_storage_operations_are_rejected() {
+         "PRAGMA journal_mode=WAL",
+         "PRAGMA locking_mode",
+         "PRAGMA locking_mode=EXCLUSIVE",
+-        "PRAGMA synchronous",
+-        "PRAGMA synchronous=OFF",
+         "PRAGMA wal_autocheckpoint",
+         "PRAGMA wal_autocheckpoint=1",
+         "PRAGMA integrity_check",
+@@ -2974,11 +2972,7 @@ fn logical_journal_policy_runs_at_step_and_keeps_transaction_effects() {
+         super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
+         vec![vec![rusqlite::types::Value::Text("delete".into())]]
+     );
+-    for sql in [
+-        "PRAGMA locking_mode",
+-        "PRAGMA synchronous=OFF",
+-        "PRAGMA wal_autocheckpoint=1",
+-    ] {
++    for sql in ["PRAGMA locking_mode", "PRAGMA wal_autocheckpoint=1"] {
+         assert!(
+             matches!(conn.execute(sql), Err(LimboError::InvalidArgument(_))),
+             "{sql}"
+@@ -9510,3 +9504,260 @@ fn check_logical_failed_ddl_cache(mode: &str) {
+     );
+     assert!(connection.get_auto_commit());
+ }
++
++#[test]
++fn logical_synchronous_levels_match_sqlite() {
++    compare_synchronous_levels(&Model::new().open());
++}
++
++#[test]
++fn logical_synchronous_native_levels_match_sqlite() {
++    let db = super::common::TempDatabase::new(":memory:");
++    compare_synchronous_levels(&db.connect_limbo());
++}
++
++fn compare_synchronous_levels(connection: &Arc<Connection>) {
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(connection, "PRAGMA synchronous"),
++        super::common::sqlite_exec_rows(&sqlite, "PRAGMA synchronous")
++    );
++    for value in [
++        "OFF",
++        "NORMAL",
++        "FULL",
++        "EXTRA",
++        "ON",
++        "YES",
++        "NO",
++        "TRUE",
++        "FALSE",
++        "'full'",
++        "'normal'",
++        "'extra'",
++        "'bogus'",
++        "''",
++        "0",
++        "1",
++        "2",
++        "3",
++        "4",
++        "5",
++        "6",
++        "7",
++        "8",
++        "9",
++        "255",
++        "256",
++        "257",
++        "-1",
++        "+2",
++        "1.5",
++        "3e2",
++        "0x3",
++        "'3suffix'",
++        "' 3'",
++        "'+3'",
++        "'-3'",
++        "'2147483648'",
++        "'4294967296'",
++        "'0x3'",
++        "'3_0'",
++    ] {
++        let setter = format!("PRAGMA synchronous={value}");
++        connection.execute(&setter).unwrap();
++        sqlite.execute_batch(&setter).unwrap();
++        for query in [
++            "PRAGMA synchronous",
++            "SELECT * FROM pragma_synchronous",
++            "SELECT * FROM pragma_synchronous('main')",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(connection, query),
++                super::common::sqlite_exec_rows(&sqlite, query),
++                "{setter}: {query}"
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_synchronous_schema_controls_match_sqlite() {
++    let model = Model::new();
++    let connection = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    for setter in [
++        "ATTACH ':memory:' AS aux",
++        "PRAGMA main.synchronous=EXTRA",
++        "PRAGMA aux.synchronous=OFF",
++        "PRAGMA temp.synchronous=FULL",
++    ] {
++        connection.execute(setter).unwrap();
++        sqlite.execute_batch(setter).unwrap();
++    }
++    for query in [
++        "PRAGMA synchronous",
++        "PRAGMA main.synchronous",
++        "PRAGMA aux.synchronous",
++        "PRAGMA temp.synchronous",
++        "SELECT * FROM pragma_synchronous('aux')",
++        "SELECT schema IS NULL FROM pragma_synchronous('aux')",
++        "SELECT * FROM pragma_synchronous('main')",
++        "SELECT * FROM pragma_synchronous('temp')",
++    ] {
++        assert_eq!(
++            super::common::limbo_exec_rows(&connection, query),
++            super::common::sqlite_exec_rows(&sqlite, query),
++            "{query}"
++        );
++    }
++}
++
++#[test]
++fn logical_synchronous_changes_refuse_explicit_transactions() {
++    for begin in ["BEGIN", "SAVEPOINT s"] {
++        let model = Model::new();
++        let connection = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        for setup in [
++            "ATTACH ':memory:' AS aux",
++            "PRAGMA synchronous=EXTRA",
++            begin,
++        ] {
++            connection.execute(setup).unwrap();
++            sqlite.execute_batch(setup).unwrap();
++        }
++        for schema in ["main", "temp", "aux"] {
++            let setter = format!("PRAGMA {schema}.synchronous=OFF");
++            let error = logical_temp_execute_structured(&connection, &setter).unwrap_err();
++            assert_eq!(error.sqlite_result_code(), 1, "{begin}: {setter}: {error}");
++            assert!(sqlite.execute_batch(&setter).is_err());
++            assert!(!connection.get_auto_commit());
++            let query = format!("PRAGMA {schema}.synchronous");
++            assert_eq!(
++                super::common::limbo_exec_rows(&connection, &query),
++                super::common::sqlite_exec_rows(&sqlite, &query)
++            );
++        }
++        connection.execute("ROLLBACK").unwrap();
++        sqlite.execute_batch("ROLLBACK").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&connection, "PRAGMA synchronous"),
++            super::common::sqlite_exec_rows(&sqlite, "PRAGMA synchronous")
++        );
++    }
++}
++
++#[test]
++fn logical_synchronous_policy_is_connection_local() {
++    use rusqlite::types::Value::Integer;
++    let model = Model::new();
++    let connection = model.open();
++    connection.execute("CREATE TABLE t(x)").unwrap();
++    let version = model.store.lock().unwrap().version;
++    connection.execute("PRAGMA synchronous=OFF").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&connection, "PRAGMA synchronous"),
++        vec![vec![Integer(0)]]
++    );
++    assert_eq!(model.store.lock().unwrap().version, version);
++    let peer = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&peer, "PRAGMA synchronous"),
++        vec![vec![Integer(2)]]
++    );
++    connection.execute("INSERT INTO t VALUES(7)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&peer, "SELECT * FROM t"),
++        vec![vec![Integer(7)]]
++    );
++    drop(connection);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "PRAGMA synchronous"),
++        vec![vec![Integer(2)]]
++    );
++}
++
++#[test]
++fn logical_synchronous_prepared_getter_timing() {
++    check_synchronous_prepared_getter(&Model::new().open());
++}
++
++#[test]
++fn logical_synchronous_prepared_getter_native_timing() {
++    let db = super::common::TempDatabase::new(":memory:");
++    check_synchronous_prepared_getter(&db.connect_limbo());
++}
++
++fn check_synchronous_prepared_getter(connection: &Arc<Connection>) {
++    use rusqlite::types::Value::Integer;
++    use turso_core::StatementStatusCounter;
++    connection
++        .execute("CREATE TABLE t(x); INSERT INTO t VALUES(1),(2)")
++        .unwrap();
++    let mut getter = connection.prepare("PRAGMA synchronous").unwrap();
++    connection.execute("PRAGMA synchronous=NORMAL").unwrap();
++    let first = getter
++        .run_one_step_blocking(|| Ok(()), || Ok(()))
++        .unwrap()
++        .unwrap();
++    assert_eq!(
++        first.get::<i64>(0).unwrap(),
++        2,
++        "unexecuted getter retains its prepared value"
++    );
++    assert!(getter
++        .run_one_step_blocking(|| Ok(()), || Ok(()))
++        .unwrap()
++        .is_none());
++    assert_eq!(getter.stmt_status(StatementStatusCounter::Reprepare), 0);
++    getter.reset().unwrap();
++    connection.execute("PRAGMA synchronous=OFF").unwrap();
++    let next = getter
++        .run_one_step_blocking(|| Ok(()), || Ok(()))
++        .unwrap()
++        .unwrap();
++    assert_eq!(next.get::<i64>(0).unwrap(), 0);
++    assert!(getter
++        .run_one_step_blocking(|| Ok(()), || Ok(()))
++        .unwrap()
++        .is_none());
++    assert_eq!(getter.stmt_status(StatementStatusCounter::Reprepare), 1);
++    drop(getter);
++    let mut reader = connection.prepare("SELECT x FROM t ORDER BY x").unwrap();
++    assert_eq!(
++        reader
++            .run_one_step_blocking(|| Ok(()), || Ok(()))
++            .unwrap()
++            .unwrap()
++            .get::<i64>(0)
++            .unwrap(),
++        1
++    );
++    connection.execute("PRAGMA synchronous=FULL").unwrap();
++    assert_eq!(
++        reader
++            .run_one_step_blocking(|| Ok(()), || Ok(()))
++            .unwrap()
++            .unwrap()
++            .get::<i64>(0)
++            .unwrap(),
++        2
++    );
++    assert_eq!(reader.stmt_status(StatementStatusCounter::Reprepare), 0);
++    assert!(reader
++        .run_one_step_blocking(|| Ok(()), || Ok(()))
++        .unwrap()
++        .is_none());
++    drop(reader);
++    for (sql, expected) in [
++        ("EXPLAIN PRAGMA synchronous=OFF", 0),
++        ("PRAGMA synchronous=FULL", 2),
++    ] {
++        drop(connection.prepare(sql).unwrap());
++        assert_eq!(
++            super::common::limbo_exec_rows(connection, "PRAGMA synchronous"),
++            vec![vec![Integer(expected)]]
++        );
++    }
++}

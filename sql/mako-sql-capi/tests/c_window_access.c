@@ -22,7 +22,7 @@ static int run_case(int argc, char **argv) {
     assert(argc==4); int flags=atoi(argv[1]),trusted=atoi(argv[2]),origin=atoi(argv[3]);
     sqlite3 *db=NULL; sqlite3_stmt *stmt=NULL; Owner o={0};
     assert(sqlite3_open(window_catalog,&db)==0);
-    assert(sqlite3_exec(db,"DROP VIEW IF EXISTS main.mako_window_view; DROP VIEW IF EXISTS temp.mako_window_view; DROP TRIGGER IF EXISTS main.mako_window_trigger; DROP TRIGGER IF EXISTS temp.mako_window_trigger; DROP TABLE IF EXISTS mako_window_input; DROP TABLE IF EXISTS mako_window_result; DROP TABLE IF EXISTS mako_window_source; CREATE TABLE mako_window_input(x); INSERT INTO mako_window_input VALUES(1),(2),(3); CREATE TABLE mako_window_result(y); CREATE TABLE mako_window_source(z)",NULL,NULL,NULL)==0);
+    assert(window_exec_setup(db,"DROP VIEW IF EXISTS main.mako_window_view; DROP VIEW IF EXISTS temp.mako_window_view; DROP TRIGGER IF EXISTS main.mako_window_trigger; DROP TRIGGER IF EXISTS temp.mako_window_trigger; DROP TABLE IF EXISTS mako_window_input; DROP TABLE IF EXISTS mako_window_result; DROP TABLE IF EXISTS mako_window_source; CREATE TABLE mako_window_input(x); INSERT INTO mako_window_input VALUES(1),(2),(3); CREATE TABLE mako_window_result(y); CREATE TABLE mako_window_source(z)")==0);
     int mask=SQLITE_UTF8 | (flags&1?SQLITE_DIRECTONLY:0) | (flags&2?SQLITE_INNOCUOUS:0) | (flags&4?SQLITE_DETERMINISTIC:0);
     int registration=sqlite3_create_window_function(db,"observe",1,mask,&o,step,final,value,inverse,NULL);
     assert(registration==0);
