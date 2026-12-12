@@ -2202,27 +2202,32 @@ impl Context {
             .store
             .read_transaction(&mut self.worker, |tx| {
                 cursor.generation = tx.collection_generation(database, collection)?;
-                if !hint.explicit() && direction.is_none() && !plan_eof {
+                // Identifier ordering is already encoded in the data scan.
+                // Its removed sort must not look like an unsorted request.
+                if !hint.explicit() && direction.is_none() && !plan_eof && !index_sort {
                     if let CursorSource::Data {
                         query,
                         projection,
-                        sort: Some(sort),
+                        sort,
                         allow_disk,
                         bounds: None,
                         ..
                     } = &cursor.source
                     {
-                        if let Some(index) = tx.automatic_sort_index(
-                            database,
-                            collection,
-                            query,
-                            sort,
-                            command.get_bool("apiStrict").unwrap_or(false),
-                        )? {
+                        let api_strict = command.get_bool("apiStrict").unwrap_or(false);
+                        let index = match sort {
+                            Some(sort) => tx.automatic_sort_index(
+                                database, collection, query, sort, api_strict,
+                            )?,
+                            None => {
+                                tx.automatic_read_index(database, collection, query, api_strict)?
+                            }
+                        };
+                        if let Some(index) = index {
                             let mut source = crate::secondary_scan::Cursor::new(
                                 query.clone(),
                                 (**projection).clone(),
-                                Some((**sort).clone()),
+                                sort.as_deref().cloned(),
                                 *allow_disk,
                                 false,
                             );

@@ -359,7 +359,7 @@ impl Pipeline {
                 Some(sort) => {
                     tx.automatic_sort_index(database, collection, &query, sort, self.api_strict)?
                 }
-                None => None,
+                None => tx.automatic_read_index(database, collection, &query, self.api_strict)?,
             }
         } else {
             None

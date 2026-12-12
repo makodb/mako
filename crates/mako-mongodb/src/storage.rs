@@ -37,6 +37,8 @@ mod index_modify;
 #[cfg(test)]
 mod index_multikey;
 mod index_read;
+#[cfg(test)]
+mod index_selection_tests;
 mod key_upgrade;
 mod record_sequence;
 mod sessions;

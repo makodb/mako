@@ -7707,7 +7707,8 @@ this binary. Failed candidates and their original captures remain archived.
 The first pagination-audit launch stopped before server startup because its
 expected case count was wrong; the corrected launch uses the same 288 cases.
 
-Automatic partial-index selection for unsorted reads, counts, distinct, writes,
+At the sorted-plan checkpoint, automatic partial-index selection for
+unsorted reads, counts, distinct, writes,
 lookup and competition with identifier or additional indexes remains pending.
 General OR plans, RID self-intersection and broader compound/merge alternatives
 also need further coverage. This checkpoint does not complete index support,
@@ -7718,3 +7719,41 @@ remain open.
 The registered full expectation is 2008970 Python checks, including 24 safety
 checks, and 89 Node scenarios. This is an expectation for a separate full run,
 not a completed full-suite result.
+
+
+## Automatic unsorted secondary-index reads
+
+Find and aggregation can select a single bounded ordinary, sparse or partial
+secondary index without an explicit sort. Partial indexes require a predicate
+that implies their filter. Hidden or unfinished indexes remain ineligible, and
+strict Stable API requests exclude sparse indexes. Identifier bounds and
+multiple candidate families retain their existing planner behavior.
+
+The 80-case native fixture records MongoDB 8.0.38's index choices. Runtime tests
+add 640 access-path checks, 256 cursor lifetime checks and 144 expression-error
+checks. The access-path matrix compares each automatic read with the selected
+explicit path within the same engine, then compares hinted index replies across
+engines. Natural order is storage-specific. The original raw captures and the
+reference explain observations remain available in the evidence archive.
+
+The first candidate incorrectly replaced an identifier-ordered scan after its
+sort had been lowered into scan metadata. The codec regression caught 48
+differences. The repaired candidate preserves that scan and passes all 146
+raw-string storage checks. These focused repeats are excluded from the totals.
+
+The validated candidate passes 406 distinct native tests, 98196 targeted Python
+checks and 90 Node scenarios. The native total excludes four repeated focused
+tests. The Python total excludes repeated protocol checks and repeated session
+activity checks. The 4832 sorted-planning checks and 4852 partial-index membership
+checks were replayed against this candidate. These results do not establish a
+full-suite pass or complete API support.
+
+After registration, the full runner expects 2010010 Python checks including 24
+reference-abort safety checks, plus 90 Node scenarios. Source hashes, failed
+candidates, reference captures and validation records are recorded in
+`tests/mongodb/index_partial_unsorted_provenance.json`.
+
+Automatic unsorted multikey bound alternatives, multiple-index and identifier
+competition, general OR and intersection plans, broader compound/merge and cache
+behavior, complete explain output, remaining
+automatic partial-index consumers and specialized indexes remain pending.

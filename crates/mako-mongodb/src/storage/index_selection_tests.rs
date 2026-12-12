@@ -1,0 +1,49 @@
+use super::*;
+
+#[test]
+fn automatic_unsorted_index_selection_matches_reference() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    let mut count = 0;
+    for (number, line) in include_str!("../../tests/fixtures/index_partial_unsorted_plans.hex")
+        .lines()
+        .enumerate()
+    {
+        let bytes: Vec<_> = line
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let fixture = crate::codec::decode(&bytes).unwrap();
+        let collection = format!("rows_{number}");
+        store
+            .transaction(&mut worker, |tx| {
+                for value in fixture.get_array("documents").unwrap() {
+                    tx.insert("selection", &collection, value.as_document().unwrap())?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let spec = crate::index_spec::normalize(fixture.get_document("spec").unwrap()).unwrap();
+        store
+            .create_indexes(&mut worker, "selection", &collection, &[spec])
+            .unwrap();
+        let query = Query::parse(fixture.get_document("query").unwrap()).unwrap();
+        let selected = store
+            .read_transaction(&mut worker, |tx| {
+                Ok(tx
+                    .automatic_read_index("selection", &collection, &query, false)?
+                    .is_some())
+            })
+            .unwrap();
+        assert_eq!(
+            selected,
+            fixture.get_bool("selected").unwrap(),
+            "case {:?}",
+            fixture.get_array("case").unwrap()
+        );
+        count += 1;
+    }
+    assert_eq!(count, 80);
+}

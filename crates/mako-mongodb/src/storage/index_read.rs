@@ -38,6 +38,53 @@ impl DocumentTransaction<'_> {
         Ok(indexes)
     }
 
+    /// Resolve one bounded secondary access path for an unsorted read.
+    /// Identifier competition and multiple candidate families retain the prior
+    /// planner until their trial and cache behavior is covered.
+    pub(crate) fn automatic_read_index(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &crate::query::Query,
+        api_strict: bool,
+    ) -> Result<Option<crate::secondary_scan::Index>> {
+        if query.trivially_false() || query.identifier_bounds()?.is_some() {
+            return Ok(None);
+        }
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(None);
+        };
+        let mut selected = None;
+        for entry in metadata.indexes {
+            crate::session_cache::check_interrupt()?;
+            if entry.build.is_some()
+                || entry.spec.get_bool("hidden").unwrap_or(false)
+                || !query.permits_partial_index(&entry.spec)?
+                || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
+            {
+                continue;
+            }
+            let mut tree =
+                Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
+            if !tree.root()?.is_some_and(|root| root.ready) {
+                continue;
+            }
+            let index = crate::secondary_scan::Index {
+                id: entry.id,
+                spec: entry.spec,
+                paths: tree.multikey_paths()?,
+            };
+            if query.secondary_index_bounds(&index, 0)?.bounds.is_none() {
+                continue;
+            }
+            if selected.is_some() || query.secondary_trial_plans(&index)?.is_some() {
+                return Ok(None);
+            }
+            selected = Some(index);
+        }
+        Ok(selected)
+    }
+
     /// Resolve a single sorted secondary plan without changing an explicit
     /// hint. Competing access paths require a trial executor; retain the
     /// existing planner for those shapes until it can compare their work.

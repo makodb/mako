@@ -73,7 +73,7 @@
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete.",
-        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Automatic partial-index use for unsorted reads, count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage."
+        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans now have initial coverage. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -524,7 +524,14 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_implication.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_implication_paths.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_implication_values.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_implication_logic.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_implication_logic.tsv",
+        "tests/mongodb/index_partial_unsorted_cases.py",
+        "tests/mongodb/index_partial_unsorted_lifetime_cases.py",
+        "tests/mongodb/index_partial_unsorted_error_cases.py",
+        "tests/mongodb/index_partial_unsorted_driver.mjs",
+        "tests/mongodb/index_partial_unsorted_provenance.json",
+        "crates/mako-mongodb/src/storage/index_selection_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_unsorted_plans.hex"
       ]
     },
     "analyzeShardKey": {
@@ -1074,7 +1081,7 @@
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
         "remaining concurrent-build joins, cancellation and failure behavior",
         "authorization, sessions, transactions, replication, quorum and distributed index construction",
-        "Partial ordered indexes have captured creation, membership, unique-write, hinted-read, filter-equivalence, parser and single sorted automatic-plan coverage. Remaining automatic consumers, broader implication/cache combinations, raw duplicate specification diagnostics, additional options and specialized index families remain pending."
+        "Partial ordered indexes have captured creation, membership, unique-write, hinted-read, filter-equivalence, parser and single sorted and bounded unsorted automatic-plan coverage. Remaining automatic consumers, broader implication/cache combinations, raw duplicate specification diagnostics, additional options and specialized index families remain pending."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -1176,7 +1183,14 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_implication.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_implication_paths.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_implication_values.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_implication_logic.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_implication_logic.tsv",
+        "tests/mongodb/index_partial_unsorted_cases.py",
+        "tests/mongodb/index_partial_unsorted_lifetime_cases.py",
+        "tests/mongodb/index_partial_unsorted_error_cases.py",
+        "tests/mongodb/index_partial_unsorted_driver.mjs",
+        "tests/mongodb/index_partial_unsorted_provenance.json",
+        "crates/mako-mongodb/src/storage/index_selection_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_unsorted_plans.hex"
       ]
     },
     "createRole": {
@@ -1743,7 +1757,7 @@
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
-        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Automatic partial-index use for unsorted reads, count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage."
+        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans now have initial coverage. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2131,7 +2145,14 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_implication.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_implication_paths.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_implication_values.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_implication_logic.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_implication_logic.tsv",
+        "tests/mongodb/index_partial_unsorted_cases.py",
+        "tests/mongodb/index_partial_unsorted_lifetime_cases.py",
+        "tests/mongodb/index_partial_unsorted_error_cases.py",
+        "tests/mongodb/index_partial_unsorted_driver.mjs",
+        "tests/mongodb/index_partial_unsorted_provenance.json",
+        "crates/mako-mongodb/src/storage/index_selection_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_unsorted_plans.hex"
       ]
     },
     "findAndModify": {
@@ -7476,7 +7497,8 @@
     "Duplicate JSON Schema keywords pass 1260 new reference comparisons, 109501 distinct targeted Python checks, 394 distinct native tests and 87 Node scenarios. Captured command scope is create.validator and find.filter. Native execution includes one repeated depth check, for 395 executions. The registered full expectation is 1997126 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_duplicate_provenance.json.",
     "Duplicate JSON Schema keywords across commands and write document sequences pass 2160 new reference comparisons, 111661 distinct targeted Python checks, 395 native tests and 87 Node scenarios. The broader audit retains 162 cases for partial-index diagnostic text and update or aggregate explain as unresolved. The registered full expectation is 1999286 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_duplicate_context_provenance.json.",
     "Partial ordered indexes pass 4852 new MongoDB 8.0.38 comparisons, 116513 distinct targeted Python checks, 400 native tests and 88 Node scenarios. Native tests cover membership, uniqueness, rollback, restart and TTL. Automatic partial-index selection and specialized index families remain open. The full registered expectation is 2004138 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_partial_provenance.json.",
-    "Automatic single sorted partial-index planning passes 4832 new MongoDB 8.0.38 comparisons, 405 distinct native tests, 97156 targeted Python checks and 89 Node scenarios. Other automatic partial-index consumers and broader index/planner behavior remain incomplete. The full registered expectation is 2008970 Python checks including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_partial_plan_provenance.json."
+    "Automatic single sorted partial-index planning passes 4832 new MongoDB 8.0.38 comparisons, 405 distinct native tests, 97156 targeted Python checks and 89 Node scenarios. Other automatic partial-index consumers and broader index/planner behavior remain incomplete. The full registered expectation is 2008970 Python checks including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_partial_plan_provenance.json.",
+    "Single bounded automatic unsorted secondary-index reads pass 1040 new MongoDB 8.0.38 comparisons, 406 distinct native tests, 98196 targeted Python checks and 90 Node scenarios. Identifier sort preservation has a retained regression and repair. Multiple-index and identifier competition, broader planner behavior and other partial-index consumers remain pending. The full registered expectation is 2010010 Python checks including 24 safety checks, not a full-suite pass. Evidence: tests/mongodb/index_partial_unsorted_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",
