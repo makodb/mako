@@ -1,15 +1,11 @@
 use super::*;
 
-#[test]
-fn automatic_unsorted_index_selection_matches_reference() {
+fn check_selection(fixtures: &str, expected_count: usize) {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let mut worker = store.attach_worker().unwrap();
     let mut count = 0;
-    for (number, line) in include_str!("../../tests/fixtures/index_partial_unsorted_plans.hex")
-        .lines()
-        .enumerate()
-    {
+    for (number, line) in fixtures.lines().enumerate() {
         let bytes: Vec<_> = line
             .as_bytes()
             .chunks_exact(2)
@@ -45,5 +41,21 @@ fn automatic_unsorted_index_selection_matches_reference() {
         );
         count += 1;
     }
-    assert_eq!(count, 80);
+    assert_eq!(count, expected_count);
+}
+
+#[test]
+fn automatic_unsorted_index_selection_matches_reference() {
+    check_selection(
+        include_str!("../../tests/fixtures/index_partial_unsorted_plans.hex"),
+        80,
+    );
+}
+
+#[test]
+fn automatic_unsorted_multikey_trials_match_reference() {
+    check_selection(
+        include_str!("../../tests/fixtures/index_partial_unsorted_trial_plans.hex"),
+        48,
+    );
 }

@@ -426,12 +426,25 @@ impl Pipeline {
             empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
             materialized: self.source_materialized,
         };
-        let key = if !hint.explicit() && index.spec.contains_key("partialFilterExpression") {
-            sort.map(|sort| {
-                crate::plan_cache::Key::sorted(&query, output.cache_fields(), sort, self.api_strict)
-                    .map(|key| key.with_secondary(&index))
-            })
-            .transpose()?
+        let key = if !hint.explicit()
+            && index.spec.contains_key("partialFilterExpression")
+            && (sort.is_some() || query.secondary_trial_plans(&index)?.is_some())
+        {
+            let key = match sort {
+                Some(sort) => crate::plan_cache::Key::sorted(
+                    &query,
+                    output.cache_fields(),
+                    sort,
+                    self.api_strict,
+                )?,
+                None => crate::plan_cache::Key::new(
+                    &query,
+                    output.cache_fields(),
+                    None,
+                    self.api_strict,
+                )?,
+            };
+            Some(key.with_secondary(&index))
         } else {
             None
         };

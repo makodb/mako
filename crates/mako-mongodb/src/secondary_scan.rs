@@ -93,19 +93,24 @@ impl Cursor {
 
     pub fn resolve_automatic_index(&mut self, index: Index, api_strict: bool) -> Result<()> {
         self.query.prepare_secondary_expression_constants(&index)?;
-        let key = if index.spec.contains_key("partialFilterExpression") {
-            self.sort
-                .as_ref()
-                .map(|sort| {
-                    crate::plan_cache::Key::sorted(
-                        &self.query,
-                        self.projection.cache_fields(),
-                        sort,
-                        api_strict,
-                    )
-                    .map(|key| key.with_secondary(&index))
-                })
-                .transpose()?
+        let key = if index.spec.contains_key("partialFilterExpression")
+            && (self.sort.is_some() || self.query.secondary_trial_plans(&index)?.is_some())
+        {
+            let key = match &self.sort {
+                Some(sort) => crate::plan_cache::Key::sorted(
+                    &self.query,
+                    self.projection.cache_fields(),
+                    sort,
+                    api_strict,
+                )?,
+                None => crate::plan_cache::Key::new(
+                    &self.query,
+                    self.projection.cache_fields(),
+                    None,
+                    api_strict,
+                )?,
+            };
+            Some(key.with_secondary(&index))
         } else {
             None
         };

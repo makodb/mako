@@ -285,8 +285,10 @@ not claim full API support.
   permits the cursor reply envelope around documents at the nesting limit.
   Find and aggregation automatically select a single eligible ordinary, sparse
   or partial index for the captured sorted plans, including equality prefixes and
-  merged suffix ranges. Unsorted reads can select one bounded secondary index
-  when it offers a single candidate plan.
+  merged suffix ranges. Unsorted reads can select one bounded secondary index.
+  Ordinary and sparse indexes currently require a single candidate plan; eligible
+  partial indexes can also compare captured multikey bound alternatives and reuse
+  the winning plan.
   Cursors retain index identity and the multikey state established at planning.
   Sparse bounds distinguish missing fields, nulls, negation and value/object
   `$elemMatch` scopes. Compatible leading predicates permit sparse sorted scans;
@@ -3350,7 +3352,43 @@ reference-abort safety checks, plus 90 Node scenarios. Source hashes, failed
 candidates, reference captures and validation records are recorded in
 `tests/mongodb/index_partial_unsorted_provenance.json`.
 
-Automatic unsorted multikey bound alternatives, multiple-index and identifier
-competition, general OR and intersection plans, broader compound/merge and cache
+At that checkpoint, automatic unsorted multikey bound alternatives,
+multiple-index and identifier competition, general OR and intersection plans, broader compound/merge and cache
 behavior, complete explain output, remaining
 automatic partial-index consumers and specialized indexes remain pending.
+
+
+## Unsorted partial-index multikey trials and cache reuse
+
+Automatic find and aggregation reads can compare the captured multikey bound
+alternatives for a single eligible partial index. Each request reconstructs its
+bounds and predicates. The cache retains the winning plan and its work budget,
+with the index identity, multikey paths and Stable API mode in the cache key.
+Single-plan unsorted reads keep their previous preparation behavior.
+
+The new native fixture records 48 MongoDB 8.0.38 index choices. Runtime coverage
+adds 768 plan and cursor comparisons, 288 cache/error comparisons and 80
+replanning comparisons. All reference explanations in the first matrix select
+the candidate index; 384 cases use explicit hints as controls. The previous
+binary differed in 264 automatic cases and no hinted controls. It also differed
+in all 288 cache and 80 replanning cases. Those failures remain archived.
+
+The validated candidate passes 407 distinct native tests, 41662 targeted Python
+checks and 91 Node scenarios. The native total excludes five repeated focused
+tests. The Python total covers the new cases and prior partial-index, catalog,
+cache and session regressions, excluding repeated protocol and session-activity
+checks. The preceding checkpoint retains its broader runtime results on its own
+binary. The new Node case compares cold and cached reads, then updates documents
+between cursor batches.
+
+The full runner now expects 2011146 Python checks including 24 reference-abort
+safety checks, plus 91 Node scenarios. This is a registered expectation, not a
+completed full-suite result. Source and executable hashes, reference captures,
+failed baselines and validation records are in
+`tests/mongodb/index_partial_unsorted_trial_provenance.json`.
+
+Competing ordinary/sparse multikey plans, identifier and multiple-index
+competition, general OR and self-intersection plans, broader compound/merge,
+cache and resource cases, full explain output and other automatic partial-index
+consumers remain pending. Specialized indexes, nonbinary collation and full
+MongoDB 8.0 compatibility are still open.

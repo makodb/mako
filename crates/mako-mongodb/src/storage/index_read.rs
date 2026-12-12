@@ -39,8 +39,9 @@ impl DocumentTransaction<'_> {
     }
 
     /// Resolve one bounded secondary access path for an unsorted read.
-    /// Identifier competition and multiple candidate families retain the prior
-    /// planner until their trial and cache behavior is covered.
+    /// Partial multikey alternatives share the existing trial executor.
+    /// Identifier competition and other multiple-candidate families retain the
+    /// prior planner until their trial and cache behavior is covered.
     pub(crate) fn automatic_read_index(
         &mut self,
         database: &str,
@@ -77,7 +78,10 @@ impl DocumentTransaction<'_> {
             if query.secondary_index_bounds(&index, 0)?.bounds.is_none() {
                 continue;
             }
-            if selected.is_some() || query.secondary_trial_plans(&index)?.is_some() {
+            if selected.is_some()
+                || query.secondary_trial_plans(&index)?.is_some()
+                    && !index.spec.contains_key("partialFilterExpression")
+            {
                 return Ok(None);
             }
             selected = Some(index);
