@@ -217,6 +217,13 @@ mod tests {
         let exhausted = Err(DistributedClockError::Exhausted);
         assert_eq!(c.reserve_at(0, MakoTimestamp::ZERO), exhausted);
         assert_eq!(c.reserve_at(u64::MAX, ts(1, 0, 1)), exhausted);
+        // The public entry points add only the wall-clock read. Keep them
+        // covered in native runs; Miri runs isolated and cannot read it.
+        #[cfg(not(miri))]
+        {
+            assert_eq!(c.reserve(), exhausted);
+            assert_eq!(c.reserve_after(ts(1, 0, 1)), exhausted);
+        }
     }
     #[test]
     fn concurrent_reservations_are_unique_and_above_dependencies() {
