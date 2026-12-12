@@ -126,6 +126,72 @@ impl Database {
         }
         Ok(())
     }
+
+    /// Verify only the supplied live trees in the caller's transaction.
+    /// Check their records, ordering, reachable objects and byte accounting.
+    /// Other trees, retired generations and the global allocation ledger are
+    /// outside this check; use `integrity_check` for complete catalog ownership.
+    pub fn integrity_check_selected<S: Read>(
+        &self,
+        store: &mut S,
+        trees: &[(i64, Kind)],
+        mut compare: impl FnMut(i64, &[u8], &[u8]) -> Result<Ordering, S::Error>,
+        mut validate: impl FnMut(i64, &Record) -> Result<(), S::Error>,
+    ) -> Result<(), S::Error> {
+        self.journal_policy(store)?;
+        let next = self.next_id(store)?;
+        let mut check = Check::default();
+        let mut selected = BTreeSet::new();
+        for &(id, kind) in trees {
+            if id < 1 || id >= next || !selected.insert(id) {
+                return Err(Error::Corrupt("schema tree identity"));
+            }
+            let root = match self.tree(id).load(store) {
+                Err(Error::MissingTree) => return Err(Error::Corrupt("missing schema tree")),
+                other => other?,
+            };
+            if root.kind != kind || (id == 1 && kind != Kind::Table) {
+                return Err(Error::Corrupt("schema tree kind"));
+            }
+            let mut retired_key = self.prefix(3);
+            retired_key.extend(id.to_be_bytes());
+            retired_key.extend(root.generation);
+            if store.get(&retired_key).map_err(Error::Backend)?.is_some() {
+                return Err(Error::Corrupt("GC generation ownership"));
+            }
+            check.reference()?;
+            check.identity(root.generation)?;
+            check.node(
+                store,
+                &root,
+                ROOT,
+                0,
+                &mut None,
+                &mut None,
+                &mut compare,
+                &mut validate,
+            )?;
+            let prefix = root.prefix();
+            let mut observed_bytes = 0u64;
+            scan(store, &prefix, |key, value| {
+                let suffix = &key[prefix.len()..];
+                if suffix.len() != 33 || suffix[0] > 2 {
+                    return Err(Error::Corrupt("tree object key"));
+                }
+                observed_bytes = observed_bytes
+                    .checked_add(value.len() as u64)
+                    .ok_or(Error::Corrupt("live tree byte overflow"))?;
+                check.consume(key)
+            })?;
+            if !check.objects.is_empty() {
+                return Err(Error::Corrupt("referenced object absent from scan"));
+            }
+            if observed_bytes != root.bytes {
+                return Err(Error::Corrupt("live tree byte count mismatch"));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]

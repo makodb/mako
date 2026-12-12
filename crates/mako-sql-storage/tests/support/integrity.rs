@@ -9,6 +9,202 @@ fn check(s: &mut Memory, db: Database, tree: Tree) -> Result<(), &'static str> {
     )
 }
 
+fn check_selected(s: &mut Memory, db: Database, tree: Tree) -> Result<(), &'static str> {
+    db.integrity_check_selected(
+        s,
+        &[(tree.id(), Kind::Index)],
+        |id, a, b| {
+            assert_eq!(id, tree.id());
+            compare(a, b)
+        },
+        |id, _| {
+            assert_eq!(id, tree.id());
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn selected_integrity_accepts_private_rows_and_ignores_retired_generations() {
+    let (mut s, db, tree) = setup();
+    check_selected(&mut s, db, tree).unwrap();
+    for n in 0..80 {
+        insert(&mut s, tree, n);
+    }
+    tree.clear(&mut s).unwrap();
+    for n in 80..160 {
+        insert(&mut s, tree, n);
+    }
+    let unrelated = db.create_tree(&mut s, Kind::Index).unwrap();
+    insert(&mut s, unrelated, 999);
+    let before = s.rows.clone();
+    s.clear_trace();
+    check_selected(&mut s, db, tree).unwrap();
+    assert_eq!(s.rows, before);
+    assert!(s.writes.is_empty());
+    assert!(s.reads.iter().all(|key| {
+        !(key[22] == 1 || key[22] == 2) || key[23..31] != unrelated.id().to_be_bytes()
+    }));
+    // The complete operation still rejects an incomplete root description.
+    assert!(matches!(check(&mut s, db, tree), Err(Error::Corrupt(_))));
+    db.integrity_check(
+        &mut s,
+        &[
+            (1, Kind::Table),
+            (tree.id(), Kind::Index),
+            (unrelated.id(), Kind::Index),
+        ],
+        |_, a, b| compare(a, b),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn selected_integrity_ignores_an_unselected_corrupt_tree() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 1);
+    let unrelated = db.create_tree(&mut s, Kind::Index).unwrap();
+    insert(&mut s, unrelated, 2);
+    let missing = s
+        .rows
+        .keys()
+        .find(|key| key[22] == 2 && key[23..31] == unrelated.id().to_be_bytes() && key[63] == 0)
+        .unwrap()
+        .clone();
+    s.rows.remove(&missing);
+    check_selected(&mut s, db, tree).unwrap();
+    assert!(matches!(
+        db.integrity_check(
+            &mut s,
+            &[
+                (1, Kind::Table),
+                (tree.id(), Kind::Index),
+                (unrelated.id(), Kind::Index)
+            ],
+            |_, a, b| compare(a, b),
+            |_, _| Ok(()),
+        ),
+        Err(Error::Corrupt("missing node"))
+    ));
+    assert!(matches!(
+        check_selected(&mut s, db, unrelated),
+        Err(Error::Corrupt("missing node"))
+    ));
+}
+
+#[test]
+fn selected_integrity_rejects_missing_objects_orphans_and_wrong_byte_counts() {
+    let (mut s, db, tree) = setup();
+    for n in 0..40 {
+        insert(&mut s, tree, n);
+    }
+    let keys: Vec<_> = s
+        .rows
+        .keys()
+        .filter(|key| key[22] == 2 && key[23..31] == tree.id().to_be_bytes())
+        .cloned()
+        .collect();
+    for key in &keys {
+        let mut damaged = s.clone();
+        damaged.rows.remove(key);
+        assert!(
+            matches!(
+                check_selected(&mut damaged, db, tree),
+                Err(Error::Corrupt(_))
+            ),
+            "missing {key:?}"
+        );
+    }
+    for kind in 0..=3 {
+        let mut damaged = s.clone();
+        let mut key = keys[0].clone();
+        key[63] = kind;
+        key[64..].fill(255);
+        damaged.rows.insert(key, vec![1]);
+        assert!(
+            matches!(
+                check_selected(&mut damaged, db, tree),
+                Err(Error::Corrupt(_))
+            ),
+            "orphan {kind}"
+        );
+    }
+    let metadata = s
+        .rows
+        .iter_mut()
+        .find(|(key, _)| key[22] == 1 && key[23..31] == tree.id().to_be_bytes())
+        .unwrap()
+        .1;
+    assert_eq!(metadata.len(), 42);
+    metadata[41] ^= 1;
+    assert_eq!(
+        check_selected(&mut s, db, tree),
+        Err(Error::Corrupt("live tree byte count mismatch"))
+    );
+}
+
+#[test]
+fn selected_integrity_rejects_invalid_roots_and_retired_live_generation() {
+    let (mut s, db, tree) = setup();
+    for roots in [
+        vec![(0, Kind::Table)],
+        vec![(99, Kind::Index)],
+        vec![(tree.id(), Kind::Table)],
+        vec![(tree.id(), Kind::Index), (tree.id(), Kind::Index)],
+    ] {
+        assert!(matches!(
+            db.integrity_check_selected(&mut s, &roots, |_, a, b| compare(a, b), |_, _| Ok(())),
+            Err(Error::Corrupt(_))
+        ));
+    }
+    let metadata = s
+        .rows
+        .iter()
+        .find(|(key, _)| key[22] == 1 && key[23..31] == tree.id().to_be_bytes())
+        .unwrap()
+        .1;
+    let mut gc = db.scope_prefix();
+    gc.push(3);
+    gc.extend(tree.id().to_be_bytes());
+    gc.extend(&metadata[2..34]);
+    s.rows.insert(gc, vec![]);
+    assert_eq!(
+        check_selected(&mut s, db, tree),
+        Err(Error::Corrupt("GC generation ownership"))
+    );
+}
+
+#[test]
+fn selected_integrity_propagates_record_and_comparison_errors() {
+    let (mut s, db, tree) = setup();
+    insert(&mut s, tree, 1);
+    insert(&mut s, tree, 2);
+    let roots = [(tree.id(), Kind::Index)];
+    assert_eq!(
+        db.integrity_check_selected(
+            &mut s,
+            &roots,
+            |_, a, b| compare(a, b),
+            |_, _| Err(Error::Backend("record unavailable"))
+        ),
+        Err(Error::Backend("record unavailable"))
+    );
+    assert_eq!(
+        db.integrity_check_selected(
+            &mut s,
+            &roots,
+            |_, _, _| Err(Error::Backend("comparison unavailable")),
+            |_, _| Ok(())
+        ),
+        Err(Error::Backend("comparison unavailable"))
+    );
+    assert_eq!(
+        db.integrity_check_selected(&mut s, &roots, |_, a, b| Ok(b.cmp(a)), |_, _| Ok(())),
+        Err(Error::Corrupt("tree key order"))
+    );
+}
+
 #[test]
 fn integrity_accepts_empty_populated_and_retired_generations_without_writes() {
     let (mut s, db, tree) = setup();

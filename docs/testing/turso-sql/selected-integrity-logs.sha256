@@ -1,0 +1,8 @@
+33b9bab22da9b0978c0d7d550da12d36115936b2f02cea8d582928d6c432cff5  logs/sql-logical-trace-model-baseline-01.json
+4186fb53b17c61c47c36cbf5fae8cb796d4196effc59669ee8c73cca014f0baf  logs/sql-logical-trace-model-remainder-01.json
+db1d43f44894054d96be1fbf6da67b09050ec93685d872bd6e86594e51263c67  logs/sql-selected-integrity-storage-before-01.json
+c4f5b28fa5bf0604bbf28a3c9cb234d71c27a41290798107ab601214c5c168c5  logs/sql-selected-integrity-storage-format-01.json
+f56a4d40d862a49c53b0cc65a8741a5b5dd2528b217c75dad4148016366c00ba  logs/sql-selected-integrity-storage-after-01.json
+6bbbd407bf29aba64aa8183eeefc847ffde95ba1b4849425af75724592b76633  logs/sql-logical-selected-integrity-edit-01.json
+8fccb6cee3eda1ed3762ee8b86a404fae039e83fff8773f539ef6a4e28c2a7d4  logs/sql-logical-selected-integrity-format-01.json
+3a1f27e97c1746c211e27c0d7762ddc9271e57946bcdb0a21939fdfb72237f29  logs/sql-logical-selected-integrity-model-after-01.json
