@@ -53,6 +53,14 @@ retains its existing findings. Six additional native failures stop at an
 unregistered derived attachment name in the fixture. A fresh copy corrects that
 setup and queues 45 cases per engine after the original campaign finishes.
 
+A separate frontend draft adds SQLite-compatible `synchronous` settings and
+table-valued reads while preserving Mako's configured commit durability. Five
+initial regressions and a 218-case model run pass. Two further regressions expose
+and correct early reprepare of a cached getter; all seven focused cases pass.
+The pinned SQLite release and debug probes cover 208 observations. Broader
+standalone checks are running, and native Mako verification remains required.
+See the [synchronous-control evidence](../testing/turso-sql/synchronous.md).
+
 The RocksDB discovery selection has now completed across four retained
 segments. The occurrence audit covers all 601 selected files and 25,342
 unique `(file, test name, occurrence)` keys: 22,973 passes, 198 failures,
