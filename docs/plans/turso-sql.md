@@ -66,7 +66,7 @@ complete on both engines with five failures: two projection cases per engine
 and a RocksDB DDL timeout. All other selected checks and both owned lint runs
 pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 76
+Mainline fetch 79
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -99,11 +99,19 @@ statement-frame allocation faults and the checkpoint allocation regression.
 Core and binding tests, C differential checks, PostgreSQL compilation and
 strict binding lint pass. The core lint audit retains the same 104 baseline
 diagnostics, with none added or removed. Source hashes remain unchanged. Its
-RocksDB run passes all nine record cases and all eight aggregate-error modes.
-The original full DDL test still reaches its 180-second deadline after 168
-matching observations out of 192. Both engines' complete native checks,
+focused native run passes 56 of 57 cases on each engine, with source hashes
+unchanged. All nine record cases, all eight aggregate-error modes, grouped
+DDL, callback-error, rollback-reader and projection checks pass. The original
+full DDL test reaches its 180-second deadline after 168 matching observations
+on RocksDB and 132 on Masstree, out of 192. Both failures remain required in
+the queued broader native run. Both engines' complete native checks,
 other frontend allocation failures and larger-record support remain open. See the
 [rollback correction](../testing/turso-sql/logical-write-rollback.md).
+
+The corrected broader run's first serial DDL diagnostic passes all 192
+observations on RocksDB in 124.13 seconds with the same captured executable
+and 180-second limit. The earlier timeout remains inherited as a failure.
+The corpus is still active, so this is not an idle performance baseline.
 
 The native checkpoint run also exposes an existing compound-sort regression.
 The integrated parent and checkpoint draft both evaluate an unused UNION ALL
@@ -124,8 +132,8 @@ saved Commit reported as pending after SRPC reply error 107. The rollback-reader
 fixture aborts before its third observation. All 70 history files are preserved
 in `sql-rollback-reader-unknown-commit-01.json`. Read-only WAL inspection finds
 the Commit decision and both participants' Commit completion records. Recovery
-on a separate copy is queued until the saved endpoints become available.
-No SQL is replayed; transaction resolution and the failed reply's cause remain
+on a separate copy resolves the original Commit twice around inspection of
+the expected empty table. No SQL is replayed; the failed reply's cause remains
 open.
 
 That earlier run also finds window-allocation and window-access setup failures
@@ -136,11 +144,38 @@ and an RPC deadline; its WAL contains both participants' Commit completions.
 The last transaction visible in the window-access WAL has Abort completions
 on both participants. These records do not explain the original setup errors.
 
-The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
-passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
-checks. The cold-schema case still lacks a callback-visible internal statement
-for schema-query rows. That draft remains outside the integrated patch series;
-its remaining lifecycle and native-provider gates are tracked separately.
+Two instrumented 24-observation DDL runs complete and match expectations.
+The second records 1,103 file-sync calls; their interval union spans 62.94
+seconds of its 75.42-second run, with calls up to 4.19 seconds. A separate
+two-writer file-sync control completes 128 calls in 1.80 seconds, with a
+maximum of 0.12 seconds. Tracing and concurrent work differ between these
+runs. They provide storage-latency context, not a cause for the original RPC
+failures or a replacement for the timed-out tests. The records are
+`sql-rocks-ddl-sync-profile-01.json`, `sql-rocks-ddl-sync-profile-02.json` and
+`sql-durable-sync-control-01.json`. Recovery of the two window-failure copies
+now succeeds after the saved endpoints become available. Both original IDs
+resolve consistently around read-only inspection, without SQL replay.
+
+The earlier run also finds a Masstree catalog-initialization failure before
+any rollback-reader observation. Its WAL contains the coordinator's Commit
+and local completion plus the other participant's PrepareWriter. A fresh copy
+recovers the original Commit and reads the expected empty catalog. All four
+saved-history recoveries pass with original files unchanged. The initial
+recovery setup failures remain preserved. The corrected broader native run
+has started after those recoveries, using a new artifact directory and the
+same deadlines. See the [recovery evidence](../testing/turso-sql/saved-transaction-recovery.md).
+
+The separate `sqlite3_trace_v2` draft now matches 54 of 56 differential modes.
+Its C handle owns the actual internal schema statement, preserving row data,
+metadata, enumeration and lifetime across I/O yields. All 39 original modes,
+five CREATE inspection modes and ten internal-handle lifecycle modes pass.
+ALTER and reopened-schema tracing remain open. The new source passes 24,464
+SQL cases, 1,882 core tests, 18 binding tests, 126 lifecycle/transaction tests,
+strict binding lint and PostgreSQL compilation. The 873 SQL skips, nine core
+ignores and 104 failing core lint diagnostics are unchanged. Source hashes
+match at completion. It remains outside the integrated patch series and
+still needs native-provider qualification. See the
+[tracing evidence](../testing/turso-sql/trace-v2.md).
 
 The broader RocksDB-backed Mako corpus reached 9,254 passes, 23 failures,
 40 errors and 53 skips before its four-hour discovery bound. It stopped within

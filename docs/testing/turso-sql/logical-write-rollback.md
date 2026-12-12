@@ -119,9 +119,14 @@ changes: the allocation-site enum and the separate allocation test targets.
 complete frontend, provider and shared-runtime source hashes. The earlier
 candidate stays unchanged while its broad native regression run finishes.
 
-Fresh corrected RocksDB binaries pass all nine record cases and all eight
-aggregate-error modes. The full deterministic-DDL test times out at its unchanged
-180-second deadline after 168 matching observations. The new standalone run
+Fresh corrected binaries pass all nine record cases and all eight
+aggregate-error modes on both engines. The focused native run finishes with
+56 of 57 cases passing per engine and unchanged source hashes. All grouped
+DDL, result-error, rollback-reader and projection checks pass. The original
+full deterministic-DDL test reaches its unchanged 180-second deadline after
+168 matching observations on RocksDB and 132 on Masstree, out of 192.
+`sql-corrected-native-focused-01.json` retains both failures; the grouped
+passes do not replace that test. The new standalone run
 passes 602 selected integration tests, six actual frame allocation faults and
 the checkpoint allocation regression. The full standalone SQL run completes
 with 24,478 passes and 873 existing skips. Core tests pass 1,882 cases with nine
@@ -129,8 +134,10 @@ existing ignores; all eighteen binding tests pass. The C checkpoint and
 projection comparisons, strict binding lint and PostgreSQL compilation pass.
 Core lint retains 104 baseline diagnostics, with none added or removed.
 `sql-corrected-standalone-01.json` records unchanged source hashes and all
-completed checks. Native cases are still active; their failures prevent
-integration.
+completed checks. The earlier candidate's run is terminal, and four saved
+histories recover successfully on independent copies without SQL replay.
+Broader corrected native qualification is now running. It inherits both
+focused DDL failures. These failures prevent integration.
 
 Run the focused frontend regression with:
 
