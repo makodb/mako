@@ -40,9 +40,11 @@ lazy replacement now passes 1,006 C observations, three Serde/value tests, 18
 binding tests and strict binding lint, including large-value checks under the
 unchanged 384 MiB ceiling. Another 448 scalar observations have no remaining
 lazy/materialized differences; eight pre-existing `soundex` differences remain.
-Typed BLOB conversions, wildcard byte-access paths, frontend consumers and
-broader regression/native qualification are still open. Do not integrate this
-draft yet. See the
+Typed BLOB and PostgreSQL conversion checks now pass, along with 42 SDK and
+27 hashing tests. A further 26-case memory probe finds 22 text-conversion aborts
+and two error-order differences. Fallible text coercion, borrowed-byte paths,
+remaining consumers and broad regression/native qualification remain open. Do
+not integrate this draft yet. See the
 [zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

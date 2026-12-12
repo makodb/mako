@@ -2,8 +2,8 @@
 
 The integrated C API still lacks `sqlite3_bind_zeroblob` and
 `sqlite3_bind_zeroblob64`. The implementation below is isolated and must not be
-integrated in its current state. It exposes a memory failure that the bounded
-compatibility tests do not cover.
+integrated in its current state. The initial memory failures have focused
+corrections, but later text-conversion probes expose more unsafe allocations.
 
 ## Binding behavior
 
@@ -85,20 +85,36 @@ captured eager library reproduces the same eight differences. Thus 440 of 448
 observations match SQLite, all 224 representation pairs agree, and this is not
 a complete compatibility pass.
 
-## Remaining work
+## Consumer checks and remaining work
 
-The first compiler inventory found 35 exhaustive matches, and the byte-access
-inventory contains 583 sites, including tests. The default C library now
-compiles, but wildcard matches and borrowed-byte getters still need review.
-Typed Rust BLOB conversion, scalar text coercion, PostgreSQL and Mako consumers
-of the new value variant remain part of that work. Some content-producing Rust
-helpers now return `Result`; their callers must propagate allocation failures.
+The lazy draft passes 1,886 core tests with nine existing ignores. The first
+broader build stops at an FTS match and eight PostgreSQL matches. Those are
+corrected. Four typed BLOB and Serde tests, PostgreSQL compilation and the bytea
+format test pass. Core lint has exactly the same 104 diagnostics as the
+preserved baseline. Strict core lint still fails.
 
-The broad standalone results above belong to the eager prototype. They do not
-qualify the lazy implementation. Full core regression and frontend-consumer
-compilation are in progress, followed by integration, SQL, extension,
-allocation, sanitizer and native qualification on both engines. Neither draft
-is ready for integration.
+Further builds expose missing BLOB matches in dbhash, the SDK, Rust bindings
+and SQL generation. The SDK regression then fails because its byte-count
+getter returns `-1` for a lazy BLOB. The correction preserves constant-space
+counts and materializes requested bytes into buffers retained for the current
+row. All 42 SDK tests, including cross-column pointer lifetime, row advances and
+reset, pass. All 27 dbhash encoding tests pass. Rust binding and SQL-generator
+adaptations are still under qualification. The public Rust `Value` enum remains
+unchanged.
+
+A separate probe runs 26 text-producing scalar and aggregate expressions in
+fresh processes under the same 384 MiB limit. Both SQLite references agree. The
+captured lazy library aborts in 22 cases, returns `SQLITE_TOOBIG` instead of
+`SQLITE_NOMEM` for `quote` and `hex`, and matches two cases. These results are
+retained in `sql-zero-blob-text-memory-before-01.json`. They require fallible text
+coercion and correct error ordering before integration.
+
+The byte-access inventory contains 583 sites, including tests. Borrowed-byte
+getters, wildcard matches and Mako consumers still need review. Some
+content-producing Rust helpers now return `Result`; their callers must propagate
+allocation failures. Full integration, SQL, extension, allocation, sanitizer and
+native qualification on both engines remain open. The broad SQL results above
+belong to the eager prototype and do not qualify the lazy draft.
 
 The [evidence manifest](zero-blobs-logs.sha256) records terminal probe, edit and
 qualification records. Paths are relative to
