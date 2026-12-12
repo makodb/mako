@@ -35,16 +35,19 @@ the maintained 120-patch series reconstructs
 public declarations. This does not change the missing API or stub counts.
 
 Zero-BLOB parameter bindings remain isolated from the integrated frontend. The
-lazy draft passes 1,231 C observations, including memory checks under the unchanged
+lazy draft passes 1,327 C observations, including memory checks under the unchanged
 384 MiB ceiling. It passes 1,894 core tests with Serde, 18 binding tests and strict
 binding lint. Another 448 scalar observations have no lazy/materialized differences; eight existing
 `soundex` differences remain. SDK, Rust conversion and hashing checks pass.
 Date/time conversion now passes 119 added observations, including null and invalid
 argument evaluation order. The vector correction passes all 96 focused
 observations. The `instr` byte-position and empty-needle corrections pass 80 new
-observations; UUID and array consumer regressions also pass. Remaining consumers
-and full regression/native gates
-are open. Do not integrate this draft yet. See the
+observations; UUID and array consumer regressions also pass. Rowid ordering now
+matches SQLite in 96 table/index observations. The preceding lazy revision
+passes 733 integration cases, seven allocation tests and 24,494 SQL cases with
+874 skips. The broad run for the rowid correction and native qualification on
+both engines remain open. Mako CLI/corpus consumer changes and native tests are
+isolated. Do not integrate this draft yet. See the
 [zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

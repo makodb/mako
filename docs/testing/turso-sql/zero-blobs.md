@@ -103,7 +103,7 @@ pass. The public Rust `Value` enum remains unchanged. The SQL runner builds
 after the consumer fixes. The generator boundary test passes with the corrected
 package name; the original command failure is retained. Integration compilation
 then identifies six callers of the newly fallible text getter. Those are
-adapted in edit 22 and await rebuilding. The latest core lint comparison still
+adapted in edit 22 and pass the later integration build. The latest core lint comparison still
 matches all 104 baseline diagnostics exactly.
 
 A separate probe runs 26 text-producing scalar and aggregate expressions in
@@ -181,12 +181,44 @@ because custom types are disabled. Only 24 execute queries. This does not
 qualify the enabled array implementation. The direct array containment unit
 regression above separately tests its corrected consumer.
 
+The edit 24 lazy draft passes all 733 selected integration cases, including 226
+logical models, and the seven allocation tests. Its full SQL selection passes
+24,494 cases with 874 skips. Five added SQL regressions execute; the UUID SQL
+case retains its strict-capability requirement and skips. The direct UUID unit
+tests pass separately. Core lint retains exactly its 104 baseline findings.
+
+A later rowid-seek probe exposes six differences in 96 table/index observations.
+Both SQLite references agree. The lazy representation takes the numeric branch
+for `id > ?` and `id >= ?`, although integer rowids sort before all BLOBs. Two
+SQL regressions reproduce the failure. Edit 25 adds the lazy value to the
+existing BLOB branch. Its focused run passes all **1,327 C observations**, 1,894
+core tests, 18 binding tests, strict binding lint and PostgreSQL compilation.
+The broad run for this exact revision is separate from edit 24's results.
+
+The native-page diagnostic has eight matching observations, but every query
+fails preparation because `sqlite_dbpage` is unavailable. It does not qualify
+the optional native-page writer. Mako does not use that page interface.
+
+The first Mako workspace compile identifies a missing `ZeroBlob` match in a
+test projection. The isolated provider now adapts CLI and corpus output plus
+five test helpers. CLI BLOB encoding allocates fallibly and moves its encoded
+string into the JSON object. It also moves the row's values into the output
+record, avoiding the JSON macro's extra payload copies. Existing error cleanup
+still handles conversion failures. Small JSON metadata allocations remain part
+of the broader allocation audit. A formatting command failed before changing
+provider source; its artifacts and source verification are preserved.
+
+Four native C fixture modes reuse the frontend sources and expect 32
+observations. Three added native SQL tests cover bound rowid/index comparisons,
+savepoint rollback and table/index restart under both journal policies. They
+still require execution against both storage engines. The large standalone
+binding and seek grids exceed the native fixture's catalog limit and are not
+claimed as native coverage.
+
 The byte-access inventory contains 583 sites, including tests. Borrowed-byte
-getters, wildcard matches and Mako consumers still need review. Some
-content-producing Rust helpers now return `Result`; their callers must propagate
-allocation failures. Full integration, SQL, extension, allocation, sanitizer and
-native qualification on both engines remain open. The broad SQL results above
-belong to the eager prototype and do not qualify the lazy draft.
+getters and wildcard matches still need review. Some content-producing Rust
+helpers now return `Result`; their callers must propagate allocation failures.
+Native qualification and the remaining compatibility gates are open.
 
 The [evidence manifest](zero-blobs-logs.sha256) records terminal probe, edit and
 qualification records. Paths are relative to
