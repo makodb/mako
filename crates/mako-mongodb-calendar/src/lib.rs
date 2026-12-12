@@ -2,10 +2,19 @@
 //! BSON coercion, numeric offset syntax and expression errors belong to the server.
 use std::ffi::{c_char, CString};
 
+mod formatting;
+pub use formatting::{format_date, FormatError};
+
 mod parsing;
 pub use parsing::{from_string, ParseDiagnostic, ParseError};
 
 unsafe extern "C" {
+    fn mako_calendar_offset(
+        milliseconds: i64,
+        zone: *const c_char,
+        fixed_offset: i32,
+        output: *mut i32,
+    ) -> i32;
     fn mako_calendar_zone_valid(name: *const c_char) -> i32;
     fn mako_calendar_from_parts(
         parts: *const i64,
@@ -33,6 +42,25 @@ enum ZoneKind {
 pub struct TimeZone(ZoneKind);
 
 impl TimeZone {
+    pub fn is_utc(&self) -> bool {
+        matches!(&self.0, ZoneKind::Utc | ZoneKind::Offset(0))
+    }
+
+    /// Offset lookup truncates subsecond timestamps toward zero. Extraction
+    /// of calendar fields floors negative timestamps independently.
+    pub fn offset_at(&self, milliseconds: i64) -> Option<i32> {
+        let (name, fixed) = match &self.0 {
+            ZoneKind::Utc => (std::ptr::null(), 0),
+            ZoneKind::Offset(seconds) => (std::ptr::null(), *seconds),
+            ZoneKind::Named(name) => (name.as_ptr(), 0),
+        };
+        let mut output = 0;
+        // SAFETY: Named zones own a live terminated CString; output is one
+        // writable i32. The adapter keeps no pointers and frees its zone data.
+        let status = unsafe { mako_calendar_offset(milliseconds, name, fixed, &mut output) };
+        (status == 0).then_some(output)
+    }
+
     pub const fn utc() -> Self {
         Self(ZoneKind::Utc)
     }

@@ -2776,3 +2776,29 @@ files were verified after resuming work. That run predates this change.
 Commands remain 39 partial and 121 pending; stages remain 19 partial and
 28 pending. Expressions have 144 partial and nine pending entries. Completion
 and inventory audit remain false.
+
+
+## Date formatting
+
+`$dateToString` formats dates, timestamps and ObjectIds with explicit formats,
+timezones and `onNull`. It preserves literal bytes, month names, ISO week fields,
+historical offsets and executor-specific validation. Native group expressions
+with a dynamic timezone retain the default `Z` suffix. Classic formatting reports
+out-of-range components; native formatting yields missing after fallback
+validation succeeds. An empty dynamic timezone works as UTC when formatting
+succeeds, but returns timezone error 4997908 when formatting fails. These
+behaviors are covered by comparisons with MongoDB 8.0.38.
+
+Validation passes 50,740 new comparisons, 270,129 distinct targeted Python checks,
+363 native tests and 77 Node scenarios. The formatter fixture contains 1,618
+distinct inputs with 1,510 strings and 108 range errors. Zero BSON timestamps are
+stored in nested fields so MongoDB does not replace them with wall-clock time.
+The original captures remain retained. Existing date parsing, construction,
+extraction, conversion, planner, group and distinct checks form the regressions.
+
+`tests/mongodb/date_to_string_provenance.json` records the tested source, binary,
+captures and remaining audits. Native inputs and test bodies match the validated
+source snapshot. Test registration and documentation were added after validation. The registered full expectation is 1,618,650 Python
+checks including 24 safety checks and 77 Node scenarios. It is not a full-suite
+pass. Expressions now have 145 partial and eight pending entries; completion and
+inventory audit remain false.

@@ -241,3 +241,22 @@ int mako_parse_finish(mako_parse *parsed, const char *zone, int32_t offset, int6
     if (info) timelib_tzinfo_dtor(info);
     return status;
 }
+
+/* Original adapter for the offset used by date-string formatting. */
+int mako_calendar_offset(int64_t milliseconds, const char *zone,
+                         int32_t fixed_offset, int32_t *output) {
+    if (!output) return 4;
+    if (!zone) {
+        *output = fixed_offset;
+        return 0;
+    }
+    int error = 0;
+    timelib_tzinfo *info = timelib_parse_tzfile(zone, timelib_builtin_db(), &error);
+    if (!info) return 1;
+    /* Offset lookup truncates negative milliseconds toward zero. Calendar
+       fields use floor division instead; preserve that observed distinction. */
+    int found = timelib_get_time_zone_offset_info(milliseconds / 1000, info,
+                                                   output, NULL, NULL);
+    timelib_tzinfo_dtor(info);
+    return found ? 0 : 3;
+}

@@ -105,6 +105,7 @@ impl Expression {
             Self::DateParts(function) => function.classic = classic,
             Self::DateFromParts(function) => function.classic = classic,
             Self::DateFromString(function) => function.classic = classic,
+            Self::DateToString(function) => function.classic = classic,
             Self::SortArray(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
@@ -253,6 +254,11 @@ impl Expression {
                 }
             }
             Self::DateFromString(function) => {
+                for child in function.children.iter_mut().flatten() {
+                    child.visit_if(visitor);
+                }
+            }
+            Self::DateToString(function) => {
                 for child in function.children.iter_mut().flatten() {
                     child.visit_if(visitor);
                 }

@@ -36,6 +36,8 @@ mod date_from_parts;
 mod date_from_string;
 #[path = "expression_date_parts.rs"]
 mod date_parts;
+#[path = "expression_date_to_string.rs"]
+mod date_to_string;
 #[path = "expression_field.rs"]
 mod fields;
 #[path = "expression_initializer.rs"]
@@ -147,6 +149,7 @@ pub(crate) enum Expression {
     DateParts(Box<date_parts::Function>),
     DateFromParts(Box<date_from_parts::Function>),
     DateFromString(Box<date_from_string::Function>),
+    DateToString(Box<date_to_string::Function>),
     FieldFunction(fields::Function),
     BinaryMath(binary_math::Function),
     UnaryMath(unary_math::Function),
@@ -235,6 +238,11 @@ impl Expression {
                 .flatten()
                 .any(Self::parsed_classic_group),
             Self::DateFromString(function) => function
+                .children
+                .iter()
+                .flatten()
+                .any(Self::parsed_classic_group),
+            Self::DateToString(function) => function
                 .children
                 .iter()
                 .flatten()
@@ -344,6 +352,7 @@ impl Expression {
             Self::DateParts(function) => function.optimize(classic)?,
             Self::DateFromParts(function) => function.optimize(classic)?,
             Self::DateFromString(function) => function.optimize(classic)?,
+            Self::DateToString(function) => function.optimize(classic)?,
             Self::BinaryMath(function) => Self::BinaryMath(function.optimize(classic)?),
             Self::UnaryMath(function) => Self::UnaryMath(function.optimize(classic)?),
             Self::Rounding(function) => Self::Rounding(function.optimize(classic)?),
@@ -437,6 +446,7 @@ impl Expression {
             Self::DateParts(function) => function.is_constant(),
             Self::DateFromParts(function) => function.is_constant(),
             Self::DateFromString(function) => function.is_constant(),
+            Self::DateToString(function) => function.is_constant(),
             Self::BinaryMath(function) => function.is_constant(),
             Self::UnaryMath(function) => function.operand.is_constant(),
             Self::Rounding(function) => function.operands.iter().all(Self::is_constant),
@@ -534,6 +544,9 @@ impl Expression {
                         ))),
                         "$dateFromString" => Ok(Self::DateFromString(Box::new(
                             date_from_string::Function::parse(value, context)?,
+                        ))),
+                        "$dateToString" => Ok(Self::DateToString(Box::new(
+                            date_to_string::Function::parse(value, context)?,
                         ))),
                         "$year" | "$month" | "$dayOfMonth" | "$dayOfWeek" | "$dayOfYear"
                         | "$hour" | "$minute" | "$second" | "$millisecond" | "$week"
@@ -676,6 +689,7 @@ impl Expression {
             Self::DateParts(function) => Some(function.evaluate(root)?),
             Self::DateFromParts(function) => Some(function.evaluate(root)?),
             Self::DateFromString(function) => Some(function.evaluate(root)?),
+            Self::DateToString(function) => Some(function.evaluate(root)?),
             Self::Rounding(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,

@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 144 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 145 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -7198,3 +7198,29 @@ files were verified after resuming work. That run predates this change.
 Commands remain 39 partial and 121 pending; stages remain 19 partial and
 28 pending. Expressions have 144 partial and nine pending entries. Completion
 and inventory audit remain false.
+
+
+## Date formatting
+
+`$dateToString` formats dates, timestamps and ObjectIds with explicit formats,
+timezones and `onNull`. It preserves literal bytes, month names, ISO week fields,
+historical offsets and executor-specific validation. Native group expressions
+with a dynamic timezone retain the default `Z` suffix. Classic formatting reports
+out-of-range components; native formatting yields missing after fallback
+validation succeeds. An empty dynamic timezone works as UTC when formatting
+succeeds, but returns timezone error 4997908 when formatting fails. These
+behaviors are covered by comparisons with MongoDB 8.0.38.
+
+Validation passes 50,740 new comparisons, 270,129 distinct targeted Python checks,
+363 native tests and 77 Node scenarios. The formatter fixture contains 1,618
+distinct inputs with 1,510 strings and 108 range errors. Zero BSON timestamps are
+stored in nested fields so MongoDB does not replace them with wall-clock time.
+The original captures remain retained. Existing date parsing, construction,
+extraction, conversion, planner, group and distinct checks form the regressions.
+
+`tests/mongodb/date_to_string_provenance.json` records the tested source, binary,
+captures and remaining audits. Native inputs and test bodies match the validated
+source snapshot. Test registration and documentation were added after validation. The registered full expectation is 1,618,650 Python
+checks including 24 safety checks and 77 Node scenarios. It is not a full-suite
+pass. Expressions now have 145 partial and eight pending entries; completion and
+inventory audit remain false.
