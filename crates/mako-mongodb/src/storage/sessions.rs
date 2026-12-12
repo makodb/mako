@@ -19,7 +19,10 @@ impl Store {
             if index.spec.get_i32("expireAfterSeconds") != Ok(seconds) {
                 let mut changed = index.spec.clone();
                 changed.insert("expireAfterSeconds", seconds);
+                let mut information = index.information();
+                information.insert("expireAfterSeconds", seconds);
                 index.spec = crate::index_spec::normalize(&changed)?;
+                index.information = Some(information);
                 tx.inner.put(
                     tx.table,
                     &catalog_key("config", "system.sessions")?,
@@ -80,6 +83,66 @@ impl DocumentTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_ttl_repair_preserves_catalog_information_and_survives_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let index_id = {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            let spec = crate::index_spec::normalize(&doc! {
+                "key": {"lastUse": 1}, "name": "lsidTTLIndex", "expireAfterSeconds": 5,
+                "hidden": true, "prepareUnique": true
+            })
+            .unwrap();
+            store
+                .create_indexes(&mut worker, "config", "system.sessions", &[spec])
+                .unwrap();
+            let index_id = store
+                .read_transaction(&mut worker, |tx| {
+                    Ok(tx
+                        .metadata("config", "system.sessions", false)?
+                        .unwrap()
+                        .indexes[0]
+                        .id)
+                })
+                .unwrap();
+            for timeout in [30, 30, 2, 0, 30] {
+                store.ensure_sessions_index(&mut worker, timeout).unwrap();
+                store
+                    .read_transaction(&mut worker, |tx| {
+                        let metadata = tx.metadata("config", "system.sessions", false)?.unwrap();
+                        let index = &metadata.indexes[0];
+                        assert_eq!(index.id, index_id);
+                        assert_eq!(index.spec.get_i32("expireAfterSeconds"), Ok(timeout * 60));
+                        let information = index.information();
+                        assert_eq!(information.get_i32("expireAfterSeconds"), Ok(timeout * 60));
+                        assert_eq!(information.get_bool("hidden"), Ok(true));
+                        assert_eq!(information.get_bool("prepareUnique"), Ok(true));
+                        assert_eq!(crate::index_spec::normalize(&information)?, index.spec);
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            index_id
+        };
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store.ensure_sessions_index(&mut worker, 30).unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                let metadata = tx.metadata("config", "system.sessions", false)?.unwrap();
+                assert_eq!(metadata.indexes[0].id, index_id);
+                assert_eq!(
+                    metadata.indexes[0]
+                        .information()
+                        .get_i32("expireAfterSeconds"),
+                    Ok(1800)
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn session_refresh_invalidates_only_its_collection_guard_and_rolls_back() {

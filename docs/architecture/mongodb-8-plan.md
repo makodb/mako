@@ -7386,3 +7386,31 @@ Collection validators, other collection options, protected namespaces,
 authorization, distributed behavior and remaining validation, cancellation and
 resource audits still need work. Complete MongoDB 8.0 compatibility remains
 unfinished.
+
+
+## Session TTL catalog repair
+
+The full run of `72cb7e605` failed in the session-cache lifecycle check. Session
+maintenance repaired a custom TTL duration in the normalized index specification
+but left the new ordered index description unchanged. Subsequent catalog reads
+failed with `invalid collection catalog record`. The failed run, its 2564 frozen
+inputs and stopped databases are retained.
+
+Session maintenance now updates both representations in the same transaction.
+Catalog decoding also recovers the exact stale-expiration format produced by
+that code for `lsidTTLIndex` on `lastUse`. Other catalog disagreements still fail
+validation. Recovery preserves index identity and the order of existing options.
+
+Two native tests cover repeated expiration changes, retained options, reopen and
+the narrow recovery rule. The captured failed database reproduces the old
+binary's error; the repaired binary reads it, refreshes sessions and reopens it
+successfully. The full 10937-case session suite passes, along with the 5704 unique
+index comparisons, 34 catalog regression groups and all 85 Node scenarios.
+This checkpoint passes 35510 distinct targeted Python checks and 383 native
+tests. Repeated protocol checks and the 24 repeated session-cache activity checks
+are excluded from the targeted total.
+
+Evidence is recorded in `tests/mongodb/index_information_repair_provenance.json`.
+The registered full-suite expectation remains 1980801 Python checks, including
+24 safety checks, and 85 Node scenarios. A full run of the repaired checkpoint is
+still required. Complete compatibility and the inventory audit remain unfinished.

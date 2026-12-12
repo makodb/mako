@@ -78,10 +78,28 @@ impl Index {
         };
         let information = match value.get("information") {
             None => None,
-            Some(Bson::Document(information))
-                if crate::index_spec::normalize(information).ok()? == spec =>
-            {
-                Some(information.clone())
+            Some(Bson::Document(information)) => {
+                let normalized = crate::index_spec::normalize(information).ok()?;
+                let mut information = information.clone();
+                if normalized != spec {
+                    // The first ordered-information format left this field stale
+                    // when session maintenance repaired a custom TTL duration.
+                    // Recover that exact case from the authoritative specification;
+                    // other catalog disagreements remain invalid.
+                    if spec.get_str("name").ok()? != "lsidTTLIndex"
+                        || spec.get_document("key").ok()? != &doc! {"lastUse": 1}
+                    {
+                        return None;
+                    }
+                    information.insert(
+                        "expireAfterSeconds",
+                        spec.get_i32("expireAfterSeconds").ok()?,
+                    );
+                    if crate::index_spec::normalize(&information).ok()? != spec {
+                        return None;
+                    }
+                }
+                Some(information)
             }
             _ => return None,
         };
@@ -322,6 +340,56 @@ impl Collection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_session_expiration_information_recovers_without_accepting_other_disagreements() {
+        let spec = crate::index_spec::normalize(&doc! {
+            "key": {"lastUse": 1}, "name": "lsidTTLIndex", "expireAfterSeconds": 1800
+        })
+        .unwrap();
+        let mut information = crate::index_spec::information(&spec);
+        information.insert("expireAfterSeconds", 5);
+        let mut collection = Collection::new();
+        collection.indexes.push(Index {
+            id: ObjectId::new().bytes(),
+            spec,
+            information: Some(information),
+            build: None,
+        });
+        let old = collection.encode().unwrap();
+        let recovered = Collection::decode(&old).unwrap();
+        assert_eq!(recovered.indexes[0].id, collection.indexes[0].id);
+        assert_eq!(
+            recovered.indexes[0]
+                .information()
+                .get_i32("expireAfterSeconds"),
+            Ok(1800)
+        );
+        let durable = recovered.encode().unwrap();
+        assert_ne!(old, durable);
+        assert_eq!(
+            Collection::decode(&durable).unwrap().encode().unwrap(),
+            durable
+        );
+        collection.indexes[0]
+            .information
+            .as_mut()
+            .unwrap()
+            .insert("hidden", true);
+        assert!(Collection::decode(&collection.encode().unwrap()).is_err());
+        collection.indexes[0]
+            .information
+            .as_mut()
+            .unwrap()
+            .remove("hidden");
+        collection.indexes[0].spec.insert("name", "anotherIndex");
+        collection.indexes[0]
+            .information
+            .as_mut()
+            .unwrap()
+            .insert("name", "anotherIndex");
+        assert!(Collection::decode(&collection.encode().unwrap()).is_err());
+    }
 
     #[test]
     fn versioned_index_catalog_preserves_identity_specs_and_build_progress() {

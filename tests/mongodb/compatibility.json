@@ -967,7 +967,11 @@
         "tests/mongodb/index_unique_driver.mjs",
         "tests/mongodb/index_unique_provenance.json",
         "crates/mako-mongodb/src/identifier_index/unique.rs",
-        "crates/mako-mongodb/src/index_key/retained.rs"
+        "crates/mako-mongodb/src/index_key/retained.rs",
+        "tests/mongodb/session_cache_cases.py",
+        "tests/mongodb/index_information_repair_provenance.json",
+        "crates/mako-mongodb/src/storage/sessions.rs",
+        "crates/mako-mongodb/src/catalog.rs"
       ]
     },
     "createRole": {
@@ -2258,7 +2262,11 @@
         "tests/mongodb/index_unique_driver.mjs",
         "tests/mongodb/index_unique_provenance.json",
         "crates/mako-mongodb/src/identifier_index/unique.rs",
-        "crates/mako-mongodb/src/index_key/retained.rs"
+        "crates/mako-mongodb/src/index_key/retained.rs",
+        "tests/mongodb/session_cache_cases.py",
+        "tests/mongodb/index_information_repair_provenance.json",
+        "crates/mako-mongodb/src/storage/sessions.rs",
+        "crates/mako-mongodb/src/catalog.rs"
       ]
     },
     "listShards": {
@@ -2398,7 +2406,9 @@
         "crates/mako-mongodb/src/session_maintenance_tests.rs",
         "tests/mongodb/session_negotiation_cases.py",
         "tests/mongodb/session_driver.mjs",
-        "tests/mongodb/session_negotiation_observations_provenance.json"
+        "tests/mongodb/session_negotiation_observations_provenance.json",
+        "tests/mongodb/index_information_repair_provenance.json",
+        "crates/mako-mongodb/src/catalog.rs"
       ],
       "gaps": [
         "authenticated user binding, distributed session handling and complete command/option/validation audit",
@@ -6924,7 +6934,8 @@
     "Calendar arithmetic, date differences, date truncation and hashed-key expressions pass 335868 new comparisons, 605997 distinct targeted Python checks, 370 native tests and 81 Node scenarios. The registered full expectation is 1954518 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/calendar_hash_provenance.json.",
     "Ordinary views and $rand pass 15792 new comparisons, 70135 distinct targeted Python checks, 375 native tests and 83 Node scenarios. The registered full expectation is 1970310 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/view_random_provenance.json.",
     "Ordinary ready-index visibility and TTL modifications pass 4771 new comparisons, 16 newly enabled automatic-sort cursor cases, 57068 distinct targeted Python checks, 378 native tests and 84 Node scenarios. The registered full expectation is 1975097 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_modify_provenance.json.",
-    "Ready-index uniqueness preparation, conversion, dry runs and removal pass 5704 new comparisons, 64405 distinct targeted Python checks, 381 native tests and 85 Node scenarios. The registered full expectation is 1980801 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_unique_provenance.json."
+    "Ready-index uniqueness preparation, conversion, dry runs and removal pass 5704 new comparisons, 64405 distinct targeted Python checks, 381 native tests and 85 Node scenarios. The registered full expectation is 1980801 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_unique_provenance.json.",
+    "Session TTL repair keeps its normalized specification and ordered description consistent. The captured 72cb7e605 full-run failure is retained and recovery is verified against its stopped database. Passed 35510 distinct targeted Python checks, 383 native tests and 85 Node scenarios. The registered expectation is unchanged; complete compatibility remains false."
   ],
   "deployment": {
     "local_durable_storage": "partial",
