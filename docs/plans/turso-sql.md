@@ -65,8 +65,12 @@ BEGIN or SAVEPOINT after exceeding the current 1 MiB record limit. The
 provider advances its write-generation marker before rejecting the record,
 which the frontend interprets as a write without statement rollback coverage.
 `sql-record-limit-before-02.json` retains four reduced failures and two
-autocommit controls. Both cleanup correctness and larger-record support
-remain open.
+autocommit controls. Twelve model tests then reproduce eight INSERT/UPDATE
+panics and four REPLACE cases that lose or change the old row. An isolated
+frontend fix adds statement rollback protection for logical SQL writers.
+All twelve cases, 187 earlier model cases and 293 other focused tests pass.
+The original native reproductions, both engines, and larger-record support
+remain open. See the [rollback correction](../testing/turso-sql/logical-write-rollback.md).
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header

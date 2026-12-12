@@ -322,6 +322,15 @@ declarations. The corrected driver validates every declared suite/mode pair
 and reuses the captured RocksDB library and test executable. Neither setup
 failure is classified as a Mako compatibility result.
 
+The corrected native run has an unresolved RocksDB timeout in
+`c_deterministic_functions_define_generated_columns_and_indexes`. Its
+180-second deadline stops after 159 of 192 observations, all matching so far.
+`sql-checkpoint-native-ddl-timeout-03.json` verifies a copy of the original
+history, including files behind relative RocksDB data-directory symlinks.
+The original history and captured binaries remain unchanged. This result
+does not identify a transaction decision or timeout cause; the remaining
+native cases continue independently.
+
 ## Remaining work
 
 1. Diagnose the metadata-read and managed recovery GET timeouts. Qualify data
