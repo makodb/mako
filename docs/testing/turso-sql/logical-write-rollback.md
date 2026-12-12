@@ -42,10 +42,26 @@ statement lifecycle, reset, transaction-error, statement-journal, external API,
 native-extension and BLOB tests. Those are model/native-Turso results; they do
 not establish corrected behavior on either Mako engine.
 
+Stage02 adds three model tests covering eighteen cleanup scenarios. Provider
+out-of-memory errors before and after creating a statement mark roll back the
+transaction and leave no marks behind. Interrupting a suspended accepted write
+also clears the marks, discards the transaction, and permits a new transaction.
+All 202 logical-storage tests pass; production code is unchanged from stage01.
+These hooks return provider errors. They do not inject failures into frontend
+allocations. The first interrupt probe assumed that a short synchronous write
+must observe the request before finishing. SQLite permits such a write to
+finish. The failed probe, its source and executable, and the corrected
+suspension-based test are retained in the `sql-statement-mark-*` records.
+
+Native fixtures now cover INSERT, UPDATE and REPLACE in autocommit, BEGIN and
+SAVEPOINT, both with and without a secondary index. They check earlier rows,
+index entries, continued writes and committed data through a new connection.
+Their compilation and execution on both Mako engines remain pending.
+
 The remaining checks are the original oversized-record reproductions on real
 Mako, REPLACE preservation with real trees, both storage engines, callback
-error compatibility, and allocation/cancellation during savepoint setup and
-cleanup. Larger-record representation and reclamation remain separate work.
+error compatibility, and actual frontend allocation failures during savepoint
+setup and cleanup. Larger-record representation and reclamation remain separate work.
 Run the focused frontend regression with:
 
 ```sh

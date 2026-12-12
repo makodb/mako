@@ -331,6 +331,24 @@ The original history and captured binaries remain unchanged. This result
 does not identify a transaction decision or timeout cause; the remaining
 native cases continue independently.
 
+The final C output and journal modification occur less than one second before
+that deadline, so the retained timestamps show progress until the timeout.
+Eight smaller DDL groups preserve the full test's 192 observations in exactly
+the same order. All groups match SQLite release, SQLite debug and frontend
+build12. The full native test remains required, and the new groups still need
+native compilation and execution. `sql-deterministic-ddl-groups-01.json`
+records the partition and comparisons.
+
+The RocksDB native run also finds failures in the two projection order groups.
+An unused expression inside an ordered UNION ALL invokes a callback that
+SQLite skips when an outer sort replaces the inner one. Both the integrated
+parent frontend and checkpoint build12 reproduce the same failure. Both
+SQLite reference builds pass all 110 order-error observations. The original
+native histories and binaries are preserved in
+`sql-checkpoint-native-projection-failure-01.json` and `-02.json`; the standalone
+comparison is `sql-projection-regression-diagnostic-01.json`. This is an open
+frontend regression predating the checkpoint draft, not a passing native gate.
+
 ## Remaining work
 
 1. Diagnose the metadata-read and managed recovery GET timeouts. Qualify data

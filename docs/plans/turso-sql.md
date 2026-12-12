@@ -56,7 +56,7 @@ now preserves bindings and permits reset and retry. Stage04 retains the
 nineteen-file draft and failing-before evidence. Native provider checks are
 running on the captured build; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 71
+Mainline fetch 73
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -69,8 +69,19 @@ autocommit controls. Twelve model tests then reproduce eight INSERT/UPDATE
 panics and four REPLACE cases that lose or change the old row. An isolated
 frontend fix adds statement rollback protection for logical SQL writers.
 All twelve cases, 187 earlier model cases and 293 other focused tests pass.
+Eighteen additional provider-error and interrupted-write scenarios now pass
+with all 202 logical-storage tests. Native fixtures add row and index
+preservation checks for both engines; those checks have not run yet.
 The original native reproductions, both engines, and larger-record support
 remain open. See the [rollback correction](../testing/turso-sql/logical-write-rollback.md).
+
+The native checkpoint run also exposes an existing compound-sort regression.
+The integrated parent and checkpoint draft both evaluate an unused UNION ALL
+expression that SQLite skips. Dropping the compound's redundant order leaves
+copied arm orders behind. A separate draft has seven failing SQL reproductions
+and seven passing boundary controls, with expectations verified against both
+SQLite reference builds. Its candidate correction is under test. The two
+native failures and their original histories remain recorded.
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
