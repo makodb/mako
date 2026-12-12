@@ -197,6 +197,7 @@ from schema_keyword_edge_cases import schema_keyword_edges
 from schema_precedence_cases import schema_precedence
 from schema_semantic_precedence_cases import schema_semantic_precedence
 from schema_duplicate_cases import schema_duplicates
+from schema_duplicate_context_cases import schema_duplicate_contexts
 from automatic_sort_cases import automatic_sort_hide_pending
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
@@ -1054,6 +1055,7 @@ def main():
                     schema_precedence_checks = (schema_precedence(addresses, client)
                                              + schema_semantic_precedence(addresses, client))
                     schema_duplicate_checks = (schema_duplicates(addresses, client))
+                    schema_duplicate_context_checks = (schema_duplicate_contexts(addresses, client))
                     collection_validation = (collection_validator_options(addresses, client)
                                              + collection_validator_phases(addresses, client)
                                              + collection_validator_writes(addresses, client)
@@ -1885,6 +1887,7 @@ def main():
                               "python_schema_keyword_cases": schema_keywords,
                               "python_schema_precedence_cases": schema_precedence_checks,
                               "python_schema_duplicate_cases": schema_duplicate_checks,
+                              "python_schema_duplicate_context_cases": schema_duplicate_context_checks,
                               "python_automatic_sparse_cases": automatic_sparse,
                               "python_read_collation_cases": read_collations,
                               "python_hint_diagnostic_cases": hint_diagnostics_count,

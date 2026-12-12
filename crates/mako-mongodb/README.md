@@ -3149,3 +3149,43 @@ command contexts, duplicate property names, literal BSON descendants, further
 schema combinations, parser and diagnostic limits, query planning, explain
 output and cache behavior remain open. Complete MongoDB 8.0 compatibility
 remains unfinished.
+
+
+## Duplicate schema keywords across commands
+
+The decoder now routes duplicate schema keywords to command parsers in reads,
+writes, collection validators, view definitions, aggregation match stages,
+facets, lookup pipelines and catalog filters. Array filters and pull updates
+reach their existing query restrictions and return the reference's errors.
+Failed writes retain the original data, and failed view or validator changes
+follow the tested catalog behavior.
+
+Write statements can arrive in OP_MSG document sequences before or after the
+command body. The decoder uses the sequence field name to identify statement
+grammar. It permits repeated keys only in the identified schema objects and
+keeps literal values outside those locations under the existing validation.
+
+The new matrix compares 2160 cases with MongoDB 8.0.38: 1296 inline command
+cases across 24 contexts and 864 document-sequence cases. It checks exact error
+replies, stored documents and collection metadata after each operation. A
+native fixture verifies that all 2160 captured request frames reach command
+parsing, including all 864 sequence frames. The preceding checkpoint's 1998
+differences remain archived. Repeated reference runs varied collection-catalog
+order. The catalog comparison sorts only that final enumeration by unique
+name and retains every entry and field. Original captures and initial
+order-only mismatches remain archived.
+
+This checkpoint passes 111661 distinct targeted Python checks, 395 native tests
+and all 87 Node scenarios. Existing schema, validation, unique-index, session,
+BSON, sorting and shared command regressions remain passing. Repeated protocol
+and session-activity checks are excluded from the distinct Python count.
+
+The initial 27-context audit also captured 162 cases for partial-index error
+text and update or aggregate explain. Those remain unresolved and are excluded
+from the new passing matrix; their failed comparisons are retained. Other raw
+BSON contexts, duplicate property names, schema combinations, parser and error
+limits, schema planning, explain output and cache behavior remain open.
+
+The registered full expectation is 1999286 Python checks, including 24 safety
+checks, and 87 Node scenarios. It is not a completed full-suite result. Complete
+MongoDB 8.0 compatibility remains unfinished.

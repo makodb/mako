@@ -198,8 +198,11 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                                 ),
                             ));
                         }
-                        body =
-                            Some(input.document(&mut command_error, Some(&mut ordered_command))?);
+                        body = Some(input.document(
+                            &mut command_error,
+                            Some(&mut ordered_command),
+                            None,
+                        )?);
                         if let Some(error) = command_error {
                             return Ok(message_failure(id, flags, error));
                         }
@@ -235,8 +238,11 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
                             if documents.len() >= MAX_WRITE_BATCH_SIZE {
                                 return Err(invalid("too many documents in sequence"));
                             }
-                            documents
-                                .push(Bson::Document(sequence.document(&mut command_error, None)?));
+                            documents.push(Bson::Document(sequence.document(
+                                &mut command_error,
+                                None,
+                                Some(&name),
+                            )?));
                             if let Some(error) = command_error {
                                 return Ok(message_failure(id, flags, error));
                             }
@@ -315,7 +321,7 @@ fn decode_plain(frame: &[u8]) -> io::Result<Request> {
             if input.i32()? != 0 || !matches!(input.i32()?, -1 | 1) {
                 return Err(invalid("invalid legacy handshake query"));
             }
-            let mut command = input.document(&mut command_error, None)?;
+            let mut command = input.document(&mut command_error, None, None)?;
             if command_error.is_none() && !input.0.is_empty() {
                 return Err(invalid("trailing legacy query data"));
             }
@@ -526,6 +532,7 @@ impl<'a> Input<'a> {
         &mut self,
         command_error: &mut Option<Error>,
         ordered: Option<&mut Option<Vec<u8>>>,
+        sequence_name: Option<&[u8]>,
     ) -> io::Result<Document> {
         let length = match crate::wire_bson::validate(self.0) {
             Ok(length) => length,
@@ -616,6 +623,8 @@ impl<'a> Input<'a> {
         }
         let schema_documents = if ordered.is_some() {
             schema::documents(raw)?
+        } else if let Some(name) = sequence_name {
+            schema::sequence_documents(raw, name)?
         } else {
             HashSet::new()
         };
