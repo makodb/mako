@@ -72,6 +72,10 @@ not claim full API support.
 
 ## Implemented subset
 
+- Partial ordered indexes with filtered builds, transactional membership changes,
+  unique enforcement, TTL expiration and explicit hinted reads. Automatic partial
+  index selection and the broader implication audit remain pending.
+
 - Collection query validators with strict/moderate/off levels, error/warn actions,
   write bypass and durable catalog options. JSON Schema validation and query
   matching cover the captured keyword matrices described below. The full
@@ -3188,4 +3192,63 @@ limits, schema planning, explain output and cache behavior remain open.
 
 The registered full expectation is 1999286 Python checks, including 24 safety
 checks, and 87 Node scenarios. It is not a completed full-suite result. Complete
+MongoDB 8.0 compatibility remains unfinished.
+
+
+## Partial ordered indexes
+
+Ordered indexes now accept the captured partial-filter definitions. Index
+builds and writes generate keys only for matching documents. Unique constraints
+therefore apply to the indexed subset, and excluded documents do not introduce
+multikey paths or parallel-array errors. Updates that change membership maintain
+keys in the same transaction as the document. Failed unique writes roll back.
+Stored filters and membership survive restart; TTL expiration uses the filtered
+date entries. Explicit hints read the indexed subset.
+
+Filter validation runs before predicate folding. It retains explicit logical
+nodes for diagnostics, checks the four-level partial-filter limit, and preserves
+the observed validation order for query syntax, identifier indexes, TTL, sparse
+options and allowed filter operators. Catalog definitions retain the filter,
+and equivalent filter definitions participate in index reuse and conflicts.
+
+The new comparison matrix has 1872 option and catalog cases, 96 write sequences,
+338 index-conflict sequences, 546 parser and validation-order cases, 1920
+collection-state validation cases and 80 parallel-array cases. All 4852
+compare with MongoDB 8.0.38. One new Node 7.7.0 scenario checks SDK index creation,
+membership changes, uniqueness, replacement writes and hinted reads.
+
+Native fixtures compare 1479 parser results and complete errors. Three successful
+requests that reuse the built-in identifier index remain in the command matrix;
+their catalog entries are not treated as requested-definition normalization.
+The initial fixture mistake, 54 catalog-order and collation-error differences,
+and later command validation-order and array-diagnostic differences remain
+archived. A further 36 error-context differences exposed TTL normalization
+before partial-filter errors on existing collections. The expanded matrix tests
+16 TTL values across missing, empty, populated and view namespaces; a native
+fixture checks all 1440 non-view command results. Repeated reference runs confirmed that ten failed unique builds
+vary only their build and collection UUIDs. The comparison replaces only those
+two validated UUIDs in the fixed error prefix, retaining all remaining text,
+error fields and document effects. Original captures remain unchanged.
+The parallel-array fixture checks 80 insert outcomes and exact array component
+names. Separate storage tests check unique-key admission,
+transaction rollback, restart, excluded parallel arrays and TTL after membership
+changes. All 400 native tests, 116513 distinct targeted Python checks and 88 Node
+scenarios pass. Repeated protocol and session-activity checks are excluded from
+the distinct Python count. An initial codec launcher omitted its shard argument
+and stopped before starting either server; the corrected invocation reran the
+codec checks against the same binary. The failed launch remains archived.
+
+Automatic plans currently exclude partial indexes to preserve complete results.
+Filter implication, automatic selection, plan-cache behavior, additional option
+and raw-BSON combinations, duplicate specification diagnostics and specialized
+index families remain open. The original option audit retains 624 hashed-index
+cases outside this ordered-index matrix. Nonbinary collation and geospatial
+predicates remain unsupported. This checkpoint does not complete index support.
+A separate, unregistered automatic-selection audit captured 1280 cases and found
+132 cursor update-visibility differences; all returned document identifiers
+matched. Another 320 reference explain cases record index eligibility for the
+next implementation. Neither audit is included in the passing counts above.
+
+The full registered expectation is 2004138 Python checks, including 24 safety
+checks, and 88 Node scenarios. It is not a completed full-suite result. Complete
 MongoDB 8.0 compatibility remains unfinished.

@@ -2056,6 +2056,7 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("storage/partial_tests.rs");
 
     #[test]
     fn encoded_counts_deduplicate_without_fetching_and_require_ready_indexes() {

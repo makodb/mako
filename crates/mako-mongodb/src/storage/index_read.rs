@@ -19,7 +19,10 @@ impl DocumentTransaction<'_> {
         };
         let mut indexes = Vec::new();
         for entry in metadata.indexes {
-            if entry.build.is_some() || entry.spec.get_bool("hidden").unwrap_or(false) {
+            if entry.build.is_some()
+                || entry.spec.get_bool("hidden").unwrap_or(false)
+                || entry.spec.contains_key("partialFilterExpression")
+            {
                 continue;
             }
             let mut tree =
@@ -57,6 +60,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             if entry.build.is_some()
                 || entry.spec.get_bool("hidden").unwrap_or(false)
+                || entry.spec.contains_key("partialFilterExpression")
                 || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
             {
                 continue;

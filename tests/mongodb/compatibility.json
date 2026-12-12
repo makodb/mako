@@ -72,7 +72,8 @@
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
-        "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete."
+        "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete.",
+        "Automatic partial-index selection is pending: a separate 1280-case audit found 132 cursor update-visibility differences while returned document identifiers matched. These audit cases are not passing registered coverage."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -488,7 +489,22 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "analyzeShardKey": {
@@ -628,7 +644,22 @@
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
         "crates/mako-mongodb/src/collection_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "checkMetadataConsistency": {
@@ -926,7 +957,22 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "create": {
@@ -1002,12 +1048,13 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/",
       "gaps": [
         "remaining multikey and compound range planning, automatic query plans, aggregate/count/distinct hints and numeric array positions",
-        "nonbinary collation, partial, hashed, text, geo, wildcard and remaining index options",
-        "ordinary single-field TTL creation and indexed expiration are implemented; collMod duration changes, partial/time-series/clustered TTL, monitor configuration and metrics, replica-set-state suppression and distributed expiration remain pending",
+        "nonbinary collation, hashed, text, geo, wildcard and remaining index options",
+        "ordinary single-field and partial TTL creation, indexed expiration and collMod duration changes are implemented; time-series/clustered TTL, monitor configuration and metrics, replica-set-state suppression and distributed expiration remain pending",
         "large multikey build/write budgets, memory accounting and full resource limits",
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
         "remaining concurrent-build joins, cancellation and failure behavior",
-        "authorization, sessions, transactions, replication, quorum and distributed index construction"
+        "authorization, sessions, transactions, replication, quorum and distributed index construction",
+        "Partial ordered indexes have captured creation, membership, unique-write, hinted-read, filter-equivalence and parser coverage. Automatic partial-index selection, full implication and plan-cache behavior, raw duplicate specification diagnostics, broader option combinations and specialized index families remain pending."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -1075,7 +1122,21 @@
         "tests/mongodb/session_cache_cases.py",
         "tests/mongodb/index_information_repair_provenance.json",
         "crates/mako-mongodb/src/storage/sessions.rs",
-        "crates/mako-mongodb/src/catalog.rs"
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "createRole": {
@@ -1284,7 +1345,22 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "distinct": {
@@ -1365,7 +1441,22 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "drop": {
@@ -1611,7 +1702,8 @@
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
+        "Automatic partial-index selection is pending: a separate 1280-case audit found 132 cursor update-visibility differences while returned document identifiers matched. These audit cases are not passing registered coverage."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -1964,7 +2056,22 @@
         "crates/mako-mongodb/tests/fixtures/schema_duplicates.hex",
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "findAndModify": {
@@ -2058,7 +2165,22 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "flushRouterConfig": {
@@ -2235,7 +2357,22 @@
         "tests/mongodb/schema_semantic_precedence_cases.py",
         "tests/mongodb/schema_precedence_provenance.json",
         "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
-        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "invalidateUserCache": {
@@ -2498,7 +2635,22 @@
         "tests/mongodb/session_cache_cases.py",
         "tests/mongodb/index_information_repair_provenance.json",
         "crates/mako-mongodb/src/storage/sessions.rs",
-        "crates/mako-mongodb/src/catalog.rs"
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "listShards": {
@@ -3164,7 +3316,22 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_partial_option_cases.py",
+        "tests/mongodb/index_partial_write_cases.py",
+        "tests/mongodb/index_partial_conflict_cases.py",
+        "tests/mongodb/index_partial_edge_cases.py",
+        "tests/mongodb/index_partial_phase_cases.py",
+        "tests/mongodb/index_parallel_array_cases.py",
+        "tests/mongodb/index_partial_driver.mjs",
+        "tests/mongodb/index_partial_provenance.json",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/index_key.rs",
+        "crates/mako-mongodb/src/storage/partial_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
       ]
     },
     "updateRole": {
@@ -7227,7 +7394,8 @@
     "JSON Schema execution passes 5892 new reference comparisons, 83983 distinct targeted Python checks, 389 native tests and 87 Node scenarios. The captured cases cover documented keyword families, query consumers, validation diagnostics and object-order-insensitive equality. The registered full expectation is 1989466 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_keyword_provenance.json.",
     "JSON Schema parser precedence passes 6400 new reference comparisons, 90383 distinct targeted Python checks, 391 native tests and 87 Node scenarios. Recognized keywords follow fixed validation phases; unknown keywords retain source-order rejection. Non-finite divisors are checked in the numeric phase. The registered full expectation is 1995866 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_precedence_provenance.json.",
     "Duplicate JSON Schema keywords pass 1260 new reference comparisons, 109501 distinct targeted Python checks, 394 distinct native tests and 87 Node scenarios. Captured command scope is create.validator and find.filter. Native execution includes one repeated depth check, for 395 executions. The registered full expectation is 1997126 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_duplicate_provenance.json.",
-    "Duplicate JSON Schema keywords across commands and write document sequences pass 2160 new reference comparisons, 111661 distinct targeted Python checks, 395 native tests and 87 Node scenarios. The broader audit retains 162 cases for partial-index diagnostic text and update or aggregate explain as unresolved. The registered full expectation is 1999286 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_duplicate_context_provenance.json."
+    "Duplicate JSON Schema keywords across commands and write document sequences pass 2160 new reference comparisons, 111661 distinct targeted Python checks, 395 native tests and 87 Node scenarios. The broader audit retains 162 cases for partial-index diagnostic text and update or aggregate explain as unresolved. The registered full expectation is 1999286 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_duplicate_context_provenance.json.",
+    "Partial ordered indexes pass 4852 new MongoDB 8.0.38 comparisons, 116513 distinct targeted Python checks, 400 native tests and 88 Node scenarios. Native tests cover membership, uniqueness, rollback, restart and TTL. Automatic partial-index selection and specialized index families remain open. The full registered expectation is 2004138 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_partial_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

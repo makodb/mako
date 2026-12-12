@@ -65,6 +65,7 @@ enum ParseMode<'a> {
     Nested,
     Upsert,
     Restricted,
+    Partial,
     ArrayFilter,
 }
 
@@ -257,9 +258,6 @@ enum Comparison {
 }
 
 impl Query {
-    pub fn validate_restricted(document: &Document) -> Result<()> {
-        parse_expression(document, 0, ParseMode::Restricted).map(|_| ())
-    }
     pub fn parse(document: &Document) -> Result<Self> {
         Self::parse_with_context(document, &Context::default().for_query(), false)
     }
@@ -523,7 +521,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                         .filter(|values| !values.is_empty())
                         .ok_or_else(|| {
                             Error::bad_value(
-                                if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_))
+                                if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_) | ParseMode::Partial)
                                 {
                                     format!("{name} argument must be a non-empty array")
                                 } else {
@@ -553,6 +551,9 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                 Some("$alwaysFalse") | Some("$alwaysTrue") => {
                     expressions.push(constant_predicate(name, value)?);
                 }
+                Some("$expr") if matches!(mode, ParseMode::Partial) => {
+                    return Err(Error::new(224, "QueryFeatureNotAllowed", "$expr is not allowed in this context"))
+                }
                 Some("$expr") if matches!(mode, ParseMode::Restricted | ParseMode::ArrayFilter | ParseMode::Upsert) => {
                     return Err(Error::new(
                         224,
@@ -574,14 +575,14 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     ))
                 }
                 Some("$where") | Some("$text")
-                    if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_)) =>
+                    if matches!(mode, ParseMode::Catalog(_) | ParseMode::CatalogNested(_) | ParseMode::Partial) =>
                 {
                     return Err(Error::bad_value(format!(
                         "{name} is not allowed in this context"
                     )))
                 }
                 Some("$jsonSchema") => {
-                    if matches!(mode,ParseMode::Restricted|ParseMode::ArrayFilter) {
+                    if matches!(mode,ParseMode::Restricted|ParseMode::ArrayFilter|ParseMode::Partial) {
                         let error=Error::new(224,"QueryFeatureNotAllowed","$jsonSchema is not allowed in this context");
                         return Err(if matches!(mode,ParseMode::ArrayFilter) {error.with_context("Error parsing array filter")}else{error});
                     }

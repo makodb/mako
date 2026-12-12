@@ -134,23 +134,85 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
-    finish_ttl(input, normalize_base(input)?)
+    finish_partial(input, finish_ttl(input, normalize_base(input)?)?)
 }
 
+/// Envelope and specification syntax are checked before resolving the target.
+/// Catalog-level validation then follows the existing or missing collection path.
+pub(crate) struct CommandSpec {
+    original: Document,
+    normalized: Document,
+}
+
+impl CommandSpec {
+    pub fn parse(input: &Document) -> Result<Self> {
+        let normalized = normalize_base(input).map_err(|error| {
+            if error.code == 67 {
+                specification_context(input, error)
+            } else {
+                error
+            }
+        })?;
+        Ok(Self {
+            original: input.clone(),
+            normalized,
+        })
+    }
+
+    pub fn finish(&self, collection_exists: bool) -> Result<Document> {
+        if collection_exists {
+            finish_ttl(
+                &self.original,
+                finish_partial(&self.original, self.normalized.clone())?,
+            )
+        } else {
+            finish_partial(
+                &self.original,
+                finish_ttl(&self.original, self.normalized.clone())?,
+            )
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn normalize_command(input: &Document) -> Result<Document> {
-    let output = normalize_base(input).map_err(|error| {
-        if error.code != 67 {
-            return error;
-        }
-        let mut context = b"Error in specification ".to_vec();
-        if let Err(error) = crate::bson_diagnostic::document(&mut context, input) {
-            return error;
-        }
-        error.with_context_bytes(&context)
-    })?;
-    // TTL checks follow ordinary specification validation and carry their own
-    // complete diagnostic, without the earlier specification context.
-    finish_ttl(input, output)
+    CommandSpec::parse(input)?.finish(false)
+}
+
+fn specification_context(spec: &Document, error: Error) -> Error {
+    let mut context = b"Error in specification ".to_vec();
+    match crate::bson_diagnostic::document(&mut context, spec) {
+        Ok(()) => error.with_context_bytes(&context),
+        Err(error) => error,
+    }
+}
+
+fn finish_partial(input: &Document, output: Document) -> Result<Document> {
+    if let Ok(filter) = output.get_document("partialFilterExpression") {
+        let check = if output.get_bool("sparse").unwrap_or(false) {
+            Err(cannot_create(
+                "cannot mix \"partialFilterExpression\" and \"sparse\" options",
+            ))
+        } else {
+            crate::query::Query::parse_partial(filter)?.validate_partial()
+        };
+        check.map_err(|error| {
+            let mut spec = input.clone();
+            // Catalog checks see the normalized TTL duration even when the
+            // original value will later fail TTL validation. Keep that later
+            // validation bound to the original definition.
+            if let Some(value) = input.get("expireAfterSeconds") {
+                spec.insert("expireAfterSeconds", expiration(value).unwrap_or(i32::MAX));
+            }
+            // Binary collation is removed before catalog-level filter checks.
+            spec.remove("collation");
+            if !spec.contains_key("v") {
+                spec.insert("v", output.get("v").unwrap().clone());
+            }
+            specification_context(&spec, error)
+        })?;
+    }
+    Ok(output)
 }
 
 fn finish_ttl(input: &Document, mut output: Document) -> Result<Document> {
@@ -305,19 +367,21 @@ fn normalize_base(input: &Document) -> Result<Document> {
                 crate::collation::binary(value)?;
             }
             Some("partialFilterExpression") => {
-                let filter = value
+                let parsed = value
                     .as_document()
-                    .ok_or_else(|| wrong_type(field, "an object"))?;
-                crate::query::Query::validate_restricted(filter).map_err(|error| {
-                    let mut context = b"Error in specification ".to_vec();
-                    if let Err(error) = crate::bson_diagnostic::document(&mut context, input) {
-                        return error;
-                    }
-                    error.with_context_bytes(&context)
-                })?;
-                return Err(Error::unsupported(
-                    "index option partialFilterExpression is not implemented",
-                ));
+                    .ok_or_else(|| {
+                        Error::new(
+                            14,
+                            "TypeMismatch",
+                            format!(
+                                "The field 'partialFilterExpression' must be an object, but got {}",
+                                crate::command::bson_type_name(value)
+                            ),
+                        )
+                    })
+                    .and_then(crate::query::Query::parse_partial);
+                parsed.map_err(|error| specification_context(input, error))?;
+                options.insert(field, value.clone());
             }
             // These require their index-specific execution or validation before
             // a definition using them can enter the supported catalog.
@@ -353,27 +417,22 @@ fn normalize_base(input: &Document) -> Result<Document> {
             if !field.as_str().is_some_and(|field| {
                 ["key", "name", "v", "ns", "_id", "collation"].contains(&field)
             }) {
+                let mut spec = input.clone();
                 if field == "expireAfterSeconds" {
-                    let mut spec = input.clone();
                     spec.insert(
                         field,
                         expiration(input.get(field).unwrap()).unwrap_or(i32::MAX),
                     );
-                    if !spec.contains_key("v") {
-                        spec.insert("v", version);
-                    }
-                    let mut message = b"The field 'expireAfterSeconds' is not valid for an _id index specification. Specification: ".to_vec();
-                    crate::bson_diagnostic::document(&mut message, &spec)?;
-                    return Err(Error::from_bytes(
-                        197,
-                        "InvalidIndexSpecificationOption",
-                        message,
-                    ));
                 }
-                return Err(Error::new(
+                if !spec.contains_key("v") {
+                    spec.insert("v", version);
+                }
+                let mut message = format!("The field '{field}' is not valid for an _id index specification. Specification: ").into_bytes();
+                crate::bson_diagnostic::document(&mut message, &spec)?;
+                return Err(Error::from_bytes(
                     197,
                     "InvalidIndexSpecificationOption",
-                    "unsupported option for _id index",
+                    message,
                 ));
             }
         }
@@ -390,7 +449,14 @@ fn normalize_base(input: &Document) -> Result<Document> {
         return Err(cannot_create("index name cannot be empty or contain NUL"));
     }
     let mut output = doc! {"v": version, "key": pattern.clone(), "name": name};
-    for field in ["background", "unique", "hidden", "sparse", "prepareUnique"] {
+    for field in [
+        "background",
+        "unique",
+        "hidden",
+        "partialFilterExpression",
+        "sparse",
+        "prepareUnique",
+    ] {
         if let Some(value) = options.remove(field) {
             output.insert(field, value);
         }
@@ -407,6 +473,80 @@ mod tests {
             .chunks_exact(2)
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn partial_definitions_match_reference_bson_and_complete_errors() {
+        let mut failures = Vec::new();
+        for (label, fixture, expected_count) in [
+            (
+                "option",
+                include_str!("../tests/fixtures/index_partial_specs.tsv"),
+                933,
+            ),
+            (
+                "edge",
+                include_str!("../tests/fixtures/index_partial_edges.tsv"),
+                546,
+            ),
+        ] {
+            let mut count = 0;
+            for line in fixture.lines() {
+                let columns: Vec<_> = line.split('\t').collect();
+                let input = crate::codec::decode(&unhex(columns[1])).unwrap();
+                let actual = match normalize_command(&input) {
+                    Ok(spec) => doc! {"spec": spec},
+                    Err(error) => error.response(),
+                };
+                let expected = unhex(columns[2]);
+                if crate::codec::encode(&actual).unwrap() != expected {
+                    failures.push(format!(
+                        "{label} {}: input {input:?}; actual {actual:?}; expected {:?}",
+                        columns[0],
+                        crate::codec::decode(&expected).unwrap()
+                    ));
+                }
+                count += 1;
+            }
+            assert_eq!(count, expected_count);
+        }
+        assert!(
+            failures.is_empty(),
+            "{} partial specification differences:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn partial_validation_matches_collection_state_and_ttl_normalization() {
+        let mut failures = Vec::new();
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/index_partial_phases.tsv").lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            let input = crate::codec::decode(&unhex(fields[2])).unwrap();
+            let actual = match CommandSpec::parse(&input)
+                .and_then(|spec| spec.finish(fields[1] == "true"))
+            {
+                Ok(spec) => doc! {"spec": spec},
+                Err(error) => error.response(),
+            };
+            let expected = crate::codec::decode(&unhex(fields[3])).unwrap();
+            if crate::codec::encode(&actual).unwrap() != crate::codec::encode(&expected).unwrap() {
+                failures.push(format!(
+                    "{}: input {input:?}; actual {actual:?}; expected {expected:?}",
+                    fields[0]
+                ));
+            }
+            count += 1;
+        }
+        assert_eq!(count, 1440);
+        assert!(
+            failures.is_empty(),
+            "{} partial phase differences:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 
     #[test]

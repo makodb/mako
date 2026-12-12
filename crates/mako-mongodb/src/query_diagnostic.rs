@@ -5,6 +5,8 @@ use crate::bson_diagnostic as bson_text;
 use crate::expression_value::Data;
 use bson::FieldPath;
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "query_partial.rs"]
+mod partial;
 
 pub(crate) enum ProjectionSpec<'a> {
     Bson(&'a Document),

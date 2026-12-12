@@ -16,6 +16,7 @@ pub(crate) struct Keys {
 pub(crate) struct Pattern {
     fields: Vec<(Vec<bson::FieldName>, bool)>,
     sparse: bool,
+    partial: Option<Box<crate::query::Query>>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +47,12 @@ impl Pattern {
         Ok(Self {
             fields,
             sparse: spec.get_bool("sparse").unwrap_or(false),
+            partial: spec
+                .get_document("partialFilterExpression")
+                .ok()
+                .map(crate::query::Query::parse_partial)
+                .transpose()?
+                .map(Box::new),
         })
     }
 
@@ -88,6 +95,11 @@ impl Pattern {
             values: BTreeSet::new(),
             multikey: self.empty_paths(),
         };
+        if let Some(filter) = &self.partial {
+            if !filter.matches(document)? {
+                return Ok(keys);
+            }
+        }
         self.expand(cursors, &mut keys.multikey, &mut |key, _| {
             keys.values.insert(key);
             Ok(true)
@@ -175,19 +187,23 @@ impl Pattern {
         paths: &mut MultikeyPaths,
         visitor: &mut impl FnMut(Vec<u8>, &[Cursor<'_>]) -> Result<bool>,
     ) -> Result<bool> {
-        let mut array: Option<&Vec<Bson>> = None;
+        let mut array: Option<(&Vec<Bson>, &bson::FieldName)> = None;
         for (field, cursor) in cursors.iter_mut().enumerate() {
             *cursor = self.resolve(field, *cursor);
             if let Cursor::Array(values, offset) = cursor {
                 paths[field].insert(*offset - 1);
-                if array.is_some_and(|other| !std::ptr::eq(other, *values)) {
-                    return Err(Error::new(
-                        171,
-                        "CannotIndexParallelArrays",
-                        "cannot index parallel arrays",
-                    ));
+                let component = &self.fields[field].0[*offset - 1];
+                if let Some((other, previous)) = array {
+                    if !std::ptr::eq(other, *values) {
+                        let mut message = b"cannot index parallel arrays [".to_vec();
+                        message.extend_from_slice(component.as_bytes());
+                        message.extend_from_slice(b"] [");
+                        message.extend_from_slice(previous.as_bytes());
+                        message.push(b']');
+                        return Err(Error::from_bytes(171, "CannotIndexParallelArrays", message));
+                    }
                 }
-                array = Some(*values);
+                array = Some((*values, component));
                 if self.fields[field]
                     .0
                     .get(*offset)
@@ -199,7 +215,7 @@ impl Pattern {
                 }
             }
         }
-        let Some(array) = array else {
+        let Some((array, _)) = array else {
             if self.sparse
                 && cursors
                     .iter()
@@ -253,6 +269,41 @@ impl Pattern {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parallel_array_components_match_captured_insert_errors() {
+        fn decode(text: &str) -> Document {
+            let bytes: Vec<_> = text
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            crate::codec::decode(&bytes).unwrap()
+        }
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/index_parallel_arrays.tsv").lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            let spec = decode(fields[1]);
+            let document = decode(fields[2]);
+            let actual = match Pattern::new(&spec).unwrap().keys_with_paths(&document) {
+                Ok(keys) => {
+                    assert!(!keys.values.is_empty());
+                    Document::new()
+                }
+                Err(error) => {
+                    bson::doc! {"code": error.code, "errmsg": String::from_utf8(error.message).unwrap()}
+                }
+            };
+            assert_eq!(
+                actual,
+                decode(fields[3]),
+                "case {}: {document:?}",
+                fields[0]
+            );
+            count += 1;
+        }
+        assert_eq!(count, 80);
+    }
+
     use super::*;
     use bson::doc;
 

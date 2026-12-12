@@ -9,7 +9,7 @@ use bson::{Bson, Document};
 
 pub(crate) struct Create {
     pub collection: String,
-    pub specs: Vec<Document>,
+    pub specs: Vec<crate::index_spec::CommandSpec>,
 }
 
 pub(crate) enum Selection {
@@ -184,7 +184,7 @@ impl Create {
         }
         let mut specs = Vec::new();
         for spec in indexes {
-            specs.push(crate::index_spec::normalize_command(spec)?);
+            specs.push(crate::index_spec::CommandSpec::parse(spec)?);
         }
         Ok(Self { collection, specs })
     }

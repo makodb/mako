@@ -37,6 +37,14 @@ fn same_signature(left: &Document, right: &Document) -> Result<bool> {
         left.get("key").expect("normalized index"),
         right.get("key").expect("normalized index"),
     )? == std::cmp::Ordering::Equal
+        && match (
+            left.get_document("partialFilterExpression").ok(),
+            right.get_document("partialFilterExpression").ok(),
+        ) {
+            (None, None) => true,
+            (Some(left), Some(right)) => crate::query::Query::partial_equivalent(left, right)?,
+            _ => false,
+        }
         && ["unique", "sparse"].iter().all(|field| {
             left.get_bool(field).unwrap_or(false) == right.get_bool(field).unwrap_or(false)
         }))
@@ -67,8 +75,39 @@ impl Store {
         collection: &str,
         specs: &[Document],
     ) -> Result<Document> {
-        let mut started =
+        let started =
             self.transaction(worker, |tx| tx.start_indexes(database, collection, specs))?;
+        self.finish_started_indexes(worker, database, collection, started, specs.len())
+    }
+
+    pub(crate) fn create_indexes_command(
+        &self,
+        worker: &mut Worker,
+        database: &str,
+        collection: &str,
+        specs: &[crate::index_spec::CommandSpec],
+    ) -> Result<Document> {
+        let started = self.transaction(worker, |tx| {
+            // The same transaction resolves views, chooses validation order,
+            // and installs the pending definitions. No catalog state is cached.
+            let exists = tx.metadata(database, collection, false)?.is_some();
+            let normalized = specs
+                .iter()
+                .map(|spec| spec.finish(exists))
+                .collect::<Result<Vec<_>>>()?;
+            tx.start_indexes(database, collection, &normalized)
+        })?;
+        self.finish_started_indexes(worker, database, collection, started, specs.len())
+    }
+
+    fn finish_started_indexes(
+        &self,
+        worker: &mut Worker,
+        database: &str,
+        collection: &str,
+        mut started: Started,
+        count: usize,
+    ) -> Result<Document> {
         for build in started.builds {
             let after = self.finish_index_build(worker, database, collection, &build)?;
             let before = started.response.get_i32("numIndexesBefore").unwrap() as usize;
@@ -76,7 +115,7 @@ impl Store {
             started.response.remove("note");
             if after == before {
                 started.response.insert("note", "all indexes already exist");
-            } else if after < before + specs.len() {
+            } else if after < before + count {
                 started.response.insert("note", "index already exists");
             }
         }

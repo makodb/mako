@@ -922,7 +922,7 @@ impl Context {
             "listIndexes" => self.list_indexes(command),
             "createIndexes" => {
                 let request = crate::index_command::Create::parse(command)?;
-                self.engine.store.create_indexes(
+                self.engine.store.create_indexes_command(
                     &mut self.worker,
                     string(command, "$db")?,
                     &request.collection,
