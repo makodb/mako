@@ -22,6 +22,25 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The remaining corpus selection is running from immutable copied inputs and
+the captured runner: 347 files remain after 254 fully completed files. The
+partially executed `parenthesized-joins.sqltest` is repeated in full; overlapping
+cases must not be counted twice. Root development can continue independently
+of these copied inputs. The earlier failures remain open.
+
+Checkpoint support now has an isolated shared-KV implementation using Mako's
+existing durable shard checkpoints. RocksDB histories pass. Masstree's first
+run failed on a subsequent metadata-read RPC timeout; the same captured binary
+passes fresh histories, but the original cause is unresolved. SQLite checkpoint
+mode and counter behavior remains unimplemented. See the
+[checkpoint contract and gates](../testing/turso-sql/recovery-checkpoints.md).
+
+The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
+passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
+checks. The cold-schema case still lacks a callback-visible internal statement
+for schema-query rows. That draft remains outside the integrated patch series;
+its remaining lifecycle and native-provider gates are tracked separately.
+
 The broader RocksDB-backed Mako corpus reached 9,254 passes, 23 failures,
 40 errors and 53 skips before its four-hour discovery bound. It stopped within
 `parenthesized-joins.sqltest`, so the full selection remains incomplete. The
