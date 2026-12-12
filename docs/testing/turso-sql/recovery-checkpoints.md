@@ -119,6 +119,40 @@ that boundary. After verified archival of inactive build-cache executables,
 `sql-checkpoint-prepared-lint-01.json` runs only the two outstanding lint
 checks. Both pass, with final source hashes matching the test inputs.
 
+## C checkpoint API draft
+
+`/build/turso-checkpoint-api-draft` isolates the C entry-point work from the
+Mako storage draft. It starts at frontend commit
+`8f233f15a316f3c356fe762394adbc07881d08d2`. The initial C probe found differences
+in all eight selected modes; the pinned SQLite release and debug builds agree.
+The draft initializes output arguments before rejecting invalid modes, updates
+connection diagnostics, honors database names and attachments, reports total
+backfilled frames, and refuses an open transaction on the selected database.
+It suppresses private execution-pager counters for memory and TEMP databases.
+Logical Mako databases still report unsupported.
+
+The initial eight modes and a later attachment mode now match SQLite in all
+35 observations. Four expanded modes remain incompatible: paused constant
+and TEMP statements wrongly block a main-database checkpoint; contended reader
+and writer histories lack busy callbacks and partial frame counts. FULL also
+returns success incorrectly if a previous PASSIVE call has backfilled all
+frames while a peer writer remains active. The WAL fast path returns before
+acquiring the required writer lock. Fixing these cases requires preserving the
+checkpoint lock and partial-progress state across busy handling.
+
+`bindings/c/tests/checkpoint_differential.py` is a reproducible driver in that
+draft. Its default selection includes all thirteen modes and returns failure
+for the four open cases. The selected nine-mode check exits with failure on
+the original library and success on the draft. Records are
+`sql-checkpoint-api-driver-01.json` and `sql-checkpoint-api-driver-02.json`;
+the earlier discovery records retain every mismatch.
+
+`sql-checkpoint-api-qualification-01.json` passes 18 binding unit tests,
+1,882 core tests with nine existing ignores, strict binding Clippy, and four
+C/C++ header checks. Core lint against its baseline, full frontend SQL,
+sanitizers, native provider checks and the four differential failures remain
+open. This draft is not integrated into the maintained frontend patch series.
+
 ## Remaining work
 
 1. Diagnose the metadata-read and managed recovery GET timeouts. Qualify data

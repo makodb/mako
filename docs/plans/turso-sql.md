@@ -38,6 +38,15 @@ histories. Final strict KV and runtime library lint pass. SQLite checkpoint
 mode and counter behavior remains unimplemented. See the
 [checkpoint contract and gates](../testing/turso-sql/recovery-checkpoints.md).
 
+The C checkpoint API has a separate frontend draft. Nine differential modes
+now match SQLite in 35 observations; the original library fails all nine.
+Database selection, transaction refusal, error state and frame reporting are
+fixed in that draft. Four modes still fail on busy handling or unrelated
+paused statements. Binding and core unit tests, strict binding lint and typed
+headers pass. The default differential driver includes the remaining failures
+and exits unsuccessfully. Persistent Mako SQL checkpointing is still unsupported.
+Mainline fetch 67 finds `ad12db5ee` already included; no merge is required.
+
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
 checks. The cold-schema case still lacks a callback-visible internal statement
