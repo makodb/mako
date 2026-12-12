@@ -98,3 +98,5 @@ a6bcf35070f2c734eec57af796e2e2d3cfe567cd845ffc40b9d246a4ccdc3055  logs/sql-zero-
 9e29dc0ab5732c692d86ae11c33c609d8620d1a8777a61493b7399644eaca505  logs/sql-zero-blob-provider-output-edit-failure-01.json
 16f8c366d84416012af0e1cd7775901765c494e74719410253144f2d1e0c0c26  logs/sql-zero-blob-provider-edit-04.json
 84265bc88c7cabcbe9ca4a780cc1d6a584d98af0570eda9a6309aeeecd9d6427  logs/sql-zero-blob-provider-edit-05.json
+891cd9f4e64641898994c3a35096deb0f62ef77c28d8aa390ab89e1323e37bf0  logs/sql-zero-blob-standalone-02.json
+f53922b619df3ee871e686d9e750ae2cf0ee0b3973f943cf547f669ed1b34648  logs/sql-zero-blob-provider-check-02.json

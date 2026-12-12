@@ -43,11 +43,11 @@ Date/time conversion now passes 119 added observations, including null and inval
 argument evaluation order. The vector correction passes all 96 focused
 observations. The `instr` byte-position and empty-needle corrections pass 80 new
 observations; UUID and array consumer regressions also pass. Rowid ordering now
-matches SQLite in 96 table/index observations. The preceding lazy revision
-passes 733 integration cases, seven allocation tests and 24,494 SQL cases with
-874 skips. The broad run for the rowid correction and native qualification on
-both engines remain open. Mako CLI/corpus consumer changes and native tests are
-isolated. Do not integrate this draft yet. See the
+matches SQLite in 96 table/index observations. This exact revision passes 733
+integration cases, seven allocation tests and 24,496 SQL cases with 874 skips.
+Core lint matches its 104 baseline findings exactly. The isolated Mako provider
+passes the SQL workspace's all-target compile. Native qualification on both
+engines remains open. Do not integrate this draft yet. See the
 [zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

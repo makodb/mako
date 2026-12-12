@@ -193,7 +193,10 @@ for `id > ?` and `id >= ?`, although integer rowids sort before all BLOBs. Two
 SQL regressions reproduce the failure. Edit 25 adds the lazy value to the
 existing BLOB branch. Its focused run passes all **1,327 C observations**, 1,894
 core tests, 18 binding tests, strict binding lint and PostgreSQL compilation.
-The broad run for this exact revision is separate from edit 24's results.
+The broad run for this exact revision also passes all 733 selected integration
+cases, seven allocation tests and **24,496 SQL cases**, with 874 skips. Both new
+seek regressions execute and pass. Core lint has exactly the same 104 baseline
+findings, with none added or removed. All source hashes remain unchanged.
 
 The native-page diagnostic has eight matching observations, but every query
 fails preparation because `sqlite_dbpage` is unavailable. It does not qualify
@@ -206,7 +209,8 @@ string into the JSON object. It also moves the row's values into the output
 record, avoiding the JSON macro's extra payload copies. Existing error cleanup
 still handles conversion failures. Small JSON metadata allocations remain part
 of the broader allocation audit. A formatting command failed before changing
-provider source; its artifacts and source verification are preserved.
+provider source; its artifacts and source verification are preserved. The
+corrected provider passes the entire Mako SQL workspace's all-target compile.
 
 Four native C fixture modes reuse the frontend sources and expect 32
 observations. Three added native SQL tests cover bound rowid/index comparisons,
