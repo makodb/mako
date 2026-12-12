@@ -513,9 +513,14 @@ was at the end of the logical test file; both independent test additions remain.
 Both input checkouts verify unchanged. Its captured library matches all 146
 tracing/schema/rollback modes in 1,923 observations. The combined model passes
 208 cases. The broader standalone run exposes one old native-extension assertion
-that expects an interrupted writer transaction to survive; remaining checks are
-still running. Native Mako qualification is also in progress. The managed
-frontend remains unchanged.
+that expects an interrupted writer transaction to survive. It also retains a
+driver count failure: the SQL run actually passes all 24,485 cases with 873 skips,
+but the driver expected only 24,478. An occurrence audit proves that the combined
+run is the exact union of both earlier selections, including seven target-table
+checks and fourteen compound-order checks, with every shared outcome unchanged.
+Core tests, binding tests, fault injection, PostgreSQL compile and strict binding
+lint pass. Core lint retains its 104 baseline findings. Native Mako qualification
+is in progress. The managed frontend remains unchanged.
 
 A nested-writer C probe distinguishes requesting interruption from observing
 `SQLITE_INTERRUPT`. In its first version SQLite completes near the end of a
@@ -529,6 +534,15 @@ its transaction-survival expectation is incorrect. A fresh frontend copy changes
 only that expectation and passes all 48 native-extension tests. Production code
 is byte-identical to the combined candidate. The contract
 analysis does not waive native failures or establish full interrupt compatibility.
+
+`sql-trace-combined-corrected-qualification-01.json` ties the corrected test to
+the unchanged production source and inherited checks. It preserves both original
+failed rows and the independent evidence resolving them. The selected standalone
+coverage comprises 684 integration cases, 1,882 core tests, 18 binding tests,
+24,485 SQL cases, 60 checkpoint modes and 146 trace modes.
+`sql-trace-combined-stage-01.json` exports all 87 changed files at tree
+`cad26673bda65ff59474a68f2dee5bf9d5cabcbf`. The patch applies cleanly to the
+managed frontend in a read-only check. It is not integrated or native-qualified.
 
 Reopened native schema loading passes its scoped standalone regression run.
 Custom-type index publication remains deferred. Native ALTER CHECK validation

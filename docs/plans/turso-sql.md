@@ -34,8 +34,11 @@ qualification is running before integration.
 
 An isolated candidate combines these changes and tracing with the corrected
 checkpoint, logical rollback and compound ordering drafts. Both sets of appended
-tests survive the one merge conflict. Combined qualification is in progress;
-this candidate is not yet applied to the managed frontend. See the
+tests survive the one merge conflict. Combined standalone qualification passes 24,485 SQL cases, 684 selected
+integration cases and 146 tracing modes. It preserves an old cancellation-test
+expectation failure and a driver count failure alongside the oracle and occurrence
+audits that resolve them. Native qualification is in progress; the 87-file
+frontend candidate is not yet applied to the managed frontend. See the
 [trace evidence](../testing/turso-sql/trace-v2.md) and
 [selected-tree integrity evidence](../testing/turso-sql/selected-integrity.md).
 

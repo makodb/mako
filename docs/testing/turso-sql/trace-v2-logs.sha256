@@ -192,3 +192,7 @@ c1cd5470dba8c95e728a8c9b79f2bb5d3ca377b9cf41c03dd2fe567bcf74ce4e  logs/sql-trace
 eea6f10168a1fbe35ebd2af0cdf6f1afaca0daf6a57f7ca6ce22cc9a36e7112d  logs/sql-trace-combined-trace-rollback-reload-actions-after-03.json
 819ce52c153e21c349335036cbbcd0f48bf5b3045ea47eb6f3fca5510a4ba5e5  logs/sql-trace-combined-secondary-rollback-intervening-reload-after-02.json
 862bf7755eb4515be8298c53267d50609e415cbe4ff0c6f15c945e746edd0d8a  logs/sql-trace-cancellation-after-01.json
+69136051dd06efdaaa24357bf5e7a4badfb3c8fbf43eb45bffb24ad7c89a485e  logs/sql-trace-combined-standalone-01.json
+6ac3a73a1c80633244e725be96931807b1605e4ecfe3399c03ac8e044d7723b0  logs/sql-trace-combined-sql-count-audit-01.json
+dd95b5e11727b6a93c4b9eb41aea23fe0fd6d41281b9bbaea2e4a1070777b822  logs/sql-trace-combined-corrected-qualification-01.json
+ca82d4a25bbb05f48661ea32b0d742010e3487f5efffc3da1a8902db67bda042  logs/sql-trace-combined-stage-01.json
