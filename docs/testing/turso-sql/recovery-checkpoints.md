@@ -131,27 +131,73 @@ backfilled frames, and refuses an open transaction on the selected database.
 It suppresses private execution-pager counters for memory and TEMP databases.
 Logical Mako databases still report unsupported.
 
-The initial eight modes and a later attachment mode now match SQLite in all
-35 observations. Four expanded modes remain incompatible: paused constant
-and TEMP statements wrongly block a main-database checkpoint; contended reader
-and writer histories lack busy callbacks and partial frame counts. FULL also
-returns success incorrectly if a previous PASSIVE call has backfilled all
-frames while a peer writer remains active. The WAL fast path returns before
-acquiring the required writer lock. Fixing these cases requires preserving the
-checkpoint lock and partial-progress state across busy handling.
+The first draft matches nine modes in 35 observations. Its four expanded
+failures exposed unrelated paused-statement exclusion, missing busy callbacks
+and partial frame counts, and FULL returning before obtaining writer authority
+when a previous PASSIVE checkpoint had already copied every frame.
+
+The current draft retains checkpoint ownership during callbacks and passive
+fallback. It acquires writer authority for blocking modes even with no work
+to copy. Refused waits return partial progress with BUSY, and the pager syncs
+and publishes that progress without restarting or truncating the log. Busy
+callbacks can inspect the same connection's diagnostics without deadlocking
+its inner mutex.
+
+Expanded tests found two restart defects. Restart wrote an unchanged read-mark
+placeholder without exclusive ownership and aborted nine C cases. The fixed
+placeholder is now checked without writing it. A writer also unnecessarily
+upgraded its database-file read lock, preventing WAL reuse while another
+database-file reader remained. Restart now excludes WAL readers while keeping
+database-file readers' snapshots valid. Finally, the C RESTART operation waits
+for WAL readers without resetting the current generation. A later PASSIVE
+checkpoint still sees its frames until a writer reuses the log. The existing
+internal restart operation retains its previous behavior.
+
+`sql-checkpoint-api-contention-after-05.json` compares the formatted build07
+with SQLite: 19 of 26 modes match in 99 observations. Seven modes still fail.
+Paused constant and TEMP statements wrongly block a main-database checkpoint.
+Five retry modes expose the difference between Turso's eager WAL open and
+SQLite's unopened WAL on a fresh competing connection. Separate warmed
+competitor controls pass; the cold cases remain required.
+
+The separate 21-mode lifecycle probe agrees between pinned SQLite release and
+debug builds. The current draft matches 15 modes. A fresh open, plain BEGIN,
+and prepared but unstepped schema-version or user-version pragmas leave
+SQLite's WAL unopened. Preparing a constant SELECT, consulting table metadata,
+and a schema rollback leave it open. This rules out using only the schema-cache
+initialized flag as WAL visibility state. Paused constant and journal-mode
+statements also expose the overly broad active-statement exclusion. Results
+are retained in `sql-checkpoint-api-cold-lifecycle-01.json`; those cases do not
+count toward the 26-mode driver above.
+
+The sequential RESTART tests check a second checkpoint, subsequent WAL reuse,
+and old and new reader values. Both fail against build05, while pinned SQLite
+release and debug builds agree. The first debug control used a missing library
+path; `sql-checkpoint-api-restart-before-02.json` repairs only that path and
+runs the missing control. The original candidate failures and setup error are
+retained. The earlier aborting implementation and databases are preserved in
+`sql-checkpoint-api-contention-failure-01.json`.
 
 `bindings/c/tests/checkpoint_differential.py` is a reproducible driver in that
-draft. Its default selection includes all thirteen modes and returns failure
-for the four open cases. The selected nine-mode check exits with failure on
-the original library and success on the draft. Records are
+draft. Its default selection now includes all 26 modes and returns failure
+for the seven open cases. The earlier selected nine-mode check exits with
+failure on the original library and success on the first draft. Records are
 `sql-checkpoint-api-driver-01.json` and `sql-checkpoint-api-driver-02.json`;
 the earlier discovery records retain every mismatch.
 
-`sql-checkpoint-api-qualification-01.json` passes 18 binding unit tests,
+`sql-checkpoint-api-qualification-01.json` covers only the first draft.
+`sql-checkpoint-api-qualification-02.json` repeats the checks on the formatted
+contention and restart implementation. It passes 18 binding unit tests,
 1,882 core tests with nine existing ignores, strict binding Clippy, and four
-C/C++ header checks. Core lint against its baseline, full frontend SQL,
-sanitizers, native provider checks and the four differential failures remain
-open. This draft is not integrated into the maintained frontend patch series.
+C/C++ header checks. `sql-checkpoint-api-core-clippy-audit-01.json` finds the
+same 104 core diagnostics as the recorded baseline, with none added or removed.
+Strict core lint therefore still fails.
+
+`sql-checkpoint-api-stage-02.json` preserves the eight-file patch and binds its
+source and library hashes to these records. Full frontend SQL, fault and
+multiprocess checks of the new API path, sanitizers, native provider checks
+and the differential failures remain open. This draft is not integrated into
+the maintained frontend patch series.
 
 ## Remaining work
 
