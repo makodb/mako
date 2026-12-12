@@ -51,7 +51,12 @@ directories. Draft source hashes are recorded before each build.
 | Strict owned KV Clippy | Passes |
 | Strict runtime library Clippy | Candidate and unchanged baseline both pass |
 | Replicated and local owners, follower refusal, leader loss | Passes the strengthened failover history |
-| Managed topology changes | Pending |
+| Managed activation, drain, retirement and manager restart | Passes on both engines in fresh histories |
+| Membership changes after topology capture | Both engines return RouteChanged rather than complete success |
+| First Masstree managed recovery | Checkpoint passes; subsequent gateway GET times out |
+| Replicated prepared Commit and undecided intent | Both histories pass on both engines through leader loss |
+| Lost commit reply with all coordinator lanes occupied | Both engines preserve the original identity, fenced export and recovered Commit |
+| Final draft strict KV and runtime library Clippy | Both pass |
 
 The original Masstree failure occurs after the first checkpoint returns, at
 the second certified metadata read. The error reports a coordinator abort
@@ -83,11 +88,43 @@ hashes and qualification records. Its patch applies cleanly to the root
 worktree. Passing these checks does not authorize treating the remaining
 runtime and SQLite compatibility gates as complete.
 
+`sql-checkpoint-backend-stage-02.json` preserves the expanded eleven-file
+draft and its evidence. Managed tests use an empty static peer map, actual
+manager changes, and a controlled pause after capturing membership. Joining
+and retired shards are excluded; active and draining shards participate. A
+changed registry prevents a complete-success result. Recovery uses a fresh
+process because stopped migration owners retain their fences in the original
+process. The first fixture incorrectly attempted an in-process restart; its
+failed history remains archived.
+
+`sql-checkpoint-managed-02.json` passes both RocksDB histories. Its Masstree
+recovery child checkpoints successfully, then a gateway GET exceeds its
+five-second RPC deadline. Both fresh Masstree histories pass with the same
+captured binaries in `sql-checkpoint-managed-follow-01.json`. The original
+GET timeout remains unresolved, separately from the metadata timeout above.
+
+`sql-checkpoint-prepared-01.json` preserves prepared Commit and undecided
+intent across checkpoint and leader loss on both engines, including unchanged
+journal entries. Its first unknown-commit fixture failed before checkpoint
+because it omitted joint write admission. The corrected fixture admits all
+scopes before native writes; it passes on both engines in
+`sql-checkpoint-prepared-02.json`. Checkpointing succeeds while all coordinator
+lanes are occupied, does not release the finishing transaction's lane, and
+does not alter its original commit identity or revive exported readers.
+Restart resolves the saved Commit and reads each committed value once.
+
+The second prepared run stopped at its disk-space guard before lint, after
+all selected tests passed. `sql-checkpoint-prepared-02-audit.json` records
+that boundary. After verified archival of inactive build-cache executables,
+`sql-checkpoint-prepared-lint-01.json` runs only the two outstanding lint
+checks. Both pass, with final source hashes matching the test inputs.
+
 ## Remaining work
 
-1. Diagnose the original metadata-read timeout; qualify replicated discovery,
-   follower refusal, leader loss, managed topology changes, prepared intents,
-   and uncertain outcomes. Preserve the original transaction and recovery data.
+1. Diagnose the metadata-read and managed recovery GET timeouts. Qualify data
+   migration during maintenance and malformed or rejected replies. Preserve
+   the original transactions and recovery data; passing fresh histories do not
+   close the timeout causes.
 2. Add the frontend/provider checkpoint contract, including connection and
    statement lifecycle, attached catalogs, busy callbacks, interrupts and
    error reporting. Confirm that maintenance never commits caller writes.

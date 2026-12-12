@@ -31,7 +31,10 @@ of these copied inputs. The earlier failures remain open.
 Checkpoint support now has an isolated shared-KV implementation using Mako's
 existing durable shard checkpoints. RocksDB histories pass. Masstree's first
 run failed on a subsequent metadata-read RPC timeout; the same captured binary
-passes fresh histories, but the original cause is unresolved. SQLite checkpoint
+passes fresh histories, but the original cause is unresolved. Managed membership
+changes, prepared intents, and unknown commits now pass on both engines. A
+separate Masstree recovery GET timeout remains open despite fresh passing
+histories. Final strict KV and runtime library lint pass. SQLite checkpoint
 mode and counter behavior remains unimplemented. See the
 [checkpoint contract and gates](../testing/turso-sql/recovery-checkpoints.md).
 
