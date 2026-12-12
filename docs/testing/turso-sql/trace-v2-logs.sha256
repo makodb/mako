@@ -209,3 +209,4 @@ ec088b65ddc62e30665b00ad4843a5c0e22c6b4071a88fb8824a7eb8e4ac3122  logs/sql-logic
 28d0fd05960b82234f5ffdbd9a6a2992b1081922d27d111d9528222d83b75032  logs/sql-logical-rollback-provider-preparation-01.json
 825a181847a6013dbab21864d690fbb807fa2944a0cd6c51fde250f90909483d  logs/sql-logical-rollback-native-focused-01.json
 2dde1efcfd5f2f822896a3df4abeac722e82065b7f5562f973f5cfc26955b046  logs/sql-logical-rollback-provider-preparation-02.json
+cfbfd68150b22c19c652c478ebb741df3bc98279c6999e185611e6480d1a2eca  logs/sql-trace-combined-native-focused-01.json

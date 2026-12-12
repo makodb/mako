@@ -560,8 +560,8 @@ passes all five focused cases and all 213 logical model cases. Formatting change
 no Rust bytes; the final documentation addition describes this lifetime.
 `sql-logical-rollback-cache-after-01.json` and
 `sql-logical-rollback-model-01.json` retain the passing executable and source
-identity. Native verification remains pending. The earlier native campaign
-continues on its unchanged candidate, so its failures remain separate evidence.
+identity. Native verification of the correction remains pending. The earlier
+native campaign has completed on its unchanged candidate.
 
 The corrected cache also passes PostgreSQL compilation and strict binding lint.
 Core lint preserves all 104 baseline findings, with none added or removed.
@@ -581,13 +581,20 @@ The replacement queues 45 cases per engine after the existing campaign ends,
 including the main-cache cases, configured attached cases, rollback traces,
 record-limit rollback and selected integrity checks. No timeout was increased.
 
+`sql-trace-combined-native-focused-01.json` finishes all 209 cases on each
+engine. RocksDB and Masstree each pass 194 and fail the same 15 cases: five
+main-cache publication modes, six unconfigured attachment setup modes and four
+rollback trace-timing modes. There are no new case timeouts. Both engines pass
+production builds, consumer and fixture builds, and strict owned lint. All 30
+failed histories are copied and hash-verified; source hashes remain unchanged.
+This is a failed qualification. The corrected-cache campaign starts only after
+this terminal result and retains the original failures as evidence.
+
 Reopened native schema loading passes its scoped standalone regression run.
 Custom-type index publication remains deferred. Native ALTER CHECK validation
-runs through the actual pragma helper. Attached logical catalog refresh still
-needs SQLite-compatible callbacks. Logical deferred rollback-cache timing has
-model coverage but still needs native qualification.
-The unconfigured attachment failure remains preserved alongside the configured
-passing cases. Native-provider qualification, further reentrant metadata coverage,
+runs through the actual pragma helper. Logical deferred rollback-cache timing
+has model coverage but still needs native qualification. The configured
+attachment setup also awaits its native run. Further reentrant metadata coverage,
 allocation failures and database-library sanitizer checks remain required. The
 captured libraries are not sanitizer-instrumented.
 

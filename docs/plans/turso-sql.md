@@ -37,8 +37,9 @@ checkpoint, logical rollback and compound ordering drafts. Both sets of appended
 tests survive the one merge conflict. Combined standalone qualification passes 24,485 SQL cases, 684 selected
 integration cases and 146 tracing modes. It preserves an old cancellation-test
 expectation failure and a driver count failure alongside the oracle and occurrence
-audits that resolve them. Native qualification is in progress; the 87-file
-frontend candidate is not yet applied to the managed frontend. See the
+audits that resolve them. The original native candidate finishes 209 cases per
+engine: each passes 194 and fails the same 15, with no new case timeouts. All 30
+failed histories remain preserved. The frontend is not yet integrated. See the
 [trace evidence](../testing/turso-sql/trace-v2.md) and
 [selected-tree integrity evidence](../testing/turso-sql/selected-integrity.md).
 
@@ -47,8 +48,7 @@ frontend copy retains the failed description for preparation and keeps the
 valid transaction schema separate for commit publication and savepoints.
 All five before cases fail; the correction passes them and all 213 logical
 model cases. Native verification of that correction remains pending. The
-original native campaign continues against its frozen source and preserves
-every failure. PostgreSQL compilation and strict binding lint pass; core lint
+original native campaign preserves every failure. PostgreSQL compilation and strict binding lint pass; core lint
 retains its existing findings. Six additional native failures stop at an
 unregistered derived attachment name in the fixture. A fresh copy corrects that
 setup and queues 45 cases per engine after the original campaign finishes.
@@ -57,8 +57,13 @@ A separate frontend draft adds SQLite-compatible `synchronous` settings and
 table-valued reads while preserving Mako's configured commit durability. Five
 initial regressions and a 218-case model run pass. Two further regressions expose
 and correct early reprepare of a cached getter; all seven focused cases pass.
-The pinned SQLite release and debug probes cover 208 observations. Broader
-standalone checks are running, and native Mako verification remains required.
+The final candidate matches the pinned SQLite release and debug libraries on
+all 208 observations. It also passes 1,882 core tests, 18 binding tests, all 727
+selected integration cases, 24,489 SQL cases, checkpoint and allocation checks,
+PostgreSQL compilation and strict binding lint. Core lint preserves its 104
+baseline findings. The 90-file export is ready; native Mako verification remains
+required. A frozen provider queues 13 cases per engine, covering the C modes,
+restart durability and original commit identity after a lost reply.
 See the [synchronous-control evidence](../testing/turso-sql/synchronous.md).
 
 The RocksDB discovery selection has now completed across four retained
