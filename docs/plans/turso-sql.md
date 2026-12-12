@@ -38,22 +38,25 @@ histories. Final strict KV and runtime library lint pass. SQLite checkpoint
 mode and counter behavior remains unimplemented. See the
 [checkpoint contract and gates](../testing/turso-sql/recovery-checkpoints.md).
 
-The C checkpoint API has a separate frontend draft. Build11 matches all 60
+The C checkpoint API has a separate frontend draft. Build12 matches all 60
 differential modes in 261 observations, including fresh WAL visibility,
 paused readers, callbacks, reset and schema reprepare. It passes 1,882 core
 and 18 binding tests, strict binding lint and four header checks. Core lint
 adds no findings to its 104-diagnostic baseline. The broader run exposed an
 execution guard that rejected the checkpoint's own resumption after I/O.
-The ownership correction passes all five suspension tests and 478 other
-integration tests, including existing fault, crash and multiprocess cases.
+The ownership correction passes all five suspension tests and 488 other
+integration tests, including direct API fault, crash and multiprocess cases.
 The corrected build's native SQL run reports 24,464 passes with 873 skips.
 All 60 C modes also pass with fixture ASan, UBSan and leak detection; the
 linked database libraries are uninstrumented. Ten new direct API fault and
-multiprocess cases pass with all 52 prior cases. Stage03 retains the
-sixteen-file draft and its evidence. Allocation-failure qualification,
-library sanitizers and provider checks remain open. Persistent Mako SQL
-checkpointing is still unsupported.
-Mainline fetch 70
+multiprocess cases pass with all 52 prior cases. Allocation injection then
+reproduced lost parameter bindings during schema reprepare. The fix registers
+replacement dependencies before resetting statement state; the same fault
+now preserves bindings and permits reset and retry. Stage04 retains the
+nineteen-file draft and failing-before evidence. Native provider checks are
+running on the captured build; library sanitizers remain open. Persistent
+Mako SQL checkpointing is still unsupported.
+Mainline fetch 71
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced

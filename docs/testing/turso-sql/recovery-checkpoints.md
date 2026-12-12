@@ -270,10 +270,57 @@ successful correction. It does not mark the draft ready for production
 integration.
 
 The draft remains isolated. Native-provider checks, library sanitizers and
-the logical Mako checkpoint contract remain required. The new fallible
-dependency-map replacement during schema reprepare also needs an allocation
-failure test: it occurs after resetting execution state but before installing
-the new program. This is a review concern, not a reproduced failure.
+the logical Mako checkpoint contract remain required.
+
+## Reprepare allocation failure
+
+The dependency-map review found a reproducible failure. Schema recompilation
+took the statement's parameters and reset its execution state before reserving
+space for the new database dependencies. If that reservation failed, a bound
+`SELECT ?1` changed from `SELECT 42` to `SELECT NULL`.
+
+`sql-checkpoint-api-allocation-before-03.json` injects a real global-allocator
+failure at that reservation and reproduces the lost binding. The first two
+attempts did not reach their intended allocation; they remain fixture failures.
+Their logs do not count as evidence of the production bug.
+
+Replacement now reserves and registers the new dependencies before changing
+execution state. A temporary guard retains those dependencies while the old
+guard remains alive. The caller installs the new guard after reset succeeds;
+dropping an uninstalled replacement releases its registration.
+
+The maintained regression uses the existing `allocation_metric` allocation-site
+mechanism to select the real allocation without depending on stack symbols.
+It changes a TEMP view from one main-table reader to eight attached readers,
+forcing both dependency growth and new result registers. The unchanged fixture
+reproduces binding loss against the old transition in
+`sql-checkpoint-api-allocation-before-04.json`. The corrected transition passes
+in `sql-checkpoint-api-allocation-after-02.json`, including checkpoint cleanup,
+preserved parameters, reset, and execution of the new nine-column program.
+Run it from the frontend with:
+
+```sh
+cargo test --locked -p core_tester --features io_memory_yield,allocation_metric \
+  --test checkpoint_allocation_tests -- --test-threads=1
+```
+
+Build12 repeats the 60-mode C comparison successfully in 261 observations.
+Qualification05 passes 18 binding and 1,882 core tests, strict binding lint and
+four C/C++ header consumers. Regression03 passes all 493 selected integration
+tests, including the ten direct API fault cases, and PostgreSQL compilation.
+The full native Turso SQL run passes 24,464 cases with 873 skips. Core lint
+still reports the same 104 baseline diagnostics, with none added or removed.
+Sanitizers02 passes the 60 C modes with ASan, UBSan and leak detection; linked
+database libraries remain uninstrumented.
+
+Stage04 preserves the nineteen-file patch and verified source identities. It
+applies cleanly to the managed frontend but is not integrated. Native Mako
+qualification03 uses current provider sources and unchanged fixture bodies.
+Two earlier driver setup attempts stopped before Mako cases: the first guessed
+invalid names for numeric fixture groups, and the second mishandled inline
+declarations. The corrected driver validates every declared suite/mode pair
+and reuses the captured RocksDB library and test executable. Neither setup
+failure is classified as a Mako compatibility result.
 
 ## Remaining work
 
