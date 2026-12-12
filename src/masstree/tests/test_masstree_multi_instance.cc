@@ -457,19 +457,25 @@ TEST_F(MasstreeMultiInstanceTest, RcuStressTest) {
         rcu_stress_worker(ctx2_, NUM_OPS);
     });
 
-    // Epoch advancement threads
+    // Epoch advancement threads. The workers finish in about a millisecond,
+    // which can be before a loaded scheduler first runs these threads; with a
+    // plain while loop they then see stop already set and never advance their
+    // context. do-while gives each context one increment under any schedule.
+    // They stay after the workers: on an unloaded multi-core machine the first
+    // increment then usually lands while the workers are still running. That
+    // overlap is neither guaranteed nor checked.
     auto epoch1 = rusty::thread::spawn([this, &stop]() {
-        while (!stop.load()) {
+        do {
             ctx1_->increment_epoch(2);
             rusty::thread::sleep(std::chrono::milliseconds(1));
-        }
+        } while (!stop.load());
     });
 
     auto epoch2 = rusty::thread::spawn([this, &stop]() {
-        while (!stop.load()) {
+        do {
             ctx2_->increment_epoch(2);
             rusty::thread::sleep(std::chrono::milliseconds(1));
-        }
+        } while (!stop.load());
     });
 
     { auto _ = stress1.join(); }
