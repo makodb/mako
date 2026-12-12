@@ -111,6 +111,27 @@ Review still identifies infallible allocation of a statement's shared status
 and attached-schema snapshot collection. Provider-error hooks do not cover
 those sites. Callback/error regression
 checks, larger-record representation and reclamation also remain open.
+
+The next combined candidate includes checkpoint stage04, logical stage04 and
+the compound-order correction in thirty files. Two shared files require both
+changes: the allocation-site enum and the separate allocation test targets.
+`sql-corrected-combined-preparation-03.json` retains the combined patch and
+complete frontend, provider and shared-runtime source hashes. The earlier
+candidate stays unchanged while its broad native regression run finishes.
+
+Fresh corrected RocksDB binaries pass all nine record cases and all eight
+aggregate-error modes. The full deterministic-DDL test times out at its unchanged
+180-second deadline after 168 matching observations. The new standalone run
+passes 602 selected integration tests, six actual frame allocation faults and
+the checkpoint allocation regression. The full standalone SQL run completes
+with 24,478 passes and 873 existing skips. Core tests pass 1,882 cases with nine
+existing ignores; all eighteen binding tests pass. The C checkpoint and
+projection comparisons, strict binding lint and PostgreSQL compilation pass.
+Core lint retains 104 baseline diagnostics, with none added or removed.
+`sql-corrected-standalone-01.json` records unchanged source hashes and all
+completed checks. Native cases are still active; their failures prevent
+integration.
+
 Run the focused frontend regression with:
 
 ```sh

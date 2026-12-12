@@ -30,7 +30,11 @@ whose completion remains unconfirmed, including the partial
 snapshots and produce no file header. Parameterized display names can collide,
 so occurrences within a file remain separate. The previous segment's 44
 failures, six errors and two skips remain open, along with earlier failures.
-Captured sources, runners and histories remain preserved.
+Captured sources, runners and histories remain preserved. Continuation10 is
+running the remaining selection with the same captured runner and source.
+Attempt09 stopped at its disk preflight before executing SQL. Verified inactive
+binaries now reside on the larger artifact filesystem, with their original
+paths preserved by symlinks.
 
 Checkpoint support now has an isolated shared-KV implementation using Mako's
 existing durable shard checkpoints. RocksDB histories pass. Masstree's first
@@ -62,7 +66,7 @@ complete on both engines with five failures: two projection cases per engine
 and a RocksDB DDL timeout. All other selected checks and both owned lint runs
 pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 75
+Mainline fetch 76
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -88,8 +92,16 @@ lifecycle, transaction-error, extension and BLOB tests pass. Actual allocator
 faults then reproduce six process aborts during statement-mark stack growth.
 Reserving that space before creating the backend mark makes all six recover
 cleanly; all 208 isolated logical tests pass. The policy and allocation
-corrections together pass 210 logical tests and 293 other regressions. Native
-requalification,
+corrections together pass 210 logical tests and 293 other regressions. A fresh
+combined candidate contains thirty changed files. Its standalone run passes
+24,478 SQL cases with 873 existing skips, 602 integration tests, six actual
+statement-frame allocation faults and the checkpoint allocation regression.
+Core and binding tests, C differential checks, PostgreSQL compilation and
+strict binding lint pass. The core lint audit retains the same 104 baseline
+diagnostics, with none added or removed. Source hashes remain unchanged. Its
+RocksDB run passes all nine record cases and all eight aggregate-error modes.
+The original full DDL test still reaches its 180-second deadline after 168
+matching observations out of 192. Both engines' complete native checks,
 other frontend allocation failures and larger-record support remain open. See the
 [rollback correction](../testing/turso-sql/logical-write-rollback.md).
 
@@ -107,11 +119,22 @@ native checks are still running and the separate rollback regression above
 prevents integration. See the
 [compound order correction](../testing/turso-sql/compound-order-elision.md).
 
-The combined native run also finds a fixture-setup failure with a saved
-commit whose participant completion remains pending after SRPC reply error
-107. The rollback-reader fixture aborts before its third observation. All
-70 history files are preserved in `sql-rollback-reader-unknown-commit-01.json`.
-No SQL is replayed; transaction resolution and the cause remain open.
+The earlier combined native run also finds a fixture-setup failure with a
+saved Commit reported as pending after SRPC reply error 107. The rollback-reader
+fixture aborts before its third observation. All 70 history files are preserved
+in `sql-rollback-reader-unknown-commit-01.json`. Read-only WAL inspection finds
+the Commit decision and both participants' Commit completion records. Recovery
+on a separate copy is queued until the saved endpoints become available.
+No SQL is replayed; transaction resolution and the failed reply's cause remain
+open.
+
+That earlier run also finds window-allocation and window-access setup failures
+after 27 and 31 matching observations. Both histories are copied and verified
+in `sql-native-setup-failures-01.json`, which also retains the corrected
+candidate's DDL timeout. The window-allocation failure reports a saved Commit
+and an RPC deadline; its WAL contains both participants' Commit completions.
+The last transaction visible in the window-access WAL has Abort completions
+on both participants. These records do not explain the original setup errors.
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
