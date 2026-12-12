@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, ready-index visibility and TTL changes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
@@ -7296,3 +7296,53 @@ View collation, protected catalog writes, remaining options and validation,
 resource and cancellation behavior, authorization, and distributed execution
 still need work. Index and collection modifications through `collMod` remain
 pending. Complete MongoDB 8.0 compatibility remains unfinished.
+
+
+## Index visibility and TTL changes
+
+`collMod` can hide and unhide ordinary ready indexes, add TTL expiration to a
+single-field index, and change its expiration interval. Index selection accepts
+a name or a key pattern and reports ambiguous patterns. Field parsing preserves
+command order. Combined visibility and TTL requests validate before either
+change commits. Existing cursors retain their index identity; subsequent queries
+respect the new visibility. Hidden indexes still maintain keys, enforce
+uniqueness and participate in TTL expiration.
+
+Unhinted bounded array sorts now compare a bounded scan plus a blocking sort
+with an ordered whole-index scan when one eligible index supplies both plans.
+The trial retains projected values and EOF state across batches. Native fixtures
+check work counts and winning plans; differential tests check selective ranges,
+directions, limits and mutations after an opening batch. General competing-index
+planning and cache promotion for these sort alternatives remain pending.
+
+The find parser also preserves field order when validating view-related options,
+collation and batch size. This repairs the collation failure retained from the
+parent checkpoint's full run. Diagnostic explain captures guide native fixtures;
+this increment does not establish complete explain support.
+
+Catalog changes and plan-cache invalidation commit together. Native tests check
+rollback, identity, uniqueness and persistence, and verify that an expiration
+batch reads a changed duration before deleting records. TTL replies preserve
+their 64-bit old/new fields while catalog durations remain 32-bit integers.
+
+This checkpoint passes 4771 new comparisons and enables 16 retained automatic
+sort cursor cases. It passes 57068 distinct targeted Python checks, 378
+native tests and 84 Node scenarios. Reference captures, exact test bodies,
+source and binary bindings, and failed attempts are retained in
+`tests/mongodb/index_modify_provenance.json`.
+
+An expanded regression runner also included the unregistered, explicitly pending
+288-case automatic-sort planner matrix. That group failed and its original
+result is retained. Separate parent and candidate captures reduce mismatches
+from 144 to 114, with no newly failing cases. Thirty multikey cases now match.
+The remaining identifier, multikey and competing-index failures stay outside
+passing coverage. The other 62 shared regression groups passed. The session-cache activity check
+needed the test-server flags used by its established runner. Its original
+launcher failure and corrected 24-case pass are both retained.
+
+The registered full-suite expectation is 1975097 Python checks, including 24
+safety checks, and 84 Node scenarios. This is not a completed full-suite result.
+Unique conversion and preparation, other collection options, document
+validation, protected namespaces and remaining command validation, resource,
+authorization and distributed behavior still need work. Complete MongoDB 8.0
+compatibility remains unfinished.

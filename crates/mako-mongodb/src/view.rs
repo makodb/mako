@@ -13,52 +13,57 @@ pub(crate) struct Definition {
     pub pipeline: Vec<Bson>,
 }
 
+#[derive(Default)]
 pub(crate) struct Options {
     pub source: Option<String>,
     pub pipeline: Option<Vec<Bson>>,
 }
 
 impl Options {
-    pub fn parse(command: &Document, name: &str) -> Result<Self> {
-        let mut source = None;
-        let mut pipeline = None;
-        for (key, value) in command {
-            match key.as_str() {
-                Some("viewOn") if !matches!(value, Bson::Null | Bson::Undefined) => {
-                    let value = value.as_str().ok_or_else(|| {
-                        crate::ddl_request::wrong_type(&format!("{name}.viewOn"), value, "string")
-                    })?;
-                    if value.is_empty() {
-                        return Err(Error::bad_value("'viewOn' cannot be empty"));
-                    }
-                    source = Some(value.to_owned());
+    pub fn field(&mut self, key: &bson::FieldName, value: &Bson, name: &str) -> Result<()> {
+        match key.as_str() {
+            Some("viewOn") if !matches!(value, Bson::Null | Bson::Undefined) => {
+                let value = value.as_str().ok_or_else(|| {
+                    crate::ddl_request::wrong_type(&format!("{name}.viewOn"), value, "string")
+                })?;
+                if value.is_empty() {
+                    return Err(Error::bad_value("'viewOn' cannot be empty"));
                 }
-                Some("pipeline") if !matches!(value, Bson::Null | Bson::Undefined) => {
-                    let values = value.as_array().ok_or_else(|| {
-                        crate::ddl_request::wrong_type(&format!("{name}.pipeline"), value, "array")
-                    })?;
-                    for (index, value) in values.iter().enumerate() {
-                        if value.as_document().is_none() {
-                            return Err(crate::ddl_request::wrong_type(
-                                &format!("{name}.pipeline.{index}"),
-                                value,
-                                "object",
-                            ));
-                        }
-                    }
-                    pipeline = Some(values.clone());
-                }
-                _ => (),
+                self.source = Some(value.to_owned());
             }
+            Some("pipeline") if !matches!(value, Bson::Null | Bson::Undefined) => {
+                let values = value.as_array().ok_or_else(|| {
+                    crate::ddl_request::wrong_type(&format!("{name}.pipeline"), value, "array")
+                })?;
+                for (index, value) in values.iter().enumerate() {
+                    if value.as_document().is_none() {
+                        return Err(crate::ddl_request::wrong_type(
+                            &format!("{name}.pipeline.{index}"),
+                            value,
+                            "object",
+                        ));
+                    }
+                }
+                self.pipeline = Some(values.clone());
+            }
+            _ => (),
         }
-        if name == "create" && source.is_none() && pipeline.is_some() {
+        Ok(())
+    }
+
+    pub fn parse(command: &Document, name: &str) -> Result<Self> {
+        let mut options = Self::default();
+        for (key, value) in command {
+            options.field(key, value, name)?;
+        }
+        if name == "create" && options.source.is_none() && options.pipeline.is_some() {
             return Err(Error::new(
                 72,
                 "InvalidOptions",
                 "'pipeline' requires 'viewOn' to also be specified",
             ));
         }
-        Ok(Self { source, pipeline })
+        Ok(options)
     }
 }
 

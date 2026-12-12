@@ -91,6 +91,29 @@ impl Cursor {
         self.resolve_index(index)
     }
 
+    pub fn resolve_automatic_index(&mut self, index: Index) -> Result<()> {
+        self.query.prepare_secondary_expression_constants(&index)?;
+        if let Some(sort) = &self.sort {
+            if crate::secondary_sort_trial::fallback(&index, &self.query, sort)?.is_some() {
+                self.trial = Some(crate::secondary_sort_trial::executor(
+                    &index,
+                    &self.query,
+                    sort,
+                    crate::plan_trial::Output::Find {
+                        query: Box::new(self.query.clone()),
+                        projection: Box::new(self.projection.clone()),
+                    },
+                    Vec::new(),
+                    self.allow_disk,
+                )?);
+                self.sort = None;
+                self.index = Some(index);
+                return Ok(());
+            }
+        }
+        self.resolve_index(index)
+    }
+
     pub fn resolve_index(&mut self, index: Index) -> Result<()> {
         if index
             .paths

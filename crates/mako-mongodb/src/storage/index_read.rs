@@ -86,13 +86,15 @@ impl DocumentTransaction<'_> {
             let plan = crate::secondary_bounds::Plan::new(&index, query)?;
             let ordered = crate::secondary_scan::index_order(&index, sort, &plan)?.is_some()
                 || crate::secondary_merge::Merge::plan(&index, &plan, sort).is_some();
-            if bounded || ordered {
+            let fallback =
+                bounded && crate::secondary_sort_trial::fallback(&index, query, sort)?.is_some();
+            if bounded || ordered || fallback {
                 candidates += 1;
                 if candidates > 1 {
                     return Ok(None);
                 }
             }
-            if ordered {
+            if ordered || fallback {
                 selected = Some(index);
             }
         }

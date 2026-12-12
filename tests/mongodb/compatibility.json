@@ -68,7 +68,7 @@
         "general group includes twelve basic/statistical accumulators plus firstN, lastN, minN, maxN, top, bottom, topN, bottomN, median and percentile; remaining accumulator operators, distinct/first/last and covered-count plans, full optimizer/resource/concurrency and distributed semantics remain incomplete",
         "command let supports sequential constants, CURRENT rebinding and dotted traversal; full expression availability, error payload, resource and cross-command variable audit remains open",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
-        "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
+        "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 114 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
@@ -459,7 +459,18 @@
         "tests/mongodb/random_context_cases.py",
         "tests/mongodb/random_update_cases.py",
         "tests/mongodb/random_driver.mjs",
-        "crates/mako-mongodb/src/expression_random.rs"
+        "crates/mako-mongodb/src/expression_random.rs",
+        "tests/mongodb/index_modify_visibility_cases.py",
+        "tests/mongodb/index_modify_phase_cases.py",
+        "tests/mongodb/index_modify_selection_cases.py",
+        "tests/mongodb/index_modify_ttl_cases.py",
+        "tests/mongodb/index_modify_cursor_cases.py",
+        "tests/mongodb/index_modify_mixed_cases.py",
+        "tests/mongodb/index_sort_trial_cases.py",
+        "tests/mongodb/index_modify_driver.mjs",
+        "tests/mongodb/index_modify_provenance.json",
+        "crates/mako-mongodb/src/index_modify.rs",
+        "crates/mako-mongodb/src/storage/index_modify.rs"
       ]
     },
     "analyzeShardKey": {
@@ -598,8 +609,8 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collmod/",
       "gaps": [
-        "Index modification, validation, collection options and complete command validation and resource audits remain pending. The retained automatic_sort_hide_pending cases are not yet enabled.",
-        "Remaining view options, nonbinary collation, protected catalog writes, authorization, cancellation and distributed view resolution remain unaudited."
+        "Unique conversion, prepareUnique, forceNonUnique, unfinished builds, protected catalog and remaining index-option validation and resource audits remain pending.",
+        "Collection options and document validation, nonbinary view collation, authorization, cancellation and distributed execution remain unaudited."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -616,7 +627,18 @@
         "tests/mongodb/view_random_provenance.json",
         "crates/mako-mongodb/src/view.rs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/document_views.rs"
+        "crates/mako-mongodb/src/document_views.rs",
+        "tests/mongodb/index_modify_visibility_cases.py",
+        "tests/mongodb/index_modify_phase_cases.py",
+        "tests/mongodb/index_modify_selection_cases.py",
+        "tests/mongodb/index_modify_ttl_cases.py",
+        "tests/mongodb/index_modify_cursor_cases.py",
+        "tests/mongodb/index_modify_mixed_cases.py",
+        "tests/mongodb/index_sort_trial_cases.py",
+        "tests/mongodb/index_modify_driver.mjs",
+        "tests/mongodb/index_modify_provenance.json",
+        "crates/mako-mongodb/src/index_modify.rs",
+        "crates/mako-mongodb/src/storage/index_modify.rs"
       ]
     },
     "collStats": {
@@ -890,7 +912,19 @@
         "tests/mongodb/ttl_context_provenance.json",
         "tests/mongodb/view_catalog_cases.py",
         "tests/mongodb/view_driver.mjs",
-        "crates/mako-mongodb/src/storage/views.rs"
+        "crates/mako-mongodb/src/storage/views.rs",
+        "tests/mongodb/index_modify_visibility_cases.py",
+        "tests/mongodb/index_modify_phase_cases.py",
+        "tests/mongodb/index_modify_selection_cases.py",
+        "tests/mongodb/index_modify_ttl_cases.py",
+        "tests/mongodb/index_modify_cursor_cases.py",
+        "tests/mongodb/index_modify_mixed_cases.py",
+        "tests/mongodb/index_sort_trial_cases.py",
+        "tests/mongodb/index_modify_driver.mjs",
+        "tests/mongodb/automatic_sort_cases.py",
+        "tests/mongodb/index_modify_provenance.json",
+        "crates/mako-mongodb/src/index_modify.rs",
+        "crates/mako-mongodb/src/storage/index_modify.rs"
       ]
     },
     "createRole": {
@@ -1260,7 +1294,19 @@
         "tests/mongodb/ddl_concern_observations_provenance.json",
         "tests/mongodb/view_catalog_cases.py",
         "tests/mongodb/view_driver.mjs",
-        "crates/mako-mongodb/src/storage/views.rs"
+        "crates/mako-mongodb/src/storage/views.rs",
+        "tests/mongodb/index_modify_visibility_cases.py",
+        "tests/mongodb/index_modify_phase_cases.py",
+        "tests/mongodb/index_modify_selection_cases.py",
+        "tests/mongodb/index_modify_ttl_cases.py",
+        "tests/mongodb/index_modify_cursor_cases.py",
+        "tests/mongodb/index_modify_mixed_cases.py",
+        "tests/mongodb/index_sort_trial_cases.py",
+        "tests/mongodb/index_modify_driver.mjs",
+        "tests/mongodb/automatic_sort_cases.py",
+        "tests/mongodb/index_modify_provenance.json",
+        "crates/mako-mongodb/src/index_modify.rs",
+        "crates/mako-mongodb/src/storage/index_modify.rs"
       ]
     },
     "dropRole": {
@@ -1369,7 +1415,7 @@
         "complete compound-bound resource audit, including transient encoding allocations and spill I/O failures",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
         "remaining diagnostic payload and phase audit beyond tested scans, explicit index plans, cold/cached trials and cursor continuations",
-        "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 144 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
+        "automatic sorted scans support a single eligible ordinary or sparse index and suffix merges; competing identifier, multikey and multiple-index trials and cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 114 current mismatches, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits",
@@ -1694,7 +1740,18 @@
         "tests/mongodb/random_update_cases.py",
         "tests/mongodb/random_driver.mjs",
         "crates/mako-mongodb/src/expression_random.rs",
-        "crates/mako-mongodb/src/aggregate_lookup.rs"
+        "crates/mako-mongodb/src/aggregate_lookup.rs",
+        "tests/mongodb/index_modify_visibility_cases.py",
+        "tests/mongodb/index_modify_phase_cases.py",
+        "tests/mongodb/index_modify_selection_cases.py",
+        "tests/mongodb/index_modify_ttl_cases.py",
+        "tests/mongodb/index_modify_cursor_cases.py",
+        "tests/mongodb/index_modify_mixed_cases.py",
+        "tests/mongodb/index_sort_trial_cases.py",
+        "tests/mongodb/index_modify_driver.mjs",
+        "tests/mongodb/index_modify_provenance.json",
+        "crates/mako-mongodb/src/index_modify.rs",
+        "crates/mako-mongodb/src/storage/index_modify.rs"
       ]
     },
     "findAndModify": {
@@ -2102,7 +2159,19 @@
         "tests/mongodb/raw_field_name_observations_provenance.json",
         "tests/mongodb/view_catalog_cases.py",
         "tests/mongodb/view_driver.mjs",
-        "crates/mako-mongodb/src/storage/views.rs"
+        "crates/mako-mongodb/src/storage/views.rs",
+        "tests/mongodb/index_modify_visibility_cases.py",
+        "tests/mongodb/index_modify_phase_cases.py",
+        "tests/mongodb/index_modify_selection_cases.py",
+        "tests/mongodb/index_modify_ttl_cases.py",
+        "tests/mongodb/index_modify_cursor_cases.py",
+        "tests/mongodb/index_modify_mixed_cases.py",
+        "tests/mongodb/index_sort_trial_cases.py",
+        "tests/mongodb/index_modify_driver.mjs",
+        "tests/mongodb/automatic_sort_cases.py",
+        "tests/mongodb/index_modify_provenance.json",
+        "crates/mako-mongodb/src/index_modify.rs",
+        "crates/mako-mongodb/src/storage/index_modify.rs"
       ]
     },
     "listShards": {
@@ -6751,7 +6820,8 @@
     "$dateFromString passes 48140 newly registered comparisons, 219389 distinct targeted Python checks, 362 native tests and 76 Node scenarios. The parser fixture contains 591 distinct reference inputs and 875 external kernel comparisons use guarded input lengths. Full expectation 1567910 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_from_string_provenance.json.",
     "$dateToString passes 50740 new comparisons, 270129 distinct targeted Python checks, 363 native tests and 77 Node scenarios. The full expectation is 1618650 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/date_to_string_provenance.json.",
     "Calendar arithmetic, date differences, date truncation and hashed-key expressions pass 335868 new comparisons, 605997 distinct targeted Python checks, 370 native tests and 81 Node scenarios. The registered full expectation is 1954518 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/calendar_hash_provenance.json.",
-    "Ordinary views and $rand pass 15792 new comparisons, 70135 distinct targeted Python checks, 375 native tests and 83 Node scenarios. The registered full expectation is 1970310 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/view_random_provenance.json."
+    "Ordinary views and $rand pass 15792 new comparisons, 70135 distinct targeted Python checks, 375 native tests and 83 Node scenarios. The registered full expectation is 1970310 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/view_random_provenance.json.",
+    "Ordinary ready-index visibility and TTL modifications pass 4771 new comparisons, 16 newly enabled automatic-sort cursor cases, 57068 distinct targeted Python checks, 378 native tests and 84 Node scenarios. The registered full expectation is 1975097 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_modify_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

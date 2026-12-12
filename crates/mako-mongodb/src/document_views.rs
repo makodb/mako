@@ -1,4 +1,4 @@
-//! View DDL uses the same durable transaction as its system.views record.
+//! View definitions and collection options change in durable catalog transactions.
 use super::*;
 
 impl Context {
@@ -45,14 +45,12 @@ impl Context {
         Ok(doc! {"ok":1.0})
     }
 
-    pub(super) fn modify_view(&mut self, command: &Document) -> Result<Document> {
-        crate::ddl_request::fields(
-            command,
-            "collMod",
-            &["collMod", "viewOn", "pipeline", "writeConcern"],
-        )?;
+    pub(super) fn modify_namespace(&mut self, command: &Document) -> Result<Document> {
+        let request = crate::index_modify::Request::parse(command)?;
         let collection = crate::ddl_request::collection(command, "collMod")?;
-        let options = crate::view::Options::parse(command, "collMod")?;
+        let deadline = crate::read_metadata::deadline(command)?;
+        crate::operation::set_deadline(deadline);
+        crate::session_cache::check_interrupt()?;
         crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
@@ -64,36 +62,24 @@ impl Context {
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         self.engine.store.transaction(&mut self.worker, |tx| {
             let Some(mut definition) = tx.view_definition(database, collection)? else {
-                if tx.collection_generation(database, collection)?.is_none() {
-                    return Err(Error::new(26, "NamespaceNotFound", "ns does not exist"));
-                }
-                if options.source.is_some() {
-                    return Err(Error::new(
-                        72,
-                        "InvalidOptions",
-                        "option only supported on a view: viewOn",
-                    ));
-                }
-                if options.pipeline.is_some() {
-                    return Err(Error::new(
-                        72,
-                        "InvalidOptions",
-                        "option only supported on a view: pipeline",
-                    ));
-                }
-                return Ok(());
+                return tx.modify_collection(database, collection, &request);
             };
-            if let Some(source) = options.source {
+            if request.index.is_some() {
+                return Err(crate::index_modify::invalid(
+                    "option not supported on a view: index",
+                ));
+            }
+            if let Some(source) = request.view.source {
                 definition.source = source;
             }
-            if let Some(pipeline) = options.pipeline {
+            if let Some(pipeline) = request.view.pipeline {
                 definition.pipeline = pipeline;
             }
             definition.validate_source()?;
             definition.validate_pipeline(database, &context)?;
-            tx.modify_view(database, &definition)
-        })?;
-        Ok(doc! {"ok":1.0})
+            tx.modify_view(database, &definition)?;
+            Ok(doc! {"ok":1.0})
+        })
     }
 
     pub(super) fn find_view(&mut self, command: &Document) -> Result<Document> {
@@ -201,22 +187,28 @@ impl Context {
 }
 
 // Parse view-conversion options in command field order, before query parsing.
+pub(super) fn is_find_field(key: &bson::FieldName) -> bool {
+    key.as_str().is_some_and(|name| {
+        matches!(
+            name,
+            "min"
+                | "max"
+                | "returnKey"
+                | "showRecordId"
+                | "noCursorTimeout"
+                | "allowPartialResults"
+                | "tailable"
+                | "awaitData"
+                | "oplogReplay"
+        )
+    })
+}
+
 pub(super) fn find_field(command: &Document, key: &bson::FieldName, value: &Bson) -> Result<bool> {
     let Some(name) = key.as_str() else {
         return Ok(false);
     };
-    let extra = matches!(
-        name,
-        "min"
-            | "max"
-            | "returnKey"
-            | "showRecordId"
-            | "noCursorTimeout"
-            | "allowPartialResults"
-            | "tailable"
-            | "awaitData"
-            | "oplogReplay"
-    );
+    let extra = is_find_field(key);
     if extra && name != "allowPartialResults" && command.get_bool("apiStrict").unwrap_or(false) {
         return Err(Error::new(
             323,

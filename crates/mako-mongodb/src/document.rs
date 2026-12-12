@@ -871,7 +871,7 @@ impl Context {
             "bulkWrite" => self.bulk_write(command),
             "findAndModify" | "findandmodify" => self.find_modify(command),
             "create" => self.create_namespace(command),
-            "collMod" => self.modify_view(command),
+            "collMod" => self.modify_namespace(command),
             "insert" => self.insert(command),
             "update" => self.update(command),
             "find" => self.find(command, raw, None),
@@ -1895,8 +1895,8 @@ impl Context {
         ];
         let mut unsupported = None;
         let mut view_option = None;
-        for (key, value) in command {
-            if views::find_field(command, key, value)? {
+        for (key, _) in command {
+            if views::is_find_field(key) {
                 view_option.get_or_insert(key);
             } else if key == "writeConcern" && explain.is_some() {
                 continue;
@@ -1908,8 +1908,6 @@ impl Context {
                         format!("unsupported field '{key}'"),
                     )
                 });
-            } else if key == "maxTimeMS" {
-                crate::read_deadline::idl("find", value)?;
             } else {
                 crate::ddl_request::field("FindCommandRequest", key, allowed)?;
             }
@@ -1930,7 +1928,9 @@ impl Context {
         let mut single_batch = false;
         let mut hint = Hint::None;
         for (field, value) in command {
+            views::find_field(command, field, value)?;
             match field.as_str() {
+                Some("maxTimeMS") => crate::read_deadline::idl("find", value)?,
                 Some("filter") => {
                     filter = value.as_document().ok_or_else(|| {
                         Error::new(
@@ -2222,7 +2222,7 @@ impl Context {
                                 *allow_disk,
                                 false,
                             );
-                            source.resolve_index(index)?;
+                            source.resolve_automatic_index(index)?;
                             cursor.source = CursorSource::Secondary(Box::new(source));
                         }
                     }

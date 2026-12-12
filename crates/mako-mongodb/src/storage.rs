@@ -32,6 +32,7 @@ mod find_modify;
 pub(crate) use deletion::DeleteCursor;
 mod index_build;
 mod index_drop;
+mod index_modify;
 #[cfg(test)]
 mod index_multikey;
 mod index_read;
@@ -1050,7 +1051,16 @@ impl DocumentTransaction<'_> {
     ) -> Result<(String, Snapshot)> {
         let (name, metadata) = self
             .resolve_collection_target(database, target)?
-            .ok_or_else(|| Error::new(26, "NamespaceNotFound", "collection does not exist"))?;
+            .ok_or_else(|| {
+                let crate::index_catalog::Target::Name(name) = target else {
+                    unreachable!("missing UUID targets fail during resolution")
+                };
+                Error::new(
+                    26,
+                    "NamespaceNotFound",
+                    format!("ns does not exist: {database}.{name}"),
+                )
+            })?;
         let root = Tree::new(&mut self.inner, self.table, metadata.id, true).root()?;
         if !root.is_some_and(|root| root.ready) {
             return Err(Error::new(

@@ -1,4 +1,4 @@
-//! Cold trials for nonblocking FETCH/IXSCAN alternatives on one hinted index.
+//! Cold secondary-plan trials, including blocking and ordered sort alternatives.
 use crate::{
     cursor_batch::Budget,
     error::{Error, Result},
@@ -34,10 +34,14 @@ struct Candidate {
     cardinality: Vec<Cardinality>,
     results: VecDeque<Row>,
     failed: bool,
+    sort: Option<crate::secondary_sort_trial::Blocking>,
 }
 
 impl Candidate {
     fn exhausted(&self) -> bool {
+        if let Some(sort) = &self.sort {
+            return sort.exhausted();
+        }
         self.limit == Some(0)
             || self
                 .cardinality
@@ -57,20 +61,23 @@ impl Candidate {
         if self.exhausted() {
             return Ok(Step::Eof);
         }
-        let (key, record) = match self.scan.work(tx, index, slots)? {
-            Step::Advanced(entry) => entry,
-            Step::NeedTime => return Ok(Step::NeedTime),
-            Step::Eof => return Ok(Step::Eof),
-        };
-        let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
-            return Ok(Step::NeedTime);
-        };
-        self.fetched += 1;
-        // Multikey eligibility keeps inexact covered predicates on FETCH.
-        // Assigned exact predicates may be rechecked against the fetched row.
-        if !self.filter.matches(&document)? {
+        if self.sort.as_ref().is_some_and(|sort| sort.loading()) {
+            let step = self.fetch(tx, index, slots)?;
+            self.sort.as_mut().unwrap().load(step)?;
             return Ok(Step::NeedTime);
         }
+        let document = if let Some(sort) = &mut self.sort {
+            let Some(document) = sort.next()? else {
+                return Ok(Step::Eof);
+            };
+            document
+        } else {
+            match self.fetch(tx, index, slots)? {
+                Step::Advanced(document) => document,
+                Step::NeedTime => return Ok(Step::NeedTime),
+                Step::Eof => return Ok(Step::Eof),
+            }
+        };
         if self.skip != 0 {
             self.skip -= 1;
             return Ok(Step::NeedTime);
@@ -91,11 +98,34 @@ impl Candidate {
         output.apply(document).map(Step::Advanced)
     }
 
+    fn fetch(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        index: &Index,
+        slots: &mut Slots,
+    ) -> Result<Step<Document>> {
+        let (key, record) = match self.scan.work(tx, index, slots)? {
+            Step::Advanced(entry) => entry,
+            Step::NeedTime => return Ok(Step::NeedTime),
+            Step::Eof => return Ok(Step::Eof),
+        };
+        let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
+            return Ok(Step::NeedTime);
+        };
+        self.fetched += 1;
+        // Multikey eligibility keeps inexact covered predicates on FETCH.
+        // Assigned exact predicates may be rechecked against the fetched row.
+        if !self.filter.matches(&document)? {
+            return Ok(Step::NeedTime);
+        }
+        Ok(Step::Advanced(document))
+    }
+
     fn score(&self) -> f64 {
         let advanced = self.results.len();
         let epsilon = (1.0 / (10 * advanced.max(1)) as f64).min(0.0001);
         1.0 + advanced as f64 / self.works.max(1) as f64
-            + 2.0 * epsilon
+            + (1.0 + f64::from(self.sort.is_none())) * epsilon
             + f64::from(self.exhausted())
     }
 }
@@ -159,6 +189,7 @@ impl Executor {
                     cardinality: cardinality.clone(),
                     results: VecDeque::new(),
                     failed: false,
+                    sort: None,
                 })
                 .collect(),
             rows: Rows::new(),
@@ -169,6 +200,17 @@ impl Executor {
             prepared: false,
             replay: None,
         }
+    }
+
+    pub fn with_blocking_sort(
+        mut self,
+        position: usize,
+        sort: crate::sort::Sort,
+        allow_disk: bool,
+    ) -> Self {
+        self.candidates[position].sort =
+            Some(crate::secondary_sort_trial::Blocking::new(sort, allow_disk));
+        self
     }
 
     pub fn replay_after_selection(&mut self) {
@@ -294,6 +336,9 @@ impl Executor {
             candidate.cardinality = cardinality;
             candidate.skip = skip;
             candidate.limit = limit;
+            if let Some(sort) = &mut candidate.sort {
+                sort.start(skip, limit, &candidate.cardinality);
+            }
             candidate.results.clear();
             self.rows = Rows::new();
             self.slots = Slots::new(1);
@@ -315,6 +360,9 @@ impl Executor {
         for candidate in &mut self.candidates {
             candidate.skip = skip;
             candidate.limit = limit;
+            if let Some(sort) = &mut candidate.sort {
+                sort.start(skip, limit, &candidate.cardinality);
+            }
         }
         let result_budget = limit.unwrap_or(MAX_RESULTS).min(self.result_budget);
         let mut max_works = MIN_WORKS;
@@ -442,6 +490,17 @@ impl Executor {
         mut budget: Budget,
     ) -> Result<(Vec<Document>, bool)> {
         debug_assert!(self.prepared);
+        // A blocking sort absorbs its limit. A subsequent empty getMore must
+        // still pull that stage once to discover EOF after its last full batch.
+        if size == 0
+            && self.candidates[0].sort.is_some()
+            && self.candidates[0].limit == Some(0)
+            && self.candidates[0].results.is_empty()
+            && self.pending.is_none()
+        {
+            let value = self.next(tx, index)?;
+            debug_assert!(value.is_none());
+        }
         let mut batch = Vec::new();
         while batch.len() < size {
             let Some(value) = self.next(tx, index)? else {
@@ -521,6 +580,149 @@ mod tests {
     #[test]
     fn secondary_predicate_trials_match_reference_work_and_winners() {
         run_fixture(include_str!("../tests/fixtures/secondary_predicates.hex"));
+    }
+
+    #[test]
+    fn blocking_sort_trials_match_reference_work_and_winner() {
+        for (number, line) in include_str!("../tests/fixtures/index_sort_trials.hex")
+            .lines()
+            .enumerate()
+        {
+            let bytes: Vec<_> = (0..line.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                .collect();
+            let case = crate::codec::decode(&bytes).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            for id in 0..case.get_i32("count").unwrap() {
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.insert(
+                            "sort_trials",
+                            "rows",
+                            &doc! {"_id":id,"key":[id,id+1000],"aux":0},
+                        )
+                    })
+                    .unwrap();
+            }
+            let definition =
+                crate::index_spec::normalize(&doc! {"key":{"key":1},"name":"candidate"}).unwrap();
+            store
+                .create_indexes(&mut worker, "sort_trials", "rows", &[definition])
+                .unwrap();
+            store
+                .read_transaction(&mut worker, |tx| {
+                    let index = tx
+                        .resolve_secondary_hint("sort_trials", "rows", &"candidate".into(), false)?
+                        .unwrap();
+                    let query = Query::parse(case.get_document("query").unwrap())?;
+                    let sort =
+                        crate::sort::Sort::parse(case.get_document("sort").unwrap())?.unwrap();
+                    let limit = case.get_i32("limit").unwrap();
+                    let limit = (limit != 0).then_some(limit as usize);
+                    let mut executor = crate::secondary_sort_trial::executor(
+                        &index,
+                        &query,
+                        &sort,
+                        Output::Find {
+                            query: Box::new(query.clone()),
+                            projection: Box::new(Projection::parse(&doc! {})?),
+                        },
+                        Vec::new(),
+                        true,
+                    )?;
+                    executor.run_trials(tx, &[&index], "sort_trials", "rows", 0, limit)?;
+                    assert_eq!(
+                        executor.candidates.len(),
+                        case.get_array("plans").unwrap().len()
+                    );
+                    for expected in case.get_array("plans").unwrap() {
+                        let expected = expected.as_document().unwrap();
+                        let candidate = executor
+                            .candidates
+                            .iter()
+                            .find(|candidate| {
+                                candidate.sort.is_some() == expected.get_bool("sort").unwrap()
+                            })
+                            .unwrap();
+                        let count = |name| expected.get_i32(name).unwrap() as usize;
+                        assert_eq!(
+                            (
+                                candidate.works,
+                                candidate.results.len(),
+                                candidate.exhausted(),
+                                candidate.fetched,
+                                candidate.scan.stats.keys,
+                                candidate.scan.stats.seeks,
+                                candidate.scan.stats.duplicates
+                            ),
+                            (
+                                count("works"),
+                                count("advanced"),
+                                expected.get_bool("eof").unwrap(),
+                                count("fetched"),
+                                count("keys"),
+                                count("seeks"),
+                                count("duplicates")
+                            ),
+                            "case {number}"
+                        );
+                    }
+                    assert_eq!(
+                        executor.candidates[executor.best_candidate()]
+                            .sort
+                            .is_some(),
+                        case.get_bool("winningSort").unwrap()
+                    );
+                    let mut cursor = crate::secondary_sort_trial::executor(
+                        &index,
+                        &query,
+                        &sort,
+                        Output::Find {
+                            query: Box::new(query.clone()),
+                            projection: Box::new(Projection::parse(&doc! {})?),
+                        },
+                        Vec::new(),
+                        true,
+                    )?;
+                    cursor.prepare(tx, &index, "sort_trials", "rows", 0, limit)?;
+                    let mut remaining = limit;
+                    let mut batches = Vec::new();
+                    let mut first = true;
+                    loop {
+                        let size = if first {
+                            0
+                        } else {
+                            remaining.map_or(1, |count| count.min(1))
+                        };
+                        let (batch, more) = cursor.page(tx, &index, size, Budget::find(first))?;
+                        if let Some(remaining) = &mut remaining {
+                            *remaining -= batch.len();
+                        }
+                        batches.push(Bson::Array(vec![
+                            Bson::Int32(batch.len() as i32),
+                            Bson::Boolean(more),
+                        ]));
+                        if !more {
+                            break;
+                        }
+                        first = false;
+                        assert!(
+                            batches.len() <= case.get_i32("count").unwrap() as usize + 2,
+                            "cursor did not close in case {number}"
+                        );
+                    }
+                    assert_eq!(
+                        &batches,
+                        case.get_array("batches").unwrap(),
+                        "batch lifetime case {number}"
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        }
     }
 
     fn run_fixture(fixture: &str) {

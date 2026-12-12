@@ -468,6 +468,10 @@ impl Sorting {
         self.encoded_keys = true;
     }
 
+    pub fn allows_disk(&self) -> bool {
+        self.allow_disk
+    }
+
     pub fn index_pattern(&self) -> Option<&Sort> {
         (!self.has_metadata).then_some(&self.pattern)
     }

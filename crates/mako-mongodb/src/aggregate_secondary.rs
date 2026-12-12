@@ -18,14 +18,45 @@ pub(super) struct Secondary {
 }
 
 impl Secondary {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         index: Index,
         query: &Query,
         sort: Option<&crate::sort::Sort>,
         allow_trials: bool,
+        automatic: bool,
+        allow_disk: bool,
         output: crate::plan_trial::Output,
         cardinality: Vec<crate::plan_trial::Cardinality>,
     ) -> Result<(Self, bool, Option<Query>)> {
+        if automatic {
+            if let Some(sort) = sort {
+                if crate::secondary_sort_trial::fallback(&index, query, sort)?.is_some() {
+                    let trial = crate::secondary_sort_trial::executor(
+                        &index,
+                        query,
+                        sort,
+                        output,
+                        cardinality,
+                        allow_disk,
+                    )?;
+                    return Ok((
+                        Self {
+                            index,
+                            scan: None,
+                            positions: Slots::new(1),
+                            merge: None,
+                            trial: Some(trial),
+                            prefetch_count: false,
+                            count_cache: None,
+                            sort_components: None,
+                        },
+                        true,
+                        None,
+                    ));
+                }
+            }
+        }
         let bounds = crate::secondary_bounds::Plan::new(&index, query)?;
         let dedup = index
             .paths
@@ -388,6 +419,12 @@ impl Pipeline {
             &query,
             sort,
             self.source_sort.is_none() || sort.is_some(),
+            !hint.explicit(),
+            self.source_sort
+                .is_none_or(|position| match &self.stages[position] {
+                    Stage::Sort(sort) => sort.allows_disk(),
+                    _ => unreachable!(),
+                }),
             output,
             cardinality,
         )?;
