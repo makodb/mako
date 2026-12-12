@@ -22,6 +22,12 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The latest integrated C inventory has 126 exported functions on both engines.
+It still lacks 152 reference functions and three globals; seven backup and
+serialization entry points still abort. There are 41 declaration differences
+to review. These gaps remain required work. See the
+[current C inventory](../testing/turso-sql/c-api-symbols.md).
+
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate
 callbacks during schema retry. A full model run also exposed a selected-table
@@ -448,7 +454,7 @@ the audit verifies source, library, binary and log identities. The zero-BLOB
 run started after this audit.
 The two full 61-case main/TEMP callback probes each retain one local-storage
 difference: direct ROLLBACK returns BUSY with a paused RETURNING statement.
-The frontend inventory still has 152
+The inventory at that checkpoint had 152
 missing reference functions, three missing globals and eight aborting stubs.
 Nested connection-wide allocation-failure handling remains open. Mainline fetch
 64 found `ad12db5ee` already included; no merge was required.
@@ -643,9 +649,9 @@ checks pass on both engines, including strict owned Clippy and production
 dependency checks. The following fixture-import fix now preserves raw TEXT
 bytes in this worktree and passes the complete corpus-unit suite and strict
 corpus Clippy on both engines, after a retained failure at the old UTF-8 check.
-The refreshed [symbol inventory](../testing/turso-sql/c-api-symbols.md) records
-159 missing functions and three missing globals against the current pinned
-reference build, nine aborting stubs, and 43 declaration differences.
+The retained BLOB symbol inventory recorded 159 missing functions and three
+missing globals against the pinned reference build, nine aborting stubs, and
+43 declaration differences. The current inventory is linked above.
 
 The next [isolated draft](../testing/turso-sql/runtime-limits.md) addresses
 `sqlite3_limit`. Twelve probe groups against
