@@ -470,7 +470,16 @@
         "tests/mongodb/index_modify_driver.mjs",
         "tests/mongodb/index_modify_provenance.json",
         "crates/mako-mongodb/src/index_modify.rs",
-        "crates/mako-mongodb/src/storage/index_modify.rs"
+        "crates/mako-mongodb/src/storage/index_modify.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "analyzeShardKey": {
@@ -632,7 +641,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collmod/",
       "gaps": [
-        "Remaining validator syntax, diagnostic bounds, protected namespaces and combined option precedence need further audits. JSON Schema keywords beyond required, properties and bsonType remain incomplete.",
+        "Remaining validator syntax, diagnostic bounds, protected namespaces and combined option precedence need further audits. Schema keywords have captured coverage, with remaining BSON and resource audits pending.",
         "Unfinished index builds, other collection options, nonbinary view collation, authorization and distributed execution remain pending."
       ],
       "evidence": [
@@ -683,7 +692,16 @@
         "tests/mongodb/collection_validator_driver.mjs",
         "tests/mongodb/collection_validator_provenance.json",
         "crates/mako-mongodb/src/collection_validator.rs",
-        "crates/mako-mongodb/src/storage/collection_validation.rs"
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "collStats": {
@@ -867,7 +885,16 @@
         "tests/mongodb/view_random_provenance.json",
         "crates/mako-mongodb/src/view.rs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/document_views.rs"
+        "crates/mako-mongodb/src/document_views.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "create": {
@@ -914,7 +941,16 @@
         "tests/mongodb/collection_validator_driver.mjs",
         "tests/mongodb/collection_validator_provenance.json",
         "crates/mako-mongodb/src/collection_validator.rs",
-        "crates/mako-mongodb/src/storage/collection_validation.rs"
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "createIndexes": {
@@ -1186,7 +1222,16 @@
         "tests/mongodb/write_expression_cache_observations_provenance.json",
         "tests/mongodb/view_catalog_cases.py",
         "tests/mongodb/view_driver.mjs",
-        "crates/mako-mongodb/src/storage/views.rs"
+        "crates/mako-mongodb/src/storage/views.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "distinct": {
@@ -1249,7 +1294,16 @@
         "tests/mongodb/view_random_provenance.json",
         "crates/mako-mongodb/src/view.rs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/document_views.rs"
+        "crates/mako-mongodb/src/document_views.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "drop": {
@@ -1822,7 +1876,16 @@
         "tests/mongodb/index_modify_driver.mjs",
         "tests/mongodb/index_modify_provenance.json",
         "crates/mako-mongodb/src/index_modify.rs",
-        "crates/mako-mongodb/src/storage/index_modify.rs"
+        "crates/mako-mongodb/src/storage/index_modify.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "findAndModify": {
@@ -1898,7 +1961,16 @@
         "tests/mongodb/collection_validator_driver.mjs",
         "tests/mongodb/collection_validator_provenance.json",
         "crates/mako-mongodb/src/collection_validator.rs",
-        "crates/mako-mongodb/src/storage/collection_validation.rs"
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "flushRouterConfig": {
@@ -2061,7 +2133,16 @@
         "tests/mongodb/collection_validator_driver.mjs",
         "tests/mongodb/collection_validator_provenance.json",
         "crates/mako-mongodb/src/collection_validator.rs",
-        "crates/mako-mongodb/src/storage/collection_validation.rs"
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "invalidateUserCache": {
@@ -2962,7 +3043,16 @@
         "tests/mongodb/collection_validator_driver.mjs",
         "tests/mongodb/collection_validator_provenance.json",
         "crates/mako-mongodb/src/collection_validator.rs",
-        "crates/mako-mongodb/src/storage/collection_validation.rs"
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
       ]
     },
     "updateRole": {
@@ -3281,8 +3371,24 @@
       ]
     },
     "$jsonSchema": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonschema/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonschema/",
+      "evidence": [
+        "tests/mongodb/schema_keyword_parser_cases.py",
+        "tests/mongodb/schema_keyword_value_cases.py",
+        "tests/mongodb/schema_keyword_context_cases.py",
+        "tests/mongodb/schema_keyword_edge_cases.py",
+        "tests/mongodb/schema_keyword_driver.mjs",
+        "tests/mongodb/schema_keyword_provenance.json",
+        "crates/mako-mongodb/src/collection_schema.rs",
+        "crates/mako-mongodb/src/collection_schema_eval.rs",
+        "crates/mako-mongodb/src/collection_schema_equality.rs"
+      ],
+      "gaps": [
+        "Remaining BSON values, schema combinations, parser precedence, resource limits and error-size behavior need further audits.",
+        "MongoDB schema lowering, explain output, query planning and cache behavior remain incomplete.",
+        "Authorization, distributed execution and the complete operator audit remain pending."
+      ]
     },
     "$lt": {
       "status": "partial",
@@ -6992,7 +7098,8 @@
     "Ordinary ready-index visibility and TTL modifications pass 4771 new comparisons, 16 newly enabled automatic-sort cursor cases, 57068 distinct targeted Python checks, 378 native tests and 84 Node scenarios. The registered full expectation is 1975097 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_modify_provenance.json.",
     "Ready-index uniqueness preparation, conversion, dry runs and removal pass 5704 new comparisons, 64405 distinct targeted Python checks, 381 native tests and 85 Node scenarios. The registered full expectation is 1980801 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_unique_provenance.json.",
     "Session TTL repair keeps its normalized specification and ordered description consistent. The captured 72cb7e605 full-run failure is retained and recovery is verified against its stopped database. Passed 35510 distinct targeted Python checks, 383 native tests and 85 Node scenarios. The registered expectation is unchanged; complete compatibility remains false.",
-    "Collection validation passes 2773 new reference comparisons, 78091 distinct targeted Python checks, 386 native tests and 86 Node scenarios. Query validators, strict/moderate/off levels, error/warn actions and write bypass are covered by the captured matrices. JSON Schema supports initial required/properties/bsonType constraints; the standalone query operator and remaining keywords still need work. The registered full expectation is 1983574 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/collection_validator_provenance.json."
+    "Collection validation passes 2773 new reference comparisons, 78091 distinct targeted Python checks, 386 native tests and 86 Node scenarios. Query validators, strict/moderate/off levels, error/warn actions and write bypass are covered by the captured matrices. JSON Schema supports initial required/properties/bsonType constraints; the standalone query operator and remaining keywords still need work. The registered full expectation is 1983574 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/collection_validator_provenance.json.",
+    "JSON Schema execution passes 5892 new reference comparisons, 83983 distinct targeted Python checks, 389 native tests and 87 Node scenarios. The captured cases cover documented keyword families, query consumers, validation diagnostics and object-order-insensitive equality. The registered full expectation is 1989466 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_keyword_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

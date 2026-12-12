@@ -65,6 +65,7 @@ enum ParseMode<'a> {
     Nested,
     Upsert,
     Restricted,
+    ArrayFilter,
 }
 
 impl ParseMode<'_> {
@@ -99,7 +100,7 @@ impl ArrayFilter {
             let document = value
                 .as_document()
                 .ok_or_else(|| Error::new(14, "TypeMismatch", "array filter must be an object"))?;
-            let root = parse_expression(document, 0, ParseMode::Restricted)?;
+            let root = parse_expression(document, 0, ParseMode::ArrayFilter)?;
             let mut name = None;
             root.filter_identifier(&mut name)?;
             let name = name.ok_or_else(|| {
@@ -225,6 +226,7 @@ enum Expression {
     Nor(Vec<Expression>),
     Field(Arc<[bson::FieldName]>, Condition),
     Computed(Computation),
+    Schema(Arc<crate::collection_validator::schema::Schema>),
     Always(bool),
 }
 
@@ -255,6 +257,9 @@ enum Comparison {
 }
 
 impl Query {
+    pub fn validate_restricted(document: &Document) -> Result<()> {
+        parse_expression(document, 0, ParseMode::Restricted).map(|_| ())
+    }
     pub fn parse(document: &Document) -> Result<Self> {
         Self::parse_with_context(document, &Context::default().for_query(), false)
     }
@@ -548,7 +553,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                 Some("$alwaysFalse") | Some("$alwaysTrue") => {
                     expressions.push(constant_predicate(name, value)?);
                 }
-                Some("$expr") if matches!(mode, ParseMode::Restricted | ParseMode::Upsert) => {
+                Some("$expr") if matches!(mode, ParseMode::Restricted | ParseMode::ArrayFilter | ParseMode::Upsert) => {
                     return Err(Error::new(
                         224,
                         "QueryFeatureNotAllowed",
@@ -563,7 +568,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     };
                     expressions.push(Expression::Computed(Computation::parse(value, context)?));
                 }
-                Some("$where") | Some("$text") if matches!(mode, ParseMode::Restricted) => {
+                Some("$where") | Some("$text") if matches!(mode, ParseMode::Restricted | ParseMode::ArrayFilter) => {
                     return Err(Error::bad_value(
                         "special query operator is not allowed in this match context",
                     ))
@@ -575,7 +580,14 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                         "{name} is not allowed in this context"
                     )))
                 }
-                Some("$where") | Some("$text") | Some("$jsonSchema") => {
+                Some("$jsonSchema") => {
+                    if matches!(mode,ParseMode::Restricted|ParseMode::ArrayFilter) {
+                        let error=Error::new(224,"QueryFeatureNotAllowed","$jsonSchema is not allowed in this context");
+                        return Err(if matches!(mode,ParseMode::ArrayFilter) {error.with_context("Error parsing array filter")}else{error});
+                    }
+                    expressions.push(Expression::Schema(Arc::new(crate::collection_validator::schema::Schema::parse(value, depth+1)?)));
+                }
+                Some("$where") | Some("$text") => {
                     return Err(Error::unsupported(format!(
                         "query operator {name} is not implemented"
                     )))
@@ -768,7 +780,10 @@ fn parse_operators(
                     .ok_or_else(|| Error::bad_value("$elemMatch needs an object"))?;
                 if is_expression(expression)
                     && !expression.keys().next().is_some_and(|name| {
-                        matches!(name.as_str(), Some("$and") | Some("$or") | Some("$nor"))
+                        matches!(
+                            name.as_str(),
+                            Some("$and") | Some("$or") | Some("$nor") | Some("$jsonSchema")
+                        )
                     })
                 {
                     Condition::ElemValue(Box::new(parse_operators(
@@ -902,7 +917,7 @@ impl Expression {
                 }
                 *name = Some(&path[0]);
             }
-            Self::Computed(_) | Self::Always(_) => (),
+            Self::Computed(_) | Self::Schema(_) | Self::Always(_) => (),
         }
         Ok(())
     }
@@ -931,6 +946,7 @@ impl Expression {
             }
             Self::Always(value) => Ok(*value),
             Self::Computed(_) => unreachable!("array filters reject expressions"),
+            Self::Schema(schema) => Ok(schema.failures(value)?.is_empty()),
         }
     }
 
@@ -1061,6 +1077,10 @@ impl Expression {
         crate::session_cache::check_interrupt()?;
         match self {
             Self::Always(value) => Ok(*value),
+            Self::Schema(schema) => {
+                let document = document.to_value()?.materialize(crate::MAX_BSON_BYTES)?;
+                Ok(schema.failures(&document)?.is_empty())
+            }
             Self::Computed(expression) => {
                 if value.is_none() {
                     *value = Some(document.to_value()?);

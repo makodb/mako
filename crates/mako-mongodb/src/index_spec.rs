@@ -304,6 +304,21 @@ fn normalize_base(input: &Document) -> Result<Document> {
                 }
                 crate::collation::binary(value)?;
             }
+            Some("partialFilterExpression") => {
+                let filter = value
+                    .as_document()
+                    .ok_or_else(|| wrong_type(field, "an object"))?;
+                crate::query::Query::validate_restricted(filter).map_err(|error| {
+                    let mut context = b"Error in specification ".to_vec();
+                    if let Err(error) = crate::bson_diagnostic::document(&mut context, input) {
+                        return error;
+                    }
+                    error.with_context_bytes(&context)
+                })?;
+                return Err(Error::unsupported(
+                    "index option partialFilterExpression is not implemented",
+                ));
+            }
             // These require their index-specific execution or validation before
             // a definition using them can enter the supported catalog.
             _ => {

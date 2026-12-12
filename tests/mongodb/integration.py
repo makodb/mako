@@ -190,6 +190,10 @@ from collection_validator_option_cases import collection_validator_options
 from collection_validator_phase_cases import collection_validator_phases
 from collection_validator_write_cases import collection_validator_writes
 from collection_validator_error_cases import collection_validator_errors
+from schema_keyword_parser_cases import schema_keyword_parsers
+from schema_keyword_value_cases import schema_keyword_values
+from schema_keyword_context_cases import schema_keyword_contexts
+from schema_keyword_edge_cases import schema_keyword_edges
 from automatic_sort_cases import automatic_sort_hide_pending
 from facet_memory_cases import facet_memory
 from replace_diagnostic_cases import replace_diagnostics
@@ -1040,6 +1044,10 @@ def main():
                                     + index_unique_conflicts(addresses, client)
                                     + index_unique_numerics(addresses, client)
                                     + index_unique_resources(addresses, client))
+                    schema_keywords = (schema_keyword_parsers(addresses, client)
+                                             + schema_keyword_values(addresses, client)
+                                             + schema_keyword_contexts(addresses, client)
+                                             + schema_keyword_edges(addresses, client))
                     collection_validation = (collection_validator_options(addresses, client)
                                              + collection_validator_phases(addresses, client)
                                              + collection_validator_writes(addresses, client)
@@ -1868,6 +1876,7 @@ def main():
                               "python_index_modify_cases": index_modifications,
                               "python_index_unique_cases": index_unique,
                               "python_collection_validation_cases": collection_validation,
+                              "python_schema_keyword_cases": schema_keywords,
                               "python_automatic_sparse_cases": automatic_sparse,
                               "python_read_collation_cases": read_collations,
                               "python_hint_diagnostic_cases": hint_diagnostics_count,
@@ -1976,7 +1985,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_collection_validation_scenarios": 1, "node_index_unique_scenarios": 1, "node_index_modify_scenarios": 1, "node_random_scenarios": 1, "node_view_scenarios": 1, "node_date_arithmetic_scenarios": 1, "node_date_diff_scenarios": 1, "node_date_trunc_scenarios": 1, "node_hashed_index_scenarios": 1, "node_date_to_string_scenarios": 1, "node_date_from_string_scenarios": 1, "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_schema_keyword_scenarios": 1, "node_collection_validation_scenarios": 1, "node_index_unique_scenarios": 1, "node_index_modify_scenarios": 1, "node_random_scenarios": 1, "node_view_scenarios": 1, "node_date_arithmetic_scenarios": 1, "node_date_diff_scenarios": 1, "node_date_trunc_scenarios": 1, "node_hashed_index_scenarios": 1, "node_date_to_string_scenarios": 1, "node_date_from_string_scenarios": 1, "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

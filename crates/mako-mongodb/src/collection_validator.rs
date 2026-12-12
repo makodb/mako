@@ -9,7 +9,7 @@ use crate::{
 use bson::{doc, Bson, Document, FieldName};
 
 #[path = "collection_schema.rs"]
-mod schema;
+pub(crate) mod schema;
 
 pub(crate) struct Validator {
     root: Rule,
@@ -28,7 +28,7 @@ enum Rule {
         expression: Expression,
         specified: Document,
     },
-    Schema(schema::Schema),
+    Schema(Box<schema::Schema>),
 }
 
 struct Evaluation {
@@ -114,9 +114,10 @@ impl Rule {
                     expression: Expression::parse(value, context)?,
                     specified,
                 }),
-                Some("$jsonSchema") => {
-                    rules.push(Self::Schema(schema::Schema::parse(value, depth + 1)?))
-                }
+                Some("$jsonSchema") => rules.push(Self::Schema(Box::new(schema::Schema::parse(
+                    value,
+                    depth + 1,
+                )?))),
                 _ => {
                     // The shared parser owns predicate syntax, BSON comparison,
                     // dotted array traversal and restrictions on catalog queries.
@@ -270,10 +271,16 @@ impl Rule {
             }
             Self::Schema(schema) => {
                 let failures = schema.failures(&Bson::Document(document.clone()))?;
-                Ok(Evaluation {
-                    matched: failures.is_empty(),
-                    details: doc! {"operatorName":"$jsonSchema", "schemaRulesNotSatisfied":failures},
-                })
+                let matched = failures.is_empty();
+                let details = if let Some(details) = schema.constant_failure() {
+                    details
+                } else {
+                    let mut details = doc! {"operatorName":"$jsonSchema"};
+                    schema.annotate(&mut details);
+                    details.insert("schemaRulesNotSatisfied", failures);
+                    details
+                };
+                Ok(Evaluation { matched, details })
             }
             Self::Predicate {
                 query,

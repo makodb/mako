@@ -73,9 +73,9 @@ not claim full API support.
 ## Implemented subset
 
 - Collection query validators with strict/moderate/off levels, error/warn actions,
-  write bypass and durable catalog options. Initial JSON Schema validation covers
-  required fields, properties and BSON types. Remaining schema keywords, the
-  standalone query operator and the full validation audit remain pending.
+  write bypass and durable catalog options. JSON Schema validation and query
+  matching cover the captured keyword matrices described below. The full
+  validation and query planning audits remain pending.
 
 - MongoDB 8.0 `bulkWrite` across namespaces, including inserts, replacements,
   pipeline/modifier updates, deletes, upserts, command bindings and literal
@@ -3044,3 +3044,41 @@ checks, and 86 Node scenarios. It is not a completed full-suite result.
 Remaining validator syntax, error-size limits, protected namespaces, remaining schema
 keywords, combined option precedence, authorization and distributed execution
 still need work. Complete MongoDB 8.0 compatibility remains unfinished.
+
+
+## JSON Schema execution
+
+Collection validators and the `$jsonSchema` query operator share the schema
+parser and evaluator. The captured cases cover BSON and JSON type names, enum,
+numeric bounds and multiples, string lengths and patterns, array lengths,
+uniqueness and item schemas, object properties and dependencies, and logical
+schema combinations. Object equality ignores field order recursively while
+retaining array order and numeric equivalence. Enum and unique-item membership
+use canonical ordered keys and check cancellation during traversal.
+
+The query matcher applies schemas in find, count, distinct, aggregation, write
+selection, views and object element matches. Pull operations, array filters and
+partial index definitions reject the operator in the reference's restricted
+contexts. Partial indexes themselves remain unsupported. Validation diagnostics
+retain the original constraints, BSON numeric types, failing properties and
+items, logical clauses, and applicable titles and descriptions.
+
+This checkpoint passes 5892 comparisons against MongoDB 8.0.38, 83983 distinct
+targeted Python checks, 389 native tests and all 87 Node scenarios. Targeted
+regressions include the preceding validation and unique-index matrices, 75
+shared groups and the session suite. Repeated protocol and session-activity
+checks are excluded from the distinct count. Native fixtures retain 465 schema
+parser cases, 2200 value cases and 1292 composition and boundary cases.
+
+The initial candidate's 145 command differences and the second candidate's 146
+edge differences remain archived with their source and observations. The first
+Node reference attempt rejected distinct under strict Stable API v1; the
+corrected scenario uses non-strict v1, with its assertions unchanged. Deadline
+experiments retain command outcomes and timings separately from deterministic
+conformance totals.
+
+The registered full expectation is 1989466 Python checks, including 24 safety
+checks, and 87 Node scenarios. It is not a completed full-suite result. Remaining
+BSON cases, schema combinations, parser precedence, diagnostic limits, query
+planning, explain output, cache behavior and resource audits still need work.
+Complete MongoDB 8.0 compatibility remains unfinished.

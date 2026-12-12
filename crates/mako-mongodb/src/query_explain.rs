@@ -106,6 +106,7 @@ fn expression(value: &Expression) -> Result<Document> {
                 .collect::<Result<_>>()?,
         )),
         Expression::Field(path, value) => Ok(doc! {path.join_names("."):condition(value)?}),
+        Expression::Schema(schema) => Ok(doc! {"$jsonSchema":schema.source()}),
         Expression::Computed(value) => {
             let value = value.serialize_for_plan()?;
             let expression = doc! {"$expr":value.materialize(crate::MAX_BSON_BYTES)?};

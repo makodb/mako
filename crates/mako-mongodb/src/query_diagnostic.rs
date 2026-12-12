@@ -258,6 +258,11 @@ fn expression(value: &Expression) -> Result<Node> {
         Expression::Field(path, value) => condition(path.join_names("."), value)?,
         Expression::Always(true) => Node::logical(0, Vec::new()),
         Expression::Always(false) => never(),
+        Expression::Schema(schema) => {
+            let mut text = b"$jsonSchema ".to_vec();
+            crate::bson_diagnostic::value(&mut text, &Bson::Document(schema.source().clone()))?;
+            Node::leaf(44, None, text, None)
+        }
         Expression::Computed(value) => {
             let serialized = value.serialize_for_plan()?;
             let mut text = b"$expr ".to_vec();
