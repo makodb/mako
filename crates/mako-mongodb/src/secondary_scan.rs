@@ -93,8 +93,8 @@ impl Cursor {
 
     pub fn resolve_automatic_index(&mut self, index: Index, api_strict: bool) -> Result<()> {
         self.query.prepare_secondary_expression_constants(&index)?;
-        let key = if index.spec.contains_key("partialFilterExpression")
-            && (self.sort.is_some() || self.query.secondary_trial_plans(&index)?.is_some())
+        let key = if self.sort.is_some() && index.spec.contains_key("partialFilterExpression")
+            || self.sort.is_none() && self.query.secondary_unsorted_trial_plans(&index)?.is_some()
         {
             let key = match &self.sort {
                 Some(sort) => crate::plan_cache::Key::sorted(
@@ -151,7 +151,12 @@ impl Cursor {
         self.query.prepare_secondary_expression_constants(&index)?;
         self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
         if !self.plan_eof {
-            if let Some(plans) = self.query.secondary_trial_plans(&index)? {
+            let plans = if self.sort.is_none() {
+                self.query.secondary_unsorted_trial_plans(&index)?
+            } else {
+                self.query.secondary_trial_plans(&index)?
+            };
+            if let Some(plans) = plans {
                 let mut candidates = Vec::with_capacity(plans.len());
                 let mut blocking = Vec::new();
                 for (plan, prefix, filter) in plans {

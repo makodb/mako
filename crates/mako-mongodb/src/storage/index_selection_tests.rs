@@ -28,9 +28,17 @@ fn check_selection(fixtures: &str, expected_count: usize) {
         let query = Query::parse(fixture.get_document("query").unwrap()).unwrap();
         let selected = store
             .read_transaction(&mut worker, |tx| {
-                Ok(tx
-                    .automatic_read_index("selection", &collection, &query, false)?
-                    .is_some())
+                let index = tx.automatic_read_index("selection", &collection, &query, false)?;
+                if let Ok(expected) = fixture.get_i32("trial_candidates") {
+                    let plans = query.secondary_unsorted_trial_plans(index.as_ref().unwrap())?;
+                    assert_eq!(
+                        plans.as_ref().map_or(1, Vec::len),
+                        expected as usize,
+                        "case {:?}",
+                        fixture.get_array("case").unwrap()
+                    );
+                }
+                Ok(index.is_some())
             })
             .unwrap();
         assert_eq!(
@@ -57,5 +65,13 @@ fn automatic_unsorted_multikey_trials_match_reference() {
     check_selection(
         include_str!("../../tests/fixtures/index_partial_unsorted_trial_plans.hex"),
         48,
+    );
+}
+
+#[test]
+fn automatic_unsorted_secondary_multikey_trials_match_reference() {
+    check_selection(
+        include_str!("../../tests/fixtures/index_secondary_unsorted_trial_plans.hex"),
+        32,
     );
 }

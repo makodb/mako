@@ -7788,8 +7788,48 @@ completed full-suite result. Source and executable hashes, reference captures,
 failed baselines and validation records are in
 `tests/mongodb/index_partial_unsorted_trial_provenance.json`.
 
-Competing ordinary/sparse multikey plans, identifier and multiple-index
+That checkpoint still left ordinary/sparse multikey plans, identifier and multiple-index
 competition, general OR and self-intersection plans, broader compound/merge,
 cache and resource cases, full explain output and other automatic partial-index
 consumers remain pending. Specialized indexes, nonbinary collation and full
 MongoDB 8.0 compatibility are still open.
+
+
+## Unsorted ordinary and sparse multikey trials
+
+Automatic find and aggregation reads can compare captured multikey alternatives
+for one ordinary or sparse index, including a point bound competing with a range
+bound. Unsorted cursors use this eligibility rule for explicit hints too. Two
+point bounds can require RID-ordered self-intersection and remain outside this
+rule. Sorted reads and other consumers retain their previous point eligibility.
+
+The cache uses the index identity, multikey paths and Stable API mode. Each read
+reconstructs its bounds and predicates; the cached winner and work budget guide
+reuse and replanning. Sparse indexes remain excluded from automatic strict API
+planning. Existing partial-index cache behavior remains covered.
+
+The 32-row native fixture checks both index selection and the number of plans
+against MongoDB 8.0.38 captures. The new runtime matrices contain 512 plan/cursor,
+360 cache/error, 160 replanning, 288 error-timing and 512 cursor-lifetime cases.
+The prior binary differed in 224 plan traces, including 48 explicit-hint cases,
+all 360 cache cases, all 160 replanning cases, 96 error-timing cases and 400
+cursor-lifetime cases. Raw captures and failures remain archived. Lifetime comparisons retain the code and
+name of QueryPlanKilled errors; detailed wording remains pending.
+
+The candidate passes 408 distinct native tests, 61,394 targeted Python checks
+and 92 Node scenarios. The Python checks include prior partial-index, secondary
+scan, catalog/cache, sparse API and session regressions. Totals exclude six
+repeated native tests, 42 repeated protocol checks and 24 repeated session
+activity checks. Earlier checkpoints retain their results on their own binaries.
+
+The full runner expects 2,012,978 Python checks including 24 reference-abort
+safety checks, plus 92 Node scenarios. These are registered expectations, not a
+completed full-suite result. Source and executable hashes, reference captures,
+failed baselines and validation records are in
+`tests/mongodb/index_secondary_unsorted_trial_provenance.json`.
+
+Identifier and multiple-index competition, general OR and self-intersection
+plans, broader compound/merge, cache and resource behavior, sorted ordinary and
+sparse multikey competition, full explain output and other automatic partial
+index consumers remain pending. Specialized indexes, nonbinary collation and
+complete MongoDB 8.0 API support are still open.

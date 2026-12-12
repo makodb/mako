@@ -30,20 +30,30 @@ impl Query {
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
         // Computed residuals run on fetched documents during candidate trials,
         // including errors raised before an initial batch of size zero.
-        self.secondary_trial_plans_inner(index, true)
+        self.secondary_trial_plans_inner(index, true, false)
+    }
+
+    /// Unsorted scans can compare a point bound with range bounds without
+    /// introducing a blocking sort or RID-ordered self-intersection.
+    pub(crate) fn secondary_unsorted_trial_plans(
+        &self,
+        index: &Index,
+    ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
+        self.secondary_trial_plans_inner(index, true, true)
     }
 
     pub(crate) fn count_secondary_trials(
         &self,
         index: &Index,
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
-        self.secondary_trial_plans_inner(index, true)
+        self.secondary_trial_plans_inner(index, true, false)
     }
 
     fn secondary_trial_plans_inner(
         &self,
         index: &Index,
         expressions: bool,
+        unsorted: bool,
     ) -> Result<Option<Vec<(Plan, u64, Query)>>> {
         // Ordinary multikey indexes keep inexact covered predicates on FETCH:
         // testing one array key would otherwise discard matching documents.
@@ -64,7 +74,8 @@ impl Query {
         }
         // One point alternative can compete with range scans and a sort.
         // Two point alternatives may need a RID-ordered self-intersection.
-        let partial_without_self_intersection = index.spec.contains_key("partialFilterExpression")
+        let without_self_intersection = (unsorted
+            || index.spec.contains_key("partialFilterExpression"))
             && assignments
                 .iter()
                 .filter(|assignment| {
@@ -78,7 +89,7 @@ impl Query {
                 .fields
                 .iter()
                 .any(|field| field.intervals.is_empty())
-                || !partial_without_self_intersection
+                || !without_self_intersection
                     && assignment.fields.len() == 1
                     && assignment.fields.iter().all(single_point)
             {
