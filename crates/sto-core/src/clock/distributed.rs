@@ -212,11 +212,11 @@ mod tests {
         c.observe(MakoTimestamp::MAX);
         assert!(c.is_exhausted());
         c.observe(ts(1, 0, 1));
-        assert_eq!(c.reserve(), Err(DistributedClockError::Exhausted));
-        assert_eq!(
-            c.reserve_after(ts(1, 0, 1)),
-            Err(DistributedClockError::Exhausted)
-        );
+        // Exhaustion holds at every physical reading, so inject both extremes.
+        // The public entry points read the wall clock, which Miri rejects.
+        let exhausted = Err(DistributedClockError::Exhausted);
+        assert_eq!(c.reserve_at(0, MakoTimestamp::ZERO), exhausted);
+        assert_eq!(c.reserve_at(u64::MAX, ts(1, 0, 1)), exhausted);
     }
     #[test]
     fn concurrent_reservations_are_unique_and_above_dependencies() {
