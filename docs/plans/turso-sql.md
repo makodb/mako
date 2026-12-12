@@ -22,15 +22,15 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The next corpus segment selects 190 files whose completion is not confirmed
-by earlier output. It reuses immutable copied inputs and the captured runner,
-and repeats the partially executed `window/default.sqltest`. Some selected
-files contain only filtered snapshots and produce no file header. The prior
-segment reached its four-hour bound with 10,685 passes, 44 failures, six errors
-and two skips. Its audit verifies the repeated partial-file prefix and retains
-18,779 distinct case occurrences across both segments. Parameterized display
-names can collide, so occurrences within a file remain separate. Root
-development can continue independently; the earlier failures remain open.
+The latest corpus segment stops at its disk-space bound after 401 passes.
+Its audit verifies the repeated `window/default.sqltest` prefix and retains
+19,137 distinct case occurrences across three segments. There are 183 files
+whose completion remains unconfirmed, including the partial
+`window/frame_matrix.sqltest`. Some selected files contain only filtered
+snapshots and produce no file header. Parameterized display names can collide,
+so occurrences within a file remain separate. The previous segment's 44
+failures, six errors and two skips remain open, along with earlier failures.
+Captured sources, runners and histories remain preserved.
 
 Checkpoint support now has an isolated shared-KV implementation using Mako's
 existing durable shard checkpoints. RocksDB histories pass. Masstree's first
@@ -62,7 +62,7 @@ complete on both engines with five failures: two projection cases per engine
 and a RocksDB DDL timeout. All other selected checks and both owned lint runs
 pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 73
+Mainline fetch 74
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -79,8 +79,14 @@ Eighteen additional provider-error and interrupted-write scenarios now pass
 with all 202 logical-storage tests. Native fixtures reproduce four failures
 per engine before the correction, then pass all nine record cases per engine
 with the combined candidate, including row and index preservation. All eight
-original failed histories are retained. Combined regressions, actual frontend
-allocation failures and larger-record support remain open. See the
+original failed histories are retained. Broader native checks expose five
+aggregate-error regressions: the added storage safeguard undoes earlier rows
+that SQLite keeps. Two model reproductions fail, and both SQLite references
+agree. A revised guard distinguishes logical mutation failures from ordinary
+SQL errors. Both reproductions, all 204 logical-storage tests and another 293
+lifecycle, transaction-error, extension and BLOB tests pass. Native
+requalification, actual frontend allocation failures and larger-record
+support remain open. See the
 [rollback correction](../testing/turso-sql/logical-write-rollback.md).
 
 The native checkpoint run also exposes an existing compound-sort regression.
@@ -91,8 +97,10 @@ and seven passing boundary controls, with expectations verified against both
 SQLite reference builds. The correction passes all fourteen cases, 610 C
 projection observations, 24,478 frontend SQL tests and the focused Rust checks.
 All six original projection groups now pass on both Mako engines, with 610
-observations per engine. The combined candidate's broader standalone and
-native checks are running; integration remains pending. See the
+observations per engine. The combined candidate passes all 24,478 standalone
+SQL cases, 508 integration cases and the checkpoint allocation regression;
+native checks are still running and the separate rollback regression above
+prevents integration. See the
 [compound order correction](../testing/turso-sql/compound-order-elision.md).
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and

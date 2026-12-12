@@ -67,7 +67,25 @@ nine native record cases on each engine. `sql-combined-native-focused-02.json`
 retains the fresh production libraries, executables and results. The model's
 partial-effect REPLACE failures remain distinct from the native controls,
 which already passed before the correction. Broader native and standalone
-regression runs are in progress with the combined sources frozen.
+regression runs then check the combined sources without further edits.
+
+The broader native run finds a regression in five aggregate-error modes.
+SQLite keeps rows completed before these errors because its statement-journal
+analysis omits a journal. The added logical mark instead rolls those rows
+back. Two reduced model cases reproduce this inside BEGIN and SAVEPOINT;
+both pinned SQLite builds agree on the expected rows before and after commit.
+The original native failures and two model failures are retained in
+`sql-combined-native-failures-01.json` and
+`sql-logical-rollback-policy-before-01.json`.
+
+The next isolated correction distinguishes an extra storage safeguard from
+the SQL statement journal. Logical cursor mutations record storage failures
+on their statement mark. A safeguard still rolls those failures back, while
+ordinary expression errors retain SQLite's existing policy. Both reduced
+cases and all 204 logical-storage tests pass. Another 293 lifecycle,
+transaction-error, extension and BLOB tests pass. The final core lint audit
+retains the same 104 baseline diagnostics, with none added or removed.
+Native requalification and integration remain required.
 
 Actual frontend allocation failures during savepoint setup and cleanup remain
 open. Review identifies infallible allocation of a statement's shared epoch,
