@@ -107,6 +107,12 @@ native checks are still running and the separate rollback regression above
 prevents integration. See the
 [compound order correction](../testing/turso-sql/compound-order-elision.md).
 
+The combined native run also finds a fixture-setup failure with a saved
+commit whose participant completion remains pending after SRPC reply error
+107. The rollback-reader fixture aborts before its third observation. All
+70 history files are preserved in `sql-rollback-reader-unknown-commit-01.json`.
+No SQL is replayed; transaction resolution and the cause remain open.
+
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header
 checks. The cold-schema case still lacks a callback-visible internal statement
