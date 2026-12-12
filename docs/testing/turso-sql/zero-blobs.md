@@ -2,8 +2,8 @@
 
 The integrated C API still lacks `sqlite3_bind_zeroblob` and
 `sqlite3_bind_zeroblob64`. The implementation below is isolated and must not be
-integrated in its current state. The initial memory failures have focused
-corrections. Date/time and vector probes expose further conversion gaps.
+integrated in its current state. Memory, date/time and vector failures have
+focused corrections. Further consumer checks and native qualification remain.
 
 ## Binding behavior
 
@@ -100,9 +100,11 @@ counts and materializes requested bytes into buffers retained for the current
 row. All 42 SDK tests, including cross-column pointer lifetime, row advances and
 reset, pass. All 27 dbhash encoding tests and both Rust binding conversion tests
 pass. The public Rust `Value` enum remains unchanged. The SQL runner builds
-after the consumer fixes. Three additional integration fixture matches are
-adapted but await rebuilding. The generator test first used a wrong package
-name; that command failure is retained and the corrected invocation is pending.
+after the consumer fixes. The generator boundary test passes with the corrected
+package name; the original command failure is retained. Integration compilation
+then identifies six callers of the newly fallible text getter. Those are
+adapted in edit 22 and await rebuilding. The latest core lint comparison still
+matches all 104 baseline diagnostics exactly.
 
 A separate probe runs 26 text-producing scalar and aggregate expressions in
 fresh processes under the same 384 MiB limit. Both SQLite references agree. The
@@ -124,7 +126,7 @@ binding lint and PostgreSQL compilation. Source hashes remain unchanged. The
 448-case scalar comparison still has all 224 representation pairs equal and
 exactly the eight known `soundex` differences.
 
-Further probes retain two open gaps. Eleven date/time memory cases agree across
+Further probes identify two conversion gaps. Eleven date/time memory cases agree across
 both SQLite references. The candidate returns a null SQL row instead of a memory
 error in ten, and aborts while reading the `strftime` format in one. Separately,
 96 vector observations agree across both binding representations in the eager
@@ -132,8 +134,33 @@ library. Every one of the lazy library's 48 pairs differs, including valid
 zero-filled dense vectors. These are Turso extension comparisons, not SQLite
 reference results. Vector parsing now uses fallible owned bytes in an isolated
 edit, including sparse index consumers. The captured corrected library passes
-all 96 observations and all 48 representation pairs. Broader consumer checks
-are running; date/time argument conversion remains unfinished.
+all 96 observations and all 48 representation pairs.
+
+Date/time evaluation-order probes add twelve cases with null or invalid earlier
+arguments. SQLite skips later conversions in those cases, but reads the
+`strftime` format before its date arguments. The candidate initially differs
+in four cases, including two aborts. A further 96 bounded observations expose
+three lazy-format differences: a zero-filled format must produce empty text.
+
+The correction requests bytes fallibly at each argument's actual evaluation
+point and preserves the null and invalid-input returns. Date/time helpers now
+propagate allocation errors. `sql-zero-blob-datetime-after-01.json` passes all
+**1,151 C observations**, including the 119 new date/time checks, under the
+unchanged limits. It also passes 1,891 core tests with nine existing ignores,
+18 binding tests, strict binding lint and PostgreSQL compilation. Source hashes
+remain unchanged throughout the run.
+
+The next `instr` probe exposes eleven differences in 72 bounded observations.
+A lazy BLOB needle makes the candidate count characters instead of bytes when
+the haystack contains multibyte UTF-8. Eight memory-order cases expose three
+more differences: SQLite returns `1` for an empty needle without materializing
+the billion-byte haystack. Edit 23 corrects those branches and adds SQL
+regressions; qualification is pending. It also adds expected-failing tests for
+UUID and array consumers before changing their production code.
+
+The C array diagnostic has 180 matching observations, but 156 reject preparation
+because custom types are disabled. Only 24 execute queries. This does not
+qualify the enabled array implementation.
 
 The byte-access inventory contains 583 sites, including tests. Borrowed-byte
 getters, wildcard matches and Mako consumers still need review. Some

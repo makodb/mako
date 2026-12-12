@@ -62,3 +62,13 @@ aec1f894988cf32bd3020c45c4364841ffedc805f1d756ede45354bc8dc985af  logs/sql-zero-
 a64ade56c205b5d6f91ff6df8fc1193a90a57f9549115e324016c071209bf328  logs/sql-zero-blob-values-edit-20.json
 d365d070b5ef299aff689fa30b1b83168598e73a4c0fbcfcbab922ad38f01fa8  logs/sql-zero-blob-values-edit-21.json
 30fb5ea5e8cc36d5a8b5eff2470aa73cddbf6767bcf1bcf43c33612699b54171  logs/sql-zero-blob-vector-focused-01.json
+2127b383f9d2aa065cfd7128600be2d8a8be2b4ce3dbc3b2bd5a14ae27c67dcc  logs/sql-zero-blob-consumers-04.json
+8d367667fb1384f17813f7676995eaa272270927c79589d0ae03db5fbcde3331  logs/sql-zero-blob-core-clippy-audit-03.json
+94f20a55c1608f663af89f359a69fc654746d1a08b349948a0cc755aa062c2c5  logs/sql-zero-blob-datetime-order-before-01.json
+b41f96e580676b8d98d30ebd4fe28dd9d300541319e22eea990b40ad87f28c7b  logs/sql-zero-blob-datetime-scalars-before-01.json
+ebdfa5fb47becbdd9f340ef25afb88db26427e051f94e59bb72cf2b81d4c479b  logs/sql-zero-blob-values-edit-22.json
+f582659522444dab5911b4500b9fa01fb49575a36b023cd529e789e96c665c0d  logs/sql-zero-blob-datetime-after-01.json
+0025ac8de80e4e8680977ba8b3fd9c8853b587e8c3b1721af1b56ea537f69828  logs/sql-zero-blob-instr-before-01.json
+e6317935c94c088ad143af97e9d9980b108f220f35fa78fbd90e78be2d432b20  logs/sql-zero-blob-instr-memory-before-01.json
+90fcf543c830435cde381f9c1734359d1138b13b039e07d689929776e854bb6a  logs/sql-zero-blob-arrays-before-01.json
+27c9ff43886158b0f95e0aa2fe152d3d554595424d9b1ee78c9648075f9e2245  logs/sql-zero-blob-values-edit-23.json

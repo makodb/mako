@@ -35,14 +35,15 @@ the maintained 120-patch series reconstructs
 public declarations. This does not change the missing API or stub counts.
 
 Zero-BLOB parameter bindings remain isolated from the integrated frontend. The
-lazy draft passes 1,032 C observations, including memory checks under the unchanged
+lazy draft passes 1,151 C observations, including memory checks under the unchanged
 384 MiB ceiling. It passes 1,891 core tests with Serde, 18 binding tests and strict
 binding lint. Another 448 scalar observations have no lazy/materialized differences; eight existing
 `soundex` differences remain. SDK, Rust conversion and hashing checks pass.
-Further probes expose eleven date/time memory failures and 48 vector
-representation differences. The vector correction now passes all 96 focused
-observations. Date/time conversion, remaining consumers and full regression/native gates are
-open. Do not integrate this draft yet. See the
+Date/time conversion now passes 119 added observations, including null and invalid
+argument evaluation order. The vector correction passes all 96 focused
+observations. Further `instr` byte-position and empty-needle failures have an
+unqualified correction. Remaining consumers and full regression/native gates
+are open. Do not integrate this draft yet. See the
 [zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
