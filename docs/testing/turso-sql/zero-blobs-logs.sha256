@@ -113,3 +113,5 @@ ad64d078386d26630b2838ab034236670c4cb2cfd4593354aad378bf824e7e81  logs/sql-zero-
 ccf3f60358b42aaa4f4be66177044fd7eea96d68e7fcaa80ed97321f5b59ed9b  logs/sql-zero-blob-corpus-03.json
 9e72639da28c1ca67ea9ed76a75ce902bd9986e1d0f75e94778b8a30d6da1910  logs/sql-zero-blob-capi-inventory-01.json
 f827ae7176087e0a392853b788a8a82fc0b1374792805b7772c11ea406ac383a  logs/sql-zero-blob-integration-land-01.json
+d7b2e1845d14e3aeea0e036798246653e21fb7447c095f2efc30c80d803944dd  logs/sql-zero-blob-mainline-merge-01.json
+5ab5506d3cbc521f3874fa60c70bd479b7bef038349120a5c221a610a9a834fc  logs/sql-zero-blob-mainline-clock-01.json

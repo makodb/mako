@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "4d11e4d36d9bb25f943943bf63b9248dcad5a2ed1a90a3882e74aaddb94f8179",
+  "source_sha256": "a27fe474bee1f9762d07ce2769a5d469d7f9de2e26fbf01c3ac1ba76fc7dc3fc",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -616,14 +616,14 @@
     "sto-core": {
       "path": "crates/sto-core",
       "kind": "cargo",
-      "source": 28066,
+      "source": 28073,
       "tests": 18606,
       "proofs": 1184,
       "auxiliary": 905,
       "generated": 0,
       "files": 141,
-      "lines": 52153,
-      "nloc": 48761,
+      "lines": 52160,
+      "nloc": 48768,
       "pub_hits": 1088,
       "out": [],
       "in": [
@@ -3421,7 +3421,7 @@
     {"path": "crates/sto-core/src/catalog.rs", "component": "sto-core", "category": "source", "lines": 539, "nloc": 525, "pub_hits": 38},
     {"path": "crates/sto-core/src/catalog_atomic_tests.rs", "component": "sto-core", "category": "tests", "lines": 307, "nloc": 297, "pub_hits": 0},
     {"path": "crates/sto-core/src/catalog_tests.rs", "component": "sto-core", "category": "tests", "lines": 647, "nloc": 626, "pub_hits": 0},
-    {"path": "crates/sto-core/src/clock/distributed.rs", "component": "sto-core", "category": "source", "lines": 257, "nloc": 251, "pub_hits": 26},
+    {"path": "crates/sto-core/src/clock/distributed.rs", "component": "sto-core", "category": "source", "lines": 264, "nloc": 258, "pub_hits": 26},
     {"path": "crates/sto-core/src/clock/mod.rs", "component": "sto-core", "category": "source", "lines": 665, "nloc": 603, "pub_hits": 32},
     {"path": "crates/sto-core/src/clock/timestamp.rs", "component": "sto-core", "category": "source", "lines": 218, "nloc": 198, "pub_hits": 22},
     {"path": "crates/sto-core/src/direct_commit.rs", "component": "sto-core", "category": "source", "lines": 2529, "nloc": 2357, "pub_hits": 42},

@@ -254,3 +254,14 @@ qualification records. Paths are relative to
 `/build/turso-zero-blob-values-draft`. The integration record is
 `sql-zero-blob-integration-land-01.json`. Earlier failures remain evidence of
 those revisions and do not become passes when a later revision passes.
+
+
+## Mainline catch-up
+
+The feature checkpoint is `6c74c144d`. It merges mainline through
+`7261fef461e73c37a9d6f2eda66a679d084a9cd5`, which changes a clock unit test and
+adds book diagrams. The book conflict preserves the SQL component and both APIs'
+shared-KV dependency. All five distributed-clock tests pass, including the
+exhaustion regression. This run uses native Rust tests; it does not claim a new
+Miri run. The component census and SVG XML checks pass. No SQL or storage
+implementation changes come from this catch-up.

@@ -166,6 +166,16 @@ component ownership graph and the Cargo graph are acyclic. `sto-core` is the
 distributed transaction engine. `mako-runtime` connects it to node services and
 concrete effects. `sto_core::Runtime` is the OCC owner inside that engine.
 
+![Dependency graph of the twelve components: the node runtime uses Distributed STO, sharding, SRPC, Raft and the two storage transaction components](figures/mako-component-dependencies.svg)
+
+The figure and the text tree show the same graph. A dashed arrow in the figure
+and an `[optional: ...]` tag in the tree both mark an edge that exists only when
+the named Cargo feature of the consumer is enabled. `logging` brings in Raft
+even for one unreplicated node, because the local log and the replicated log
+both run on the Raft host. Both API components always consume `mako-kv`,
+which belongs to the node runtime. Their concrete runtime connections require
+native engine features. The SQL CLI also uses SRPC to configure logging.
+
 ```text
 Rust workloads (TPC-C / micro / mako_bench) [leaf application]
  +--> Mako node runtime
@@ -173,19 +183,20 @@ Rust workloads (TPC-C / micro / mako_bench) [leaf application]
  |     +--> Sharding and migration
  |     |     `--> upstream rocksdb crate [metadata, engine-host profile]
  |     +--> SRPC
- |     +--> Raft and durable log
+ |     +--> Raft and durable log [optional: logging]
  |     |     +--> SRPC
  |     |     `--> upstream rocksdb crate --> RocksDB
- |     +--> RocksDB transaction support
+ |     +--> RocksDB transaction support [optional: rocksdb-engine or logging]
  |     |     +--> Distributed STO
  |     |     `--> RocksDB storage contracts
  |     |           `--> upstream rocksdb crate --> RocksDB
- |     `--> Masstree transaction adapter [optional]
+ |     `--> Masstree transaction adapter [optional: masstree-engine]
  |           +--> Distributed STO
  |           `--> Masstree engine [index + ABI/RCU/allocator]
  `--> SRPC [workload process helpers]
 
 Turso SQL frontend and storage --> Mako node runtime [shared mako-kv sessions]
+                              `--> SRPC [CLI logging configuration]
 
 RocksDB-compatible Rust API --> Mako node runtime [shared mako-kv sessions]
                            `--> Distributed STO [wire/journal contracts]
@@ -316,8 +327,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 39 accounting units across 1,455 owned source files:
-**405,209 nonblank lines**
-and 429,534 physical lines including blanks. Excluded
+**405,216 nonblank lines**
+and 429,541 physical lines including blanks. Excluded
 215 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -355,13 +366,13 @@ and 429,534 physical lines including blanks. Excluded
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 48,761 | 28,066 | 18,606 | 1,184 | 905 | 0 | 0 / 10 | 1,088 |
+| `sto-core` | 48,768 | 28,073 | 18,606 | 1,184 | 905 | 0 | 0 / 10 | 1,088 |
 | `sto-masstree` | 9,148 | 4,519 | 4,312 | 0 | 317 | 0 | 2 / 1 | 175 |
 | `sto-masstree-api` | 4,278 | 1,844 | 2,423 | 0 | 11 | 0 | 3 / 1 | 96 |
 | `sto-rocksdb` | 9,252 | 5,123 | 4,013 | 116 | 0 | 0 | 2 / 2 | 177 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **405,209** | **185,595** | **137,289** | **49,910** | **32,299** | **116** | | |
+| **Total** | **405,216** | **185,602** | **137,289** | **49,910** | **32,299** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -479,7 +490,7 @@ The same protocol handles one participant and many participants.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
-| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 28,066 | 48,761 |
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 28,073 | 48,768 |
 | Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,666 | 62,152 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
@@ -492,7 +503,7 @@ The same protocol handles one participant and many participants.
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
 | Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,352 | 78,148 |
-| **Total** | | 185,595 | 405,209 |
+| **Total** | | 185,602 | 405,216 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -1568,11 +1579,22 @@ Masstree. Its dedicated build requires Rust SRPC and the RocksDB local/Raft log.
                   control RPC          control RPC
                        /                  \
            Application + shard 0 <----> Application + shard 1
-           Rust RocksDB API             Rust RocksDB API
+           RocksDB API or Turso SQL      RocksDB API or Turso SQL
            Distributed STO              Distributed STO
            RocksDB [+ Masstree]         RocksDB [+ Masstree]
                      direct transaction and row-transfer RPC
 ```
+
+![Processes at run time: clients reach a data shard, data shards run two-phase commit and row transfer among themselves, and the manager exchanges registry and migration messages with each shard](figures/mako-runtime-processes.svg)
+
+The figure shows one data shard in detail and names the messages on each path.
+A transaction is coordinated inside a data shard and reaches the other shards
+directly; the manager is not on that path. Shard A exchanges the same messages
+with the manager as shard B. Every arrow between Mako programs is SRPC. Redis
+clients speak RESP over TCP to the listener that `mako_redis` opens beside the
+shard it hosts. The SQL CLI and C API embed the same runtime through
+`mako-kv`; SQL execution uses logical table and index cursors. They add no SQL
+network service or independent commit log.
 
 The manager reuses the existing verified migration coordinator. Its host
 interface supplies current quorum authority, atomic metadata batches and peer
