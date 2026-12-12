@@ -1,0 +1,100 @@
+//! Per-evaluation random doubles. Random expressions never become constants.
+use super::Expression;
+use crate::{
+    error::{Error, Result},
+    expression_value::Value,
+};
+use bson::Bson;
+
+pub(super) fn parse(value: &Bson) -> Result<Expression> {
+    let empty = match value {
+        Bson::Document(fields) => fields.is_empty(),
+        Bson::Array(values) => values.is_empty(),
+        _ => {
+            return Err(Error::new(
+                10065,
+                "Location10065",
+                "invalid parameter: expected an object ($rand)",
+            ))
+        }
+    };
+    if !empty {
+        return Err(Error::new(
+            3040501,
+            "Location3040501",
+            "$rand does not currently accept arguments",
+        ));
+    }
+    Ok(Expression::Random)
+}
+
+pub(super) fn evaluate() -> Result<Value> {
+    Value::from_bson(Bson::Double(rand::random::<f64>()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expression::Context;
+    use bson::doc;
+
+    #[test]
+    fn random_samples_survive_optimization_and_cloning() {
+        let root = Value::object(Vec::new());
+        for argument in [Bson::Document(doc! {}), Bson::Array(Vec::new())] {
+            let expression = Expression::parse(
+                &Bson::Document(doc! {"$rand": argument}),
+                &Context::default(),
+            )
+            .unwrap()
+            .optimize()
+            .unwrap();
+            assert!(!expression.is_constant());
+            assert_eq!(
+                expression
+                    .serialize_for_plan()
+                    .unwrap()
+                    .materialize(1024)
+                    .unwrap(),
+                Bson::Document(doc! {"$rand": {}})
+            );
+            let mut samples = std::collections::HashSet::new();
+            for _ in 0..32 {
+                let value = expression
+                    .clone()
+                    .evaluate(&root, None)
+                    .unwrap()
+                    .unwrap()
+                    .materialize(1024)
+                    .unwrap();
+                let Bson::Double(sample) = value else {
+                    panic!("sample must be a double")
+                };
+                assert!((0.0..1.0).contains(&sample));
+                samples.insert(sample.to_bits());
+            }
+            assert!(samples.len() > 1);
+        }
+    }
+
+    #[test]
+    fn dead_random_branch_keeps_classic_group_execution() {
+        let expression = Expression::parse(
+            &Bson::Document(doc! {"$cond": [true, 42, {"$rand": {}}]}),
+            &Context::default(),
+        )
+        .unwrap();
+        let mut classic = false;
+        let optimized = expression.optimize_for_group(&mut classic).unwrap();
+        assert!(classic);
+        assert_eq!(
+            optimized
+                .evaluate(&Value::object(Vec::new()), None)
+                .unwrap()
+                .unwrap()
+                .materialize(1024)
+                .unwrap(),
+            Bson::Int32(42)
+        );
+    }
+}

@@ -321,6 +321,16 @@ impl Query {
         self.visit_computations(&mut Computation::clear_query_caches);
     }
 
+    pub fn validate_native_builtins(&mut self) -> Result<()> {
+        let mut result = Ok(());
+        self.visit_computations(&mut |expression| {
+            if result.is_ok() {
+                result = expression.validate_native_builtins();
+            }
+        });
+        result
+    }
+
     pub fn validate_expression_serialization(&mut self) -> Result<()> {
         let mut result = Ok(());
         self.visit_computations(&mut |expression| {

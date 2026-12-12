@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(crate) struct Dependencies {
     pub whole: bool,
+    pub random: bool,
     pub paths: BTreeSet<Vec<bson::FieldName>>,
 }
 
@@ -58,7 +59,14 @@ impl Expression {
         });
     }
 
+    pub fn uses_random(&mut self) -> bool {
+        let mut found = false;
+        self.visit(&mut |expression| found |= matches!(expression, Self::Random));
+        found
+    }
+
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
+        dependencies.random |= self.uses_random();
         self.visit_fields(false, &mut |path| dependencies.insert(path));
     }
 
@@ -200,7 +208,8 @@ impl Expression {
             | Self::Remove
             | Self::MissingSearchMetadata(_)
             | Self::UnavailableBuiltin(_)
-            | Self::EmptyGroupRoot => (),
+            | Self::EmptyGroupRoot
+            | Self::Random => (),
             Self::Array { values, .. } | Self::Slice(values) => {
                 for value in values {
                     value.visit_if(visitor);

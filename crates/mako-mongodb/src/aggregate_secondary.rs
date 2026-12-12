@@ -321,6 +321,18 @@ impl Pipeline {
         } else {
             None
         };
+        if index.is_none() {
+            hint.validate_collection(exists)?;
+        }
+        // An absent namespace or an EOF plan does not construct native slots.
+        // A real, empty collection still validates them during preparation.
+        if exists && self.native_source_expressions && !query.trivially_false() {
+            for stage in &mut self.stages[..self.source_end] {
+                if let Stage::Match(query) = stage {
+                    query.validate_native_builtins()?;
+                }
+            }
+        }
         if self.source_uuid.is_none() {
             self.source_uuid = tx
                 .collection_read_identity(database, collection)?

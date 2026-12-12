@@ -302,7 +302,7 @@ impl Context {
             b"SEARCH_META" => Err(Error::new(
                 6347902,
                 "Location6347902",
-                "search metadata is unavailable",
+                "Can't access $$SEARCH_META without a $search stage earlier in the pipeline",
             )),
             _ => Err(Error::from_bytes(
                 17276,

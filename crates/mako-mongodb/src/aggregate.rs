@@ -76,6 +76,7 @@ pub(crate) struct Pipeline {
     source_batch_count: usize,
     lookup_input_cache: Option<source::LookupInputCache>,
     group_replay: bool,
+    native_source_expressions: bool,
     classic_group_input: Option<usize>,
 }
 
@@ -332,8 +333,8 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
             );
             let mut absorbed = false;
             if let Some(mut after) = after {
-                let reads_binding = query_correlated
-                    && (binding_names.is_empty() || after.references_bound(binding_names));
+                let reads_binding =
+                    query_correlated && after.needs_lookup_reexecution(binding_names);
                 absorbed = match &mut stages[index] {
                     Stage::Lookup(lookup) => lookup.absorb_match(&after),
                     _ => false,
@@ -346,8 +347,8 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                 }
             }
             if let Some(mut before) = before {
-                let reads_binding = query_correlated
-                    && (binding_names.is_empty() || before.references_bound(binding_names));
+                let reads_binding =
+                    query_correlated && before.needs_lookup_reexecution(binding_names);
                 stages.insert(index, Stage::Match(before));
                 correlated.insert(index, reads_binding);
                 index = index.saturating_sub(1);
@@ -385,6 +386,10 @@ impl Pipeline {
         hint: &Hint,
     ) -> Result<Self> {
         Self::parse_mode(values, context, allow_disk, hint, true, None)
+    }
+
+    pub(crate) fn validate_view(values: &[Bson], context: &Context) -> Result<()> {
+        Self::parse_stages(values, context, true, true).map(|_| ())
     }
 
     pub fn parse_external(values: &[Bson], context: &Context, allow_disk: bool) -> Result<Self> {
@@ -771,6 +776,7 @@ impl Pipeline {
         // optimizer removes the filter. Projection flags affect later groups.
         let mut classic = !collection_source || elided_query_classic;
         let mut group_replay = false;
+        let mut native_count = false;
         let mut transformed = false;
         let mut source_restriction = false;
         let mut grouped = false;
@@ -804,9 +810,13 @@ impl Pipeline {
                     lookup.set_classic_keys(classic);
                     classic = true;
                 }
-                Stage::Unwind(_) | Stage::Count { .. } | Stage::LookupCache | Stage::Facet(_) => {
-                    classic = true
+                Stage::Count { .. } => {
+                    // $count lowers to a native group when its input prefix
+                    // supports that executor, including its source filters.
+                    native_count |= !classic;
+                    classic = true;
                 }
+                Stage::Unwind(_) | Stage::LookupCache | Stage::Facet(_) => classic = true,
             }
         }
         let mut source_order = hint.order()?;
@@ -1009,6 +1019,7 @@ impl Pipeline {
             source_batch_count,
             lookup_input_cache,
             group_replay,
+            native_source_expressions: group_replay || native_count,
             classic_group_input,
         };
         if replaying {
@@ -1273,17 +1284,38 @@ impl Pipeline {
         self.after = None;
     }
 
-    fn source_dropped(&self) -> Error {
-        let message = self.source_uuid.as_ref().map_or_else(
-            || "collection was dropped or renamed".to_string(),
-            |uuid| format!("collection dropped. UUID {uuid}"),
-        );
+    pub(crate) fn source_is_query_plan(&self) -> bool {
+        self.query_plan
+    }
+
+    fn source_dropped(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Error> {
+        let message = if let Some(uuid) = self.source_uuid {
+            let renamed = match tx
+                .resolve_collection_name(database, &crate::index_catalog::Target::Uuid(uuid))
+            {
+                Ok(name) => name,
+                Err(error) if error.code == 26 => None,
+                Err(error) => return Err(error),
+            };
+            if let Some(name) = renamed.filter(|name| name != collection) {
+                format!("collection renamed from '{database}.{collection}' to '{database}.{name}'. UUID {uuid}")
+            } else {
+                format!("collection dropped. UUID {uuid}")
+            }
+        } else {
+            "collection was dropped or renamed".into()
+        };
         let error = Error::new(175, "QueryPlanKilled", message);
-        if self.native_query && !self.native_nested {
+        Ok(if self.native_query && !self.native_nested {
             error.before_execution()
         } else {
             error
-        }
+        })
     }
 
     fn full_batch(&mut self, batch: Batch, first: bool) -> (Rows, bool) {
@@ -1361,7 +1393,7 @@ impl Pipeline {
             && generation.is_some()
             && tx.collection_generation(database, collection)? != generation
         {
-            return Err(self.source_dropped());
+            return Err(self.source_dropped(tx, database, collection)?);
         }
         if self.native_query && !self.done && generation.is_some() {
             for stage in &self.stages {
@@ -1590,6 +1622,54 @@ impl Pipeline {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn random_filter_replays_cached_prefix_instead_of_rescanning_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for prefix in [doc! {"$sort":{"_id":1}}, doc! {"$set":{"extra":42}}] {
+            for bound in [false, true] {
+                for split in [false, true] {
+                    let document = doc! {"_id":10, "key":1, "extra":42};
+                    let cached = Value::from_document(document.clone()).unwrap();
+                    let mut cache = source::LookupInputCache::default();
+                    cache.start();
+                    cache.record(&cached);
+                    cache.complete();
+                    let names = if bound {
+                        vec!["unused".into()]
+                    } else {
+                        Vec::new()
+                    };
+                    let expression = doc! {"$lt":[{"$rand":{}},1]};
+                    let filter = if split {
+                        doc! {"extra":42, "key":1, "$expr":expression}
+                    } else {
+                        doc! {"$expr":expression}
+                    };
+                    let mut pipeline = Pipeline::parse_lookup(
+                        &[prefix.clone().into(), doc! {"$match":filter}.into()],
+                        &Context::default(),
+                        false,
+                        vec![false, true],
+                        cache,
+                        &names,
+                        None,
+                    )
+                    .unwrap();
+                    store
+                        .transaction(&mut worker, |tx| {
+                            let (rows, more) = pipeline.page(tx, "test", "empty", None, 101)?;
+                            assert!(!more);
+                            assert_eq!(rows, vec![document.clone()]);
+                            Ok(())
+                        })
+                        .unwrap();
+                }
+            }
+        }
+    }
 
     #[test]
     fn expired_foreign_cache_replay_does_not_consume_rows() {

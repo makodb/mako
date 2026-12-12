@@ -9,6 +9,37 @@ impl Expression {
         self.serialize_for_plan()?.validate_planned_expression()
     }
 
+    /// Native plans resolve system slots before opening their source cursor.
+    pub fn validate_native_builtins(&mut self) -> Result<()> {
+        let mut result = Ok(());
+        self.visit_if(&mut |expression| {
+            if result.is_err() {
+                return false;
+            }
+            if let Self::UnavailableBuiltin(reference) = expression {
+                let id = match reference.name.as_bytes() {
+                    b"NOW" => -4,
+                    b"CLUSTER_TIME" => -5,
+                    b"JS_SCOPE" => -6,
+                    b"USER_ROLES" => -8,
+                    _ => unreachable!("only unresolved system constants reach native planning"),
+                };
+                result = Err(crate::error::Error::new(
+                    5611301,
+                    "Location5611301",
+                    format!(
+                        "Builtin variable '{}' (id={id}) is not available",
+                        reference.serialized()
+                    ),
+                )
+                .before_execution());
+                return false;
+            }
+            true
+        });
+        result
+    }
+
     pub fn validate_native_constants(&mut self) -> Result<()> {
         let mut result = Ok(());
         let mut checked = HashMap::new();
@@ -70,6 +101,7 @@ impl Expression {
             Self::Slice(values) => nary("$slice", values)?,
             Self::Compare(operator, values, _) => nary(operator.name(), values.as_slice())?,
             Self::Inspect(operator, value) => unary(operator.name(), value)?,
+            Self::Random => object([("$rand", Value::object(Vec::new()))]),
             Self::HashedIndex(value) => {
                 object([("$toHashedIndexKey", value.serialize_for_plan()?)])
             }

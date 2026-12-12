@@ -14,6 +14,9 @@ mod scan;
 #[path = "distinct_values.rs"]
 mod values;
 
+#[path = "distinct_view.rs"]
+mod view;
+
 pub(crate) fn target(command: &Document) -> Result<Target> {
     if let Some(value) = command.get("maxTimeMS") {
         max_time(value)?;

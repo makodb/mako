@@ -43,6 +43,7 @@ impl Store {
                 Error::new(1, "InternalError", "invalid database generation record")
             })?,
         };
+        self.reject_view_snapshot(transaction, &request.database, &request.collection, epoch)?;
         let metadata = transaction
             .get_read_only(self.table, &key)?
             .map(|bytes| Collection::decode(&bytes))

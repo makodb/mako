@@ -86,6 +86,7 @@ mod update_array;
 mod update_pipeline;
 mod update_value;
 mod value_view;
+mod view;
 pub mod wire;
 mod wire_bson;
 mod write_concern;

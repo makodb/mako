@@ -20,6 +20,7 @@ mod stream;
 pub(super) struct Lookup {
     database: Option<String>,
     collection: String,
+    view_resolved: bool,
     local: Option<Vec<FieldName>>,
     foreign: Option<FieldName>,
     output: Vec<FieldName>,
@@ -246,6 +247,7 @@ impl Lookup {
             ));
         }
         crate::pipeline_stage::validate_envelope(&pipeline)?;
+        let mut documents_random = false;
         let documents = if collection.is_none() {
             if pipeline
                 .first()
@@ -259,7 +261,7 @@ impl Lookup {
                     .get("$documents")
                     .unwrap()
                     .clone();
-                Expression::parse(&operand, &validation)?;
+                documents_random = Expression::parse(&operand, &validation)?.uses_random();
                 Some(operand)
             } else {
                 return Err(parse_error("$lookup stage without a 'from' field must have a pipeline with $documents as first stage"));
@@ -286,9 +288,9 @@ impl Lookup {
         }
         // Local variable references remain nonconstant during eager validation.
         // Actual values are bound separately for each input document.
-        let documents_correlated = reads.take_observed();
+        let documents_correlated = reads.take_observed() || documents_random;
         let mut correlated = Vec::new();
-        let parsed = Pipeline::parse_stages_observed(
+        let mut parsed = Pipeline::parse_stages_observed(
             &pipeline,
             &validation,
             allow_disk,
@@ -296,6 +298,26 @@ impl Lookup {
             false,
             |_| correlated.push(reads.take_observed()),
         )?;
+        // Cache placement inspects the parsed stage, before dead branches fold.
+        // Facets and nested lookup pipelines do not export their random flag;
+        // a nested lookup's own let expressions still belong to this scope.
+        for (stage, correlated) in parsed.iter_mut().zip(&mut correlated) {
+            let mut dependencies = crate::expression::Dependencies::default();
+            match stage {
+                super::Stage::Transform(transform) => {
+                    transform.dependencies(&mut dependencies);
+                }
+                super::Stage::Match(query) => query.dependencies(&mut dependencies),
+                super::Stage::Group(group) => group.dependencies(&mut dependencies),
+                super::Stage::Lookup(lookup) => {
+                    for (_, expression) in &mut lookup.bindings {
+                        dependencies.random |= expression.uses_random();
+                    }
+                }
+                _ => (),
+            }
+            *correlated |= dependencies.random;
+        }
         let facet_allowed =
             documents.is_none() && parsed.iter().all(super::Stage::allowed_inside_facet);
         let cacheable =
@@ -304,6 +326,7 @@ impl Lookup {
         Ok(Self {
             database,
             collection: collection.unwrap_or_default(),
+            view_resolved: false,
             local,
             foreign: foreign.map(FieldName::from),
             output,
@@ -367,6 +390,54 @@ impl Lookup {
     }
 
     pub fn prepare(&mut self, tx: &mut DocumentTransaction<'_>, database: &str) -> Result<()> {
+        if !self.view_resolved && self.documents.is_none() {
+            let database = self.database.as_deref().unwrap_or(database);
+            let (source, mut stages) = tx.resolve_view(database, &self.collection)?;
+            if source != self.collection || !stages.is_empty() {
+                stages.extend_from_slice(&self.pipeline);
+                let mut validation = self.context.clone();
+                let mut binding_ids = Vec::new();
+                for (name, _) in &self.bindings {
+                    binding_ids.push(validation.define_local(name)?);
+                }
+                let reads = validation.track_locals(binding_ids);
+                let mut correlated = Vec::new();
+                let mut parsed = Pipeline::parse_stages_observed(
+                    &stages,
+                    &validation,
+                    self.allow_disk,
+                    true,
+                    false,
+                    |_| correlated.push(reads.take_observed()),
+                )?;
+                for (stage, correlated) in parsed.iter_mut().zip(&mut correlated) {
+                    let mut dependencies = crate::expression::Dependencies::default();
+                    match stage {
+                        super::Stage::Transform(transform) => {
+                            transform.dependencies(&mut dependencies);
+                        }
+                        super::Stage::Match(query) => query.dependencies(&mut dependencies),
+                        super::Stage::Group(group) => group.dependencies(&mut dependencies),
+                        super::Stage::Lookup(lookup) => {
+                            for (_, expression) in &mut lookup.bindings {
+                                dependencies.random |= expression.uses_random();
+                            }
+                        }
+                        _ => (),
+                    }
+                    *correlated |= dependencies.random;
+                }
+                self.collection = source;
+                self.pipeline = stages;
+                self.correlated = correlated;
+                self.cacheable =
+                    self.local.is_none() && !self.correlated.iter().any(|value| *value);
+                self.prefix_cache = self.local.is_none() && !self.cacheable;
+                self.basic = false;
+                self.classic_keys = true;
+            }
+            self.view_resolved = true;
+        }
         if !self.classic_keys && self.foreign_plan.is_none() {
             let database = self.database.as_deref().unwrap_or(database);
             self.foreign_plan = Some(plan::Plan::prepare(

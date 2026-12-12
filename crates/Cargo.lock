@@ -658,6 +658,7 @@ dependencies = [
  "num-bigint",
  "pcre2",
  "pkg-config",
+ "rand",
  "sha2",
  "sto-rocksdb",
  "tempfile",

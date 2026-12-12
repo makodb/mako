@@ -11,6 +11,9 @@ use crate::{
 };
 use bson::{spec::BinarySubtype, Bson, Document, Uuid};
 
+#[path = "count_view.rs"]
+mod view;
+
 pub(crate) fn target(command: &Document) -> Result<Target> {
     validate_database_field(command)?;
     match command.get("count") {

@@ -18,6 +18,8 @@ use sto_rocksdb::Worker;
 
 #[path = "document_explain.rs"]
 mod explain;
+#[path = "document_views.rs"]
+mod views;
 
 const CURSOR_TTL: Duration = Duration::from_secs(600);
 
@@ -112,7 +114,10 @@ struct Cursor {
 }
 
 enum CursorSource {
-    Aggregate(Box<crate::aggregate::Pipeline>),
+    Aggregate {
+        pipeline: Box<crate::aggregate::Pipeline>,
+        collection: String,
+    },
     Documents {
         pipeline: Box<crate::aggregate::Pipeline>,
         input_pending: bool,
@@ -179,16 +184,20 @@ impl Cursor {
                     })
                 });
         }
-        if let CursorSource::Aggregate(pipeline) = &mut self.source {
+        if let CursorSource::Aggregate {
+            pipeline,
+            collection,
+        } = &mut self.source
+        {
             return pipeline
-                .page(
-                    tx,
-                    &self.database,
-                    &self.collection,
-                    self.generation,
-                    batch_size,
-                )
+                .page(tx, &self.database, collection, self.generation, batch_size)
                 .map_err(|error| {
+                    if collection != &self.collection
+                        && pipeline.source_is_query_plan()
+                        && error.code == 175
+                    {
+                        return error.before_execution();
+                    }
                     error.with_executor_context(if first {
                         "PlanExecutor error during aggregation"
                     } else {
@@ -441,7 +450,9 @@ impl Engine {
             .filter(|(_, cursor)| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL)
             .map(|(id, cursor)| {
                 let plan = match &cursor.source {
-                    CursorSource::Aggregate(_) | CursorSource::Documents { .. } => "MAKO AGGREGATE",
+                    CursorSource::Aggregate { .. } | CursorSource::Documents { .. } => {
+                        "MAKO AGGREGATE"
+                    }
                     CursorSource::Operations { .. } => "MAKO CURRENT_OP",
                     CursorSource::Secondary(_) => "MAKO SECONDARY_SCAN",
                     CursorSource::Trial(_) => "MAKO MULTI_PLAN",
@@ -690,6 +701,7 @@ impl Context {
                 | "findAndModify"
                 | "findandmodify"
                 | "create"
+                | "collMod"
                 | "insert"
                 | "update"
                 | "find"
@@ -784,7 +796,7 @@ impl Context {
             if !matches!(name, "find" | "insert" | "update" | "delete" | "dataSize" | "datasize"
                 | "dbStats" | "dbstats" | "collStats" | "collstats" | "listDatabases"
                 | "aggregate" | "listCollections" | "listIndexes" | "createIndexes" | "dropIndexes"
-                | "create" | "drop" | "dropDatabase") {
+                | "create" | "collMod" | "drop" | "dropDatabase") {
                 session.validate(name)?;
             }
             if name == "planCacheClear" {
@@ -858,17 +870,8 @@ impl Context {
         match name {
             "bulkWrite" => self.bulk_write(command),
             "findAndModify" | "findandmodify" => self.find_modify(command),
-            "create" => {
-                crate::ddl_request::fields(command, "create", &["create", "writeConcern"])?;
-                let collection = crate::ddl_request::collection(command, "create")?;
-                crate::session::validate(command)?;
-                crate::write_concern::parse(command)?;
-                let database = string(command, "$db")?;
-                self.engine.store.transaction(&mut self.worker, |tx| {
-                    tx.create_collection(database, collection)
-                })?;
-                Ok(doc! { "ok": 1.0 })
-            }
+            "create" => self.create_namespace(command),
+            "collMod" => self.modify_view(command),
             "insert" => self.insert(command),
             "update" => self.update(command),
             "find" => self.find(command, raw, None),
@@ -957,8 +960,21 @@ impl Context {
         }
         let target = crate::distinct::target(command)?;
         let database = string(command, "$db")?;
-        let context = self.engine.store.expression_context().for_query();
-        let values = self.engine.store.read_transaction(&mut self.worker, |tx| {
+        let aggregation_context = self
+            .engine
+            .store
+            .expression_context()
+            .with_database(database);
+        let context = aggregation_context.for_query();
+        let (values, is_view) = self.engine.store.read_transaction(&mut self.worker, |tx| {
+            if let crate::index_catalog::Target::Name(name) = &target {
+                if tx.view_definition(database, name)?.is_some() {
+                    let request = crate::distinct::Request::parse(command, &context, raw)?;
+                    return request
+                        .execute_view(tx, database, name, command, &aggregation_context)
+                        .map(|values| (values, true));
+                }
+            }
             let collection = tx
                 .resolve_collection_name(database, &target)
                 .map_err(|error| {
@@ -974,9 +990,11 @@ impl Context {
                     error
                 })?;
             let request = crate::distinct::Request::parse(command, &context, raw)?;
-            request.execute(tx, database, collection.as_deref())
+            request
+                .execute(tx, database, collection.as_deref())
+                .map(|values| (values, false))
         })?;
-        Ok(doc! {"values": values, "ok": 1.0})
+        Ok(doc! {"values": values, "ok": if is_view {Bson::Int32(1)} else {Bson::Double(1.0)}})
     }
 
     fn count(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
@@ -985,23 +1003,34 @@ impl Context {
         crate::read_metadata::collection_concern(command, "count", raw)?;
         let target = crate::count::target(command)?;
         let database = string(command, "$db")?;
-        let context = self
+        let aggregation_context = self
             .engine
             .store
             .expression_context()
-            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
-            .for_query();
-        let count = self.engine.store.read_transaction(&mut self.worker, |tx| {
+            .with_database(database)
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+        let context = aggregation_context.for_query();
+        let (count, is_view) = self.engine.store.read_transaction(&mut self.worker, |tx| {
+            if let crate::index_catalog::Target::Name(name) = &target {
+                if tx.view_definition(database, name)?.is_some() {
+                    let request = crate::count::Request::parse_view(command, &context)?;
+                    return request
+                        .execute_view(tx, database, name, command, &aggregation_context)
+                        .map(|count| (count, true));
+                }
+            }
             let collection = tx.resolve_collection_name(database, &target)?;
             let request = crate::count::Request::parse(command, &context)?;
-            request.execute(tx, database, collection.as_deref())
+            request
+                .execute(tx, database, collection.as_deref())
+                .map(|count| (count, false))
         })?;
         let count = i64::try_from(count)
             .map_err(|_| Error::new(15, "Overflow", "count exceeds signed 64-bit range"))?;
         let count = i32::try_from(count)
             .map(Bson::Int32)
             .unwrap_or(Bson::Int64(count));
-        Ok(doc! {"n": count, "ok": 1.0})
+        Ok(doc! {"n": count, "ok": if is_view {Bson::Int32(1)} else {Bson::Double(1.0)}})
     }
 
     fn clear_plan_cache(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
@@ -1071,10 +1100,15 @@ impl Context {
         }
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
-        let indexes = self.engine.store.transaction(&mut self.worker, |tx| {
-            tx.drop_collection_index_count(database, collection)
+        let (view, indexes) = self.engine.store.transaction(&mut self.worker, |tx| {
+            if tx.drop_view(database, collection)? {
+                return Ok((true, None));
+            }
+            Ok((false, tx.drop_collection_index_count(database, collection)?))
         })?;
-        Ok(if let Some(indexes) = indexes {
+        Ok(if view {
+            doc! {"ok":1.0,"ns":format!("{database}.{collection}")}
+        } else if let Some(indexes) = indexes {
             doc! { "ok": 1.0, "nIndexesWas": indexes as i32, "ns": format!("{database}.{collection}") }
         } else {
             doc! { "ok": 1.0 }
@@ -1779,7 +1813,10 @@ impl Context {
             api: command::ApiParameters::from_validated(command),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
-            source: CursorSource::Aggregate(Box::new(pipeline)),
+            source: CursorSource::Aggregate {
+                pipeline: Box::new(pipeline),
+                collection: collection.into(),
+            },
             remaining: None,
             skip: 0,
             remaining_time: None,
@@ -1789,14 +1826,30 @@ impl Context {
             .engine
             .store
             .read_transaction(&mut self.worker, |tx| {
-                cursor.generation = tx.collection_generation(database, collection)?;
-                let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
+                let (source, mut expanded) = tx.resolve_view(database, collection)?;
+                let CursorSource::Aggregate {
+                    pipeline,
+                    collection: physical,
+                } = &mut cursor.source
+                else {
                     unreachable!()
                 };
+                if source != collection || !expanded.is_empty() {
+                    expanded.extend_from_slice(values);
+                    **pipeline = crate::aggregate::Pipeline::parse(
+                        &expanded,
+                        &context,
+                        command.get_bool("allowDiskUse").unwrap_or(true),
+                        &hint,
+                    )?;
+                    pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+                }
+                *physical = source;
+                cursor.generation = tx.collection_generation(database, physical)?;
                 pipeline.resolve_hint(
                     tx,
                     database,
-                    collection,
+                    physical,
                     &hint,
                     cursor.generation.is_some(),
                 )?;
@@ -1804,10 +1857,14 @@ impl Context {
             })
             .map_err(|error| {
                 error.with_plan_context(|| {
-                    let CursorSource::Aggregate(pipeline) = &mut cursor.source else {
+                    let CursorSource::Aggregate {
+                        pipeline,
+                        collection: physical,
+                    } = &mut cursor.source
+                    else {
                         unreachable!()
                     };
-                    pipeline.hint_diagnostic(database, collection)
+                    pipeline.hint_diagnostic(database, physical)
                 })
             })?;
         self.first_batch(cursor, batch, more)
@@ -1837,8 +1894,11 @@ impl Context {
             "help",
         ];
         let mut unsupported = None;
+        let mut view_option = None;
         for (key, value) in command {
-            if key == "writeConcern" && explain.is_some() {
+            if views::find_field(command, key, value)? {
+                view_option.get_or_insert(key);
+            } else if key == "writeConcern" && explain.is_some() {
                 continue;
             } else if key == "writeConcern" {
                 unsupported.get_or_insert_with(|| {
@@ -1940,6 +2000,7 @@ impl Context {
         }
         crate::operation::set_deadline(deadline);
         crate::session_cache::check_interrupt()?;
+        views::validate_find_options(command)?;
         // Envelope validation precedes binding; binding precedes parsing the
         // sort, filter and projection expressions, even for an empty source.
         let context = self
@@ -1990,6 +2051,18 @@ impl Context {
         projection.optimize()?;
         if projection.needs_position() {
             query.normalize();
+        }
+        if explain.is_none()
+            && self.engine.store.read_transaction(&mut self.worker, |tx| {
+                Ok(tx.view_definition(database, collection)?.is_some())
+            })?
+        {
+            return self.find_view(command);
+        }
+        // These options are parsed for view conversion. Their ordinary find
+        // execution remains unsupported until its separate implementation.
+        if let Some(field) = view_option {
+            return Err(crate::ddl_request::unknown("FindCommandRequest", field));
         }
         // The reference's literal _id fast path does not evaluate a sort.
         // Explicit $eq and a nonzero skip still use the ordinary sort plan.

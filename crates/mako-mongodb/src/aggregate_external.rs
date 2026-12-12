@@ -154,7 +154,7 @@ mod tests {
             (
                 vec![
                     doc! {"$limit":1}.into(),
-                    doc! {"$project":{"x":1,"outer":{"$literal":7}}}.into(),
+                    doc! {"$project":{"x":1,"outer":"$$outer"}}.into(),
                 ],
                 vec![false, true],
                 true,
@@ -162,24 +162,28 @@ mod tests {
             (
                 vec![
                     doc! {"$set":{"extra":42}}.into(),
-                    doc! {"$match":{"$expr":{"$eq":["$extra",42]}}}.into(),
+                    doc! {"$match":{"$expr":{"$eq":["$extra","$$outer"]}}}.into(),
                     doc! {"$limit":1}.into(),
                 ],
                 vec![false, true, false],
                 false,
             ),
         ] {
+            let mut context = Context::default();
+            context.bind_lookup(
+                &"outer".into(),
+                Some(Value::from_bson(Bson::Int32(42)).unwrap()),
+            );
             let mut cache = source::LookupInputCache::default();
             for iteration in 0..2 {
-                let stages =
-                    Pipeline::parse_stages(&values, &Context::default(), true, false).unwrap();
+                let stages = Pipeline::parse_stages(&values, &context, true, false).unwrap();
                 let mut pipeline = Pipeline::from_stages_cached(
                     stages,
                     &Hint::None,
                     false,
                     0,
                     Some((correlated.clone(), cache)),
-                    &[],
+                    &["outer".into()],
                     None,
                 )
                 .unwrap();

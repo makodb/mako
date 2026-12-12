@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 150 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -7264,3 +7264,35 @@ registered full expectation is 1,954,518 Python checks, including 24 safety chec
 and 81 Node scenarios. This is not a full-suite pass. Expressions have 150 partial
 and three pending entries. Complete compatibility and the inventory audit remain
 unfinished.
+
+
+## Ordinary views and random expressions
+
+View definitions persist in `system.views`. Ordinary views support creation,
+catalog listing, `collMod` changes to their source and pipeline, nesting, reads,
+count, distinct and foreign lookups. Validation checks cycles, expansion depth
+and size, and rejects writes through views. Open cursors retain their expanded
+definition across view changes while tracking the underlying collection's
+identity. Count and distinct expand into aggregation with aggregation variable
+scope. Native count and group filters resolve unavailable builtins before
+opening a real source, including an empty collection; absent namespaces and
+provably empty filters bypass that step.
+
+`$rand` produces finite doubles in `[0, 1)`. Expressions retain one sample when
+bound to a variable and draw again when reevaluated. Lookup caching tracks random
+dependencies before constant folding, including random expressions in views.
+
+This checkpoint passes 15792 new comparisons and 70135 distinct targeted
+Python checks, plus 375 native tests and 83 Node scenarios. Focused comparisons
+reuse sealed MongoDB 8.0.38 replies with identical test bodies and helpers.
+Shared regressions and Node scenarios run against both servers. Distinct results
+compare the unordered outer result set while retaining BSON types, duplicates
+and nested order. Raw captures and unsuccessful attempts are retained in
+`tests/mongodb/view_random_provenance.json`.
+
+The registered full-suite expectation is 1970310 Python checks, including 24
+safety checks, and 83 Node scenarios. It is not a completed full-suite result.
+View collation, protected catalog writes, remaining options and validation,
+resource and cancellation behavior, authorization, and distributed execution
+still need work. Index and collection modifications through `collMod` remain
+pending. Complete MongoDB 8.0 compatibility remains unfinished.

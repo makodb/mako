@@ -2842,3 +2842,35 @@ registered full expectation is 1,954,518 Python checks, including 24 safety chec
 and 81 Node scenarios. This is not a full-suite pass. Expressions have 150 partial
 and three pending entries. Complete compatibility and the inventory audit remain
 unfinished.
+
+
+## Ordinary views and random expressions
+
+View definitions persist in `system.views`. Ordinary views support creation,
+catalog listing, `collMod` changes to their source and pipeline, nesting, reads,
+count, distinct and foreign lookups. Validation checks cycles, expansion depth
+and size, and rejects writes through views. Open cursors retain their expanded
+definition across view changes while tracking the underlying collection's
+identity. Count and distinct expand into aggregation with aggregation variable
+scope. Native count and group filters resolve unavailable builtins before
+opening a real source, including an empty collection; absent namespaces and
+provably empty filters bypass that step.
+
+`$rand` produces finite doubles in `[0, 1)`. Expressions retain one sample when
+bound to a variable and draw again when reevaluated. Lookup caching tracks random
+dependencies before constant folding, including random expressions in views.
+
+This checkpoint passes 15792 new comparisons and 70135 distinct targeted
+Python checks, plus 375 native tests and 83 Node scenarios. Focused comparisons
+reuse sealed MongoDB 8.0.38 replies with identical test bodies and helpers.
+Shared regressions and Node scenarios run against both servers. Distinct results
+compare the unordered outer result set while retaining BSON types, duplicates
+and nested order. Raw captures and unsuccessful attempts are retained in
+`tests/mongodb/view_random_provenance.json`.
+
+The registered full-suite expectation is 1970310 Python checks, including 24
+safety checks, and 83 Node scenarios. It is not a completed full-suite result.
+View collation, protected catalog writes, remaining options and validation,
+resource and cancellation behavior, authorization, and distributed execution
+still need work. Index and collection modifications through `collMod` remain
+pending. Complete MongoDB 8.0 compatibility remains unfinished.

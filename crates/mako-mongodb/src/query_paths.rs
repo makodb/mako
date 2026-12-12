@@ -3,9 +3,11 @@ use super::{Condition, Expression, Query};
 use crate::expression::Dependencies;
 
 impl Query {
-    pub fn references_bound(&mut self, names: &[bson::FieldName]) -> bool {
+    pub fn needs_lookup_reexecution(&mut self, names: &[bson::FieldName]) -> bool {
         let mut found = false;
-        self.visit_computations(&mut |expression| found |= expression.references_bound(names));
+        self.visit_computations(&mut |expression| {
+            found |= expression.references_bound(names) || expression.uses_random();
+        });
         found
     }
 
@@ -151,7 +153,11 @@ impl Expression {
                 .iter_mut()
                 .all(|child| child.rewrite_paths(translate, apply)),
             Self::Always(value) => *value,
-            Self::Computed(expression) => expression.rewrite_fields(translate, apply),
+            Self::Computed(expression) => {
+                // Random predicates retain their execution point, including
+                // when a lookup cache contains the stages before this filter.
+                !expression.uses_random() && expression.rewrite_fields(translate, apply)
+            }
             Self::Field(path, _) => {
                 // A canonical numeric component can select an array position.
                 // Its dependency includes that entire parent, unlike an $expr

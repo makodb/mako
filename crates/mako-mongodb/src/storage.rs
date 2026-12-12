@@ -41,6 +41,7 @@ mod sessions;
 #[cfg(test)]
 mod snapshot_read;
 pub(crate) mod ttl;
+mod views;
 
 const TABLE: &str = "mako.mongodb.v1";
 const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
@@ -577,10 +578,15 @@ impl DocumentTransaction<'_> {
         }
         let epoch = self.database_epoch(database)?;
         let Some(bytes) = self.inner.get(self.table, &key)? else {
+            self.reject_view(database, collection)?;
             return Ok(None);
         };
         let metadata = Collection::decode(&bytes)?;
-        Ok((metadata.database_epoch == epoch).then_some(metadata))
+        if metadata.database_epoch != epoch {
+            self.reject_view(database, collection)?;
+            return Ok(None);
+        }
+        Ok(Some(metadata))
     }
 
     fn build_identifier_index(&mut self, namespace: [u8; 12]) -> Result<bool> {
@@ -636,6 +642,7 @@ impl DocumentTransaction<'_> {
                 self.queue_collection_cleanup(&metadata)?;
             }
         }
+        self.reject_view(database, collection)?;
         if !create {
             return Ok(None);
         }
@@ -842,6 +849,23 @@ impl DocumentTransaction<'_> {
         target: (&str, &str),
         drop_target: bool,
     ) -> Result<()> {
+        if self.view_definition(source.0, source.1)?.is_some() {
+            return Err(Error::new(
+                166,
+                "CommandNotSupportedOnView",
+                format!("cannot rename view: {}.{}", source.0, source.1),
+            ));
+        }
+        if self.view_definition(target.0, target.1)?.is_some() {
+            return Err(Error::new(
+                48,
+                "NamespaceExists",
+                format!(
+                    "a view already exists with that name: {}.{}",
+                    target.0, target.1
+                ),
+            ));
+        }
         let from = catalog_key(source.0, source.1)?;
         let to = catalog_key(target.0, target.1)?;
         if from == to {
@@ -946,6 +970,12 @@ impl DocumentTransaction<'_> {
                 information = doc! { "name": name, "type": "collection" };
             }
             snapshot.push(&information)?;
+        }
+        for view in self.view_definitions(database)?.values() {
+            let information = view.information(false);
+            if query.matches(&information)? {
+                snapshot.push(&view.information(name_only))?;
+            }
         }
         snapshot.finish()
     }

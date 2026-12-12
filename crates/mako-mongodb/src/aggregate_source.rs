@@ -222,7 +222,7 @@ impl Pipeline {
             return Ok(());
         }
         if tx.collection_generation(database, collection)? != generation {
-            return Err(self.source_dropped());
+            return Err(self.source_dropped(tx, database, collection)?);
         }
         if let Some(secondary) = &self.secondary {
             secondary.validate(tx, database, collection)?;

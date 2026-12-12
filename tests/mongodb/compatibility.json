@@ -58,7 +58,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/aggregate/",
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
-        "remaining collectionless source options, views, time series, nonbinary collation and full namespace validation",
+        "remaining collectionless source options, remaining view options, time series, nonbinary collation and full namespace validation",
         "explain, replicated concerns, bypassDocumentValidation and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
@@ -438,7 +438,28 @@
         "crates/mako-mongodb/src/expression_hashed_index.rs",
         "crates/mako-mongodb/src/expression_hash_md5.rs",
         "crates/mako-mongodb/tests/fixtures/hashed_index.tsv",
-        "crates/mako-mongodb/tests/fixtures/hashed_index_raw.tsv"
+        "crates/mako-mongodb/tests/fixtures/hashed_index_raw.tsv",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "tests/mongodb/random_parser_cases.py",
+        "tests/mongodb/random_value_cases.py",
+        "tests/mongodb/random_lookup_cases.py",
+        "tests/mongodb/random_context_cases.py",
+        "tests/mongodb/random_update_cases.py",
+        "tests/mongodb/random_driver.mjs",
+        "crates/mako-mongodb/src/expression_random.rs"
       ]
     },
     "analyzeShardKey": {
@@ -574,13 +595,28 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clonecollectionascapped/"
     },
     "collMod": {
-      "status": "pending",
+      "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collmod/",
       "gaps": [
-        "command remains unimplemented; automatic_sort_hide_pending retains sixteen index-hiding cursor cases, and the baseline failed with code 59"
+        "Index modification, validation, collection options and complete command validation and resource audits remain pending. The retained automatic_sort_hide_pending cases are not yet enabled.",
+        "Remaining view options, nonbinary collation, protected catalog writes, authorization, cancellation and distributed view resolution remain unaudited."
       ],
       "evidence": [
-        "tests/mongodb/automatic_sort_cases.py"
+        "tests/mongodb/automatic_sort_cases.py",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "collStats": {
@@ -608,7 +644,10 @@
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
-        "tests/mongodb/metadata_deadline_observations_provenance.json"
+        "tests/mongodb/metadata_deadline_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "commitReshardCollection": {
@@ -747,7 +786,21 @@
         "tests/mongodb/read_concern_observations_provenance.json",
         "tests/mongodb/read_preference_observations_provenance.json",
         "tests/mongodb/query_constant_cases.py",
-        "tests/mongodb/lookup_match_provenance.json"
+        "tests/mongodb/lookup_match_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "create": {
@@ -758,7 +811,7 @@
         "validation",
         "capped collections",
         "time series",
-        "views",
+        "remaining view options, validation, resource and collation audits",
         "collation"
       ],
       "evidence": [
@@ -772,7 +825,21 @@
         "tests/mongodb/ddl_rename_catalog_cases.py",
         "tests/mongodb/ddl_concern_driver.mjs",
         "crates/mako-mongodb/tests/storage.rs",
-        "tests/mongodb/ddl_concern_observations_provenance.json"
+        "tests/mongodb/ddl_concern_observations_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "createIndexes": {
@@ -820,7 +887,10 @@
         "tests/mongodb/record_sequence_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
         "tests/mongodb/raw_field_name_observations_provenance.json",
-        "tests/mongodb/ttl_context_provenance.json"
+        "tests/mongodb/ttl_context_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "createRole": {
@@ -891,7 +961,10 @@
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
-        "tests/mongodb/metadata_deadline_observations_provenance.json"
+        "tests/mongodb/metadata_deadline_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "dbHash": {
@@ -922,7 +995,21 @@
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
-        "tests/mongodb/metadata_deadline_observations_provenance.json"
+        "tests/mongodb/metadata_deadline_observations_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "delete": {
@@ -991,7 +1078,10 @@
         "tests/mongodb/record_order_cases.py",
         "tests/mongodb/record_sequence_observations_provenance.json",
         "tests/mongodb/expression_set_write_cases.py",
-        "tests/mongodb/write_expression_cache_observations_provenance.json"
+        "tests/mongodb/write_expression_cache_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "distinct": {
@@ -999,7 +1089,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/",
       "gaps": [
         "remaining competing-index and OR plan alternatives, identifier competition, cache behavior, DISTINCT_SCAN skipping and explain; bounded secondary FETCH cold trials and eligible indexed OR are covered by the query matrix",
-        "nonbinary collation, views, time series and unsupported index families",
+        "nonbinary collation, remaining view options, time series and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
@@ -1040,7 +1130,21 @@
         "tests/mongodb/raw_field_name_observations_provenance.json",
         "tests/mongodb/query_constant_cases.py",
         "tests/mongodb/lookup_match_provenance.json",
-        "tests/mongodb/distinct_path_provenance.json"
+        "tests/mongodb/distinct_path_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "drop": {
@@ -1049,7 +1153,7 @@
       "gaps": [
         "collectionUUID checks",
         "protected namespaces",
-        "views and time series",
+        "remaining view options and time series",
         "change streams",
         "replicated catalog operations"
       ],
@@ -1068,7 +1172,21 @@
         "tests/mongodb/ddl_rename_catalog_cases.py",
         "tests/mongodb/ddl_concern_driver.mjs",
         "crates/mako-mongodb/tests/storage.rs",
-        "tests/mongodb/ddl_concern_observations_provenance.json"
+        "tests/mongodb/ddl_concern_observations_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -1139,7 +1257,10 @@
         "tests/mongodb/ddl_rename_catalog_cases.py",
         "tests/mongodb/ddl_concern_driver.mjs",
         "crates/mako-mongodb/tests/storage.rs",
-        "tests/mongodb/ddl_concern_observations_provenance.json"
+        "tests/mongodb/ddl_concern_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "dropRole": {
@@ -1551,7 +1672,29 @@
         "crates/mako-mongodb/src/aggregate_group.rs",
         "crates/mako-mongodb/src/expression_hash_md5.rs",
         "crates/mako-mongodb/tests/fixtures/hashed_index.tsv",
-        "crates/mako-mongodb/tests/fixtures/hashed_index_raw.tsv"
+        "crates/mako-mongodb/tests/fixtures/hashed_index_raw.tsv",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "tests/mongodb/random_parser_cases.py",
+        "tests/mongodb/random_value_cases.py",
+        "tests/mongodb/random_lookup_cases.py",
+        "tests/mongodb/random_context_cases.py",
+        "tests/mongodb/random_update_cases.py",
+        "tests/mongodb/random_driver.mjs",
+        "crates/mako-mongodb/src/expression_random.rs",
+        "crates/mako-mongodb/src/aggregate_lookup.rs"
       ]
     },
     "findAndModify": {
@@ -1592,7 +1735,19 @@
         "tests/mongodb/record_order_cases.py",
         "tests/mongodb/record_sequence_observations_provenance.json",
         "tests/mongodb/expression_set_write_cases.py",
-        "tests/mongodb/write_expression_cache_observations_provenance.json"
+        "tests/mongodb/write_expression_cache_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "tests/mongodb/random_parser_cases.py",
+        "tests/mongodb/random_value_cases.py",
+        "tests/mongodb/random_lookup_cases.py",
+        "tests/mongodb/random_context_cases.py",
+        "tests/mongodb/random_update_cases.py",
+        "tests/mongodb/random_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/expression_random.rs",
+        "crates/mako-mongodb/src/aggregate_lookup.rs"
       ]
     },
     "flushRouterConfig": {
@@ -1729,7 +1884,10 @@
         "tests/mongodb/record_order_cases.py",
         "tests/mongodb/record_sequence_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "invalidateUserCache": {
@@ -1825,7 +1983,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listcollections/",
       "gaps": [
         "remaining query operators and filter validation",
-        "views and time series metadata",
+        "remaining view options and time series metadata",
         "privilege filtering when authentication is enabled",
         "remaining command options"
       ],
@@ -1846,7 +2004,21 @@
         "tests/mongodb/session_metadata_observations_provenance.json",
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
-        "tests/mongodb/snapshot_concurrency_observations_provenance.json"
+        "tests/mongodb/snapshot_concurrency_observations_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "listCommands": {
@@ -1927,7 +2099,10 @@
         "crates/mako-mongodb/src/storage/snapshot_read.rs",
         "tests/mongodb/session_refresh_concurrency_cases.py",
         "tests/mongodb/snapshot_concurrency_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "listShards": {
@@ -2019,7 +2194,10 @@
         "tests/mongodb/plan_cache_metadata_cases.py",
         "tests/mongodb/plan_cache_metadata_observations_provenance.json",
         "tests/mongodb/plan_cache_namespace_cases.py",
-        "tests/mongodb/plan_cache_namespace_observations_provenance.json"
+        "tests/mongodb/plan_cache_namespace_observations_provenance.json",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs"
       ]
     },
     "planCacheClearFilters": {
@@ -2112,7 +2290,21 @@
         "tests/mongodb/ddl_rename_catalog_cases.py",
         "tests/mongodb/ddl_concern_driver.mjs",
         "crates/mako-mongodb/tests/storage.rs",
-        "tests/mongodb/ddl_concern_observations_provenance.json"
+        "tests/mongodb/ddl_concern_observations_provenance.json",
+        "tests/mongodb/view_creation_cases.py",
+        "tests/mongodb/view_cursor_cases.py",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_read_cases.py",
+        "tests/mongodb/view_phase_cases.py",
+        "tests/mongodb/view_query_cases.py",
+        "tests/mongodb/view_find_options_cases.py",
+        "tests/mongodb/view_scope_cases.py",
+        "tests/mongodb/view_builtin_plan_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/view.rs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "crates/mako-mongodb/src/document_views.rs"
       ]
     },
     "replSetAbortPrimaryCatchUp": {
@@ -2521,7 +2713,19 @@
         "crates/mako-mongodb/src/aggregate_group.rs",
         "crates/mako-mongodb/src/expression_hash_md5.rs",
         "crates/mako-mongodb/tests/fixtures/hashed_index.tsv",
-        "crates/mako-mongodb/tests/fixtures/hashed_index_raw.tsv"
+        "crates/mako-mongodb/tests/fixtures/hashed_index_raw.tsv",
+        "tests/mongodb/view_catalog_cases.py",
+        "tests/mongodb/view_driver.mjs",
+        "crates/mako-mongodb/src/storage/views.rs",
+        "tests/mongodb/random_parser_cases.py",
+        "tests/mongodb/random_value_cases.py",
+        "tests/mongodb/random_lookup_cases.py",
+        "tests/mongodb/random_context_cases.py",
+        "tests/mongodb/random_update_cases.py",
+        "tests/mongodb/random_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/expression_random.rs",
+        "crates/mako-mongodb/src/aggregate_lookup.rs"
       ]
     },
     "updateRole": {
@@ -4868,8 +5072,22 @@
       ]
     },
     "$rand": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rand/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rand/",
+      "evidence": [
+        "tests/mongodb/random_parser_cases.py",
+        "tests/mongodb/random_value_cases.py",
+        "tests/mongodb/random_lookup_cases.py",
+        "tests/mongodb/random_context_cases.py",
+        "tests/mongodb/random_update_cases.py",
+        "tests/mongodb/random_driver.mjs",
+        "tests/mongodb/view_random_provenance.json",
+        "crates/mako-mongodb/src/expression_random.rs",
+        "crates/mako-mongodb/src/aggregate_lookup.rs"
+      ],
+      "gaps": [
+        "Document-validation restrictions, remaining optimizer combinations, resource and cancellation behavior, and distributed execution remain unaudited."
+      ]
     },
     "$range": {
       "status": "partial",
@@ -6532,7 +6750,8 @@
     "Distinct path diagnostics pass 31682 targeted Python checks, 359 native tests and 75 Node scenarios. The three doubled-hint replies retained from the 1174afaa4 full run and 162e9cb08 baseline now match MongoDB. No new test cases were registered. Full expectation remains 1519770 including 24 safety checks and 75 Node scenarios, not a full-suite pass.",
     "$dateFromString passes 48140 newly registered comparisons, 219389 distinct targeted Python checks, 362 native tests and 76 Node scenarios. The parser fixture contains 591 distinct reference inputs and 875 external kernel comparisons use guarded input lengths. Full expectation 1567910 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_from_string_provenance.json.",
     "$dateToString passes 50740 new comparisons, 270129 distinct targeted Python checks, 363 native tests and 77 Node scenarios. The full expectation is 1618650 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/date_to_string_provenance.json.",
-    "Calendar arithmetic, date differences, date truncation and hashed-key expressions pass 335868 new comparisons, 605997 distinct targeted Python checks, 370 native tests and 81 Node scenarios. The registered full expectation is 1954518 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/calendar_hash_provenance.json."
+    "Calendar arithmetic, date differences, date truncation and hashed-key expressions pass 335868 new comparisons, 605997 distinct targeted Python checks, 370 native tests and 81 Node scenarios. The registered full expectation is 1954518 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/calendar_hash_provenance.json.",
+    "Ordinary views and $rand pass 15792 new comparisons, 70135 distinct targeted Python checks, 375 native tests and 83 Node scenarios. The registered full expectation is 1970310 including 24 safety checks; it is not a full-suite pass. Evidence: tests/mongodb/view_random_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

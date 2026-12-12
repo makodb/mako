@@ -1,0 +1,303 @@
+//! View DDL uses the same durable transaction as its system.views record.
+use super::*;
+
+impl Context {
+    pub(super) fn create_namespace(&mut self, command: &Document) -> Result<Document> {
+        crate::ddl_request::fields(
+            command,
+            "create",
+            &["create", "viewOn", "pipeline", "writeConcern"],
+        )?;
+        let collection = crate::ddl_request::collection(command, "create")?;
+        let options = crate::view::Options::parse(command, "create")?;
+        crate::session::validate(command)?;
+        crate::write_concern::parse(command)?;
+        let database = string(command, "$db")?;
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_database(database)
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+        if let Some(source) = options.source {
+            let definition = crate::view::Definition {
+                name: collection.into(),
+                source,
+                pipeline: options.pipeline.unwrap_or_default(),
+            };
+            // Catalog creation commits before definition validation on MongoDB.
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.create_collection(database, "system.views")
+            })?;
+            definition.validate_source()?;
+            definition.validate_pipeline(database, &context)?;
+            self.engine
+                .store
+                .transaction(&mut self.worker, |tx| tx.create_view(database, &definition))?;
+        } else {
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                if let Some(view) = tx.view_definition(database, collection)? {
+                    return view.equivalent(database, "", &[]);
+                }
+                tx.create_collection(database, collection)
+            })?;
+        }
+        Ok(doc! {"ok":1.0})
+    }
+
+    pub(super) fn modify_view(&mut self, command: &Document) -> Result<Document> {
+        crate::ddl_request::fields(
+            command,
+            "collMod",
+            &["collMod", "viewOn", "pipeline", "writeConcern"],
+        )?;
+        let collection = crate::ddl_request::collection(command, "collMod")?;
+        let options = crate::view::Options::parse(command, "collMod")?;
+        crate::session::validate(command)?;
+        crate::write_concern::parse(command)?;
+        let database = string(command, "$db")?;
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_database(database)
+            .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+        self.engine.store.transaction(&mut self.worker, |tx| {
+            let Some(mut definition) = tx.view_definition(database, collection)? else {
+                if tx.collection_generation(database, collection)?.is_none() {
+                    return Err(Error::new(26, "NamespaceNotFound", "ns does not exist"));
+                }
+                if options.source.is_some() {
+                    return Err(Error::new(
+                        72,
+                        "InvalidOptions",
+                        "option only supported on a view: viewOn",
+                    ));
+                }
+                if options.pipeline.is_some() {
+                    return Err(Error::new(
+                        72,
+                        "InvalidOptions",
+                        "option only supported on a view: pipeline",
+                    ));
+                }
+                return Ok(());
+            };
+            if let Some(source) = options.source {
+                definition.source = source;
+            }
+            if let Some(pipeline) = options.pipeline {
+                definition.pipeline = pipeline;
+            }
+            definition.validate_source()?;
+            definition.validate_pipeline(database, &context)?;
+            tx.modify_view(database, &definition)
+        })?;
+        Ok(doc! {"ok":1.0})
+    }
+
+    pub(super) fn find_view(&mut self, command: &Document) -> Result<Document> {
+        let unsupported = |name: &str| {
+            Error::new(
+                168,
+                "InvalidPipelineOperator",
+                format!("Option {name} not supported in aggregation."),
+            )
+        };
+        for field in ["min", "max"] {
+            if command
+                .get_document(field)
+                .is_ok_and(|value| !value.is_empty())
+            {
+                return Err(unsupported(field));
+            }
+        }
+        for field in [
+            "returnKey",
+            "showRecordId",
+            "tailable",
+            "noCursorTimeout",
+            "allowPartialResults",
+        ] {
+            if command.get_bool(field).unwrap_or(false) {
+                return Err(if field == "tailable" {
+                    Error::new(
+                        168,
+                        "InvalidPipelineOperator",
+                        "Tailable cursors are not supported in aggregation.",
+                    )
+                } else {
+                    unsupported(field)
+                });
+            }
+        }
+        let limit = find_count(command, "limit", 0)?;
+        let single = command.get_bool("singleBatch").unwrap_or(false);
+        if single && limit != 1 {
+            return Err(unsupported("singleBatch"));
+        }
+        let mut pipeline: Vec<Bson> = Vec::new();
+        if let Ok(filter) = command.get_document("filter") {
+            if !filter.is_empty() {
+                pipeline.push(doc! {"$match":filter}.into());
+            }
+        }
+        let mut natural = None;
+        if let Ok(sort) = command.get_document("sort") {
+            if sort.contains_key("$natural") {
+                natural = Some(sort.clone());
+            } else if !sort.is_empty() {
+                pipeline.push(doc! {"$sort":sort}.into());
+            }
+        }
+        let skip = find_count(command, "skip", 0)?;
+        if skip != 0 {
+            pipeline.push(doc! {"$skip":skip as i64}.into());
+        }
+        if limit != 0 {
+            pipeline.push(doc! {"$limit":limit as i64}.into());
+        }
+        if let Ok(projection) = command.get_document("projection") {
+            if !projection.is_empty() {
+                pipeline.push(doc! {"$project":projection}.into());
+            }
+        }
+        let mut batch = find_count(command, "batchSize", 101)?;
+        if single && batch == 1 {
+            batch = 2;
+        }
+        let mut aggregate = doc! {"aggregate":string(command,"find")?,"pipeline":pipeline,"cursor":{"batchSize":batch as i64}};
+        for (key, value) in command {
+            if !matches!(
+                key.as_str(),
+                Some(
+                    "find"
+                        | "filter"
+                        | "sort"
+                        | "skip"
+                        | "limit"
+                        | "projection"
+                        | "batchSize"
+                        | "singleBatch"
+                        | "min"
+                        | "max"
+                        | "returnKey"
+                        | "showRecordId"
+                        | "tailable"
+                        | "awaitData"
+                        | "noCursorTimeout"
+                        | "allowPartialResults"
+                        | "oplogReplay"
+                )
+            ) {
+                aggregate.insert(key.clone(), value.clone());
+            }
+        }
+        if let Some(natural) = natural {
+            aggregate.insert("hint", natural);
+        }
+        self.aggregate(&aggregate, None)
+    }
+}
+
+// Parse view-conversion options in command field order, before query parsing.
+pub(super) fn find_field(command: &Document, key: &bson::FieldName, value: &Bson) -> Result<bool> {
+    let Some(name) = key.as_str() else {
+        return Ok(false);
+    };
+    let extra = matches!(
+        name,
+        "min"
+            | "max"
+            | "returnKey"
+            | "showRecordId"
+            | "noCursorTimeout"
+            | "allowPartialResults"
+            | "tailable"
+            | "awaitData"
+            | "oplogReplay"
+    );
+    if extra && name != "allowPartialResults" && command.get_bool("apiStrict").unwrap_or(false) {
+        return Err(Error::new(
+            323,
+            "APIStrictError",
+            format!("BSON field 'FindCommandRequest.{name}' is not allowed with apiStrict:true."),
+        ));
+    }
+    if matches!(name, "min" | "max") {
+        if !matches!(value, Bson::Document(_)) {
+            return Err(Error::new(
+                14,
+                "TypeMismatch",
+                format!("Expected field {name}to be of type object"),
+            ));
+        }
+    } else if name == "oplogReplay" {
+        if !matches!(value, Bson::Boolean(_)) {
+            return Err(Error::new(
+                14,
+                "TypeMismatch",
+                "Expected field oplogReplayto be of type object",
+            ));
+        }
+    } else if extra || matches!(name, "singleBatch" | "allowDiskUse") {
+        if !matches!(value, Bson::Boolean(_)) {
+            return Err(Error::new(
+                14,
+                "TypeMismatch",
+                format!(
+                    "Field '{name}' should be a boolean value, but found: {}",
+                    command::bson_type_name(value)
+                ),
+            ));
+        }
+    } else if matches!(name, "skip" | "limit" | "batchSize") {
+        if let Some(value) = crate::key::numeric_i64(value)? {
+            if value < 0 {
+                return Err(Error::bad_value(format!(
+                    "BSON field '{name}' value must be >= 0, actual value '{value}'"
+                )));
+            }
+        }
+    }
+    Ok(extra)
+}
+
+pub(super) fn validate_find_options(command: &Document) -> Result<()> {
+    if let (Ok(min), Ok(max)) = (command.get_document("min"), command.get_document("max")) {
+        if !min.is_empty() && !max.is_empty() && !min.keys().eq(max.keys()) {
+            return Err(Error::new(
+                51176,
+                "Location51176",
+                "min and max must have the same field names",
+            ));
+        }
+    }
+    let tailable = command.get_bool("tailable").unwrap_or(false);
+    if command.get_bool("awaitData").unwrap_or(false) && !tailable {
+        return Err(Error::new(
+            9,
+            "FailedToParse",
+            "Cannot set 'awaitData' without also setting 'tailable'",
+        ));
+    }
+    if tailable {
+        if let Ok(sort) = command.get_document("sort") {
+            if !sort.is_empty()
+                && (sort.len() != 1
+                    || crate::key::numeric_i64(sort.get("$natural").unwrap_or(&Bson::Null))?
+                        != Some(1))
+            {
+                return Err(Error::bad_value(
+                    "cannot use tailable option with a sort other than {$natural: 1}",
+                ));
+            }
+        }
+        if command.get_bool("singleBatch").unwrap_or(false) {
+            return Err(Error::bad_value(
+                "cannot use tailable option with the 'singleBatch' option",
+            ));
+        }
+    }
+    Ok(())
+}

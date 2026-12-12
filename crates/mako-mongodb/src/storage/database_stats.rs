@@ -6,6 +6,7 @@ use sto_rocksdb::DiskUsage;
 #[derive(Default)]
 struct Statistics {
     collections: i64,
+    views: i64,
     objects: i64,
     bytes: u64,
     storage_bytes: u64,
@@ -120,6 +121,9 @@ impl DocumentTransaction<'_> {
                 }
             }
         }
+        if catalog_prefix(&request.database).is_ok() {
+            result.views = self.view_definitions(&request.database)?.len() as i64;
+        }
         // Validate the combined physical value before rendering a floating point
         // result, preserving overflow detection despite the wire representation.
         result
@@ -150,7 +154,7 @@ impl Statistics {
         let mut reply = doc! {
             "db": &request.database,
             "collections": self.collections,
-            "views": 0_i64,
+            "views": self.views,
             "objects": self.objects,
             "avgObjSize": if self.objects == 0 { 0.0 } else { self.bytes as f64 / self.objects as f64 },
             "dataSize": self.bytes as f64 / scale,
