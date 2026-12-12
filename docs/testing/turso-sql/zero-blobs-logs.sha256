@@ -72,3 +72,15 @@ f582659522444dab5911b4500b9fa01fb49575a36b023cd529e789e96c665c0d  logs/sql-zero-
 e6317935c94c088ad143af97e9d9980b108f220f35fa78fbd90e78be2d432b20  logs/sql-zero-blob-instr-memory-before-01.json
 90fcf543c830435cde381f9c1734359d1138b13b039e07d689929776e854bb6a  logs/sql-zero-blob-arrays-before-01.json
 27c9ff43886158b0f95e0aa2fe152d3d554595424d9b1ee78c9648075f9e2245  logs/sql-zero-blob-values-edit-23.json
+6cd16f46e768b760efcedc5a51657f37d57ff274759284ac6dc103ac2f6281bd  logs/sql-zero-blob-wildcards-before-01.json
+e72c94fba98600943cf7b389a26f8c6f42e819c0a746009edd1688a88d3f5ffa  logs/sql-zero-blob-values-edit-24.json
+d12332096b7722db0b916db8648d20d03bf5e00e1716d0dea9b1699846faebe3  logs/sql-zero-blob-instr-after-01.json
+7b4e3a3458b3534fbd0301c71319f4c08b6792369fc7b26f2f806b2e3db894fb  logs/sql-zero-blob-c-quality-01.json
+eb97ca0d88d01daa82e8fede4fd19725952f15031eaf1dccd3c366ea9412a948  logs/sql-zero-blob-scalars-after-03.json
+91414909a10e09f4cfbe0748dfdc54c71584a49da5c8750a91fca316f2b0ad54  logs/sql-zero-blob-binary-serde-preparation-01.json
+a53c69d232321a68151757373bdc702237d5af7f45b29a5d9e8ef97cb866d66e  logs/sql-zero-blob-binary-serde-01.json
+869c6c399fdb99b67fa5ed134fb8cb57a4935cde11a5f06b19f927cba6800ce2  logs/sql-zero-blob-binary-serde-preparation-02.json
+03ba8bc16e979130a9f3522d78036b06f766cc28da3d4f11fd08b98ab4cc0239  logs/sql-zero-blob-provider-preparation-01.json
+b47ef31648be9023181c358448f98152f5ed7a0d2f9e1e67df454a4901f5e562  logs/sql-zero-blob-binary-serde-02.json
+cb4f4b33f2452eb8b1fefaf44472b3f8a8b9857985cf6773a2bf78845d8c8126  logs/sql-zero-blob-binary-serde-preparation-03.json
+c9c51fe0a97d59920511171d04106e61967e6ce7e918e3f1158e150eecf2891b  logs/sql-zero-blob-binary-serde-03.json

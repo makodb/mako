@@ -155,12 +155,31 @@ A lazy BLOB needle makes the candidate count characters instead of bytes when
 the haystack contains multibyte UTF-8. Eight memory-order cases expose three
 more differences: SQLite returns `1` for an empty needle without materializing
 the billion-byte haystack. Edit 23 corrects those branches and adds SQL
-regressions; qualification is pending. It also adds expected-failing tests for
-UUID and array consumers before changing their production code.
+regressions. Three added unit tests then reproduce incorrect UUID encoding,
+UUID decoding and array containment for lazy values. Edit 24 preserves the
+existing BLOB behavior in those consumers without allocating the payload.
+
+`sql-zero-blob-instr-after-01.json` passes all **1,231 C observations** and
+1,894 core tests with nine existing ignores. The new UUID and array regressions
+pass. Binding tests, strict binding lint and PostgreSQL compilation also pass.
+All source hashes are unchanged. The 448-observation scalar comparison still
+has no representation differences and exactly the eight baseline `soundex`
+differences.
+
+Four typed C/C++ header consumers pass. Ten ASan/UBSan/leak-enabled fixture
+runs compare 1,159 bounded observations per implementation. All pass, with the
+database libraries uninstrumented. A separate binary serialization probe checks
+the original four-variant value encoding. Its first build refuses the copied
+lockfile. An offline refresh changes no dependency versions. The second build
+finds an import of a private module in the probe; it now uses the public
+`Numeric` reexport. Both failures remain available. The corrected probe passes
+all 36 bincode, CBOR and JSON comparisons and roundtrips against an independently
+derived four-variant value type. Lazy values decode as ordinary BLOBs.
 
 The C array diagnostic has 180 matching observations, but 156 reject preparation
 because custom types are disabled. Only 24 execute queries. This does not
-qualify the enabled array implementation.
+qualify the enabled array implementation. The direct array containment unit
+regression above separately tests its corrected consumer.
 
 The byte-access inventory contains 583 sites, including tests. Borrowed-byte
 getters, wildcard matches and Mako consumers still need review. Some
