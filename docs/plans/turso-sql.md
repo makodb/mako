@@ -84,7 +84,7 @@ complete on both engines with five failures: two projection cases per engine
 and a RocksDB DDL timeout. All other selected checks and both owned lint runs
 pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 83
+Mainline fetch 85
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -216,10 +216,25 @@ the wrong result code, and index publication is delayed. Additional probes
 reproduce automatic and expression-index visibility gaps; the standalone
 WITHOUT ROWID case stops at its existing feature gate. Build19 fixes the interrupted-prepare result and ordinary/expression index
 visibility. It matches 91 of 96 modes in 1,237 observations. The two new
-automatic-index cases differ before their roots load; the broader regression
-suite is running. These drafts have not been integrated or qualified against
-native Mako storage. See the
-[tracing evidence](../testing/turso-sql/trace-v2.md).
+automatic-index cases differ before their roots load; the later regression
+result is described below. These drafts have not been integrated or qualified against
+native Mako storage. Build19's functional checks pass, but two new core lint
+findings keep its qualification false. Build21 fixes those findings, separates
+automatic-index definitions from root installation, preserves legacy statement
+error diagnostics and enables standalone ATTACH/WITHOUT ROWID by default.
+It matches 102 of 103 modes in 1,292 observations. Its broader checks pass
+24,464 SQL cases, 1,882 core tests, 18 binding tests and 204 integration tests.
+Core lint matches the existing 104 findings and strict binding lint passes.
+Targeted quick_check support is a prerequisite for the remaining ALTER CHECK
+helper case. Build22 matches 25 of 26 new target/argument comparisons, with a
+numeric table-valued argument still failing. Build24 corrects that conversion
+and adds actual pragma statement owners. Build25 matches all eight new helper
+lifecycle modes after correcting terminal busy state and exec whitespace.
+Build27 consumes the actual targeted check after schema reload and matches
+all 103 original trace modes. Ten of 11 added ALTER validation modes match;
+failed ADD COLUMN inside an explicit transaction exposes stale main/TEMP
+schema caches. Build28 adds per-target native schema undo and is under test.
+The attached rollback case also retains a diagnostic difference. See the [tracing evidence](../testing/turso-sql/trace-v2.md).
 
 The corrected broader native run also times out in the original function-access
 origin case after 199 of 264 matching observations. Its history, binary identities,
@@ -231,7 +246,13 @@ times out. That separate history is retained in
 `sql-corrected-window-access3-timeout-01.json`. Only 28 files remain after
 interrupted cleanup, so this second copy is incomplete; its limits are recorded
 in `sql-corrected-window-access3-history-limit-01.json`. Both timeout causes
-remain open.
+remain open. Fresh instrumented serial runs of the same captured cases
+complete in 100.54 and 81.00 seconds, with all 264 and 32 observations matching.
+The measured file-sync interval unions span 57.91 and 36.38 seconds; directory
+deletion is brief in these fresh runs. These profiles do not establish the
+cause of the earlier timeouts. They are retained in
+`sql-corrected-native-outlier-profile-01.json` and
+`sql-corrected-native-outlier-profile-analysis-01.json`.
 
 The broader RocksDB-backed Mako corpus reached 9,254 passes, 23 failures,
 40 errors and 53 skips before its four-hour discovery bound. That earlier segment stopped within

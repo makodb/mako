@@ -1,13 +1,15 @@
 # SQLite tracing over Turso
 
-Status: isolated build19 matches 91 of 96 differential modes, including
-1,237 observations in matching modes. Reopen lifecycle, interruption, ordinary
-index, expression-index and view callbacks now match. Two automatic-index
-cases still differ before the index's storage root is loaded. CHECK
-validation's helper query and the standalone binding's default ATTACH and
-WITHOUT ROWID gates remain open. Broader checks for build19 are running.
-Build17 passed all 24,464 standalone SQL cases, with 873 existing skips, and
-selected core, binding and integration checks. These drafts are outside the
+Status: isolated build27 matches all 103 original differential modes in
+1,298 observations, including ALTER CHECK's actual helper execution. Ten of
+11 added ALTER validation cases match. Failure inside an explicit transaction
+leaves stale main or TEMP schema state; an attached case retains a different
+connection diagnostic. Build28 adds native statement schema undo and is under
+differential testing. Broader checks for the new helper/validation changes
+have not run. The preceding build21 passes 24,464 SQL cases, 1,882 core tests,
+18 binding tests and 204 integration tests, retaining 873 SQL skips and nine
+core ignores. Its core lint comparison matches the 104 preserved baseline
+findings, and strict binding lint passes. These drafts are outside the
 integrated frontend patch series and have not been qualified against native
 Mako storage.
 
@@ -149,7 +151,78 @@ The default WITHOUT ROWID probe stops at the standalone feature gate on both
 build17 and build18. This is preserved separately from callback failures.
 Custom-type mode still defers index publication until its type metadata loads.
 
+Build19 passes all 24,464 SQL cases, 1,882 core tests, 18 binding tests and
+204 integration tests, plus PostgreSQL compilation and strict binding lint.
+Core lint adds two findings: a string assignment and the size of the reparse
+enum. That run remains a failed qualification. The next correction uses a
+fallible boxed loader and adjusts the assignment. Build20 stops at a boxed
+instruction-error type mismatch; its sources and compiler output are retained.
+Build21 includes the one-line conversion correction.
 
+Build21 installs automatic-index definitions immediately after the table-row
+callback, with unresolved storage roots. Each index-row callback then precedes
+installation of that root without changing index order. A statement prepared
+against an unresolved root retains that state and fails on execution. The C
+binding preserves SQLite's legacy step error class and the underlying
+reset/finalize diagnostic. All automatic-index and unresolved-root comparisons
+match, including a retained statement and repeated execution after reset.
+The default ATTACH and WITHOUT ROWID cases now reach their implementations
+and match the references too. The original gated failures remain preserved.
+
+## Targeted integrity checks and pragma helpers
+
+The remaining ALTER CHECK case depends on a table-specific quick_check query.
+Six initial comparisons expose four gaps: the target, quoted and missing table
+names are ignored, and the table-valued form rejects its arguments. The global
+check and error-count limit controls match. Twenty more comparisons cover
+numeric tokens, quoted numeric names, temporary tables, views and WITHOUT ROWID.
+SQLite release and debug builds agree in every case.
+
+Build22 restricts native and logical tree roots and row checks to the selected
+table. Partial checks skip unrelated page accounting; a partial catalog check
+still includes the native freelist. The table-valued form accepts the table and
+schema arguments. All six initial comparisons and 19 of the 20 added comparisons
+match. The remaining numeric table-valued argument is discarded instead of
+converted to text. Seven new SQL tests reproduce five failures on the preserved
+build21 runner, then pass six cases on build22. The numeric-name case still fails.
+These failures are retained before the next correction.
+
+Three row-callback probes and eight callback-lifecycle probes expose missing
+internal pragma handles. The latter cover statement start, row and profile
+callbacks, reset, early finalization, a missing table, nested queries and
+interruption. Both SQLite references agree; build22 fails all eight modes.
+The next draft gives the actual pragma VM a C handle while preserving its
+nested transaction ownership. It distinguishes ordinary helper SQL from schema
+catalog reads and displays raw commented SQL during nested execution. Build23
+stops at a compiler diagnostic requiring an explicit raw-pointer field borrow.
+Build24 contains that correction. All three row-inspection cases and the
+20 argument comparisons pass. Five of eight event/lifecycle cases match;
+terminal errors leave the busy flag set, and sqlite3_exec retains whitespace
+between statements. Build25 clears busy when the VM is terminal and trims
+only separators between exec statements. All eight cases then match, while
+the previous 102 passing schema/reopen modes remain unchanged.
+
+Eleven ALTER validation cases compare ordinary and generated columns, STRICT
+defaults, temporary tables, unrelated invalid rows and an explicit transaction.
+Nine differ on build25 because validation runs before the schema reload and
+has no real pragma helper. Two controls correctly avoid validating an existing
+CHECK when ADD introduces no new constraint. Four metadata comparisons also
+show SQLite's nested CASE result name on ALTER, despite there being no result
+rows. The next draft emits the actual table-valued check after reload and
+consumes its rows in SQLite's WHERE/CASE order. Build26 stops at a collation
+constant mismatch; that compile failure and source are preserved. Build27 contains the corrected constant and CASE result metadata. All 103
+original modes and all four added metadata cases match. Ten of 11 added ALTER
+validation cases match; the explicit-transaction case fails during its next
+read with SQLITE_SCHEMA. A diagnostic variant preserves that failure before
+an assertion hides it. Three variants cover main, TEMP and an attached table.
+The first two cannot read after rollback; the attached table's rows are correct
+but its retained connection diagnostic differs.
+
+Build28 captures each native write target's schema staging before opening its
+statement savepoint. A successful statement rollback restores that cache and
+invalidates its cached cookie. The change does not restore unrelated database
+caches or replace the logical provider's existing schema undo. Qualification
+is in progress.
 
 ## Evidence and remaining work
 
@@ -198,6 +271,51 @@ The local evidence records are:
 | `sql-trace-reopen-refinement-01.json` | Preserves 30 changed build18 files and the result-code/index correction |
 | `sql-trace-v2-build-19.json` | Captured refined reopen correction |
 | `sql-trace-reopen-after-02.json` | 91 of 96 modes match, in 1,237 observations; source hashes unchanged |
+| `sql-trace-reopen-regressions-01.json` | All functional checks pass; two new core lint findings keep qualification false |
+| `sql-trace-reopen-index-enabled-before-01.json` | Configured automatic-index cases still fail; expression-index control passes |
+| `sql-trace-reopen-unresolved-before-01.json` | Three failures cover immediate, retained and reset statement diagnostics |
+| `sql-trace-unresolved-index-edit-01.json` | Preserves 32 changed build19 files and the next correction |
+| `sql-trace-v2-build-20.json` | Preserved instruction-error type mismatch; no library produced |
+| `sql-trace-root-error-conversion-01.json` | Preserves 35 changed build20 files before the one-line conversion fix |
+| `sql-trace-v2-build-21.json` | Captured refined automatic-index implementation |
+| `sql-trace-reopen-after-03.json` | 102 of 103 modes match, in 1,292 observations; source hashes unchanged |
+| `sql-quick-check-target-before-01.json` | Four targeted/table-valued quick_check failures and two passing controls |
+| `sql-trace-reopen-regressions-02.json` | Build21 functional checks pass; core lint matches its preserved baseline |
+| `sql-quick-check-arguments-before-01.json` | Twenty argument/scope oracles; 18 draft failures |
+| `sql-quick-check-target-edit-01.json` | Preserves build21 before targeted native/logical checks |
+| `sql-trace-v2-build-22.json` | Captured targeted-check library |
+| `sql-quick-check-target-after-01.json` | All six initial modes match |
+| `sql-quick-check-arguments-after-01.json` | 19 of 20 added modes match; numeric table-valued argument fails |
+| `sql-quick-check-target-regressions-01.json` | SQL cases improve from two of seven to six of seven; qualification remains false |
+| `sql-trace-pragma-helper-before-01.json` | Three missing helper-row traces on build21 |
+| `sql-trace-pragma-events-before-01.json` | Three event comparisons on build22; all fail |
+| `sql-trace-pragma-events-before-02.json` | Eight event/lifecycle comparisons on build22; all fail |
+| `sql-trace-pragma-driver-edit-01.json` | Preserves 42 changed build22 files before helper ownership and argument conversion |
+| `sql-trace-v2-build-23.json` | Preserved explicit-borrow compile failure; no library |
+| `sql-trace-pragma-explicit-borrow-01.json` | Preserves 44 changed build23 files before the compiler correction |
+| `sql-trace-v2-build-24.json` | Captured helper-tracing library |
+| `sql-trace-pragma-helper-after-01.json` | All three helper row-inspection modes match |
+| `sql-trace-pragma-events-after-01.json` | Five of eight lifecycle modes match; terminal-busy and exec-whitespace differences remain |
+| `sql-quick-check-arguments-after-02.json` | All 20 added target/argument modes match |
+| `sql-trace-reopen-after-04.json` | The previous 102 matching schema/reopen modes remain unchanged |
+| `sql-trace-pragma-lifecycle-edit-01.json` | Preserves build24 before terminal-busy and exec-whitespace corrections |
+| `sql-trace-v2-build-25.json` | Captured lifecycle correction |
+| `sql-trace-pragma-events-after-02.json` | All eight lifecycle modes match |
+| `sql-trace-reopen-after-05.json` | 102 of 103 schema/reopen modes still match |
+| `sql-trace-alter-validation-before-01.json` | Nine new validation-trace failures and two passing controls |
+| `sql-trace-alter-validation-metadata-before-01.json` | Three metadata failures and one passing control |
+| `sql-trace-alter-validation-edit-01.json` | Preserves build25 before validation through the actual pragma cursor |
+| `sql-trace-v2-build-26.json` | Preserved collation constant compile failure |
+| `sql-trace-alter-validation-metadata-edit-01.json` | Preserves build26 and adds CASE result metadata |
+| `sql-trace-alter-collation-correction-01.json` | Uses the existing BINARY constant before the next build |
+| `sql-trace-v2-build-27.json` | Captured ALTER validation and metadata implementation |
+| `sql-trace-reopen-after-06.json` | All 103 original modes match in 1,298 observations |
+| `sql-trace-alter-validation-after-01.json` | Ten of 11 added modes match; explicit transaction fails on subsequent read |
+| `sql-trace-alter-validation-metadata-after-01.json` | All four metadata modes match |
+| `sql-trace-alter-validation-diagnostic-01.json` | Subsequent read reports SQLITE_SCHEMA after failed ADD COLUMN |
+| `sql-trace-alter-validation-rollback-before-01.json` | Main/TEMP reads fail; attached rows match but its retained diagnostic differs |
+| `sql-trace-statement-schema-undo-edit-01.json` | Preserves build27 before per-target native schema undo |
+| `sql-trace-v2-build-28.json` | Captured native schema undo; differential tests running |
 
 The first internal-row probe stopped at source-identity preflight because it
 selected the library from before the existing lint cleanup. No C consumer ran.
@@ -213,8 +331,8 @@ only the two compatibility documents change to describe the remaining gaps.
 `d62cdc71e5fcafdad8daaad6bed85e8fad9f86f0`, including that documentation-only
 delta. The patch is not applied to the managed frontend.
 
-Reopened-schema loading is under qualification, including the unresolved
-automatic-index definitions and custom-type index publication. CHECK validation and direct
+Reopened-schema loading passes the scoped standalone regression run. Custom-type index
+publication remains deferred. CHECK validation and direct
 transactional/attached logical catalog refresh still need actual internal
 execution with SQLite's callback timing. The unconfigured attachment failure remains preserved alongside the
 configured passing cases. Native-provider qualification, further reentrant
