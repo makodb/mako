@@ -2725,3 +2725,54 @@ Distinct path diagnostics pass 31682 targeted Python checks, 359 native tests an
 `tests/mongodb/distinct_path_provenance.json` preserves both failing runs,
 their frozen inputs and the passing repair. Completion and inventory audit
 remain false.
+
+
+## Date-string parsing
+
+`$dateFromString` supports default parsing, explicit formats, timezone arguments,
+and lazy `onError` and `onNull` expressions. It preserves byte-oriented parse
+errors, including invalid UTF-8 and embedded NULs. The calendar adapter owns its
+input terminator and parse result; diagnostic bytes remain valid after that
+result is freed. Seconds conversion and microsecond addition have separate
+overflow checks, and duration errors remain outside the conversion fallback.
+
+Validation passes 48,140 newly registered comparisons, 219,389 distinct targeted
+Python checks, 362 native tests, formatting, strict Clippy/build and 76 Node
+scenarios. Existing date extraction/construction, conversion, array diagnostics,
+distinct, planner and iteration cases form the broader regression. The repeated
+28 protocol checks are excluded from the distinct total. Group/BSON execution,
+cursors and memory checks add 7,949 distinct regression comparisons. The original nine matrices differ in every case against the retained
+pre-implementation baseline. The additional 576 symbol-boundary cases expose
+444 baseline mismatches, including 60 shared pipeline mismatches without a
+date-string expression. The native fixture contains
+591 distinct reference inputs: 390 dates, 198 conversion-overflow cases and
+three addition-overflow cases. All 875 external kernel comparisons also pass
+with non-NUL guard bytes immediately after the declared input length.
+
+Captures cover child parsing order, constant option validation, null inputs,
+empty collections, discarded bindings, raw BSON and legacy types, writes,
+queries and cursor continuation. Classic and native validation retain their
+observed ordering and diagnostic differences. The first native attempt exposed
+the parser's terminating-byte requirement; the failed source and fixture output
+remain preserved alongside the guarded repair. Other retained failures include
+three initial arithmetic mismatches and a non-UTF8 reference capture error.
+The second candidate retained 174 mismatches in grouped option evaluation and
+legacy-symbol output. The revision preserves eager accumulator bindings while
+allowing group-key inlining. Native terminal groups retain symbol tags; crossing
+into a following classic pipeline converts them to strings, including nested
+container values. The dedicated symbol matrix checks both boundaries. Four
+further mismatches in the third candidate showed that a constant string input
+and known-null timezone discard the unused format binding in accumulator
+inputs as well. The final candidate preserves that simplification.
+
+Only Python registration and the already validated Node driver were added after
+runtime validation. Native inputs and test bodies remained identical.
+`tests/mongodb/date_from_string_provenance.json` records these bindings and
+remaining audits. The registered full expectation is 1,567,910 Python checks
+including 24 safety checks and 76 Node scenarios. This is not a full-suite pass.
+The independent run from bf8344ce4 passed 1,519,770 Python checks including
+24 safety checks and 75 Node scenarios. Its 2,417 frozen inputs and 167 diagnostic
+files were verified after resuming work. That run predates this change.
+Commands remain 39 partial and 121 pending; stages remain 19 partial and
+28 pending. Expressions have 144 partial and nine pending entries. Completion
+and inventory audit remain false.

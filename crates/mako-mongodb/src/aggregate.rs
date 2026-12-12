@@ -1138,7 +1138,7 @@ impl Pipeline {
     ) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
             if self.classic_group_input == Some(index) {
-                value.validate_classic_strings()?;
+                value = value.classic_group_copy()?;
             }
             match stage {
                 Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().record(&value),

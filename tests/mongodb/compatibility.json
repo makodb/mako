@@ -354,7 +354,22 @@
         "tests/mongodb/date_from_parts_driver.mjs",
         "tests/mongodb/date_from_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_from_parts.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/from_parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/from_parts.tsv",
+        "tests/mongodb/date_from_string_value_cases.py",
+        "tests/mongodb/date_from_string_parser_cases.py",
+        "tests/mongodb/date_from_string_format_cases.py",
+        "tests/mongodb/date_from_string_timezone_cases.py",
+        "tests/mongodb/date_from_string_option_cases.py",
+        "tests/mongodb/date_from_string_boundary_cases.py",
+        "tests/mongodb/date_from_string_context_cases.py",
+        "tests/mongodb/date_from_string_update_cases.py",
+        "tests/mongodb/date_from_string_raw_cases.py",
+        "tests/mongodb/date_from_string_symbol_cases.py",
+        "tests/mongodb/date_from_string_driver.mjs",
+        "tests/mongodb/date_from_string_provenance.json",
+        "crates/mako-mongodb/src/expression_date_from_string.rs",
+        "crates/mako-mongodb-calendar/src/parsing.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/from_string.tsv"
       ]
     },
     "analyzeShardKey": {
@@ -1382,7 +1397,22 @@
         "tests/mongodb/date_from_parts_driver.mjs",
         "tests/mongodb/date_from_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_from_parts.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/from_parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/from_parts.tsv",
+        "tests/mongodb/date_from_string_value_cases.py",
+        "tests/mongodb/date_from_string_parser_cases.py",
+        "tests/mongodb/date_from_string_format_cases.py",
+        "tests/mongodb/date_from_string_timezone_cases.py",
+        "tests/mongodb/date_from_string_option_cases.py",
+        "tests/mongodb/date_from_string_boundary_cases.py",
+        "tests/mongodb/date_from_string_context_cases.py",
+        "tests/mongodb/date_from_string_update_cases.py",
+        "tests/mongodb/date_from_string_raw_cases.py",
+        "tests/mongodb/date_from_string_symbol_cases.py",
+        "tests/mongodb/date_from_string_driver.mjs",
+        "tests/mongodb/date_from_string_provenance.json",
+        "crates/mako-mongodb/src/expression_date_from_string.rs",
+        "crates/mako-mongodb-calendar/src/parsing.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/from_string.tsv"
       ]
     },
     "findAndModify": {
@@ -2267,7 +2297,22 @@
         "tests/mongodb/date_from_parts_driver.mjs",
         "tests/mongodb/date_from_parts_provenance.json",
         "crates/mako-mongodb/src/expression_date_from_parts.rs",
-        "crates/mako-mongodb-calendar/tests/fixtures/from_parts.tsv"
+        "crates/mako-mongodb-calendar/tests/fixtures/from_parts.tsv",
+        "tests/mongodb/date_from_string_value_cases.py",
+        "tests/mongodb/date_from_string_parser_cases.py",
+        "tests/mongodb/date_from_string_format_cases.py",
+        "tests/mongodb/date_from_string_timezone_cases.py",
+        "tests/mongodb/date_from_string_option_cases.py",
+        "tests/mongodb/date_from_string_boundary_cases.py",
+        "tests/mongodb/date_from_string_context_cases.py",
+        "tests/mongodb/date_from_string_update_cases.py",
+        "tests/mongodb/date_from_string_raw_cases.py",
+        "tests/mongodb/date_from_string_symbol_cases.py",
+        "tests/mongodb/date_from_string_driver.mjs",
+        "tests/mongodb/date_from_string_provenance.json",
+        "crates/mako-mongodb/src/expression_date_from_string.rs",
+        "crates/mako-mongodb-calendar/src/parsing.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/from_string.tsv"
       ]
     },
     "updateRole": {
@@ -3396,8 +3441,29 @@
       ]
     },
     "$dateFromString": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datefromstring/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/datefromstring/",
+      "evidence": [
+        "tests/mongodb/date_from_string_value_cases.py",
+        "tests/mongodb/date_from_string_parser_cases.py",
+        "tests/mongodb/date_from_string_format_cases.py",
+        "tests/mongodb/date_from_string_timezone_cases.py",
+        "tests/mongodb/date_from_string_option_cases.py",
+        "tests/mongodb/date_from_string_boundary_cases.py",
+        "tests/mongodb/date_from_string_context_cases.py",
+        "tests/mongodb/date_from_string_update_cases.py",
+        "tests/mongodb/date_from_string_raw_cases.py",
+        "tests/mongodb/date_from_string_symbol_cases.py",
+        "tests/mongodb/date_from_string_driver.mjs",
+        "tests/mongodb/date_from_string_provenance.json",
+        "crates/mako-mongodb/src/expression_date_from_string.rs",
+        "crates/mako-mongodb-calendar/src/parsing.rs",
+        "crates/mako-mongodb-calendar/tests/fixtures/from_string.tsv"
+      ],
+      "gaps": [
+        "Further raw-BSON combinations, nested optimizer interactions, collation, resource limits, cancellation and cursor/catalog lifetime audits remain open.",
+        "The parser bridge is validated on the current Linux 64-bit build; additional platforms and distributed execution remain unaudited."
+      ]
     },
     "$dateSubtract": {
       "status": "pending",
@@ -6130,7 +6196,8 @@
     "Shared array arity diagnostics and date child-parser ordering pass 3288 newly registered comparisons, 44279 targeted Python checks, 357 native tests and 74 Node scenarios. Resolves the explicit follow-up in date_parts_provenance.json. Full expectation 1492298 is not a full-suite pass. Evidence: tests/mongodb/array_arity_provenance.json.",
     "$dateFromParts passes 27472 newly registered comparisons, 144415 distinct targeted Python checks, 359 native tests and 75 Node scenarios. The calendar fixture has 1070 distinct reference inputs. Full expectation 1519770 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_from_parts_provenance.json.",
     "The independent full run on 1174afaa4 stopped after 100 passing groups at distinct_commands: three invalid a..b paths include a duplicated field-path hint. The frozen 2402 inputs were verified; the original failure and audit are retained. This existing distinct diagnostic gap remains open and is the next repair. The date-construction targeted validation remains passing.",
-    "Distinct path diagnostics pass 31682 targeted Python checks, 359 native tests and 75 Node scenarios. The three doubled-hint replies retained from the 1174afaa4 full run and 162e9cb08 baseline now match MongoDB. No new test cases were registered. Full expectation remains 1519770 including 24 safety checks and 75 Node scenarios, not a full-suite pass."
+    "Distinct path diagnostics pass 31682 targeted Python checks, 359 native tests and 75 Node scenarios. The three doubled-hint replies retained from the 1174afaa4 full run and 162e9cb08 baseline now match MongoDB. No new test cases were registered. Full expectation remains 1519770 including 24 safety checks and 75 Node scenarios, not a full-suite pass.",
+    "$dateFromString passes 48140 newly registered comparisons, 219389 distinct targeted Python checks, 362 native tests and 76 Node scenarios. The parser fixture contains 591 distinct reference inputs and 875 external kernel comparisons use guarded input lengths. Full expectation 1567910 includes 24 safety checks and is not a full-suite pass. Evidence: tests/mongodb/date_from_string_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

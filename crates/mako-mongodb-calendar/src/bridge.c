@@ -98,3 +98,146 @@ int mako_calendar_from_parts(const int64_t p[7], int iso, const char *zone,
     memcpy(result, &bits, sizeof bits);
     return 0;
 }
+
+/* Original ownership and range-checking adapter for the MIT timelib API. */
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <string.h>
+#include "timelib.h"
+
+typedef struct {
+    timelib_time *time;
+    timelib_error_container *errors;
+} mako_parse;
+
+static timelib_tzinfo *no_named_zone(const char *name, const timelib_tzdb *db, int *error) {
+    (void)name; (void)db;
+    if (error) *error = TIMELIB_ERROR_NO_SUCH_TIMEZONE;
+    return NULL;
+}
+
+static const timelib_format_specifier parse_formats[] = {
+    {'Y', TIMELIB_FORMAT_YEAR_FOUR_DIGIT},
+    {'m', TIMELIB_FORMAT_MONTH_TWO_DIGIT},
+    {'d', TIMELIB_FORMAT_DAY_TWO_DIGIT},
+    {'H', TIMELIB_FORMAT_HOUR_TWO_DIGIT_24_MAX},
+    {'M', TIMELIB_FORMAT_MINUTE_TWO_DIGIT},
+    {'S', TIMELIB_FORMAT_SECOND_TWO_DIGIT},
+    {'L', TIMELIB_FORMAT_MILLISECOND_THREE_DIGIT},
+    {'b', TIMELIB_FORMAT_TEXTUAL_MONTH_3_LETTER},
+    {'B', TIMELIB_FORMAT_TEXTUAL_MONTH_FULL},
+    {'j', TIMELIB_FORMAT_DAY_OF_YEAR},
+    {'G', TIMELIB_FORMAT_YEAR_ISO},
+    {'V', TIMELIB_FORMAT_WEEK_OF_YEAR_ISO},
+    {'u', TIMELIB_FORMAT_DAY_OF_WEEK_ISO},
+    {'z', TIMELIB_FORMAT_TIMEZONE_OFFSET},
+    {'Z', TIMELIB_FORMAT_TIMEZONE_OFFSET_MINUTES},
+    {0, TIMELIB_FORMAT_END}
+};
+
+void mako_parse_free(mako_parse *parsed) {
+    if (!parsed) return;
+    if (parsed->time) timelib_time_dtor(parsed->time);
+    if (parsed->errors) timelib_error_container_dtor(parsed->errors);
+    free(parsed);
+}
+
+mako_parse *mako_parse_create(const char *input, size_t length, const char *format) {
+    if (!input || length > INT_MAX) return NULL;
+    mako_parse *parsed = calloc(1, sizeof *parsed);
+    if (!parsed) return NULL;
+    /* The format parser also reads the terminating byte, despite accepting
+       an explicit input length. Own that byte at this adapter boundary. */
+    char *terminated = malloc(length + 1);
+    if (!terminated) { free(parsed); return NULL; }
+    memcpy(terminated, input, length);
+    terminated[length] = 0;
+    if (format) {
+        timelib_format_config config = {parse_formats, '%'};
+        parsed->time = timelib_parse_from_format_with_map(format, terminated, length,
+            &parsed->errors, timelib_builtin_db(), no_named_zone, &config);
+    } else {
+        parsed->time = timelib_strtotime(terminated, length, &parsed->errors,
+            timelib_builtin_db(), no_named_zone);
+    }
+    free(terminated);
+    if (!parsed->time || !parsed->errors) {
+        mako_parse_free(parsed);
+        return NULL;
+    }
+    return parsed;
+}
+
+int mako_parse_error_count(const mako_parse *parsed, int warnings) {
+    if (!parsed || !parsed->errors) return -1;
+    return warnings ? parsed->errors->warning_count : parsed->errors->error_count;
+}
+
+const char *mako_parse_error(const mako_parse *parsed, int warnings, int index,
+                           int *code, int *position, uint8_t *character) {
+    int count = mako_parse_error_count(parsed, warnings);
+    if (index < 0 || index >= count || !code || !position || !character) return NULL;
+    const timelib_error_message *messages = warnings ? parsed->errors->warning_messages
+                                                    : parsed->errors->error_messages;
+    const timelib_error_message *entry = &messages[index];
+    *code = entry->error_code;
+    *position = entry->position;
+    *character = (uint8_t)entry->character;
+    return entry->message;
+}
+
+const char *mako_parse_abbreviation(const mako_parse *parsed) {
+    return parsed && parsed->time ? parsed->time->tz_abbr : NULL;
+}
+
+int64_t mako_parse_microseconds(const mako_parse *parsed) {
+    return parsed && parsed->time ? parsed->time->us : 0;
+}
+
+/* Status: 0 success, 1 invalid zone, 2 allocation, 3 duration overflow,
+   4 invalid input, 5 parse diagnostics, 6 incomplete, 7 offset conflict,
+   8 abbreviation conflict, 9 other timezone conflict, 10 microsecond addition overflow. */
+int mako_parse_finish(mako_parse *parsed, const char *zone, int32_t offset, int64_t *result) {
+    if (!parsed || !parsed->time || !result) return 4;
+    if (mako_parse_error_count(parsed, 0) || mako_parse_error_count(parsed, 1)) return 5;
+    timelib_time *t = parsed->time;
+    if (t->h == TIMELIB_UNSET && t->i == TIMELIB_UNSET && t->s == TIMELIB_UNSET) {
+        t->h = 0; t->i = 0; t->s = 0; t->us = 0;
+    }
+    if (t->y == TIMELIB_UNSET || t->m == TIMELIB_UNSET || t->d == TIMELIB_UNSET ||
+        t->h == TIMELIB_UNSET || t->i == TIMELIB_UNSET || t->s == TIMELIB_UNSET) return 6;
+    int non_utc = (zone && zone[0]) || offset != 0;
+    if (non_utc && t->zone_type != 0) {
+        if (t->zone_type == 1) return 7;
+        if (t->zone_type == 2) return 8;
+        return 9;
+    }
+    timelib_tzinfo *info = NULL;
+    if (zone && zone[0]) {
+        int error = 0;
+        info = timelib_parse_tzfile(zone, timelib_builtin_db(), &error);
+        if (!info) return 1;
+        timelib_set_timezone(t, info);
+    } else if (offset != 0) timelib_set_timezone_from_offset(t, offset);
+    timelib_update_ts(t, NULL);
+    timelib_update_from_sse(t);
+    __int128 micros = (__int128)t->sse * 1000000;
+    int status = 0;
+    if (micros < INT64_MIN || micros > INT64_MAX) status = 3;
+    else {
+        uint64_t bits = (uint64_t)(int64_t)micros + (uint64_t)t->us;
+        int64_t total;
+        memcpy(&total, &bits, sizeof total);
+        __int128 exact = micros + t->us;
+        if (exact < INT64_MIN || exact > INT64_MAX) {
+            *result = total;
+            status = 10;
+        } else *result = total / 1000;
+    }
+    /* The timezone owner outlives update_from_sse; no later time operation is allowed. */
+    t->tz_info = NULL;
+    if (info) timelib_tzinfo_dtor(info);
+    return status;
+}

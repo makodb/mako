@@ -25,6 +25,9 @@ impl Expression {
             if let Self::DateParts(function) = expression {
                 result = function.validate_native();
             }
+            if let Self::DateFromString(function) = expression {
+                result = function.validate_native();
+            }
             if let Self::Regex(function) = expression {
                 result = function.validate_native();
             }
@@ -116,6 +119,18 @@ impl Expression {
                     }
                 }
                 object([("$dateFromParts", object(fields))])
+            }
+            Self::DateFromString(function) => {
+                let mut fields = Vec::new();
+                for (name, child) in super::date_from_string::NAMES
+                    .iter()
+                    .zip(&function.children)
+                {
+                    if let Some(child) = child {
+                        fields.push((*name, child.serialize_for_plan()?));
+                    }
+                }
+                object([("$dateFromString", object(fields))])
             }
             Self::DateParts(function) => {
                 let mut fields = vec![("date", function.input.serialize_for_plan()?)];

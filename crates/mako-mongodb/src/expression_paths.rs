@@ -104,6 +104,7 @@ impl Expression {
             Self::Regex(function) => function.classic = classic,
             Self::DateParts(function) => function.classic = classic,
             Self::DateFromParts(function) => function.classic = classic,
+            Self::DateFromString(function) => function.classic = classic,
             Self::SortArray(function) => function.classic = classic,
             Self::Set(function) => function.classic = classic,
             Self::Lookup(function) => function.classic = classic,
@@ -145,6 +146,9 @@ impl Expression {
                 function.group_key = true;
             }
             if let Self::Regex(function) = expression {
+                function.group_key = true;
+            }
+            if let Self::DateFromString(function) = expression {
                 function.group_key = true;
             }
             if let Self::Let(function) = expression {
@@ -244,6 +248,11 @@ impl Expression {
             }
             Self::UnaryMath(function) => function.operand.visit_if(visitor),
             Self::DateFromParts(function) => {
+                for child in function.children.iter_mut().flatten() {
+                    child.visit_if(visitor);
+                }
+            }
+            Self::DateFromString(function) => {
                 for child in function.children.iter_mut().flatten() {
                     child.visit_if(visitor);
                 }

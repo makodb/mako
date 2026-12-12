@@ -2,6 +2,9 @@
 //! BSON coercion, numeric offset syntax and expression errors belong to the server.
 use std::ffi::{c_char, CString};
 
+mod parsing;
+pub use parsing::{from_string, ParseDiagnostic, ParseError};
+
 unsafe extern "C" {
     fn mako_calendar_zone_valid(name: *const c_char) -> i32;
     fn mako_calendar_from_parts(

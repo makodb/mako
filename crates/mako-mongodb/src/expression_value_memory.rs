@@ -4,6 +4,78 @@ use bson::Bson;
 use std::{collections::HashMap, sync::Arc};
 
 impl Value {
+    /// Values crossing from native grouping into a classic pipeline lose the
+    /// legacy symbol tag. Terminal native output retains that tag. Walk shared
+    /// containers once and retain their allocation accounting and byte payloads.
+    pub fn classic_group_copy(&self) -> crate::error::Result<Self> {
+        self.validate_classic_strings()?;
+        let mut copies: HashMap<usize, Value> = HashMap::new();
+        let mut pending = vec![(self, false)];
+        while let Some((value, visited)) = pending.pop() {
+            if copies.contains_key(&value.identity()) {
+                continue;
+            }
+            let converted = match value.scalar() {
+                Some(Bson::Symbol(text)) => Some(Bson::String(text.clone())),
+                Some(Bson::RawLegacy(legacy)) => match legacy.as_ref() {
+                    bson::RawLegacy::Symbol(bytes) => Some(Bson::from_string_bytes(bytes.clone())),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(converted) = converted {
+                copies.insert(value.identity(), Value::from_bson(converted)?);
+                continue;
+            }
+            let children = children(value);
+            if !visited && !children.is_empty() {
+                pending.push((value, true));
+                pending.extend(children.into_iter().map(|child| (child, false)));
+                continue;
+            }
+            if children
+                .iter()
+                .all(|child| copies[&child.identity()].identity() == child.identity())
+            {
+                copies.insert(value.identity(), value.clone());
+                continue;
+            }
+            let data = match value.data() {
+                Data::Array(values) => Data::Array(
+                    values
+                        .iter()
+                        .map(|child| copies[&child.identity()].clone())
+                        .collect(),
+                ),
+                Data::Object { fields, index } => Data::Object {
+                    fields: fields
+                        .iter()
+                        .map(|(name, child)| (name.clone(), copies[&child.identity()].clone()))
+                        .collect(),
+                    index: index.clone(),
+                },
+                Data::Missing | Data::Scalar(_) => unreachable!(),
+            };
+            copies.insert(
+                value.identity(),
+                Self(Arc::new(Inner {
+                    data,
+                    bytes: value.bytes(),
+                    memory: value.memory(),
+                    depth: value.depth(),
+                    budget: value.0.budget.clone(),
+                    source_bson: value.0.source_bson,
+                    array_set: value.0.array_set,
+                    has_missing: value.0.has_missing,
+                    classic_snapshot: value.0.classic_snapshot.clone(),
+                })),
+            );
+        }
+        let result = copies.remove(&self.identity()).unwrap();
+        result.validate_classic_strings()?;
+        Ok(result)
+    }
+
     /// Constants become native containers in the newer executor. Preserve the
     /// classic budget separately, including cache state and shared descendants.
     pub fn native_copy(&self) -> Self {
