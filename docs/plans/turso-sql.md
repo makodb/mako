@@ -22,6 +22,21 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
+The latest logical catalog work passes all 191 model cases. It preserves an
+existing writer while emitting actual catalog-row callbacks and avoids duplicate
+callbacks during schema retry. A full model run also exposed a selected-table
+integrity contract error. Mako storage now has a separate selected-tree operation;
+all 55 storage tests and strict owned lint pass. Full-database ownership checks
+retain their original contract. The next integration step is Mako adapter routing
+and native private-schema/corruption controls on both engines.
+
+An isolated candidate combines these changes and tracing with the corrected
+checkpoint, logical rollback and compound ordering drafts. Both sets of appended
+tests survive the one merge conflict. Combined qualification is in progress;
+this candidate is not yet applied to the managed frontend. See the
+[trace evidence](../testing/turso-sql/trace-v2.md) and
+[selected-tree integrity evidence](../testing/turso-sql/selected-integrity.md).
+
 The RocksDB discovery selection has now completed across four retained
 segments. The occurrence audit covers all 601 selected files and 25,342
 unique `(file, test name, occurrence)` keys: 22,973 passes, 198 failures,

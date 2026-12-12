@@ -485,13 +485,41 @@ changed source file are retained for later integration. Stage02 remains the
 historical nineteen-file capture; neither patch is applied to the managed
 frontend.
 
-Reopened-schema loading passes the scoped standalone regression run. Custom-type index
-publication remains deferred. Native ALTER CHECK validation now runs through
-the actual pragma helper. Direct transactional/attached logical catalog refresh
-still needs internal statement execution with SQLite's callback timing. The unconfigured attachment failure remains preserved alongside the
-configured passing cases. Native-provider qualification, further reentrant
-metadata coverage, allocation failures and database-library sanitizer checks
-remain required. The captured libraries are not sanitizer-instrumented.
+The logical main catalog now executes the same internal catalog statement while
+an existing writer owns the transaction. The before probe passes three controls
+and fails the held-writer callback case. Two intermediate edits retain duplicate
+catalog-row callbacks during schema retry. Reusing an already initialized cache
+only when its authentic cookie still matches removes that duplicate. All four
+callback cases then pass, including reentry and interruption.
+
+Running the complete logical model also exposed an existing selected-table
+integrity contract error. Its baseline has 189 passes, one callback failure and
+one process abort. The abort reproduces in a fresh process; the 17 cases that
+follow it all pass separately. The selected-tree contract and model correction
+then pass all 191 cases. Full integrity checks still require every live root.
+The separate [storage evidence](selected-integrity.md) covers the Mako storage
+operation; provider callback routing and native qualification remain pending.
+
+`sql-trace-v2-stage-04.json` exports the 65-file draft with tree
+`b75b1dbc366cb567b5a614017963cfb41171441f`. It preserves the qualified model,
+strict binding lint, PostgreSQL compile and unchanged 104-diagnostic core lint
+baseline. The earlier 24,471-case SQL run belongs to build33, before four logical
+files changed. Stage04 has no standalone library qualification of its own.
+
+A fresh 86-file candidate combines stage04 with the corrected checkpoint,
+logical statement rollback and compound ordering drafts. The sole merge conflict
+was at the end of the logical test file; both independent test additions remain.
+Both input checkouts verify unchanged. Combined standalone and provider checks
+are in progress. The managed frontend remains unchanged.
+
+Reopened native schema loading passes its scoped standalone regression run.
+Custom-type index publication remains deferred. Native ALTER CHECK validation
+runs through the actual pragma helper. Attached logical catalog refresh and
+logical deferred rollback-cache timing still need SQLite-compatible callbacks.
+The unconfigured attachment failure remains preserved alongside the configured
+passing cases. Native-provider qualification, further reentrant metadata coverage,
+allocation failures and database-library sanitizer checks remain required. The
+captured libraries are not sanitizer-instrumented.
 
 The [evidence manifest](trace-v2-logs.sha256) records immutable terminal results.
 Live regression records are excluded until they finish.
