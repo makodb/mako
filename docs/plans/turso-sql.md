@@ -42,6 +42,17 @@ frontend candidate is not yet applied to the managed frontend. See the
 [trace evidence](../testing/turso-sql/trace-v2.md) and
 [selected-tree integrity evidence](../testing/turso-sql/selected-integrity.md).
 
+Native testing reproduces five failed-DDL schema-cache mismatches. A fresh
+frontend copy retains the failed description for preparation and keeps the
+valid transaction schema separate for commit publication and savepoints.
+All five before cases fail; the correction passes them and all 213 logical
+model cases. Native verification of that correction remains pending. The
+original native campaign continues against its frozen source and preserves
+every failure. PostgreSQL compilation and strict binding lint pass; core lint
+retains its existing findings. Six additional native failures stop at an
+unregistered derived attachment name in the fixture. A fresh copy corrects that
+setup and queues 45 cases per engine after the original campaign finishes.
+
 The RocksDB discovery selection has now completed across four retained
 segments. The occurrence audit covers all 601 selected files and 25,342
 unique `(file, test name, occurrence)` keys: 22,973 passes, 198 failures,

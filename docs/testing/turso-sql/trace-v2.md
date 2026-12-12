@@ -544,10 +544,48 @@ coverage comprises 684 integration cases, 1,882 core tests, 18 binding tests,
 `cad26673bda65ff59474a68f2dee5bf9d5cabcbf`. The patch applies cleanly to the
 managed frontend in a read-only check. It is not integrated or native-qualified.
 
+The combined native campaign reproduces five main-database cache mismatches
+after failed ALTER validation. SQLite prepares against the failed two-column
+description until execution checks the stored cookie; logical rollback had
+restored the one-column description immediately. The committed data matches.
+Five new model cases reproduce the failure for commit, prior DDL, savepoint
+rollback, full rollback and a later empty rollback. Their original failing
+binary is retained in `sql-logical-rollback-cache-before-01.json`.
+
+A fresh frontend copy defers statement-cache restoration and retains the valid
+transaction schema separately for publication and savepoint snapshots. Full
+rollback and rollback to a named savepoint still restore that schema immediately.
+Actual catalog reload clears the retained publication state. The correction
+passes all five focused cases and all 213 logical model cases. Formatting changes
+no Rust bytes; the final documentation addition describes this lifetime.
+`sql-logical-rollback-cache-after-01.json` and
+`sql-logical-rollback-model-01.json` retain the passing executable and source
+identity. Native verification remains pending. The earlier native campaign
+continues on its unchanged candidate, so its failures remain separate evidence.
+
+The corrected cache also passes PostgreSQL compilation and strict binding lint.
+Core lint preserves all 104 baseline findings, with none added or removed.
+`sql-logical-rollback-stage-02.json` exports the 88-file candidate at tree
+`25e3f59f3b6bec8550b22658ca642ef6debfc658`. The first export attempt retained
+the earlier 87-file count assertion and stopped before writing a patch. The
+additional changed file is `core/connection/logical_schemas.rs`. The corrected
+export passes the managed frontend's read-only apply check and is not integrated.
+
+Six attached-database native modes abort during fixture setup, before producing
+observations. Their unchanged C sources derive a `.aux` path, but the Mako test
+wrapper registered only the primary path. A fresh provider copy registers that
+exact derived catalog before opening the main connection. Four strict C syntax
+configurations pass; the fixture bodies and production code remain unchanged.
+The first corrected native queue was cancelled before build or SQL execution.
+The replacement queues 45 cases per engine after the existing campaign ends,
+including the main-cache cases, configured attached cases, rollback traces,
+record-limit rollback and selected integrity checks. No timeout was increased.
+
 Reopened native schema loading passes its scoped standalone regression run.
 Custom-type index publication remains deferred. Native ALTER CHECK validation
-runs through the actual pragma helper. Attached logical catalog refresh and
-logical deferred rollback-cache timing still need SQLite-compatible callbacks.
+runs through the actual pragma helper. Attached logical catalog refresh still
+needs SQLite-compatible callbacks. Logical deferred rollback-cache timing has
+model coverage but still needs native qualification.
 The unconfigured attachment failure remains preserved alongside the configured
 passing cases. Native-provider qualification, further reentrant metadata coverage,
 allocation failures and database-library sanitizer checks remain required. The
