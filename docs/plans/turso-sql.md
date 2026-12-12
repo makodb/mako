@@ -34,13 +34,15 @@ the maintained 120-patch series reconstructs
 `e9b8d1b8a41b4451881cadfd2fe11db759669205`. All 126 exported functions now have
 public declarations. This does not change the missing API or stub counts.
 
-Zero-BLOB parameter bindings have an isolated draft with 991 matching C
-observations and passing standalone core, integration and SQL selections. A
-separate memory-limit test exposes a process abort where SQLite completes
-constant-space length/type reads. The draft must not be integrated yet. A
-second worktree adds an explicit lazy value representation; its evaluation,
-serialization and C access paths remain incomplete. The memory failure and all
-prior observations remain required checks. See the
+Zero-BLOB parameter bindings remain isolated from the integrated frontend. The
+eager prototype passes bounded tests but aborts on large metadata reads. Its
+lazy replacement now passes 1,006 C observations, three Serde/value tests, 18
+binding tests and strict binding lint, including large-value checks under the
+unchanged 384 MiB ceiling. Another 448 scalar observations have no remaining
+lazy/materialized differences; eight pre-existing `soundex` differences remain.
+Typed BLOB conversions, wildcard byte-access paths, frontend consumers and
+broader regression/native qualification are still open. Do not integrate this
+draft yet. See the
 [zero-BLOB work and evidence](../testing/turso-sql/zero-blobs.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

@@ -32,7 +32,7 @@ consumers and six ASan/UBSan/leak-enabled C fixture runs pass. The database
 libraries in those sanitizer runs are uninstrumented. These are standalone
 results, not native Mako qualification or complete SQLite compatibility.
 
-## Memory failure and required correction
+## Memory failure and lazy correction
 
 Under a 384 MiB address-space limit, both SQLite references pass seven
 observations that bind one billion zero bytes and inspect the value's length,
@@ -46,21 +46,59 @@ implementation of Turso's `try_vec` helper also wraps an infallible allocation.
 Returning an early memory error or raising the test limit would not reproduce
 SQLite's successful constant-space reads.
 
-A separate draft now adds `Value::ZeroBlob` and `ValueRef::ZeroBlob`, constant-space
-cloning, comparison and formatting, and an explicit fallible materialization
-helper. Bindings can use the original shared value container, so the draft
-restores the original `ProgramState::get_parameter` signature. Expanded SQL
-renders `zeroblob(n)` without allocating the payload, and execution-time length
-checks include the new representation.
+A separate draft adds `Value::ZeroBlob` and `ValueRef::ZeroBlob`, constant-space
+cloning and comparison, and fallible materialization when an operation needs
+bytes. Bindings use the original shared value container and retain the original
+`ProgramState::get_parameter` signature. Expanded SQL renders `zeroblob(n)`
+without allocating the payload. Length, type, numeric conversion and substring
+operations handle the lazy representation directly. Record and spill writers
+retain ordinary BLOB bytes. Serde emits the existing `Blob` variant and sequence;
+its focused JSON serialization test verifies equivalence and rejects a new
+`ZeroBlob` wire variant.
 
-This foundation is incomplete. Its first compiler inventory identifies 35
-exhaustive matches requiring implementation, and its byte-access inventory
-contains 583 sites, including tests. Wildcard matches also require review.
-Evaluation, serialization, C result/value access, extension boundaries and the
-remaining storage paths must preserve BLOB semantics and avoid premature
-materialization. Serialization must retain existing formats. The seven memory
-observations and all preceding compatibility observations remain required,
-followed by broader regression and native qualification on both engines.
+The first lazy build passes the original seven memory observations, all 991
+bounded C observations and two value tests. Another eight large-value
+observations expose differences in copying, binding, callback results and
+explicit content reads. All seven probe modes differ, including four process
+aborts. Those failures remain in `sql-zero-blob-value-memory-before-01.json`.
+
+The corrected C implementation preserves lazy values through `bind_value`,
+`result_value` and `result_zeroblob`. Like SQLite, `value_dup` materializes its
+independent copy and can fail without changing the connection error. Explicit
+content access uses fallible allocation; failure produces a null value and
+preserves the statement or callback memory error. The external extension ABI
+still receives ordinary contiguous BLOBs through a fallible conversion.
+
+`sql-zero-blob-values-fourth-01.json` passes all **1,006 C observations**
+(991 bounded, seven original memory checks and eight added memory checks), three
+Serde/value tests, 18 binding tests and strict binding lint. The address-space
+ceiling remains 384 MiB. Source hashes are unchanged throughout that run.
+Earlier compiler and lint failures are retained, including the explicit
+raw-pointer borrow correction.
+
+A further 448 observations cover 56 scalar, aggregate and JSON expressions with
+four sizes and both lazy and materialized bindings. The first lazy library has
+nine representation differences in JSON error positions and BLOB rejection
+messages. The correction removes all nine. The remaining eight reference
+differences concern `soundex`, which is absent from both C candidates; the
+captured eager library reproduces the same eight differences. Thus 440 of 448
+observations match SQLite, all 224 representation pairs agree, and this is not
+a complete compatibility pass.
+
+## Remaining work
+
+The first compiler inventory found 35 exhaustive matches, and the byte-access
+inventory contains 583 sites, including tests. The default C library now
+compiles, but wildcard matches and borrowed-byte getters still need review.
+Typed Rust BLOB conversion, scalar text coercion, PostgreSQL and Mako consumers
+of the new value variant remain part of that work. Some content-producing Rust
+helpers now return `Result`; their callers must propagate allocation failures.
+
+The broad standalone results above belong to the eager prototype. They do not
+qualify the lazy implementation. Full core regression and frontend-consumer
+compilation are in progress, followed by integration, SQL, extension,
+allocation, sanitizer and native qualification on both engines. Neither draft
+is ready for integration.
 
 The [evidence manifest](zero-blobs-logs.sha256) records terminal probe, edit and
 qualification records. Paths are relative to
