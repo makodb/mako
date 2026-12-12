@@ -47,11 +47,12 @@ Native testing reproduces five failed-DDL schema-cache mismatches. A fresh
 frontend copy retains the failed description for preparation and keeps the
 valid transaction schema separate for commit publication and savepoints.
 All five before cases fail; the correction passes them and all 213 logical
-model cases. Native verification of that correction remains pending. The
-original native campaign preserves every failure. PostgreSQL compilation and strict binding lint pass; core lint
+model cases. The correction now passes all 45 selected native cases on each
+engine, including every mode that failed previously. The original native campaign
+preserves every failure. PostgreSQL compilation and strict binding lint pass; core lint
 retains its existing findings. Six additional native failures stop at an
 unregistered derived attachment name in the fixture. A fresh copy corrects that
-setup and queues 45 cases per engine after the original campaign finishes.
+setup and passes those modes in the corrected 45-case selection on both engines.
 
 A separate frontend draft adds SQLite-compatible `synchronous` settings and
 table-valued reads while preserving Mako's configured commit durability. Five
@@ -65,6 +66,15 @@ baseline findings. The 90-file export is ready; native Mako verification remains
 required. A frozen provider queues 13 cases per engine, covering the C modes,
 restart durability and original commit identity after a lost reply.
 See the [synchronous-control evidence](../testing/turso-sql/synchronous.md).
+
+The next isolated frontend adds an opt-in recovery-checkpoint callback for
+logical catalogs. Six regressions fail before the change and pass afterward;
+all 226 logical models pass. Both SQLite references agree on 47 C observations
+for databases without a public WAL. PostgreSQL compilation and strict binding
+lint pass, and core lint preserves its baseline. The 91-file export is ready for
+Mako adapter/backend composition. It reports unavailable SQLite frame counts
+instead of converting Mako recovery-log positions. Native integration and the
+historical backend RPC failures remain open.
 
 The RocksDB discovery selection has now completed across four retained
 segments. The occurrence audit covers all 601 selected files and 25,342

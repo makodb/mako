@@ -560,8 +560,8 @@ passes all five focused cases and all 213 logical model cases. Formatting change
 no Rust bytes; the final documentation addition describes this lifetime.
 `sql-logical-rollback-cache-after-01.json` and
 `sql-logical-rollback-model-01.json` retain the passing executable and source
-identity. Native verification of the correction remains pending. The earlier
-native campaign has completed on its unchanged candidate.
+identity. The earlier native campaign has completed on its unchanged candidate;
+the corrected native results are recorded below.
 
 The corrected cache also passes PostgreSQL compilation and strict binding lint.
 Core lint preserves all 104 baseline findings, with none added or removed.
@@ -590,11 +590,20 @@ failed histories are copied and hash-verified; source hashes remain unchanged.
 This is a failed qualification. The corrected-cache campaign starts only after
 this terminal result and retains the original failures as evidence.
 
+`sql-logical-rollback-native-focused-02.json` passes all 45 cases on each engine,
+including every previously failing mode. Both production libraries, test and
+consumer builds, fixture builds and strict owned lint pass. Source hashes remain
+unchanged. The run also covers all nine record-limit rollback cases, five
+integrity cases, WITHOUT ROWID schema handling and fixture-manifest coverage.
+The original 30 failures remain preserved; their cache, trace timing and derived
+attachment setup corrections now have native evidence. Earlier unrelated RPC
+and case timeouts remain open.
+
 Reopened native schema loading passes its scoped standalone regression run.
 Custom-type index publication remains deferred. Native ALTER CHECK validation
 runs through the actual pragma helper. Logical deferred rollback-cache timing
-has model coverage but still needs native qualification. The configured
-attachment setup also awaits its native run. Further reentrant metadata coverage,
+and the configured attachment setup pass their selected native cases.
+Further reentrant metadata coverage,
 allocation failures and database-library sanitizer checks remain required. The
 captured libraries are not sanitizer-instrumented.
 

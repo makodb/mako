@@ -34,6 +34,47 @@ the caller's transaction.
 The default backend implementation refuses the operation. The SQL frontend
 does not call the new method yet.
 
+## Logical frontend bridge
+
+The isolated frontend `/build/turso-sql-logical-checkpoint-bridge-draft` adds an
+opt-in `Catalog::checkpoint` operation. SQL and the C checkpoint API dispatch
+through the selected logical catalog. The provider must check its connection
+fence and refuse its own open catalog transaction, preserve other connections'
+views and private writes, and avoid starting or completing SQL transactions.
+The default implementation remains unsupported. The Mako adapter has not yet
+implemented this callback.
+
+These logical catalogs have no public SQLite WAL. Success returns `0|-1|-1`
+through SQL and unavailable frame outputs through the C API. Mako recovery-log
+positions must not become SQLite frame counts. The SQL path converts Busy to
+`1|-1|-1`; storage and authority failures propagate as errors. Bounded native
+WAL operations remain separate.
+
+Six model regressions reproduce the prior unsupported behavior and pass after
+the bridge. All 226 logical models pass. They cover empty explicit transactions,
+owned reads and writes, paused readers, unrelated constant statements, peer
+private writes, the direct database API and distinct Busy/storage errors. The
+initial test attempt failed to compile because five `StepResult` references
+lacked their module prefix; that log is preserved separately from the six
+runtime failures. The full model record also retains a copied scope-description
+error; its audit verifies the actual 226 passing cases, source and executable
+without rerunning or overwriting the original record.
+
+The unchanged C fixture has five modes and 47 observations. Both pinned SQLite
+libraries agree on idle calls, explicit transactions, paused readers, peer
+private writes and selected attachments. Native Mako execution remains required.
+PostgreSQL compilation and strict binding lint pass; core lint has the same 104
+baseline findings. Owned formatting changes no production Rust bytes.
+`sql-logical-checkpoint-bridge-stage-01.json` exports 91 files at tree
+`6be6c532dbc3f1bb76ece20c13fd287d80220a31`. Its patch passes a read-only apply
+check. The 24,489-case full SQL result belongs to the parent synchronous stage;
+this bridge has scoped model and compiler qualification.
+
+The [bridge evidence manifest](logical-checkpoint-bridge-logs.sha256) records
+terminal results. The next step is an isolated Mako provider using the existing
+eleven-file checkpoint backend patch, with native ownership, recovery and C
+comparisons. Active native campaigns continue using their frozen runtime.
+
 ## Evidence and unresolved failure
 
 The draft is `/build/mako-sql-checkpoint-draft`, based on root commit
