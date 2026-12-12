@@ -1,7 +1,7 @@
 # Compound order elision
 
-Status: standalone frontend correction tested; native Mako verification and
-integration remain open.
+Status: standalone and focused native checks pass on both Mako engines;
+combined regression checks and integration remain open.
 
 The native C projection fixtures fail on both engines for this query:
 
@@ -53,7 +53,10 @@ preserved. The first staging check then found a trailing blank line in the
 new SQL fixture. Removing that one newline leaves production unchanged, and
 all fourteen SQL cases pass again. Neither setup issue changes test expectations.
 
-Next, run the original failed C groups and their controls with the corrected
-frontend on both Mako engines. Check the combined checkpoint and logical
-rollback changes before integrating their patches. The original native
-failures remain open until those checks finish.
+The combined checkpoint, rollback and ordering candidate now passes all six
+original C projection groups on both Mako engines, including the two groups
+that failed before. Each engine matches all 610 observations.
+`sql-combined-native-focused-02.json` and its separate audit retain those
+results, fresh production libraries and executables. The broader run reuses
+these exact binaries and results while testing the remaining native cases.
+Combined standalone and native regression gates must finish before integration.

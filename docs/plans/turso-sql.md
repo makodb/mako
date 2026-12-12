@@ -76,10 +76,12 @@ panics and four REPLACE cases that lose or change the old row. An isolated
 frontend fix adds statement rollback protection for logical SQL writers.
 All twelve cases, 187 earlier model cases and 293 other focused tests pass.
 Eighteen additional provider-error and interrupted-write scenarios now pass
-with all 202 logical-storage tests. Native fixtures add row and index
-preservation checks for both engines; those checks have not run yet.
-The original native reproductions, both engines, and larger-record support
-remain open. See the [rollback correction](../testing/turso-sql/logical-write-rollback.md).
+with all 202 logical-storage tests. Native fixtures reproduce four failures
+per engine before the correction, then pass all nine record cases per engine
+with the combined candidate, including row and index preservation. All eight
+original failed histories are retained. Combined regressions, actual frontend
+allocation failures and larger-record support remain open. See the
+[rollback correction](../testing/turso-sql/logical-write-rollback.md).
 
 The native checkpoint run also exposes an existing compound-sort regression.
 The integrated parent and checkpoint draft both evaluate an unused UNION ALL
@@ -88,7 +90,9 @@ copied arm orders behind. A separate draft has seven failing SQL reproductions
 and seven passing boundary controls, with expectations verified against both
 SQLite reference builds. The correction passes all fourteen cases, 610 C
 projection observations, 24,478 frontend SQL tests and the focused Rust checks.
-It remains unintegrated pending corrected native tests. See the
+All six original projection groups now pass on both Mako engines, with 610
+observations per engine. The combined candidate's broader standalone and
+native checks are running; integration remains pending. See the
 [compound order correction](../testing/turso-sql/compound-order-elision.md).
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and

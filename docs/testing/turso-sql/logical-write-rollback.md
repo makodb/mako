@@ -1,6 +1,7 @@
 # Logical write failures and statement rollback
 
-Status: isolated frontend correction; native Mako verification remains open.
+Status: isolated frontend correction passes focused checks on both Mako
+engines; combined regression checks and integration remain open.
 This does not raise the current 1 MiB record limit.
 
 The full Mako corpus found three oversized-record savepoint failures. The
@@ -56,12 +57,23 @@ suspension-based test are retained in the `sql-statement-mark-*` records.
 Native fixtures now cover INSERT, UPDATE and REPLACE in autocommit, BEGIN and
 SAVEPOINT, both with and without a secondary index. They check earlier rows,
 index entries, continued writes and committed data through a new connection.
-Their compilation and execution on both Mako engines remain pending.
+The unchanged-production baseline fails INSERT and UPDATE inside BEGIN and
+SAVEPOINT on each engine. Autocommit and REPLACE controls pass. All eight
+failing histories are copied and hash-verified in
+`sql-record-rejection-native-before-01.json`.
 
-The remaining checks are the original oversized-record reproductions on real
-Mako, REPLACE preservation with real trees, both storage engines, callback
-error compatibility, and actual frontend allocation failures during savepoint
-setup and cleanup. Larger-record representation and reclamation remain separate work.
+The combined checkpoint, rollback and compound-order candidate passes all
+nine native record cases on each engine. `sql-combined-native-focused-02.json`
+retains the fresh production libraries, executables and results. The model's
+partial-effect REPLACE failures remain distinct from the native controls,
+which already passed before the correction. Broader native and standalone
+regression runs are in progress with the combined sources frozen.
+
+Actual frontend allocation failures during savepoint setup and cleanup remain
+open. Review identifies infallible allocation of a statement's shared epoch,
+growth of the frontend mark stack, and attached-schema snapshot collection;
+the provider-error hooks do not cover those sites. Callback/error regression
+checks, larger-record representation and reclamation also remain open.
 Run the focused frontend regression with:
 
 ```sh
