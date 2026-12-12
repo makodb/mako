@@ -7644,13 +7644,13 @@ the distinct Python count. An initial codec launcher omitted its shard argument
 and stopped before starting either server; the corrected invocation reran the
 codec checks against the same binary. The failed launch remains archived.
 
-Automatic plans currently exclude partial indexes to preserve complete results.
+At the membership checkpoint, automatic plans excluded partial indexes.
 Filter implication, automatic selection, plan-cache behavior, additional option
 and raw-BSON combinations, duplicate specification diagnostics and specialized
 index families remain open. The original option audit retains 624 hashed-index
 cases outside this ordered-index matrix. Nonbinary collation and geospatial
 predicates remain unsupported. This checkpoint does not complete index support.
-A separate, unregistered automatic-selection audit captured 1280 cases and found
+That checkpoint retained a separate automatic-selection audit with 1280 cases and
 132 cursor update-visibility differences; all returned document identifiers
 matched. Another 320 reference explain cases record index eligibility for the
 next implementation. Neither audit is included in the passing counts above.
@@ -7658,3 +7658,63 @@ next implementation. Neither audit is included in the passing counts above.
 The full registered expectation is 2004138 Python checks, including 24 safety
 checks, and 88 Node scenarios. It is not a completed full-suite result. Complete
 MongoDB 8.0 compatibility remains unfinished.
+
+## Automatic sorted partial-index plans
+
+Find and aggregate can now select one eligible ordered partial index for a
+sort. Eligibility follows captured MongoDB 8.0.38 rules for comparisons,
+existence, membership, logical combinations and exact type predicates.
+Independent array predicates keep separate witnesses. An explicit partial-index
+hint whose query does not establish eligibility scans the indexed subset
+without deriving bounds from that query.
+
+Multikey plans compare bounded scans with blocking sorts against an ordered
+whole-index scan. The executor retains each candidate's work, fetched rows,
+results and EOF state. Automatic partial-index trials share the existing cache
+promotion and invalidation mechanism. Cached plans validate their saved work
+budget before reuse. Replanning resets the original scan slot, cardinality,
+statistics and buffered rows. Cache keys include sort order, projection, API
+mode, index identity and multikey paths. Shape-specific clearing matches both
+API modes; catalog changes invalidate the collection's entries.
+
+The new runtime matrix compares 1280 selection cases, 1216 path and array cases,
+768 bounded-plan trials, 96 cursor-lifetime cases, 144 error-timing cases,
+288 cache-clearing and API cases, 80 replanning cases, 640 compound-index cases,
+288 skip/limit cases and 32 memory-pressure cases. The resource cases use
+128 MiB of document payload per collection and compare batch contents through
+BSON digests, cursor liveness and document identifiers. Cold and cached reads
+cover both disk-use policies and both sort directions. These 4832 cases and
+one new Node scenario pass against the pinned reference.
+
+Native tests compare 12056 captured eligibility rows and 12 execution-statistics
+fixtures. The eligibility rows include repeated logical inputs; they are not
+12056 distinct query shapes. The execution fixtures compare candidate work,
+results, EOF, fetched records, keys, seeks and duplicate suppression. A separate
+storage test forces rejection of a cached plan and checks that the replacement
+scan retains its slot and discards the old buffers. The flat-field membership
+check does not establish dotted-path equivalence. A retained 128-case reference
+audit shows that some dotted negated-null queries return different identifiers
+with an index than with a natural scan. The compatibility layer follows the
+captured indexed behavior without changing the general matcher.
+
+This checkpoint passes 405 distinct native tests, 97156 targeted Python checks
+and 89 Node scenarios. Three focused native reruns, 70 repeated protocol checks
+and 24 repeated session-activity checks are excluded from those counts. The
+Python total covers the new planning cases, existing partial-index membership,
+catalog, secondary scans, views, writes, sessions, BSON and sorting regressions.
+It does not reattribute the preceding checkpoint's other focused results to
+this binary. Failed candidates and their original captures remain archived.
+The first pagination-audit launch stopped before server startup because its
+expected case count was wrong; the corrected launch uses the same 288 cases.
+
+Automatic partial-index selection for unsorted reads, counts, distinct, writes,
+lookup and competition with identifier or additional indexes remains pending.
+General OR plans, RID self-intersection and broader compound/merge alternatives
+also need further coverage. This checkpoint does not complete index support,
+explain output or MongoDB 8.0 compatibility. The original 624 hashed-index option
+cases, specialized index families, nonbinary collation and geospatial predicates
+remain open.
+
+The registered full expectation is 2008970 Python checks, including 24 safety
+checks, and 89 Node scenarios. This is an expectation for a separate full run,
+not a completed full-suite result.

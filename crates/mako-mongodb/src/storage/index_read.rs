@@ -60,7 +60,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             if entry.build.is_some()
                 || entry.spec.get_bool("hidden").unwrap_or(false)
-                || entry.spec.contains_key("partialFilterExpression")
+                || !query.permits_partial_index(&entry.spec)?
                 || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
             {
                 continue;
@@ -81,7 +81,9 @@ impl DocumentTransaction<'_> {
             if index.spec.get_bool("sparse").unwrap_or(false) && !bounded {
                 continue;
             }
-            if query.secondary_trial_plans(&index)?.is_some() {
+            if query.secondary_trial_plans(&index)?.is_some()
+                && !index.spec.contains_key("partialFilterExpression")
+            {
                 // Automatic alternatives also need cache promotion and trials
                 // against other access paths. The hinted trial is not a
                 // substitute for that planner.

@@ -53,6 +53,9 @@ impl Query {
         &self,
         index: &Index,
     ) -> Result<Option<Vec<Assignment>>> {
+        if !self.permits_partial_index(&index.spec)? {
+            return Ok(None);
+        }
         let Some(paths) = &index.paths else {
             return Ok(None);
         };

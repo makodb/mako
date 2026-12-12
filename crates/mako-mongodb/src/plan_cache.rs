@@ -1,7 +1,8 @@
 //! Collection-local classic plan choices. Bounds and predicates are rebuilt
 //! from each request; the cache retains the winning access path and work budget.
 use crate::{error::Result, query::Query};
-use std::collections::HashMap;
+use bson::FieldPath;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, MutexGuard};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -10,6 +11,14 @@ pub(crate) struct Key {
     fields: Vec<bson::FieldName>,
     reverse: Option<bool>,
     pub api_strict: bool,
+    sort: Vec<(bson::FieldName, bool)>,
+    secondary: Option<SecondaryFamily>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct SecondaryFamily {
+    index: [u8; 12],
+    paths: Option<Vec<BTreeSet<usize>>>,
 }
 
 impl Key {
@@ -24,7 +33,35 @@ impl Key {
             fields,
             reverse,
             api_strict,
+            sort: Vec::new(),
+            secondary: None,
         })
+    }
+    pub fn sorted(
+        query: &Query,
+        fields: Vec<bson::FieldName>,
+        sort: &crate::sort::Sort,
+        api_strict: bool,
+    ) -> Result<Self> {
+        let mut key = Self::new(query, fields, None, api_strict)?;
+        if sort.sorts_identifier() {
+            key.reverse = Some(!sort.fields[0].1);
+        } else {
+            key.sort = sort
+                .fields
+                .iter()
+                .map(|(path, direction)| (path.join_names("."), *direction))
+                .collect();
+        }
+        Ok(key)
+    }
+
+    pub fn with_secondary(mut self, index: &crate::secondary_scan::Index) -> Self {
+        self.secondary = Some(SecondaryFamily {
+            index: index.id,
+            paths: index.paths.clone(),
+        });
+        self
     }
 }
 
@@ -149,6 +186,7 @@ impl Cache {
                 other.predicate != key.predicate
                     || other.fields != key.fields
                     || other.reverse != key.reverse
+                    || other.sort != key.sort
             });
             if entries.is_empty() {
                 self.collections.remove(namespace);
@@ -352,7 +390,6 @@ mod tests {
                 match Selection::parse(command, &crate::expression::Context::default()).unwrap() {
                     Selection::All => cache.clear(&ns, None),
                     Selection::Shape(key) => cache.clear(&ns, Some(&key)),
-                    Selection::Uncached => panic!("reference shape should be cached"),
                 }
                 assert_eq!(cache.collections[&other].len(), 18);
                 assert_eq!(
@@ -379,7 +416,7 @@ mod tests {
                     &crate::expression::Context::default()
                 )
                 .unwrap(),
-                Selection::Uncached
+                Selection::Shape(key) if !key.sort.is_empty()
             ));
         }
     }

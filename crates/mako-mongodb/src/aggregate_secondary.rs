@@ -65,24 +65,36 @@ impl Secondary {
         if allow_trials {
             if let Some(plans) = query.secondary_trial_plans(&index)? {
                 let mut candidates = Vec::with_capacity(plans.len());
+                let mut blocking = Vec::new();
                 for (plan, prefix, filter) in plans {
                     let direction = match sort {
                         Some(sort) => crate::secondary_scan::index_order(&index, sort, &plan)?,
                         None => Some(false),
                     };
-                    let Some(reverse) = direction else {
-                        candidates.clear();
-                        break;
+                    let reverse = match direction {
+                        Some(reverse) => reverse,
+                        None if index.spec.contains_key("partialFilterExpression") => {
+                            blocking.push(candidates.len());
+                            false
+                        }
+                        None => {
+                            candidates.clear();
+                            break;
+                        }
                     };
                     candidates.push((plan, prefix, reverse, filter));
                 }
                 if !candidates.is_empty() {
-                    let trial = crate::secondary_trial::Executor::with_output(
+                    let mut trial = crate::secondary_trial::Executor::with_output(
                         candidates,
                         dedup,
                         output,
                         cardinality,
                     );
+                    for position in blocking {
+                        trial =
+                            trial.with_blocking_sort(position, sort.unwrap().clone(), allow_disk);
+                    }
                     return Ok((
                         Self {
                             index,
@@ -414,6 +426,15 @@ impl Pipeline {
             empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
             materialized: self.source_materialized,
         };
+        let key = if !hint.explicit() && index.spec.contains_key("partialFilterExpression") {
+            sort.map(|sort| {
+                crate::plan_cache::Key::sorted(&query, output.cache_fields(), sort, self.api_strict)
+                    .map(|key| key.with_secondary(&index))
+            })
+            .transpose()?
+        } else {
+            None
+        };
         let (mut source, ordered, residual) = Secondary::new(
             index,
             &query,
@@ -428,6 +449,9 @@ impl Pipeline {
             output,
             cardinality,
         )?;
+        if let Some(trial) = &mut source.trial {
+            trial.set_cache(key);
+        }
         if let Some(query) = residual {
             if let Some(Stage::Match(original)) = self.stages.first_mut() {
                 *original = query;

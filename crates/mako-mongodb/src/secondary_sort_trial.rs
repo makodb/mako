@@ -16,9 +16,25 @@ pub(crate) fn fallback(index: &Index, query: &Query, sort: &Sort) -> Result<Opti
     if index.spec.get_bool("sparse").unwrap_or(false) {
         return Ok(None);
     }
+    // Aggregating incompatible multikey assignments produces unbounded
+    // intervals. Inspect the candidate family before treating that aggregate
+    // as an ordered plan: bounded alternatives may still require a sort.
+    let mut blocking_alternative = false;
+    if index.spec.contains_key("partialFilterExpression") {
+        for (plan, _, _) in query.secondary_fetch_plans(index)? {
+            crate::session_cache::check_interrupt()?;
+            if index_order(index, sort, &plan)?.is_none()
+                && crate::secondary_merge::Merge::plan(index, &plan, sort).is_none()
+            {
+                blocking_alternative = true;
+                break;
+            }
+        }
+    }
     let bounded = Plan::new(index, query)?;
-    if index_order(index, sort, &bounded)?.is_some()
-        || crate::secondary_merge::Merge::plan(index, &bounded, sort).is_some()
+    if !blocking_alternative
+        && (index_order(index, sort, &bounded)?.is_some()
+            || crate::secondary_merge::Merge::plan(index, &bounded, sort).is_some())
     {
         return Ok(None);
     }
@@ -35,27 +51,35 @@ pub(crate) fn executor(
     allow_disk: bool,
 ) -> Result<Executor> {
     let (whole, reverse) = fallback(index, query, sort)?.expect("eligible ordered fallback");
-    let mut plans = query.secondary_fetch_plans(index)?;
-    assert_eq!(
-        plans.len(),
-        1,
-        "automatic selection excludes competing bounds"
-    );
-    let (bounded, prefix, filter) = plans.pop().unwrap();
+    let plans = query.secondary_fetch_plans(index)?;
     let dedup = index
         .paths
         .as_ref()
         .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()));
-    Ok(Executor::with_output(
-        vec![
-            (bounded, prefix, false, filter),
-            (whole, 0, reverse, query.clone()),
-        ],
-        dedup,
-        output,
-        cardinality,
-    )
-    .with_blocking_sort(0, sort.clone(), allow_disk))
+    let mut candidates = Vec::with_capacity(plans.len() + 1);
+    let mut blocking = Vec::new();
+    let mut has_whole = false;
+    for (plan, prefix, filter) in plans {
+        crate::session_cache::check_interrupt()?;
+        has_whole |= plan
+            .components
+            .iter()
+            .zip(&whole.components)
+            .all(|(left, right)| left.logical == right.logical);
+        let direction = index_order(index, sort, &plan)?;
+        if direction.is_none() {
+            blocking.push(candidates.len());
+        }
+        candidates.push((plan, prefix, direction.unwrap_or(false), filter));
+    }
+    if !has_whole {
+        candidates.push((whole, 0, reverse, query.clone()));
+    }
+    let mut executor = Executor::with_output(candidates, dedup, output, cardinality);
+    for position in blocking {
+        executor = executor.with_blocking_sort(position, sort.clone(), allow_disk);
+    }
+    Ok(executor)
 }
 
 pub(crate) struct Blocking {

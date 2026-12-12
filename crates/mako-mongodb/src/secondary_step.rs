@@ -45,7 +45,11 @@ impl Scan {
     }
 
     pub fn restart(&self) -> Self {
-        Self::new(self.plan.clone(), self.reverse, self.seen.is_some(), 0)
+        self.restart_at(0)
+    }
+
+    pub fn restart_at(&self, slot: usize) -> Self {
+        Self::new(self.plan.clone(), self.reverse, self.seen.is_some(), slot)
     }
 
     pub fn set_dedup_before_start(&mut self, dedup: bool) {

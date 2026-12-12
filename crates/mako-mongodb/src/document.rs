@@ -1056,7 +1056,6 @@ impl Context {
             match selection {
                 Selection::All => tx.plan_cache()?.clear(&namespace, None),
                 Selection::Shape(key) => tx.plan_cache()?.clear(&namespace, Some(&key)),
-                Selection::Uncached => (),
             }
             Ok(())
         })?;
@@ -2227,7 +2226,10 @@ impl Context {
                                 *allow_disk,
                                 false,
                             );
-                            source.resolve_automatic_index(index)?;
+                            source.resolve_automatic_index(
+                                index,
+                                command.get_bool("apiStrict").unwrap_or(false),
+                            )?;
                             cursor.source = CursorSource::Secondary(Box::new(source));
                         }
                     }

@@ -62,13 +62,25 @@ impl Query {
         if assignments.len() < 2 {
             return Ok(None);
         }
+        // One point alternative can compete with range scans and a sort.
+        // Two point alternatives may need a RID-ordered self-intersection.
+        let partial_without_self_intersection = index.spec.contains_key("partialFilterExpression")
+            && assignments
+                .iter()
+                .filter(|assignment| {
+                    assignment.fields.len() == 1 && assignment.fields.iter().all(single_point)
+                })
+                .count()
+                < 2;
         let mut plans = Vec::with_capacity(assignments.len());
         for assignment in assignments {
             if assignment
                 .fields
                 .iter()
                 .any(|field| field.intervals.is_empty())
-                || assignment.fields.len() == 1 && assignment.fields.iter().all(single_point)
+                || !partial_without_self_intersection
+                    && assignment.fields.len() == 1
+                    && assignment.fields.iter().all(single_point)
             {
                 // Self-intersections assign only leading predicates. Their
                 // scans can be RID-ordered only with a single-field index.

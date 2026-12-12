@@ -26,6 +26,8 @@ mod explain_index;
 pub(crate) use diagnostic::{PlanContext, ProjectionSpec};
 #[path = "query_membership.rs"]
 mod membership;
+#[path = "query_partial_implication.rs"]
+mod partial_implication;
 #[path = "query_paths.rs"]
 mod paths;
 #[path = "query_point.rs"]

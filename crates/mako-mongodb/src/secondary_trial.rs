@@ -1,4 +1,6 @@
-//! Cold secondary-plan trials, including blocking and ordered sort alternatives.
+//! Secondary-plan trials, including blocking and ordered sort alternatives.
+#[path = "secondary_trial_cache.rs"]
+mod cache;
 use crate::{
     cursor_batch::Budget,
     error::{Error, Result},
@@ -139,6 +141,8 @@ pub(crate) struct Executor {
     pending: Option<Value>,
     prepared: bool,
     replay: Option<Vec<Cardinality>>,
+    cache_key: Option<crate::plan_cache::Key>,
+    cache_cardinality: Vec<Cardinality>,
 }
 
 impl Executor {
@@ -199,6 +203,8 @@ impl Executor {
             pending: None,
             prepared: false,
             replay: None,
+            cache_key: None,
+            cache_cardinality: cardinality,
         }
     }
 
@@ -313,11 +319,7 @@ impl Executor {
         if self.prepared {
             return Ok(());
         }
-        self.run_trials(tx, indexes, database, collection, skip, limit)
-            .map_err(|error| {
-                error.with_context("error while multiplanner was selecting best plan")
-            })?;
-        let best = self.best_candidate();
+        let best = self.prepare_choice(tx, indexes, database, collection, skip, limit)?;
         // Slots retain original candidate identities even after ranking.
         for i in 0..self.candidates.len() {
             if i != best {
@@ -857,5 +859,67 @@ mod tests {
                 })
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn partial_sort_candidate_work_matches_reference() {
+        let mut failures = Vec::new();
+        for (number, line) in include_str!("../tests/fixtures/index_partial_sort_trials.hex")
+            .lines()
+            .enumerate()
+        {
+            let bytes: Vec<_> = (0..line.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                .collect();
+            let case = crate::codec::decode(&bytes).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            for document in case.get_array("documents").unwrap() {
+                store
+                    .transaction(&mut worker, |tx| {
+                        tx.insert("partial_trials", "rows", document.as_document().unwrap())
+                    })
+                    .unwrap();
+            }
+            let spec = crate::index_spec::normalize(case.get_document("index").unwrap()).unwrap();
+            store
+                .create_indexes(&mut worker, "partial_trials", "rows", &[spec])
+                .unwrap();
+            store.read_transaction(&mut worker, |tx| {
+                let index = tx.resolve_secondary_hint("partial_trials", "rows", &"candidate".into(), false)?.unwrap();
+                let query = Query::parse(case.get_document("query").unwrap())?;
+                let sort = crate::sort::Sort::parse(case.get_document("sort").unwrap())?.unwrap();
+                let limit = case.get_i32("limit").unwrap();
+                let limit = (limit != 0).then_some(limit as usize);
+                let mut executor = crate::secondary_sort_trial::executor(&index, &query, &sort,
+                    Output::Find { query: Box::new(query.clone()), projection: Box::new(Projection::parse(&doc! {"_id":1,"v":1})?) }, Vec::new(), true)?;
+                executor.run_trials(tx, &[&index], "partial_trials", "rows", 0, limit)?;
+                let mut actual: Vec<_> = executor.candidates.iter().map(|c| (
+                    c.sort.is_some(), c.works, c.results.len(), c.exhausted(), c.fetched,
+                    c.scan.stats.keys, c.scan.stats.seeks, c.scan.stats.duplicates,
+                )).collect();
+                let mut expected: Vec<_> = case.get_array("plans").unwrap().iter().map(|p| {
+                    let p = p.as_document().unwrap();
+                    let count = |name| p.get_i32(name).unwrap() as usize;
+                    (p.get_bool("sort").unwrap(), count("works"), count("advanced"), p.get_bool("eof").unwrap(),
+                     count("fetched"), count("keys"), count("seeks"), count("duplicates"))
+                }).collect();
+                actual.sort(); expected.sort();
+                let winner = executor.candidates[executor.best_candidate()].sort.is_some();
+                let wanted = case.get_bool("winningSort").unwrap();
+                if actual != expected || winner != wanted {
+                    failures.push(format!("case {number}: actual {actual:?}, expected {expected:?}; sorted winner {winner}, expected {wanted}"));
+                }
+                Ok(())
+            }).unwrap();
+        }
+        assert!(
+            failures.is_empty(),
+            "{} partial sort trial differences:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 }

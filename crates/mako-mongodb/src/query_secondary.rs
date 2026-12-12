@@ -188,6 +188,9 @@ impl Query {
         index: &crate::secondary_scan::Index,
         position: usize,
     ) -> Result<FieldBounds> {
+        if !self.permits_partial_index(&index.spec)? {
+            return Ok(FieldBounds::default());
+        }
         let context = Context {
             field: index
                 .spec

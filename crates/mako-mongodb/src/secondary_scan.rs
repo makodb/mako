@@ -91,8 +91,24 @@ impl Cursor {
         self.resolve_index(index)
     }
 
-    pub fn resolve_automatic_index(&mut self, index: Index) -> Result<()> {
+    pub fn resolve_automatic_index(&mut self, index: Index, api_strict: bool) -> Result<()> {
         self.query.prepare_secondary_expression_constants(&index)?;
+        let key = if index.spec.contains_key("partialFilterExpression") {
+            self.sort
+                .as_ref()
+                .map(|sort| {
+                    crate::plan_cache::Key::sorted(
+                        &self.query,
+                        self.projection.cache_fields(),
+                        sort,
+                        api_strict,
+                    )
+                    .map(|key| key.with_secondary(&index))
+                })
+                .transpose()?
+        } else {
+            None
+        };
         if let Some(sort) = &self.sort {
             if crate::secondary_sort_trial::fallback(&index, &self.query, sort)?.is_some() {
                 self.trial = Some(crate::secondary_sort_trial::executor(
@@ -106,12 +122,17 @@ impl Cursor {
                     Vec::new(),
                     self.allow_disk,
                 )?);
+                self.trial.as_mut().unwrap().set_cache(key);
                 self.sort = None;
                 self.index = Some(index);
                 return Ok(());
             }
         }
-        self.resolve_index(index)
+        self.resolve_index(index)?;
+        if let Some(trial) = &mut self.trial {
+            trial.set_cache(key);
+        }
+        Ok(())
     }
 
     pub fn resolve_index(&mut self, index: Index) -> Result<()> {
@@ -127,24 +148,40 @@ impl Cursor {
         if !self.plan_eof {
             if let Some(plans) = self.query.secondary_trial_plans(&index)? {
                 let mut candidates = Vec::with_capacity(plans.len());
+                let mut blocking = Vec::new();
                 for (plan, prefix, filter) in plans {
                     let reverse = match &self.sort {
                         Some(sort) => index_order(&index, sort, &plan)?,
                         None => Some(false),
                     };
-                    let Some(reverse) = reverse else {
-                        candidates.clear();
-                        break;
+                    let reverse = match reverse {
+                        Some(reverse) => reverse,
+                        None if index.spec.contains_key("partialFilterExpression") => {
+                            blocking.push(candidates.len());
+                            false
+                        }
+                        None => {
+                            candidates.clear();
+                            break;
+                        }
                     };
                     candidates.push((plan, prefix, reverse, filter));
                 }
                 if !candidates.is_empty() {
-                    self.trial = Some(crate::secondary_trial::Executor::new(
+                    let mut trial = crate::secondary_trial::Executor::new(
                         candidates,
                         self.dedup,
                         self.query.clone(),
                         self.projection.clone(),
-                    ));
+                    );
+                    for position in blocking {
+                        trial = trial.with_blocking_sort(
+                            position,
+                            self.sort.as_ref().unwrap().clone(),
+                            self.allow_disk,
+                        );
+                    }
+                    self.trial = Some(trial);
                     self.sort = None;
                     self.index = Some(index);
                     return Ok(());

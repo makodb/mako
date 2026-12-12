@@ -108,9 +108,6 @@ impl<'a> Request<'a> {
 pub(crate) enum Selection {
     All,
     Shape(Key),
-    // Nonidentifier sorts have no entries in the current cache.
-    // Keeping this separate prevents accidentally clearing an unsorted shape.
-    Uncached,
 }
 
 impl Selection {
@@ -157,7 +154,14 @@ impl Selection {
             // from the clear-command shape, so both directions clear unsorted.
             Some(sort) if sort.natural_reverse.is_some() => None,
             Some(sort) if sort.sorts_identifier() => Some(!sort.fields[0].1),
-            Some(_) => return Ok(Self::Uncached),
+            Some(sort) => {
+                return Ok(Self::Shape(Key::sorted(
+                    &query,
+                    projection.cache_fields(),
+                    &sort,
+                    false,
+                )?))
+            }
         };
         Ok(Self::Shape(Key::new(
             &query,
