@@ -3082,3 +3082,32 @@ checks, and 87 Node scenarios. It is not a completed full-suite result. Remainin
 BSON cases, schema combinations, parser precedence, diagnostic limits, query
 planning, explain output, cache behavior and resource audits still need work.
 Complete MongoDB 8.0 compatibility remains unfinished.
+
+
+## JSON Schema parser precedence
+
+The schema parser checks recognized keywords in the reference's fixed phases,
+independently of BSON field order. It rejects unknown and unsupported keywords
+in source order before those phases. The original document remains available
+for catalog output, query serialization and validation diagnostics. Nested
+numeric schemas reject NaN and infinite divisors during the numeric phase.
+
+Two new matrices cover 6400 cases against MongoDB 8.0.38: every ordered pair of
+invalid documented or unsupported keywords, plus combinations involving invalid
+regular expressions, non-finite divisors, duplicate enum values, exclusive
+bounds, nested schemas, dependencies and conflicting type declarations. Both
+collection creation and queries are exercised at the root and in properties.
+The same captured parser responses are replayed by two native fixtures.
+
+This checkpoint passes 90383 distinct targeted Python checks, 391 native tests
+and all 87 Node scenarios. The preceding schema, validation, unique-index,
+shared command and session matrices remain passing. Repeated protocol and
+session-activity checks are excluded from the distinct count. The original
+candidate's 2432 pairwise and 516 semantic differences remain archived. The
+first repair's 112 remaining semantic differences are also retained.
+
+The registered full expectation is 1995866 Python checks, including 24 safety
+checks, and 87 Node scenarios. It is not a completed full-suite result. Duplicate
+fields, additional BSON and schema combinations, parser and diagnostic limits,
+query planning, explain output, cache behavior and resource audits remain open.
+Complete MongoDB 8.0 compatibility remains unfinished.

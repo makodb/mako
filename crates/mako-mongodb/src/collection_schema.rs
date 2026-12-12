@@ -162,7 +162,63 @@ impl Schema {
             dependencies: BTreeMap::new(),
             groups: BTreeMap::new(),
         };
-        for (field, value) in source {
+        // Reject unknown and unsupported keywords in source order, then validate
+        // recognized constraints in MongoDB's fixed parser phases. Source BSON
+        // remains untouched for catalog options and validation diagnostics.
+        const ORDER: &[&str] = &[
+            "description",
+            "title",
+            "type",
+            "bsonType",
+            "pattern",
+            "maxLength",
+            "minLength",
+            "multipleOf",
+            "exclusiveMaximum",
+            "maximum",
+            "exclusiveMinimum",
+            "minimum",
+            "minItems",
+            "maxItems",
+            "uniqueItems",
+            "items",
+            "additionalItems",
+            "required",
+            "properties",
+            "patternProperties",
+            "additionalProperties",
+            "minProperties",
+            "maxProperties",
+            "dependencies",
+            "allOf",
+            "anyOf",
+            "oneOf",
+            "not",
+            "enum",
+        ];
+        let mut keywords = source.iter().collect::<Vec<_>>();
+        for (field, _) in &keywords {
+            let name = field.as_str().unwrap_or("");
+            if !ORDER.contains(&name) {
+                return Err(parse_error(
+                    if matches!(
+                        name,
+                        "$ref" | "$schema" | "default" | "definitions" | "format" | "id"
+                    ) {
+                        format!("$jsonSchema keyword '{name}' is not currently supported")
+                    } else {
+                        format!("Unknown $jsonSchema keyword: {field}")
+                    },
+                ));
+            }
+        }
+        keywords.sort_by_key(|(field, _)| {
+            ORDER
+                .iter()
+                .position(|name| field.as_str() == Some(*name))
+                .unwrap()
+        });
+        for (field, value) in keywords {
             let name = field.as_str().unwrap_or("");
             match name {
                 "type" | "bsonType" => {
@@ -190,6 +246,18 @@ impl Schema {
                         return Err(parse_error(
                             "$jsonSchema keyword 'multipleOf' must have a positive value",
                         ));
+                    }
+                    if name == "multipleOf" && !root && schema.numeric_allowed() {
+                        if let Some(divisor) = source.get("multipleOf") {
+                            if is_nan(divisor) {
+                                return Err(Error::bad_value("divisor cannot be NaN"));
+                            }
+                            if matches!(divisor,Bson::Double(number) if number.is_infinite())
+                                || matches!(divisor,Bson::Decimal128(number) if (u128::from_le_bytes(number.bytes()) >> 122) & 31 == 30)
+                            {
+                                return Err(Error::bad_value("divisor cannot be infinite"));
+                            }
+                        }
                     }
                 }
                 "exclusiveMinimum" | "exclusiveMaximum" => {
@@ -401,18 +469,6 @@ impl Schema {
                     )))
                 }
                 _ => return Err(parse_error(format!("Unknown $jsonSchema keyword: {field}"))),
-            }
-        }
-        if !root && schema.numeric_allowed() {
-            if let Some(divisor) = source.get("multipleOf") {
-                if is_nan(divisor) {
-                    return Err(Error::bad_value("divisor cannot be NaN"));
-                }
-                if matches!(divisor,Bson::Double(number) if number.is_infinite())
-                    || matches!(divisor,Bson::Decimal128(number) if (u128::from_le_bytes(number.bytes()) >> 122) & 31 == 30)
-                {
-                    return Err(Error::bad_value("divisor cannot be infinite"));
-                }
             }
         }
         Ok(schema)

@@ -479,7 +479,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "analyzeShardKey": {
@@ -701,7 +706,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "collStats": {
@@ -894,7 +904,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "create": {
@@ -950,7 +965,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "createIndexes": {
@@ -1231,7 +1251,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "distinct": {
@@ -1303,7 +1328,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "drop": {
@@ -1885,7 +1915,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "findAndModify": {
@@ -1970,7 +2005,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "flushRouterConfig": {
@@ -2142,7 +2182,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "invalidateUserCache": {
@@ -3052,7 +3097,12 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ]
     },
     "updateRole": {
@@ -3382,10 +3432,15 @@
         "tests/mongodb/schema_keyword_provenance.json",
         "crates/mako-mongodb/src/collection_schema.rs",
         "crates/mako-mongodb/src/collection_schema_eval.rs",
-        "crates/mako-mongodb/src/collection_schema_equality.rs"
+        "crates/mako-mongodb/src/collection_schema_equality.rs",
+        "tests/mongodb/schema_precedence_cases.py",
+        "tests/mongodb/schema_semantic_precedence_cases.py",
+        "tests/mongodb/schema_precedence_provenance.json",
+        "crates/mako-mongodb/tests/fixtures/schema_precedence.hex",
+        "crates/mako-mongodb/tests/fixtures/schema_semantic_precedence.hex"
       ],
       "gaps": [
-        "Remaining BSON values, schema combinations, parser precedence, resource limits and error-size behavior need further audits.",
+        "Remaining BSON values, schema combinations, duplicate fields, parser limits and error-size behavior need further audits.",
         "MongoDB schema lowering, explain output, query planning and cache behavior remain incomplete.",
         "Authorization, distributed execution and the complete operator audit remain pending."
       ]
@@ -7099,7 +7154,8 @@
     "Ready-index uniqueness preparation, conversion, dry runs and removal pass 5704 new comparisons, 64405 distinct targeted Python checks, 381 native tests and 85 Node scenarios. The registered full expectation is 1980801 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/index_unique_provenance.json.",
     "Session TTL repair keeps its normalized specification and ordered description consistent. The captured 72cb7e605 full-run failure is retained and recovery is verified against its stopped database. Passed 35510 distinct targeted Python checks, 383 native tests and 85 Node scenarios. The registered expectation is unchanged; complete compatibility remains false.",
     "Collection validation passes 2773 new reference comparisons, 78091 distinct targeted Python checks, 386 native tests and 86 Node scenarios. Query validators, strict/moderate/off levels, error/warn actions and write bypass are covered by the captured matrices. JSON Schema supports initial required/properties/bsonType constraints; the standalone query operator and remaining keywords still need work. The registered full expectation is 1983574 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/collection_validator_provenance.json.",
-    "JSON Schema execution passes 5892 new reference comparisons, 83983 distinct targeted Python checks, 389 native tests and 87 Node scenarios. The captured cases cover documented keyword families, query consumers, validation diagnostics and object-order-insensitive equality. The registered full expectation is 1989466 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_keyword_provenance.json."
+    "JSON Schema execution passes 5892 new reference comparisons, 83983 distinct targeted Python checks, 389 native tests and 87 Node scenarios. The captured cases cover documented keyword families, query consumers, validation diagnostics and object-order-insensitive equality. The registered full expectation is 1989466 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_keyword_provenance.json.",
+    "JSON Schema parser precedence passes 6400 new reference comparisons, 90383 distinct targeted Python checks, 391 native tests and 87 Node scenarios. Recognized keywords follow fixed validation phases; unknown keywords retain source-order rejection. Non-finite divisors are checked in the numeric phase. The registered full expectation is 1995866 including 24 safety checks; this is not a full-suite pass. Evidence: tests/mongodb/schema_precedence_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

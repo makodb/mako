@@ -157,3 +157,67 @@ fn captured_schema_edge_responses() {
         differences.len()
     );
 }
+
+#[test]
+fn captured_schema_parser_precedence() {
+    let mut differences = Vec::new();
+    let mut count = 0;
+    for (index, line) in include_str!("../tests/fixtures/schema_precedence.hex")
+        .lines()
+        .enumerate()
+    {
+        count += 1;
+        let (schema, response) = line.split_once('\t').unwrap();
+        let expected = decode(response);
+        let actual = Schema::parse(&Bson::Document(decode(schema)), 0);
+        let matched = match actual {
+            Ok(_) => expected.get_f64("ok") == Ok(1.0),
+            Err(error) => {
+                expected.get_i32("code") == Ok(error.code)
+                    && expected.get_str("codeName") == Ok(error.name)
+                    && expected.get_str("errmsg").ok().map(str::as_bytes)
+                        == Some(error.message.as_slice())
+            }
+        };
+        if !matched {
+            differences.push(index);
+        }
+    }
+    assert_eq!(count, 5040);
+    assert!(
+        differences.is_empty(),
+        "precedence differences: {differences:?}"
+    );
+}
+
+#[test]
+fn captured_schema_semantic_precedence() {
+    let mut differences = Vec::new();
+    let mut count = 0;
+    for (index, line) in include_str!("../tests/fixtures/schema_semantic_precedence.hex")
+        .lines()
+        .enumerate()
+    {
+        count += 1;
+        let (schema, response) = line.split_once('\t').unwrap();
+        let expected = decode(response);
+        let actual = Schema::parse(&Bson::Document(decode(schema)), 0);
+        let matched = match actual {
+            Ok(_) => expected.get_f64("ok") == Ok(1.0),
+            Err(error) => {
+                expected.get_i32("code") == Ok(error.code)
+                    && expected.get_str("codeName") == Ok(error.name)
+                    && expected.get_str("errmsg").ok().map(str::as_bytes)
+                        == Some(error.message.as_slice())
+            }
+        };
+        if !matched {
+            differences.push(index);
+        }
+    }
+    assert_eq!(count, 1360);
+    assert!(
+        differences.is_empty(),
+        "semantic precedence differences: {differences:?}"
+    );
+}

@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and initial schema constraints implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, nineteen aggregate stages, including outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -7491,4 +7491,33 @@ The registered full expectation is 1989466 Python checks, including 24 safety
 checks, and 87 Node scenarios. It is not a completed full-suite result. Remaining
 BSON cases, schema combinations, parser precedence, diagnostic limits, query
 planning, explain output, cache behavior and resource audits still need work.
+Complete MongoDB 8.0 compatibility remains unfinished.
+
+
+## JSON Schema parser precedence
+
+The schema parser checks recognized keywords in the reference's fixed phases,
+independently of BSON field order. It rejects unknown and unsupported keywords
+in source order before those phases. The original document remains available
+for catalog output, query serialization and validation diagnostics. Nested
+numeric schemas reject NaN and infinite divisors during the numeric phase.
+
+Two new matrices cover 6400 cases against MongoDB 8.0.38: every ordered pair of
+invalid documented or unsupported keywords, plus combinations involving invalid
+regular expressions, non-finite divisors, duplicate enum values, exclusive
+bounds, nested schemas, dependencies and conflicting type declarations. Both
+collection creation and queries are exercised at the root and in properties.
+The same captured parser responses are replayed by two native fixtures.
+
+This checkpoint passes 90383 distinct targeted Python checks, 391 native tests
+and all 87 Node scenarios. The preceding schema, validation, unique-index,
+shared command and session matrices remain passing. Repeated protocol and
+session-activity checks are excluded from the distinct count. The original
+candidate's 2432 pairwise and 516 semantic differences remain archived. The
+first repair's 112 remaining semantic differences are also retained.
+
+The registered full expectation is 1995866 Python checks, including 24 safety
+checks, and 87 Node scenarios. It is not a completed full-suite result. Duplicate
+fields, additional BSON and schema combinations, parser and diagnostic limits,
+query planning, explain output, cache behavior and resource audits remain open.
 Complete MongoDB 8.0 compatibility remains unfinished.
