@@ -22,11 +22,15 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The remaining corpus selection is running from immutable copied inputs and
-the captured runner: 347 files remain after 254 fully completed files. The
-partially executed `parenthesized-joins.sqltest` is repeated in full; overlapping
-cases must not be counted twice. Root development can continue independently
-of these copied inputs. The earlier failures remain open.
+The next corpus segment selects 190 files whose completion is not confirmed
+by earlier output. It reuses immutable copied inputs and the captured runner,
+and repeats the partially executed `window/default.sqltest`. Some selected
+files contain only filtered snapshots and produce no file header. The prior
+segment reached its four-hour bound with 10,685 passes, 44 failures, six errors
+and two skips. Its audit verifies the repeated partial-file prefix and retains
+18,779 distinct case occurrences across both segments. Parameterized display
+names can collide, so occurrences within a file remain separate. Root
+development can continue independently; the earlier failures remain open.
 
 Checkpoint support now has an isolated shared-KV implementation using Mako's
 existing durable shard checkpoints. RocksDB histories pass. Masstree's first
@@ -53,8 +57,10 @@ multiprocess cases pass with all 52 prior cases. Allocation injection then
 reproduced lost parameter bindings during schema reprepare. The fix registers
 replacement dependencies before resetting statement state; the same fault
 now preserves bindings and permits reset and retry. Stage04 retains the
-nineteen-file draft and failing-before evidence. Native provider checks are
-running on the captured build; library sanitizers remain open. Persistent
+nineteen-file draft and failing-before evidence. Native provider checks
+complete on both engines with five failures: two projection cases per engine
+and a RocksDB DDL timeout. All other selected checks and both owned lint runs
+pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
 Mainline fetch 73
 finds `ad12db5ee` already included; no merge is required.
@@ -80,8 +86,10 @@ The integrated parent and checkpoint draft both evaluate an unused UNION ALL
 expression that SQLite skips. Dropping the compound's redundant order leaves
 copied arm orders behind. A separate draft has seven failing SQL reproductions
 and seven passing boundary controls, with expectations verified against both
-SQLite reference builds. Its candidate correction is under test. The two
-native failures and their original histories remain recorded.
+SQLite reference builds. The correction passes all fourteen cases, 610 C
+projection observations, 24,478 frontend SQL tests and the focused Rust checks.
+It remains unintegrated pending corrected native tests. See the
+[compound order correction](../testing/turso-sql/compound-order-elision.md).
 
 The separate `sqlite3_trace_v2` draft matches 38 of 39 differential modes and
 passes 1,882 core tests, 18 binding tests, strict binding lint and typed header

@@ -349,6 +349,19 @@ native histories and binaries are preserved in
 comparison is `sql-projection-regression-diagnostic-01.json`. This is an open
 frontend regression predating the checkpoint draft, not a passing native gate.
 
+Native03 is now terminal with verified unchanged sources and 481 result rows.
+RocksDB has the DDL timeout and both projection failures. Masstree has the two
+projection failures; its full DDL test passes in 48.28 seconds. Both owned lint
+runs pass. The Masstree projection histories are preserved in
+`sql-checkpoint-native-projection-failure-03.json` and `-04.json`. The isolated
+[compound order correction](compound-order-elision.md) passes standalone
+checks and still needs corrected native verification.
+
+After the terminal audit, `sql-record-rejection-provider-01.json` archives all
+owned provider inputs before adding the captured record-rejection tests and
+DDL groups. Its baseline keeps checkpoint build12 production unchanged.
+That baseline is running; neither frontend correction is applied to it yet.
+
 ## Remaining work
 
 1. Diagnose the metadata-read and managed recovery GET timeouts. Qualify data
