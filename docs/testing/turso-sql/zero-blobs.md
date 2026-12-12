@@ -3,7 +3,7 @@
 The integrated C API still lacks `sqlite3_bind_zeroblob` and
 `sqlite3_bind_zeroblob64`. The implementation below is isolated and must not be
 integrated in its current state. The initial memory failures have focused
-corrections, but later text-conversion probes expose more unsafe allocations.
+corrections. Date/time and vector probes expose further conversion gaps.
 
 ## Binding behavior
 
@@ -98,16 +98,42 @@ and SQL generation. The SDK regression then fails because its byte-count
 getter returns `-1` for a lazy BLOB. The correction preserves constant-space
 counts and materializes requested bytes into buffers retained for the current
 row. All 42 SDK tests, including cross-column pointer lifetime, row advances and
-reset, pass. All 27 dbhash encoding tests pass. Rust binding and SQL-generator
-adaptations are still under qualification. The public Rust `Value` enum remains
-unchanged.
+reset, pass. All 27 dbhash encoding tests and both Rust binding conversion tests
+pass. The public Rust `Value` enum remains unchanged. The SQL runner builds
+after the consumer fixes. Three additional integration fixture matches are
+adapted but await rebuilding. The generator test first used a wrong package
+name; that command failure is retained and the corrected invocation is pending.
 
 A separate probe runs 26 text-producing scalar and aggregate expressions in
 fresh processes under the same 384 MiB limit. Both SQLite references agree. The
 captured lazy library aborts in 22 cases, returns `SQLITE_TOOBIG` instead of
 `SQLITE_NOMEM` for `quote` and `hex`, and matches two cases. These results are
-retained in `sql-zero-blob-text-memory-before-01.json`. They require fallible text
-coercion and correct error ordering before integration.
+retained in `sql-zero-blob-text-memory-before-01.json`.
+
+The correction makes text coercion fallible and propagates errors through
+scalar functions, `printf`, concatenation, aggregates, statistics and FTS.
+`quote` and `hex` now request input bytes before checking output length, matching
+SQLite's allocation-error ordering. A partial formatting edit first breaks the
+rewritten trim method; the compiler also identifies test callers and an
+unfinished hex return. Those failures and their corrections are retained.
+
+`sql-zero-blob-text-after-01.json` passes all **1,032 C observations**, including
+the 26 new memory cases, with the ceiling unchanged. It also passes 1,891 core
+tests with Serde enabled and nine existing ignores, 18 binding tests, strict
+binding lint and PostgreSQL compilation. Source hashes remain unchanged. The
+448-case scalar comparison still has all 224 representation pairs equal and
+exactly the eight known `soundex` differences.
+
+Further probes retain two open gaps. Eleven date/time memory cases agree across
+both SQLite references. The candidate returns a null SQL row instead of a memory
+error in ten, and aborts while reading the `strftime` format in one. Separately,
+96 vector observations agree across both binding representations in the eager
+library. Every one of the lazy library's 48 pairs differs, including valid
+zero-filled dense vectors. These are Turso extension comparisons, not SQLite
+reference results. Vector parsing now uses fallible owned bytes in an isolated
+edit, including sparse index consumers. The captured corrected library passes
+all 96 observations and all 48 representation pairs. Broader consumer checks
+are running; date/time argument conversion remains unfinished.
 
 The byte-access inventory contains 583 sites, including tests. Borrowed-byte
 getters, wildcard matches and Mako consumers still need review. Some

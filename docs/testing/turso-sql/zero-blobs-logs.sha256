@@ -49,3 +49,16 @@ b1a5ee4fbda0c6e15ef8aed7c87a947e1e50fd20be6d9ff653e5f6cdf7b3f4cd  logs/sql-zero-
 876fbf8207da84dbb060ce6f3f08420094f4fc76cd8810d4768569ae7108f3ed  logs/sql-zero-blob-values-edit-15.json
 bbd518856f2b444061a84ee772339825a1918a05550b891ccee0e9537231a471  logs/sql-zero-blob-values-edit-16.json
 23117b76d721e9a82a3be66dde3a87aad5642604f8a4638bec15446dc291e66c  logs/sql-zero-blob-values-edit-17.json
+f62df86a850b1ae6d294ae3973a7dbbbcf6b3b64e8e993091d3b77ef4e3968cf  logs/sql-zero-blob-consumers-03.json
+41202c45077df0dd6e21c5a750c72c752060da7cab7205eb6691f365c30b6e36  logs/sql-zero-blob-text-check-01.json
+96131166b43688efe27de6b7a87ec5026833e2648fd9c9ab5e56516ff8474c89  logs/sql-zero-blob-text-check-02.json
+92021501cbd23d502e7ec36438bcdd2878317689dcb264b0db842cbb06381d6f  logs/sql-zero-blob-text-after-01.json
+a34c07ad9127540725d6298f3c23d8500fd3f7e9a82e20ad33d0fd444e33501b  logs/sql-zero-blob-scalars-after-02.json
+946025781bbfa4f7c5b9b70e545d330a1a4e090d48ba5c1abefb8bba0681ac92  logs/sql-zero-blob-datetime-memory-before-01.json
+70165d5c329ce950a28c4213992bb3547e9d3caca103c53c5b06799f7868d58a  logs/sql-zero-blob-vectors-before-01.json
+ecc82003f93549b7e2c29f0cded9f21cd2260d9d25576023ca06f19e59766303  logs/sql-zero-blob-vector-edit-failure-01.json
+3726eef9d8aca93cff641008653a4386f9c4ae2faa70f0da1d72c96058bc662d  logs/sql-zero-blob-values-edit-18.json
+aec1f894988cf32bd3020c45c4364841ffedc805f1d756ede45354bc8dc985af  logs/sql-zero-blob-values-edit-19.json
+a64ade56c205b5d6f91ff6df8fc1193a90a57f9549115e324016c071209bf328  logs/sql-zero-blob-values-edit-20.json
+d365d070b5ef299aff689fa30b1b83168598e73a4c0fbcfcbab922ad38f01fa8  logs/sql-zero-blob-values-edit-21.json
+30fb5ea5e8cc36d5a8b5eff2470aa73cddbf6767bcf1bcf43c33612699b54171  logs/sql-zero-blob-vector-focused-01.json
