@@ -87,10 +87,29 @@ transaction-error, extension and BLOB tests pass. The final core lint audit
 retains the same 104 baseline diagnostics, with none added or removed.
 Native requalification and integration remain required.
 
-Actual frontend allocation failures during savepoint setup and cleanup remain
-open. Review identifies infallible allocation of a statement's shared epoch,
-growth of the frontend mark stack, and attached-schema snapshot collection;
-the provider-error hooks do not cover those sites. Callback/error regression
+Actual allocator injection now reproduces process aborts in all six
+INSERT/UPDATE/REPLACE cases inside BEGIN and SAVEPOINT when the frontend
+statement-frame vector grows. Reserving capacity before creating the provider
+mark makes all six return `SQLITE_NOMEM`, preserve committed rows, clear marks
+and permit a later transaction to commit. All 208 logical-storage cases pass
+with that isolated correction. The before executable, six abort logs,
+corrected executable and complete model run are retained in
+`sql-logical-mark-allocation-before-02.json`,
+`sql-logical-mark-allocation-after-01.json` and
+`sql-logical-mark-allocation-models-01.json`. The first driver
+misnamed the test module; its successful build was reused for the corrected
+selection without changing source.
+
+The combined allocation and SQL-error policy draft passes all 210 logical
+cases and 293 lifecycle, transaction-error, extension and BLOB cases. Its
+allocator is registered only in the dedicated fault executable; the ordinary
+integration executable also compiles with allocation metrics enabled.
+`sql-logical-guards-combined-03.json` retains both fresh executables and the
+complete results. Native qualification remains required. Other
+frontend allocation failures during savepoint setup and cleanup remain open.
+Review still identifies infallible allocation of a statement's shared status
+and attached-schema snapshot collection. Provider-error hooks do not cover
+those sites. Callback/error regression
 checks, larger-record representation and reclamation also remain open.
 Run the focused frontend regression with:
 

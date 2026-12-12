@@ -62,7 +62,7 @@ complete on both engines with five failures: two projection cases per engine
 and a RocksDB DDL timeout. All other selected checks and both owned lint runs
 pass. The original failures are preserved; library sanitizers remain open. Persistent
 Mako SQL checkpointing is still unsupported.
-Mainline fetch 74
+Mainline fetch 75
 finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
@@ -84,9 +84,13 @@ aggregate-error regressions: the added storage safeguard undoes earlier rows
 that SQLite keeps. Two model reproductions fail, and both SQLite references
 agree. A revised guard distinguishes logical mutation failures from ordinary
 SQL errors. Both reproductions, all 204 logical-storage tests and another 293
-lifecycle, transaction-error, extension and BLOB tests pass. Native
-requalification, actual frontend allocation failures and larger-record
-support remain open. See the
+lifecycle, transaction-error, extension and BLOB tests pass. Actual allocator
+faults then reproduce six process aborts during statement-mark stack growth.
+Reserving that space before creating the backend mark makes all six recover
+cleanly; all 208 isolated logical tests pass. The policy and allocation
+corrections together pass 210 logical tests and 293 other regressions. Native
+requalification,
+other frontend allocation failures and larger-record support remain open. See the
 [rollback correction](../testing/turso-sql/logical-write-rollback.md).
 
 The native checkpoint run also exposes an existing compound-sort regression.
