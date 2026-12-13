@@ -102,13 +102,25 @@ it explicitly records compatibility failure. Evidence is in
 `sql-live-writer-upstream-01.json` and `sql-live-writer-upstream-audit-01.json`,
 listed in the [rollback log manifest](writer-rollback-logs.sha256).
 
-After the rollback/BLOB correction checkpoint, the next admission change must
-distinguish writers still mutating storage from statements only delivering
-buffered RETURNING rows. Releasing statement-journal ownership at that boundary
-must retain the open-writer COMMIT guard. Qualification must include cleanup
-from a later callback and errors after the first returned row, alongside the
-new reference matrices and both Mako engines. That production change is not
-implemented yet.
+The independent `/build/turso-live-writer-draft` now implements a prototype of
+that admission change. The compiler marks buffered RETURNING output explicitly.
+The interpreter stages derived view/index work and releases the statement journal
+before returning the first row. A separate count admits another writer while
+keeping every open writer in the COMMIT guard. BLOB and optional MVCC paths
+retain their existing rules. This source has not been compiled or qualified.
+
+The draft maintains the three C fixtures. The two legacy fixtures retain their
+original bodies with an adapter for the native runner's mode argument. Both
+isolated upstream SQLite builds pass all 160 adapted cases, 320 executions in
+total. The 24-case file-backed fixture is byte-identical to its qualified
+reference. `sql-live-writer-fixtures-01.json` records those checks.
+
+Validation is serialized after the rollback/BLOB campaign and its newly exposed
+retained-reader correction. It will first apply that correction to the prototype,
+then compare the 184 new cases and 335 existing writer/BLOB/trace controls.
+Cleanup from a later callback, errors after the first returned row, Rust model
+coverage, derived storage changes and both Mako engines remain required before
+integration.
 
 A synchronous callback write also refuses entry while its parent has unconsumed
 materialized-view changes. Pending I/O and concurrent statement ownership need

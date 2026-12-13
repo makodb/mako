@@ -86,11 +86,25 @@ unintegrated. The full standalone SQL selection passes 24,496 cases with
 remain uninstrumented. Another 54 cross-database cases match 270 observations
 and pass 108 sanitizer-enabled fixture runs. They are now maintained in an
 independent draft; native coverage remains pending. Native checks pass both
-RocksDB restart histories but reproduce BLOB context timeouts. A separate draft
-releases the diagnostic mutex during BLOB schema loading; its validation is
-queued after the original native campaign. No rollback patch is integrated yet.
+RocksDB restart histories. Its completed 247-case batch passes 242 cases and
+retains three BLOB context timeouts plus two paused-reader failures after a
+finished writer is reset. Masstree qualification is in progress. A separate
+draft releases the diagnostic mutex during BLOB schema loading; its validation
+is queued after the original campaign. A fresh diagnostic reproduces the reader
+failure and reports that its logical transaction has not begun. Three new model
+tests will check the proposed completion-flag correction before integration.
+No rollback patch is integrated yet.
 See the
 [rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
+
+An independent live-writer prototype releases statement-journal ownership before
+delivering buffered RETURNING rows while retaining the open-writer COMMIT guard.
+Its maintained fixture adapters pass all 320 checks against the isolated upstream
+SQLite release/debug builds. The prototype itself has not been compiled or
+qualified. Its queued 519-case comparison follows the retained-reader correction
+and keeps the pinned SQLite oracle unchanged. Mainline check 119 fetched
+`origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
+this branch.
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

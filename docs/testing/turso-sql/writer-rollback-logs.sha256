@@ -99,3 +99,12 @@ cb4ef8e15648339497cc674d634dde8b187d61f9a71ef7f97b3a4b6449b3c560  /var/tmp/mako-
 5a29870ba1b0e284d502e2add0e393e148d6cc907f324a2722796e2a9e86037f  /var/tmp/mako-turso-sql-build/logs/sqlite-live-writer-upstream-build-01.json
 d25b0d718bec86384f575ee7c05288fe6ba9b59da9472a57172783dcc1f09e0c  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-upstream-01.json
 9a8839ec776fd54469138dfff04c1ca7a596beaeb8f6b655751e9d9885bc4c0c  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-upstream-audit-01.json
+ce9ceac9ae2221b21acb504fe4556a2c2cced54313a6a90142689df3e4bafaf9  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-preparation-01.json
+015be9fd517483c5e2a76cf20f81691d0f7780873ac01bb04a20778cf55fbbaf  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-edit-01.json
+6274a2feb391fc0d5d9a2187fd753e1b1d9aee813df6fa87c59bf68c4ef4cbf4  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-fixtures-01.json
+3eb4db6e20b5c47962dcebaf6fbf90eee94babafb29f7437d06518209da62ccf  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-preparation-01.json
+f4733a26ef2fbf974b3a092fdb1eb27310bb8a313457103462ebbc4921c1ed63  /var/tmp/mako-turso-sql-build/logs/sql-writer-retained-reader-diagnostic-01.json
+569de8ac75ef894b32b76f3e48428d9f74169020211449251edb22ea40f6af2c  /var/tmp/mako-turso-sql-build/logs/sql-writer-retained-reader-cleanup-control-01.json
+53d35496ee4cedd9494a5cc7ff29437bf408f3263ada73996d239e8a78e889ad  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-diagnostics-audit-01.json
+7e836cd67d884218ff7af0db9acc9b704f4cfede789a66243c8742ac4a2bc5d3  /var/tmp/mako-turso-sql-build/logs/sql-writer-native-rocksdb-partial-audit-01.json
+fdc52bf03e449f60b15aa61dcd582c50ed5c43fbb3be5baad1f79ec155f5cb74  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-119.json

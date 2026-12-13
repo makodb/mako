@@ -233,3 +233,41 @@ frontend candidates still return BUSY in all 24 new file-backed modes. The
 maintained oracle is unchanged, and all three pinned-debug assertions are
 retained. See the [live-writer investigation](window-callbacks.md#open-compatibility-work).
 This does not change or qualify the active rollback/BLOB candidates.
+
+The RocksDB batch has now finished all 247 cases: 242 pass and five fail. Three
+failures are the retained BLOB-open timeouts. The other two are
+`writer-completion-transaction/1-0-1` and `/1-0-3`. In both, draining the old
+writer commits the successor, but resetting that finished writer makes a paused
+SELECT fail. The expected three remaining rows become zero, with SQLITE_ERROR
+from step and finalize. Full reopen still finds the committed four rows and
+sum 150. The failed histories remain untouched. Masstree qualification is still
+running, so this is a per-engine result rather than a terminal campaign audit.
+`sql-writer-native-rocksdb-partial-audit-01.json` verifies all 247 results and
+2,270 captured C observations against 2,279 expected observations. The three
+timeouts account for the nine missing observations. The audit records
+compatibility failure and retains all five failed histories.
+
+A fresh RocksDB diagnostic uses the captured library and an isolated port range.
+It preserves the SQL and adds only stderr output after the reader step. The
+failure reproduces with `Internal error: logical transaction has not begun`.
+Source inspection identifies a completion flag that remains set after Done;
+reset consults it and claims cleanup of the retained sibling view. The proposed
+correction clears that flag at the interpreter's Done boundary, retaining it
+across I/O waits. `sql-writer-retained-reader-diagnostic-01.json` captures the
+diagnostic, source, binary and new failed history.
+
+A second fresh history changes only cleanup timing: reset and finalize wait
+until the paused reader finishes. With the same library and SQL, all five
+observations now match SQLite, including all three remaining reader rows.
+`sql-writer-reader-diagnostics-audit-01.json` verifies both diagnostic records,
+the precise source difference, captured outputs and the original failed history.
+This control supports the cleanup diagnosis; it is not a production correction.
+
+The independent `/build/turso-writer-reader-draft` currently adds three regression
+tests without changing production. They cover drain/reset/drop, one or three
+rolled-back generations, and a successor commit that can yield. Its serialized
+driver must reproduce the drain-then-reset failure before applying the proposed
+correction, then run the affected Rust suites. This follows the frozen BLOB
+qualification queues; all original failures remain required evidence. The
+live-writer prototype will receive the reader correction only after that Rust
+gate passes. Neither draft is integrated.
