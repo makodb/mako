@@ -83,9 +83,13 @@ writers. It passes 545 selected integration cases, 1,895 core tests, 18 binding
 tests, strict binding lint and all 536 focused C observations. The draft remains
 unintegrated. The full standalone SQL selection passes 24,496 cases with
 874 skips, and 292 sanitizer-enabled C fixture runs pass. The database libraries
-remain uninstrumented. Another 54 cross-database cases match 270 observations;
-their native coverage remains pending. Both-engine native checks are in progress
-before integration. See the
+remain uninstrumented. Another 54 cross-database cases match 270 observations
+and pass 108 sanitizer-enabled fixture runs. They are now maintained in an
+independent draft; native coverage remains pending. Native checks pass both
+RocksDB restart histories but reproduce BLOB context timeouts. A separate draft
+releases the diagnostic mutex during BLOB schema loading; its validation is
+queued after the original native campaign. No rollback patch is integrated yet.
+See the
 [rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

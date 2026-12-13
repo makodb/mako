@@ -199,6 +199,28 @@ An additional fixture checks old and successor writes across main, TEMP and
 attached databases. It compares explicit and autocommit successors, all three
 cleanup methods, separate readers and complete file reopen. SQLite release,
 SQLite debug and the captured candidate agree on all 54 cases and 270
-observations per implementation. This fixture is still outside the maintained
-frontend and native selection. It needs native qualification on both engines
-before integration. Full SQLite compatibility remains incomplete.
+observations per implementation. An independent frontend/provider copy now
+maintains the fixture and its 54 native modes, along with the corrected SQL
+transaction reference. Its 108 additional C fixture runs pass ASan, UBSan and
+leak checks against SQLite and the captured candidate. The libraries remain
+uninstrumented. A scoped formatting check fixes two new Rust hunks and proves
+complete rustfmt-normalized equality; existing unrelated formatting is retained.
+Native coverage of this fixture remains pending.
+
+The first native launcher stopped at test-name validation after three successful
+build steps. It generated the wrong names for eight existing numeric-hyphen
+modes. No Mako case or history ran in that attempt. The corrected launcher reads
+identifiers from the maintained Rust macro, verifies source and binary hashes,
+and uses cloned reference fixtures. Its two RocksDB participant-restart tests
+pass. BLOB-open contexts then reproduce the standalone timeout pattern; the
+native campaign is still running, and every failed history remains retained.
+
+Source inspection found that `sqlite3_blob_open` keeps the diagnostic mutex while
+schema loading creates internal C statement handles that lock the same mutex.
+The independent `/build/turso-writer-blob-schema-draft` releases that mutex while
+the engine runs, retaining API admission and the owner guard as preparation does.
+This correction is not yet qualified. A debugger attachment attempt was refused;
+it provides no runtime stack evidence. Validation is queued after the unchanged
+native campaign: 335 standalone C cases, allocation and lint checks, then 338
+native cases per engine. The original failures remain open until the correction
+passes. Full SQLite compatibility remains incomplete.
