@@ -78,8 +78,11 @@ autocommit writes when the old statement closed. The corrected draft passes
 146 C cases with 536 observations, including reopen, multiple rollback
 generations, live readers and deferred foreign-key errors. An intermediate
 change-counter regression and all earlier failures remain preserved.
-The draft remains unintegrated. Suspended callback writes and affected Rust,
-logical and native checks must pass before integration. See the
+The callback correction also rejects virtual-table mutations from invalidated
+writers. It passes 545 selected integration cases, 1,895 core tests, 18 binding
+tests, strict binding lint and all 536 focused C observations. The draft remains
+unintegrated. The full standalone SQL selection and both-engine native checks
+are queued before integration. See the
 [rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

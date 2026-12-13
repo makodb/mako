@@ -169,3 +169,23 @@ but cannot link against Turso. `sqlite3_commit_hook` and `sqlite3_rollback_hook`
 remain missing APIs. Its linker failure is retained; the transaction fixture
 above does not claim hook coverage. Mainline check 116 fetched `origin/mako-dev`
 at `5f36c3724663a60540a3df29ffc55f6249da082b`, already an ancestor of this branch.
+
+The completion candidate's broader Rust run passes 1,895 core tests, 18 binding
+tests and strict binding lint. A new virtual-table test exposes a separate
+failure: an INSERT suspended inside a scalar callback resumes after ROLLBACK
+and reaches Done. The other 544 selected integration cases pass. The independent
+callback draft checks writer invalidation before VUpdate invokes a C or native
+mutation callback. It passes that new regression and all 545 selected integration
+cases, all 1,895 core tests, 18 binding tests and strict binding lint. Its captured
+C library also matches all 146 cases and 536 observations. The original failed test and
+captured binary remain available. A replacement-script assertion stopped before
+editing source; the corrected script changes only VUpdate.
+
+All three BLOB context timeouts also reproduce with the captured integrated
+UTF-16 library at the same 180-second bound. They remain open baseline failures.
+Native qualification is prepared for
+247 fresh-process cases per engine, including 2,279 C observations and two full
+participant restart histories. Each restart history covers twelve combinations
+of cleanup method, writer generations and successor transaction type. Those
+native tests have not yet run. The unchanged 24,496-case standalone SQL selection
+is queued before them. Full SQLite compatibility remains incomplete.

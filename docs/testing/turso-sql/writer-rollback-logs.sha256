@@ -67,3 +67,15 @@ e00a3a760941b1e0f0ac9cb1934d129903943251f9b4c8f72e26a02430ce1c33  /var/tmp/mako-
 1462f98f99bc98080cc451aabfc26cd615ed5c8ef76274b0fed9afd406ad1112  /var/tmp/mako-turso-sql-build/logs/sql-writer-completion-transactions-after-01.json
 d7de4b3c9d3a1112021dff263d179b51b8c70c71b2f17f9755243dacb404a7f6  /var/tmp/mako-turso-sql-build/logs/sql-writer-completion-edit-03.json
 b30b2507d34edeedb86046d178b0f1b91359087e35799dc94e92d1bdb0ffb199  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-116.json
+1539cc27084ab83bd3bad114ee836456cdf6dd6d7a4e035cc1ad9afc80f292de  /var/tmp/mako-turso-sql-build/logs/sql-writer-completion-rust-01.json
+779ef5a3c1baa826088ac6d8cdab7fe9e3edced8a14a676459330428a20e0690  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-baseline-01.json
+5cc2a66b9f88720e7f559791dbd316ed7b92a3313eb5a4ac70021cc3c141f7cb  /var/tmp/mako-turso-sql-build/logs/sql-writer-callback-preparation-01.json
+a205e3a5e4b0d6b5c3fb2a872b0d5d88af9e21d9040d794ebe83a49eb498ecc6  /var/tmp/mako-turso-sql-build/logs/sql-writer-callback-edit-01.json
+38c357459fea1d32b3886d49d6f1e9877a621a79fd5cf6df3f755227b0de039c  /var/tmp/mako-turso-sql-build/logs/sql-writer-callback-edit-02.json
+56b49818257383e29f2412b9dcf2bb42a333b44b12470fa800b7871caf0f5e5a  /var/tmp/mako-turso-sql-build/logs/sql-writer-provider-preparation-01.json
+cc1eb7b51eafcbe0c1a06953965add9b9a20f25865b1e0cd0cab160e25925043  /var/tmp/mako-turso-sql-build/logs/sql-writer-provider-driver-failure-01.json
+de6685d5839fe7358e48776b21360e3abc569e713ebb83e6ece248f24d6ea730  /var/tmp/mako-turso-sql-build/logs/sql-writer-provider-edit-01.json
+412a94c15fb8187bd14c4b2b71417d8b0caf7980648e6a5ecb9baa1d1edfb19b  /var/tmp/mako-turso-sql-build/logs/sql-writer-callback-rust-01.json
+2334d42d305c3a7f2d4758f1e330a56a9c62fbcb30a4c99d3cc35395edd1dcc5  /var/tmp/mako-turso-sql-build/logs/sql-writer-callback-after-01.json
+8e38b21fde2200e3d594192041be945e09cb6d7bb9a706cb6b17fb2bc4ecb4cc  /var/tmp/mako-turso-sql-build/logs/sql-writer-callback-queue-01.json
+00e446354009856acc8c7b68893456979d9ba456ad7c16b25ae2da00f86c9cc1  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-baseline-02.json
