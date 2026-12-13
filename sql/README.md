@@ -26,6 +26,17 @@ cargo test --locked --manifest-path sql/Cargo.toml -p mako-sql \
     --no-default-features --test model failed_statement_and_nested_savepoint
 ```
 
+For changes shared by SQL and its C API, test both packages in one Cargo command.
+This lets Cargo use one combined frontend feature configuration. After the
+`adapter-model-capi` setup has built the pinned SQLite shell and shared library:
+
+```sh
+export MAKO_SQLITE_ORACLE=/build/sqlite-oracle/sqlite3
+cargo test --locked --manifest-path sql/Cargo.toml \
+    -p mako-sql -p mako-sql-capi --no-default-features \
+    --test model -- --test-threads=1
+```
+
 Use `adapter-model-c-fixtures` for external C comparisons with pinned SQLite.
 The [model development guide](../docs/testing/turso-sql/model-development.md)
 describes test selection and the provider's limits. It does not model networking,

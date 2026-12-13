@@ -10,6 +10,9 @@ use std::{
     sync::Arc,
 };
 
+#[path = "support/serialize_model.rs"]
+mod serialization;
+
 fn database() -> (Arc<MemoryBackend>, Database) {
     let backend = Arc::new(MemoryBackend::new([1]));
     let database = Database::new(backend.clone(), 1, [31; 16]);

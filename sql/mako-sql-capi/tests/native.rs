@@ -3,12 +3,14 @@
 mod attachment_config;
 #[path = "support/c_fixtures.rs"]
 mod c_fixtures;
-#[path = "support/writer_rollback.rs"]
-mod writer_rollback;
+#[path = "support/serialize_model.rs"]
+mod serialization;
 #[path = "support/text16.rs"]
 mod text16;
 #[path = "support/text64.rs"]
 mod text64;
+#[path = "support/writer_rollback.rs"]
+mod writer_rollback;
 #[cfg(feature = "test-hooks")]
 use mako_kv::ErrorKind;
 use mako_kv::{Backend, Outcome, TransactionId};
@@ -38,6 +40,12 @@ impl Backend for support::Cluster {
     ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
         self.backend.begin_sql_scoped(scope)
     }
+    fn begin_sql_scopes(
+        &self,
+        scopes: mako_kv::SqlScopes,
+    ) -> mako_kv::Result<Box<dyn mako_kv::Session>> {
+        self.backend.begin_sql_scopes(scopes)
+    }
     fn read_sql_metadata(
         &self,
         scope: mako_kv::SqlScope,
@@ -45,7 +53,10 @@ impl Backend for support::Cluster {
     ) -> mako_kv::Result<mako_kv::MetadataRead> {
         self.backend.read_sql_metadata(scope, key)
     }
-    fn checkpoint_sql(&self, scope: mako_kv::SqlScope) -> mako_kv::Result<Vec<mako_kv::Checkpoint>> {
+    fn checkpoint_sql(
+        &self,
+        scope: mako_kv::SqlScope,
+    ) -> mako_kv::Result<Vec<mako_kv::Checkpoint>> {
         self.backend.checkpoint_sql(scope)
     }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
@@ -55,6 +66,13 @@ impl Backend for support::Cluster {
 #[test]
 fn child_node() {
     support::child_node();
+}
+
+fn database() -> (Arc<support::Cluster>, Database) {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let database = Database::new(backend.clone(), 1, [31; 16]);
+    database.initialize().unwrap();
+    (backend, database)
 }
 
 fn open(name: &CStr, flags: i32) -> *mut sqlite::sqlite3 {
@@ -374,7 +392,10 @@ macro_rules! deterministic_ddl_group {
 deterministic_ddl_group!(c_deterministic_ddl_app_det, "ddl-app_det");
 deterministic_ddl_group!(c_deterministic_ddl_abs, "ddl-abs");
 deterministic_ddl_group!(c_deterministic_ddl_random, "ddl-random");
-deterministic_ddl_group!(c_deterministic_ddl_current_timestamp, "ddl-current_timestamp");
+deterministic_ddl_group!(
+    c_deterministic_ddl_current_timestamp,
+    "ddl-current_timestamp"
+);
 deterministic_ddl_group!(c_deterministic_ddl_count, "ddl-count");
 deterministic_ddl_group!(c_deterministic_ddl_row_number, "ddl-row_number");
 deterministic_ddl_group!(c_deterministic_ddl_like, "ddl-like");

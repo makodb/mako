@@ -17,7 +17,7 @@ mod tree;
 pub use capacity::{PageUsage, MAX_PAGE_COUNT};
 pub use codec::MAX_RECORD_BYTES;
 pub use database::{AutoVacuum, Database, JournalPolicy, Kind, Tree};
-pub use tree::{Record, Seek};
+pub use tree::{Record, RecordStream, Seek};
 
 /// Globally unique within the database, even across failed or rolled-back work.
 /// The Mako provider uses the transaction identity followed by a monotone local

@@ -18,6 +18,52 @@ pub enum Seek {
 }
 type Compare<'a, E> = dyn FnMut(&[u8], &[u8]) -> Result<Ordering, E> + 'a;
 
+/// A forward traversal in stored order, without key comparisons. The caller
+/// must retain the same transaction view for the whole traversal.
+#[derive(Default)]
+pub struct RecordStream {
+    started: bool,
+    frames: Vec<(Id, usize)>,
+}
+
+impl RecordStream {
+    pub fn next<S: Read>(&mut self, tree: &Tree, s: &mut S) -> Result<Option<Record>, S::Error> {
+        let root = tree.load(s)?;
+        if !self.started {
+            self.frames.try_reserve(1).map_err(|_| Error::OutOfMemory)?;
+            self.frames.push((ROOT, 0));
+            self.started = true;
+        }
+        while let Some(&(id, position)) = self.frames.last() {
+            let node = root.node(s, id)?;
+            let entry = if node.leaf() {
+                node.entries.get(position)
+            } else if position > node.entries.len() * 2 {
+                None
+            } else if position % 2 == 0 {
+                let child = node.children[position / 2];
+                if self.frames.len() >= MAX_DEPTH || self.frames.iter().any(|(id, _)| *id == child)
+                {
+                    return Err(Error::Corrupt("cyclic or excessively deep record stream"));
+                }
+                self.frames.try_reserve(1).map_err(|_| Error::OutOfMemory)?;
+                self.frames.last_mut().expect("stream parent").1 += 1;
+                self.frames.push((child, 0));
+                continue;
+            } else {
+                node.entries.get(position / 2)
+            };
+            if let Some(entry) = entry {
+                let record = root.record(s, entry)?;
+                self.frames.last_mut().expect("stream frame").1 += 1;
+                return Ok(Some(record));
+            }
+            self.frames.pop();
+        }
+        Ok(None)
+    }
+}
+
 impl Tree {
     /// `compare(stored, query)` may use a prefix query, but stored records must
     /// have a stable total order for all mutations and during this tree's life.

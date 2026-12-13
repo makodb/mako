@@ -9,6 +9,50 @@ use turso_core::storage::logical::{
 };
 use turso_core::{LimboError, Register, Result, Value};
 
+pub(crate) struct RecordStream {
+    pub session: Arc<Session>,
+    pub tree: i64,
+    pub table: bool,
+    pub stream: mako_sql_storage::RecordStream,
+    pub stamp: Option<ReadStamp>,
+}
+
+impl turso_core::storage::logical::RecordStream for RecordStream {
+    fn next_record(&mut self) -> IOResultOr<Option<turso_core::storage::logical::RawRecord>> {
+        let (record, stamp) = self.session.read_stamped(|s, db, stamp| {
+            if self
+                .stamp
+                .as_ref()
+                .is_some_and(|previous| previous != stamp)
+            {
+                return Err(mako_sql_storage::Error::Invalid(
+                    "record stream view changed",
+                ));
+            }
+            self.stream.next(&db.tree(self.tree), s)
+        })?;
+        self.stamp = Some(stamp);
+        let record = record
+            .map(|record| -> Result<_> {
+                let rowid = if self.table {
+                    Some(decode_rowid(&record.key).map_err(sql_error)?)
+                } else {
+                    None
+                };
+                Ok(turso_core::storage::logical::RawRecord {
+                    rowid,
+                    record: ImmutableRecord::from_bin_record(if self.table {
+                        record.value
+                    } else {
+                        record.key
+                    }),
+                })
+            })
+            .transpose()?;
+        Ok(IOResult::Done(record))
+    }
+}
+
 pub(crate) struct Cursor {
     session: Arc<Session>,
     tree: i64,

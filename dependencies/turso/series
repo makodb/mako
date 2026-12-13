@@ -139,3 +139,4 @@
 0138-core-export-logical-snapshots-with-vacuum-into.patch
 0139-core-honor-vacuum-destination-io-and-reject-short-writes.patch
 0140-core-propagate-cancellation-through-vacuum-index-builds.patch
+0141-core-serialize-logical-records-into-sqlite-images.patch

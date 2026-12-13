@@ -128,6 +128,34 @@ fn random(state: &mut u64) -> u64 {
     *state
 }
 
+#[test]
+fn record_stream_visits_internal_records_in_stored_order() {
+    for reverse in [false, true] {
+        let (mut store, _, tree) = setup();
+        let mut empty = mako_sql_storage::RecordStream::default();
+        assert_eq!(empty.next(&tree, &mut store).unwrap(), None);
+        let mut expected = Vec::new();
+        for n in 0i64..600 {
+            let key = rowid_key(n).to_vec();
+            let value = vec![(n % 256) as u8; if n % 37 == 0 { 5000 } else { 7 }];
+            tree.put(&mut store, &key, &value, |a, b| {
+                Ok(if reverse { b.cmp(a) } else { a.cmp(b) })
+            })
+            .unwrap();
+            expected.push(Record { key, value });
+        }
+        if reverse {
+            expected.reverse();
+        }
+        let mut stream = mako_sql_storage::RecordStream::default();
+        for record in expected {
+            assert_eq!(stream.next(&tree, &mut store).unwrap(), Some(record));
+        }
+        assert_eq!(stream.next(&tree, &mut store).unwrap(), None);
+        assert_eq!(stream.next(&tree, &mut store).unwrap(), None);
+    }
+}
+
 // Independent parser/invariant checker. It deliberately does not use production
 // Node::decode: checks occupancy, global references, depth, complete ordering,
 // reachability and separate-record ownership against the logical map oracle.

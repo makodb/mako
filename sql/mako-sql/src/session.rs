@@ -982,6 +982,24 @@ impl logical::Catalog for Session {
             kind,
         ))))
     }
+    fn open_record_stream(
+        &self,
+        tree: i64,
+        kind: Tree,
+    ) -> IOResultOr<Box<dyn logical::RecordStream>> {
+        let table = matches!(kind, Tree::Table { .. });
+        let expected = if table { Kind::Table } else { Kind::Index };
+        if self.read(|s, catalog| catalog.tree(tree).kind(s))? != expected {
+            return Err(LimboError::Corrupt("SQL tree kind mismatch".into()).into());
+        }
+        Ok(IOResult::Done(Box::new(crate::cursor::RecordStream {
+            session: Arc::new(self.clone()),
+            tree,
+            table,
+            stream: mako_sql_storage::RecordStream::default(),
+            stamp: None,
+        })))
+    }
     fn create_tree(&self, index: bool) -> IOResultOr<i64> {
         Ok(IOResult::Done(self.write(|s, db| {
             db.create_tree(s, if index { Kind::Index } else { Kind::Table })

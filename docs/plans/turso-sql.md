@@ -11,6 +11,12 @@ one supported transaction interface and the existing Mako runtime. New logic
 is Rust. The target is full SQLite SQL and application API compatibility;
 intermediate demonstrations do not establish that compatibility.
 
+The [serialization checkpoint](../testing/turso-sql/serialization.md)
+adds the correct `sqlite3_serialize` ABI and raw record export over the shared
+KV model. Nine API cases pass, including SQLite integrity checks of the output.
+Eight fresh serialization histories pass across RocksDB and Masstree.
+Backup, deserialization and final serialization qualification remain open.
+
 Status: implementation active; phases 0 and 1 passed. Transaction, storage,
 recovery and compatibility closure remain in progress.
 Branch: `feature/turso-sql`.

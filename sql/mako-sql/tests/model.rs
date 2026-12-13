@@ -187,3 +187,28 @@ fn locale_names_require_application_registration() {
 
 #[path = "support/large_records.rs"]
 mod large_records;
+
+#[test]
+fn serialization_initializes_an_empty_native_image() {
+    let database = turso_core::Database::open_file(
+        Arc::new(turso_core::MemoryIO::new()),
+        ":memory:",
+        Arc::new(turso_sqlite::SqliteDialect),
+    )
+    .unwrap();
+    let connection = database
+        .connect(turso_core::ConnectOpts::new(
+            turso_core::SessionRole::Superuser,
+        ))
+        .unwrap();
+    let bytes = connection.serialize("main").unwrap();
+    assert!(
+        bytes.len() >= 512,
+        "an empty SQLite database still has its header page"
+    );
+    assert_eq!(&bytes[..16], b"SQLite format 3\0");
+    assert!(connection.get_auto_commit());
+    connection
+        .execute("CREATE TABLE t(x); INSERT INTO t VALUES(42)")
+        .unwrap();
+}

@@ -87,6 +87,7 @@ case "${1:-core}" in
         run capi-library-identity sha256sum "$run_dir/capi-library/libmako_sql_capi.so"
         run capi-oracle python3 scripts/sql/build_sqlite_oracle.py \
             --output "$sql_build_dir/sqlite-oracle" --build-shared
+        export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
         run capi-utilities python3 scripts/sql/check_capi_utilities.py \
             --sqlite-directory "$sql_build_dir/sqlite-oracle" \
             --frontend "$source_dir" \
@@ -179,6 +180,11 @@ case "${1:-core}" in
             -p mako-sql --no-default-features --test model "${@:2}" -- --test-threads=1
         ;;
     adapter-model-capi)
+        if [[ ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" || ! -x "$sql_build_dir/sqlite-oracle/sqlite3" ]]; then
+            run oracle python3 scripts/sql/build_sqlite_oracle.py \
+                --output "$sql_build_dir/sqlite-oracle" --build-shared
+        fi
+        export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
         run adapter-model-capi cargo test --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --no-default-features --test model "${@:2}" -- --test-threads=1
         ;;
