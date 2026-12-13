@@ -468,3 +468,9 @@ lease-free source identities and scoped destination writer reservations. The
 Eighteen C API model cases and two fresh native Mako histories pass. Local source
 updates, native/TEMP endpoints and bounded large-record I/O remain open. See the
 [backup checkpoint](../../docs/testing/turso-sql/catalog-transfer.md#incremental-logical-backup-checkpoint).
+
+Patch 0144 preserves backup progress after certified local source commits. Its
+optional change observer requires a continuous chain of snapshot identities.
+The backup refreshes copied records without releasing destination ownership;
+foreign changes restart the import. Source WAL rollback notification and retained
+source provenance remain open, along with native/TEMP endpoints and bounded I/O.

@@ -54,7 +54,38 @@ pub struct CatalogSnapshot {
     participants: Vec<(u32, u64, u64, u64)>,
 }
 
+/// Optional proof that one known commit changed only its captured catalog base.
+/// Creating this handle does not publish anything. Its result is unavailable
+/// before completion and after uncertain completion. Drop it promptly after
+/// checking: providers may retain the source reader until the last handle drops.
+pub trait CatalogPublication: Send + Sync {
+    fn base(&self) -> &CatalogSnapshot;
+    /// None means that foreign writes or contention prevent certification.
+    /// The returned identity grants no read authority and retains no lease.
+    fn committed(&self) -> Result<Option<CatalogSnapshot>>;
+}
+
 impl CatalogSnapshot {
+    #[cfg(feature = "rocksdb-engine")]
+    pub(crate) fn published(
+        &self,
+        facts: &[sto_core::protocol::remote::CatalogPublication],
+    ) -> Result<Self> {
+        if facts.len() != self.participants.len() {
+            return Err(Error::invalid("publication participants changed"));
+        }
+        let mut participants = self.participants.clone();
+        for (participant, fact) in participants.iter_mut().zip(facts) {
+            if (participant.0, participant.2, participant.3)
+                != (fact.owner, fact.epoch, fact.captured)
+                || fact.published < fact.captured
+            {
+                return Err(Error::invalid("publication does not match captured base"));
+            }
+            participant.3 = fact.published;
+        }
+        Self::new(self.scope.clone(), participants)
+    }
     /// Provider constructor: owner, process incarnation, storage epoch and captured
     /// generation for each original participant, in ascending owner order. These come
     /// from the certified capture, never from a new observation of current data.

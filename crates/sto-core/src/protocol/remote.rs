@@ -470,7 +470,43 @@ pub enum SuccessorState {
     Changed,
 }
 
+/// Completed catalog publication with no foreign mutation since capture.
+/// The original retained lease binds these facts to one storage incarnation.
+pub struct CatalogPublication {
+    pub owner: u32,
+    pub epoch: u64,
+    pub captured: u64,
+    pub published: u64,
+}
+
 impl RemoteReadViews {
+    /// Certify base plus original-source effects using every original lease.
+    /// Current generation must equal captured generation plus the participant's
+    /// attested mutation count. A later writer cannot invalidate that identity;
+    /// its larger generation will differ when a new view is captured.
+    pub fn catalog_publication(&self, deadline: Instant) -> Result<Option<Vec<CatalogPublication>>> {
+        if self.peers.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "empty publication read view"));
+        }
+        let mut facts = Vec::with_capacity(self.peers.len());
+        for (index, &owner) in self.peers.keys().enumerate() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::new(ErrorCode::Transport, "publication check deadline"));
+            }
+            let timeout = remaining / (self.peers.len() - index) as u32;
+            let ReadViewValue::Successor { check, own_mutations } =
+                self.call(owner, ReadViewAction::CheckSuccessor, timeout)? else {
+                return Err(Error::new(ErrorCode::Transport, "missing publication facts"));
+            };
+            if !check.is_successor(own_mutations) { return Ok(None); }
+            facts.push(CatalogPublication {
+                owner, epoch: check.captured_epoch,
+                captured: check.captured_generation, published: check.current_generation,
+            });
+        }
+        Ok(Some(facts))
+    }
     /// Original lease capabilities, never replacement views. The owning client
     /// must establish completion and authority before transferring them.
     pub fn source_leases(&self) -> BTreeMap<u32, crate::protocol::read_lease::Id> {

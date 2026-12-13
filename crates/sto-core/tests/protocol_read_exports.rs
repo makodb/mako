@@ -309,3 +309,36 @@ fn successor_checks_keep_original_owners_and_distinguish_stale_views_from_pendin
     drop(view);
     remote.abort().unwrap();
 }
+
+#[test]
+fn catalog_publication_requires_every_original_participants_exact_mutation_count() {
+    let net = Arc::new(Network::default());
+    let facts = ReadViewCheck {
+        captured_generation: 7, current_generation: 9,
+        captured_epoch: 3, current_epoch: 3, writers: 0,
+    };
+    net.successors.lock().unwrap().extend([(0, (facts, 2)), (1, (facts, 2))]);
+    let (mut remote, owners) = setup(net.clone());
+    let view = remote.export_read_views(&owners).unwrap();
+    let check = || view.catalog_publication(Instant::now() + Duration::from_secs(1));
+    let published = check().unwrap().unwrap();
+    assert_eq!(published.iter().map(|fact| (fact.owner, fact.epoch, fact.captured, fact.published)).collect::<Vec<_>>(),
+        [(0, 3, 7, 9), (1, 3, 7, 9)]);
+    for changed in [
+        ReadViewCheck { current_generation: 10, ..facts },
+        ReadViewCheck { current_epoch: 4, ..facts },
+        ReadViewCheck { writers: 1, ..facts },
+        ReadViewCheck { captured_generation: u64::MAX, current_generation: 1, ..facts },
+    ] {
+        net.successors.lock().unwrap().insert(1, (changed, 2));
+        assert!(check().unwrap().is_none());
+    }
+    net.successors.lock().unwrap().insert(1, (facts, 2));
+    *net.failed_successor.lock().unwrap() = Some(1);
+    assert!(matches!(check(), Err(error) if error.code == ErrorCode::Transport));
+    *net.failed_successor.lock().unwrap() = None;
+    *net.wrong_reply.lock().unwrap() = true;
+    assert!(matches!(check(), Err(error) if error.code == ErrorCode::Transport));
+    drop(view);
+    remote.abort().unwrap();
+}

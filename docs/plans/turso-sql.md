@@ -154,9 +154,18 @@ The 143-patch series reconstructs
 `e1e43e777cec52b6b6dfc5f0a38d280c05f370ca`, tree
 `97448752f6cebe7ee3ab679b0f5c73bb8e1b2bd1`. See the
 [catalog-transfer and backup evidence](../testing/turso-sql/catalog-transfer.md).
-Compatibility remains partial. Next implement propagation of updates made
-through the source connection, which currently restart the copy, then native
-and TEMP endpoints and deserialization. Large records are buffered and staged
+Patch 0144 preserves backup progress across certified commits from the source
+connection. KV publication receipts use original participant leases and physical
+generation counts; per-backup observers retain only a bounded chain of identities.
+The copied prefix is refreshed while the destination keeps its writer reservation.
+An intervening external publication breaks the chain and restarts the copy.
+The native check caught a physical/scoped counter mismatch; the corrected provider
+passes both local-update and publication-identity histories. See the same evidence
+page for the model checks and the retained failed histories.
+
+Compatibility remains partial. Next implement source WAL rollback notification
+and retained-source provenance, then native/TEMP endpoints and deserialization.
+Large records are buffered and staged
 as complete records; copied-byte budgets do not bound all storage I/O yet.
 Provider allocation counts are not physical SQLite page counts. Async retries,
 allocation failure and full native compatibility still require qualification.

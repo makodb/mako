@@ -41,8 +41,10 @@ catalogs. Incremental steps retain a destination writer reservation and publish
 only on completion. Cancellation restores the previous destination, and unknown
 commit outcomes remain fenced. The
 [backup checkpoint](../../docs/testing/turso-sql/catalog-transfer.md#incremental-logical-backup-checkpoint)
-records the tests and limits. Local source updates currently restart the copy;
-native/TEMP backup endpoints and deserialization remain unimplemented.
+records the tests and limits. Certified commits through the source connection
+refresh copied records and preserve progress. External writes still restart.
+WAL rollback notification, inherited source views, native/TEMP endpoints and
+deserialization still need work.
 
 The C API remains incomplete. The symbol inventory records its audit revision;
 selected native passes do not imply that `ci/sql.sh capi` is fully passing.

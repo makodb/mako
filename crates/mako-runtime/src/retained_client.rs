@@ -177,6 +177,10 @@ impl RetainedReadView {
     pub fn successor_state(&self) -> Result<sto_core::protocol::remote::SuccessorState> {
         self.read(|remotes, _| remotes.successor_state(Instant::now() + self.timeout))
     }
+    pub fn catalog_publication(&self) -> Result<Option<Vec<sto_core::protocol::remote::CatalogPublication>>> {
+        if self.outcome()? != Outcome::Commit { return Ok(None); }
+        self.read(|remotes, _| remotes.catalog_publication(Instant::now() + self.timeout))
+    }
     pub fn check(&self) -> Result<()> {
         self.read(|remotes, _| remotes.all(ReadViewAction::Check, Instant::now() + self.timeout))
     }

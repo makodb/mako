@@ -22,6 +22,47 @@ fn alias(attempt: &mut dyn Session) -> CatalogAlias {
 }
 
 #[test]
+fn publication_receipt_certifies_only_known_commits_without_foreign_writes() {
+    for mode in ["commit", "abort", "foreign", "lost"] {
+        let backend = MemoryBackend::new([1]);
+        let mut writer = attempt(&backend);
+        let handle = alias(writer.as_mut());
+        let receipt = writer.track_catalog_publication(&handle).unwrap().unwrap();
+        assert_eq!(receipt.base(), &writer.catalog_snapshot(&handle).unwrap());
+        assert!(matches!(receipt.committed(), Err(error) if error.kind() == ErrorKind::Busy));
+        writer.put_alias(&handle, b"db/key", b"local").unwrap();
+        if mode == "abort" {
+            writer.rollback().unwrap();
+            assert_eq!(receipt.committed().unwrap(), None);
+            continue;
+        }
+        if mode == "lost" { backend.lose_next_commit_reply(); }
+        let id = writer.id();
+        let result = writer.commit();
+        if mode == "lost" {
+            assert!(matches!(result, Err(error) if error.kind() == ErrorKind::UnknownCommit));
+            assert_eq!(backend.resolve(id).unwrap(), Outcome::Commit);
+            assert!(matches!(receipt.committed(), Err(error) if error.kind() == ErrorKind::UnknownCommit));
+            continue;
+        }
+        result.unwrap();
+        let published = receipt.committed().unwrap().unwrap();
+        assert_ne!(receipt.base(), &published);
+        let mut next = attempt(&backend);
+        let next_alias = alias(next.as_mut());
+        assert_eq!(next.catalog_snapshot(&next_alias).unwrap(), published);
+        if mode == "foreign" {
+            next.put_alias(&next_alias, b"db/other", b"foreign").unwrap();
+            next.commit().unwrap();
+            assert_eq!(receipt.committed().unwrap(), None);
+        } else {
+            next.rollback().unwrap();
+            assert_eq!(receipt.committed().unwrap(), Some(published));
+        }
+    }
+}
+
+#[test]
 fn catalog_snapshot_tracks_the_captured_base_after_completion_and_publication() {
     let backend = MemoryBackend::new([1]);
     let mut first = attempt(&backend);

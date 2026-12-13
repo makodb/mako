@@ -498,6 +498,68 @@ fn backup_bounded_external_same_size_update_restarts_from_the_new_image() {
 }
 
 #[test]
+fn backup_bounded_local_updates_preserve_progress_and_refresh_copied_records() {
+    let pair = Pair::new(false);
+    let pages = scalar(pair.source, c"PRAGMA page_count");
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 2, pages));
+    execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7");
+    execute(pair.source, "UPDATE wr SET v=78 WHERE k='key'");
+    assert_eq!(backup.counters(), (pages - 2, pages));
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 3, pages));
+    // The model validates writes against one store-wide version. Local source
+    // commits make this retained destination candidate conservatively stale.
+    // Native coverage below the adapter qualifies independent catalog commits.
+    assert_eq!(backup.step(-1), sqlite::SQLITE_BUSY);
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM old"), 99);
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 52);
+    assert_eq!(scalar(pair.destination, c"SELECT v FROM wr"), 78);
+    assert_eq!(scalar(pair.destination, c"SELECT count(*) FROM t INDEXED BY sqlite_autoindex_t_1 WHERE v=43"), 1);
+}
+
+#[test]
+fn backup_bounded_external_writes_between_local_commits_still_restart() {
+    let pair = Pair::new(false);
+    let pages = scalar(pair.source, c"PRAGMA page_count");
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7");
+    let writer = open(c"model-backup-source", sqlite::SQLITE_OPEN_READWRITE);
+    execute(writer, "UPDATE t SET v=10 WHERE rowid=1007");
+    execute(pair.source, "UPDATE wr SET v=78 WHERE k='key'");
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 1, pages));
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 53);
+    assert_eq!(scalar(pair.destination, c"SELECT v FROM wr"), 78);
+    assert_eq!(unsafe { sqlite::sqlite3_close(writer) }, sqlite::SQLITE_OK);
+}
+
+#[test]
+fn backup_local_schema_changes_refresh_at_zero_budget_and_cancel_atomically() {
+    let pair = Pair::new(false);
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    execute(pair.source, "CREATE TABLE added(x); INSERT INTO added VALUES(8); DROP TABLE wr");
+    let pages = scalar(pair.source, c"PRAGMA page_count");
+    assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 2, pages));
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM old"), 99);
+    // Cancellation also releases the import mark and destination reservation.
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM added"), 8);
+    assert_eq!(scalar(pair.destination, c"SELECT count(*) FROM sqlite_schema WHERE name='wr'"), 0);
+}
+
+#[test]
 fn backup_bounded_preserves_free_allocation() {
     let pair = Pair::new(false);
     execute(pair.source, "DELETE FROM t WHERE rowid=-7");

@@ -142,3 +142,4 @@
 0141-core-serialize-logical-records-into-sqlite-images.patch
 0142-core-expose-transactional-catalog-transfer-contracts.patch
 0143-add-incremental-logical-backups.patch
+0144-preserve-backup-progress-across-local-commits.patch

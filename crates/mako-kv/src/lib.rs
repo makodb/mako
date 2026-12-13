@@ -9,7 +9,7 @@
 
 mod error;
 mod catalog_alias;
-pub use catalog_alias::{AliasCapture, CatalogAlias, CatalogSnapshot};
+pub use catalog_alias::{AliasCapture, CatalogAlias, CatalogPublication, CatalogSnapshot};
 mod replication;
 pub use replication::{MembershipChange, ReplicaPeer, ReplicaStatus, ReplicationOptions};
 pub mod queued;
@@ -176,6 +176,15 @@ pub trait Backend: Send + Sync {
 /// snapshot through the same durable decision protocol. A failed/uncertain
 /// cleanup retains protection and prevents stream reuse.
 pub trait Session: Send {
+    /// Export optional publication evidence before flushing private writes.
+    /// Unsupported/inherited bases return None. Errors preserve the attempt's
+    /// normal cleanup obligations. Only a known commit can certify a successor.
+    fn track_catalog_publication(
+        &mut self,
+        _alias: &CatalogAlias,
+    ) -> Result<Option<std::sync::Arc<dyn CatalogPublication>>> {
+        Ok(None)
+    }
     /// Immutable log authority captured when this attempt begins. Each native
     /// effect and proposal retains that fence. Providers without term fencing
     /// return None; the persistent local log reports its fixed term.

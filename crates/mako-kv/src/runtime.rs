@@ -798,6 +798,21 @@ impl NativeSession {
     }
 }
 impl Session for NativeSession {
+    fn track_catalog_publication(&mut self, alias: &crate::CatalogAlias)
+        -> Result<Option<Arc<dyn crate::CatalogPublication>>>
+    {
+        self.checked_alias(alias)?;
+        if self.inherited_source(alias).is_some() { return Ok(None); }
+        let base = self.catalog_snapshot(alias)?;
+        // CatalogSnapshot uses the physical publication generation. Alias
+        // reader counters are scoped, can start at zero after registration,
+        // and cannot be compared to that identity. The original whole view
+        // attests total source mutations; published() also checks that its
+        // captured generation matches this alias's independently captured base.
+        self.export_read_view()?;
+        let reader = self.exported.as_ref().expect("exported publication source").clone();
+        Ok(Some(Arc::new(readers::Publication { base, reader })))
+    }
     fn authority(&self) -> Option<u64> {
         self.authority
     }

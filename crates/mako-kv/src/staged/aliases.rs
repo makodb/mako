@@ -1,5 +1,6 @@
 use super::*;
 use crate::{AliasCapture, CatalogAlias};
+use std::sync::Arc;
 
 pub(super) struct AliasState {
     pub(super) handle: CatalogAlias,
@@ -155,6 +156,13 @@ impl StagedSession {
     pub fn catalog_snapshot(&mut self, alias: &CatalogAlias) -> Result<crate::CatalogSnapshot> {
         self.alias_target(alias)?;
         self.call(|inner| inner.catalog_snapshot(alias))
+    }
+    pub fn track_catalog_publication(
+        &mut self,
+        alias: &CatalogAlias,
+    ) -> Result<Option<Arc<dyn crate::CatalogPublication>>> {
+        self.alias_target(alias)?;
+        self.call(|inner| inner.track_catalog_publication(alias))
     }
     pub fn put_alias(&mut self, alias: &CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
         let target = self.alias_target(alias)?;

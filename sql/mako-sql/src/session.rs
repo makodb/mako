@@ -323,6 +323,7 @@ impl RollbackMode {
 }
 #[derive(Default)]
 struct CatalogState {
+    observers: Vec<std::sync::Weak<snapshot::Changes>>,
     binding: Option<CatalogBinding>,
     alias: Option<mako_kv::CatalogAlias>,
     sql_write: bool,
@@ -858,6 +859,11 @@ impl Session {
                     })?;
             }
         }
+        let publications = if publish {
+            snapshot::track_publications(&mut state)?
+        } else {
+            Vec::new()
+        };
         state.active_import = None;
         let source = std::mem::take(&mut state.source);
         let result = match source {
@@ -888,6 +894,9 @@ impl Session {
                 }
             }
         };
+        for publication in publications {
+            publication.complete(publish && result.is_ok());
+        }
         state.marks.clear();
         let empty = matches!(state.source, Source::Empty);
         state.begun = keep && !empty;
@@ -1036,6 +1045,18 @@ impl logical::Catalog for Session {
         let (snapshot, _) = self
             .read_stamped(|view, database, stamp| self.snapshot_in_view(view, database, stamp))?;
         Ok(IOResult::Done(Arc::new(snapshot)))
+    }
+    fn track_changes(&self) -> Result<Option<Box<dyn logical::CatalogChanges>>> {
+        let mut state = self.lock_state()?;
+        state.healthy()?;
+        let changes = Arc::new(snapshot::Changes::default());
+        let observers = &mut state.catalog(self.catalog_id).observers;
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.push(Arc::downgrade(&changes));
+        Ok(Some(Box::new(snapshot::Tracker {
+            backend: self.database.backend.clone(),
+            changes,
+        })))
     }
     fn export_metadata(&self) -> IOResultOr<logical::ImportMetadata> {
         Ok(IOResult::Done(self.export_catalog()?))

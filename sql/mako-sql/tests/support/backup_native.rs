@@ -2,6 +2,86 @@ use super::*;
 use turso_core::backup::{Backup, BackupStep};
 
 #[test]
+fn publication_receipt_matches_a_fresh_native_catalog_capture() {
+    use mako_kv::{AliasCapture, SqlScope, staged::{Limits, StagedSession}};
+    let backend = support::Cluster::new_sql();
+    let scope = SqlScope::new(1, b"backup-publication/".to_vec()).unwrap();
+    let begin = || StagedSession::begin_sql_scoped(&backend, scope.clone(), Limits::default()).unwrap();
+    let mut writer = begin();
+    let AliasCapture::Ready(alias) = writer.capture_catalog_alias(scope.clone()).unwrap() else { panic!("capture refused") };
+    let receipt = writer.track_catalog_publication(&alias).unwrap().unwrap();
+    assert_eq!(receipt.base(), &writer.catalog_snapshot(&alias).unwrap());
+    writer.put_alias(&alias, b"backup-publication/one", b"one").unwrap();
+    writer.put_alias(&alias, b"backup-publication/two", b"two").unwrap();
+    writer.commit().unwrap();
+    let published = receipt.committed().unwrap().expect("own commit must certify its publication");
+    let mut next = begin();
+    let AliasCapture::Ready(alias) = next.capture_catalog_alias(scope).unwrap() else { panic!("capture refused") };
+    assert_eq!(next.catalog_snapshot(&alias).unwrap(), published);
+    next.rollback().unwrap();
+}
+
+#[test]
+fn local_backup_updates_preserve_progress_but_foreign_interleaving_restarts() {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let source_db = Database::new(backend.clone(), 1, [125; 16]);
+    let destination_db = Database::new(backend.clone(), 1, [126; 16]);
+    source_db.initialize().unwrap();
+    destination_db.initialize().unwrap();
+    let source = source_db.connect().unwrap();
+    let destination = destination_db.connect().unwrap();
+    source.execute("CREATE TABLE t(v INTEGER UNIQUE,b BLOB); INSERT INTO t VALUES(42,zeroblob(20000)),(9,x'00')").unwrap();
+    destination
+        .execute("CREATE TABLE old(x); INSERT INTO old VALUES(99)")
+        .unwrap();
+    let pages = integers(&source, "PRAGMA page_count")[0][0] as u32;
+    assert!(pages > 3);
+    let mut backup = Backup::new(
+        destination.frontend().clone(),
+        "main",
+        source.frontend().clone(),
+        "main",
+    )
+    .unwrap();
+    assert!(matches!(backup.step(2).unwrap(), BackupStep::More));
+    source.execute("UPDATE t SET v=43 WHERE v=42; UPDATE t SET v=10 WHERE v=9").unwrap();
+    assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+    assert_eq!(backup.remaining(), pages - 3);
+    assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+    backup.finish().unwrap();
+    drop(backup);
+    assert_eq!(integers(&destination, "SELECT sum(v) FROM t"), [vec![53]]);
+    let mut backup = Backup::new(
+        destination.frontend().clone(),
+        "main",
+        source.frontend().clone(),
+        "main",
+    )
+    .unwrap();
+    assert!(matches!(backup.step(2).unwrap(), BackupStep::More));
+    source.execute("UPDATE t SET v=44 WHERE v=43").unwrap();
+    let writer = source_db.connect().unwrap();
+    writer.execute("UPDATE t SET v=11 WHERE v=10").unwrap();
+    source.execute("UPDATE t SET v=45 WHERE v=44").unwrap();
+    assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+    assert_eq!(backup.remaining(), pages - 1);
+    assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+    backup.finish().unwrap();
+    assert_eq!(integers(&destination, "SELECT sum(v) FROM t"), [vec![56]]);
+    assert_eq!(
+        integers(
+            &destination,
+            "SELECT count(*) FROM t INDEXED BY sqlite_autoindex_t_1 WHERE v=45"
+        ),
+        [vec![1]]
+    );
+    assert_eq!(
+        query(&destination, "PRAGMA integrity_check"),
+        [vec![json!("ok")]]
+    );
+}
+
+#[test]
 fn incremental_backup_restarts_preserves_allocation_and_survives_reopen() {
     let backend = Arc::new(support::Cluster::new_sql());
     let source_db = Database::new(backend.clone(), 1, [121; 16]);

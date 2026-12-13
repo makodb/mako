@@ -155,3 +155,46 @@ restart too; native/TEMP endpoints; bounded large-record storage I/O; async and
 allocation-failure paths; physical SQLite page accounting; and deserialization.
 The copied-byte budget currently permits a complete-record source read and
 complete-record staging. No full backup or SQLite compatibility claim is made.
+
+## Local commits during incremental backup
+
+Patch 0144 adds a bounded change observer for each backup. The production adapter
+joins certified before/after identities for known local commits. It holds no
+source lease between steps. An external write between local commits breaks the
+chain. A valid local chain refreshes the copied prefix in the existing destination
+transaction, preserving progress and its writer reservation. Cancellation still
+restores the original destination, including after schema changes.
+
+The KV receipt temporarily exports the original transaction reader and checks
+every participant's acknowledged mutation count. The physical generation must
+equal the captured generation plus that count. The receipt also verifies that
+the original view and selected catalog had the same captured physical identity.
+The first native runs exposed use of catalog-scoped counters against physical
+snapshot identities. Those counters can start from zero when a scope is registered.
+Using the original physical reader fixes the mismatch without changing snapshot
+identity or adding a write that serializes SQL writers.
+
+The initial mock regression restarted at one copied page instead of advancing
+from two to three. All 21 backup API model cases now pass in 0.70 seconds after
+compilation. The affected component run passed 99 SQL and C API tests plus strict
+owned lint. Twelve KV model tests and five retained-reader protocol tests pass.
+Two fresh native histories pass for publication identity and local continuation
+followed by an external-write restart. The latter also completes a purely local
+backup without the mock's conservative store-wide commit conflict. Earlier
+native cancellation/reopen and rollback-reader cases pass in the first run.
+
+Native failures `sql-backup-local-native-01` and `-02` remain frozen as verified
+archives in their cold-artifact directories. Every regular file hash and symlink
+target was verified before deleting the uncompressed directories. They were not
+reopened or replayed. `sql-backup-local-native-03` passes the corrected cases.
+The installed 144-patch frontend reconstructs commit
+`528096ef916482b7ba2a01b9b0b58dabf44c41d6`, tree
+`359c698d1e3cfaa2da7c078b5bd5c1a08c5e9e80`.
+
+Pinned SQLite comparisons confirm local continuation and zero-budget refresh
+after schema changes for persistent sources. They also expose a remaining
+distinction: rolling back source writes in WAL mode restarts the backup, even
+when committed contents are unchanged. The current adapter needs an explicit
+restart notification for this case. Inherited source views, native/TEMP endpoints,
+bounded large-record I/O and deserialization also remain open. Mainline was fetched
+and remains an ancestor at `5f36c3724663a60540a3df29ffc55f6249da082b`.

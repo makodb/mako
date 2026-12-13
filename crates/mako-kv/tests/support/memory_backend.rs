@@ -396,6 +396,20 @@ impl Drop for Attempt {
 }
 
 impl Session for Attempt {
+    fn track_catalog_publication(
+        &mut self,
+        handle: &CatalogAlias,
+    ) -> Result<Option<Arc<dyn mako_kv::CatalogPublication>>> {
+        if self.alias(handle)?.successor.is_some() {
+            return Ok(None);
+        }
+        let base = self.catalog_snapshot(handle)?;
+        self.export_catalog_alias(handle)?;
+        Ok(Some(Arc::new(Publication {
+            base,
+            view: self.aliases[&handle.serial()].view.as_ref().unwrap().clone(),
+        })))
+    }
     fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {
         Err(self.backend.unsupported("historical reads are unsupported"))
     }
@@ -746,6 +760,35 @@ struct View {
     scopes: SqlScopes,
     completion: Completion,
     successor: Mutex<Option<Snapshot>>,
+}
+struct Publication {
+    base: mako_kv::CatalogSnapshot,
+    view: Arc<View>,
+}
+impl mako_kv::CatalogPublication for Publication {
+    fn base(&self) -> &mako_kv::CatalogSnapshot {
+        &self.base
+    }
+    fn committed(&self) -> Result<Option<mako_kv::CatalogSnapshot>> {
+        if self.view.outcome()? != Outcome::Commit {
+            return Ok(None);
+        }
+        let state = self.view.backend.0.lock().unwrap();
+        let successor = self.view.successor.lock().unwrap();
+        let Some(successor) = successor.as_ref() else {
+            return Ok(None);
+        };
+        if successor.version != state.image.version {
+            return Ok(None);
+        }
+        let [scope] = self.view.scopes.as_slice() else {
+            return Err(Error::invalid("publication requires exactly one catalog"));
+        };
+        mako_kv::CatalogSnapshot::new(
+            scope.clone(),
+            vec![(0, state.incarnation, 1, successor.version)],
+        ).map(Some)
+    }
 }
 impl ReadView for View {
     fn begin_successor(&self) -> Result<Box<dyn Session>> {

@@ -80,6 +80,20 @@ pub(super) struct NativeReadView {
     // attempt's acknowledged completion activates the new owned handle.
     pub completion: Option<Arc<super::alias_completion::AliasCompletion>>,
 }
+pub(super) struct Publication {
+    pub base: crate::CatalogSnapshot,
+    pub reader: Arc<NativeReadView>,
+}
+impl crate::CatalogPublication for Publication {
+    fn base(&self) -> &crate::CatalogSnapshot { &self.base }
+    fn committed(&self) -> Result<Option<crate::CatalogSnapshot>> {
+        self.reader.check()?;
+        self.reader.inner.catalog_publication()
+            .map_err(|error| convert(error).with_transaction(self.reader.id))?
+            .map(|facts| self.base.published(&facts))
+            .transpose()
+    }
+}
 impl ReadView for NativeReadView {
     fn begin_alias_session(&self) -> Result<Box<dyn Session>> {
         self.check()?;
