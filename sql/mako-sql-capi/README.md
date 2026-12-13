@@ -36,8 +36,10 @@ have no SQLite WAL frame counts; the output counters remain -1. Full backend
 recovery qualification remains open. See the
 [checkpoint evidence](../../docs/testing/turso-sql/recovery-checkpoints.md).
 
-The five `sqlite3_backup_*` functions support logical source and destination
-catalogs. Incremental steps retain a destination writer reservation and publish
+The five `sqlite3_backup_*` functions support logical catalogs and TEMP databases
+as sources and destinations. The core API also accepts native file/memory pagers;
+public C API opens still require registered Mako names.
+Incremental steps retain a destination writer reservation and publish
 only on completion. Cancellation restores the previous destination, and unknown
 commit outcomes remain fenced. The
 [backup checkpoint](../../docs/testing/turso-sql/catalog-transfer.md#incremental-logical-backup-checkpoint)
@@ -45,7 +47,10 @@ records the tests and limits. Certified commits through the source connection
 refresh copied records and preserve progress. External writes still restart.
 Source WAL rollback and transaction-start savepoint rewind restart copying at
 the next step. Source restarts retain the destination writer reservation.
-Inherited source views, native/TEMP endpoints and deserialization still need work.
+Inherited source views preserve progress through certified successors. Native
+destinations rebuild their page layout, so physical free-page accounting can
+differ from the source. Native MVCC, bounded record I/O, failure qualification
+and deserialization still need work.
 
 The C API remains incomplete. The symbol inventory records its audit revision;
 selected native passes do not imply that `ci/sql.sh capi` is fully passing.

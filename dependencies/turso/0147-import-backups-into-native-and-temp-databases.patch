@@ -1,0 +1,1087 @@
+From 0d18fe9640114b569f882d2240565e0927e4deab Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 22:20:10 +0000
+Subject: [PATCH] core: import backups into native and temp databases
+
+---
+ core/backup.rs                       | 119 ++++----
+ core/backup_destination.rs           | 441 +++++++++++++++++++++++++++
+ core/connection/attached_schemas.rs  |  28 ++
+ core/connection/table_metadata.rs    |   3 +
+ core/storage/pager.rs                |  73 ++++-
+ core/storage/pager/commit_ptrmap.rs  |  68 +++++
+ core/vdbe/vacuum/ptrmap.rs           |  40 ++-
+ docs/sql-reference/compatibility.mdx |  21 +-
+ 8 files changed, 702 insertions(+), 91 deletions(-)
+ create mode 100644 core/backup_destination.rs
+ create mode 100644 core/storage/pager/commit_ptrmap.rs
+
+diff --git a/core/backup.rs b/core/backup.rs
+index 4aaf46c45..45d3b2a6f 100644
+--- a/core/backup.rs
++++ b/core/backup.rs
+@@ -1,7 +1,7 @@
+ //! Ownership and completion of a logical database backup.
+ use crate::storage::logical::{
+-    Catalog, CatalogChange, CatalogChanges, CatalogImport, Cookie, ImportMetadata, JournalContext,
+-    RawRecord, RecordStream, ReservationMode, SnapshotIdentity,
++    CatalogChange, CatalogChanges, CatalogImport, Cookie, ImportMetadata, RawRecord, RecordStream,
++    SnapshotIdentity,
+ };
+ use crate::sync::{atomic::Ordering, Arc};
+ use crate::util::IOExt;
+@@ -10,6 +10,9 @@ use crate::{Connection, LimboError, Result, IO};
+ #[path = "backup_source.rs"]
+ mod source;
+ use source::Source;
++#[path = "backup_destination.rs"]
++mod destination;
++use destination::Destination;
+ 
+ pub enum BackupStep {
+     More,
+@@ -21,6 +24,7 @@ pub struct Backup {
+     destination: Arc<Connection>,
+     source_id: usize,
+     destination_id: usize,
++    destination_backend: Destination,
+     destination_attempt: bool,
+     destination_admitted: bool,
+     destination_cookie: Option<i64>,
+@@ -61,6 +65,17 @@ impl Backup {
+                 "destination database is in use".into(),
+             ));
+         }
++        let destination_backend = Destination::new(&destination, destination_id)?;
++        if let Destination::Native(pager) = &destination_backend {
++            if pager.holds_read_lock()
++                || pager.holds_write_lock()
++                || pager.has_modified_transaction()
++            {
++                return Err(LimboError::InvalidArgument(
++                    "destination database is in use".into(),
++                ));
++            }
++        }
+         source.check_logical_connection()?;
+         destination.check_logical_connection()?;
+         let changes = source
+@@ -73,6 +88,7 @@ impl Backup {
+             destination,
+             source_id,
+             destination_id,
++            destination_backend,
+             destination_attempt: false,
+             destination_admitted: false,
+             destination_cookie: None,
+@@ -113,13 +129,10 @@ impl Backup {
+         if !self.copied {
+             return Ok(BackupStep::More);
+         }
+-        let session = self
+-            .destination
+-            .logical_session
+-            .as_ref()
+-            .expect("logical destination");
+-        session.prepare_commit()?;
+-        match self.destination.db.io.block(|| session.commit(false)) {
++        match self
++            .destination_backend
++            .commit(&self.destination, self.destination_id)
++        {
+             Ok(()) => (),
+             Err(error) => {
+                 // A known conflict can discard the candidate. A later caller
+@@ -149,23 +162,24 @@ impl Backup {
+             .lock()
+             .remove(&self.destination_id);
+         self.destination.bump_prepare_context_generation();
+-        let epoch = self
++        if self
+             .destination
+-            .logical_catalog_cursor_epoch(self.destination_id);
+-        let previous = epoch.fetch_add(1, Ordering::SeqCst);
+-        assert_ne!(previous, u64::MAX, "logical cursor epoch exhausted");
++            .logical_catalog(self.destination_id)
++            .is_some()
++        {
++            let epoch = self
++                .destination
++                .logical_catalog_cursor_epoch(self.destination_id);
++            let previous = epoch.fetch_add(1, Ordering::SeqCst);
++            assert_ne!(previous, u64::MAX, "logical cursor epoch exhausted");
++        }
+         Ok(BackupStep::Done)
+     }
+ 
+     fn copy(&mut self, pages: i32, source: &Source) -> Result<()> {
+-        let destination = self
+-            .destination
+-            .logical_catalog(self.destination_id)
+-            .ok_or_else(|| {
+-                LimboError::InvalidArgument("native backup destination is not implemented".into())
+-            })?;
++        let destination = self.destination_backend.clone();
+         let close_source = source.begin()?;
+-        let result = self.copy_view(pages, source, destination);
++        let result = self.copy_view(pages, source, &destination);
+         // Only release a source view acquired by this step. Existing SQL reads
+         // keep their transaction. Rollback avoids committing a read-only probe.
+         let cleanup = source.release(close_source);
+@@ -175,13 +189,9 @@ impl Backup {
+         }
+     }
+ 
+-    fn copy_view(
+-        &mut self,
+-        pages: i32,
+-        source: &Source,
+-        destination: Arc<dyn Catalog>,
+-    ) -> Result<()> {
++    fn copy_view(&mut self, pages: i32, source: &Source, destination: &Destination) -> Result<()> {
+         let source_io = source.io();
++        let destination_io = destination.io(&self.destination);
+         if self.destination.is_readonly(self.destination_id) {
+             return Err(LimboError::ReadOnly);
+         }
+@@ -220,28 +230,15 @@ impl Backup {
+         if self.transfer.is_none() {
+             let mut metadata = source.export_metadata()?;
+             if !self.destination_admitted {
+-                destination.page_size(Some(metadata.page_size))?;
++                destination.set_page_size(metadata.page_size)?;
+                 self.destination_attempt = true;
+-                destination.reserve_writer(ReservationMode::Exclusive)?;
++                destination.reserve(&self.destination)?;
+                 self.destination_admitted = true;
+             }
+             if self.destination_cookie.is_none() {
+-                self.destination_cookie = Some(
+-                    self.destination
+-                        .db
+-                        .io
+-                        .block(|| destination.read_cookie(Cookie::SchemaVersion))?,
+-                );
+-            }
+-            let mode = destination.journal_mode(
+-                None,
+-                JournalContext {
+-                    can_change_class: false,
+-                },
+-            )?;
+-            if mode.mode == "wal" && destination.page_size(None)? != metadata.page_size {
+-                return Err(LimboError::ReadOnly);
++                self.destination_cookie = Some(destination.schema_cookie(&self.destination)?);
+             }
++            destination.check_page_size(metadata.page_size)?;
+             self.page_count = source.page_count()?;
+             self.remaining = self.page_count;
+             let cookie = (self.destination_cookie.expect("destination schema cookie") as i32)
+@@ -251,11 +248,7 @@ impl Backup {
+                     *value = cookie;
+                 }
+             }
+-            let import = self
+-                .destination
+-                .db
+-                .io
+-                .block(|| destination.begin_import(&metadata))?;
++            let import = destination.begin_import(&self.destination, &metadata)?;
+             self.transfer = Some(Transfer {
+                 left: u64::from(self.page_count) * u64::from(metadata.page_size),
+                 metadata,
+@@ -271,7 +264,7 @@ impl Backup {
+         if refresh != 0 {
+             transfer.copy(
+                 &source_io,
+-                self.destination.db.io.as_ref(),
++                destination_io.as_ref(),
+                 source,
+                 snapshot.as_ref(),
+                 refresh.min(transfer.left),
+@@ -295,7 +288,7 @@ impl Backup {
+         };
+         transfer.copy(
+             &source_io,
+-            self.destination.db.io.as_ref(),
++            destination_io.as_ref(),
+             source,
+             snapshot.as_ref(),
+             budget,
+@@ -321,29 +314,27 @@ impl Backup {
+     }
+ 
+     fn restart_destination(&mut self) -> Result<()> {
+-        if self.destination_attempt {
+-            self.destination
+-                .logical_session
+-                .as_ref()
+-                .expect("logical destination")
+-                .rollback(false)?;
+-        }
++        let cancellation = if self.destination_attempt {
++            let cancellation = self
++                .transfer
++                .as_mut()
++                .map_or(Ok(()), |transfer| transfer.import.cancel());
++            self.destination_backend.rollback(&self.destination)?;
++            cancellation
++        } else {
++            Ok(())
++        };
+         self.transfer = None;
+         self.destination_attempt = false;
+         self.destination_admitted = false;
+         self.destination_cookie = None;
+         self.copied = false;
+-        Ok(())
++        cancellation
+     }
+ 
+     pub fn finish(&mut self) -> Result<()> {
+         if self.destination_attempt {
+-            self.destination_attempt = false;
+-            self.destination
+-                .logical_session
+-                .as_ref()
+-                .expect("logical destination")
+-                .rollback(false)?;
++            self.restart_destination()?;
+         }
+         Ok(())
+     }
+diff --git a/core/backup_destination.rs b/core/backup_destination.rs
+new file mode 100644
+index 000000000..023513073
+--- /dev/null
++++ b/core/backup_destination.rs
+@@ -0,0 +1,441 @@
++//! Backup writes through a catalog transaction or a native pager transaction.
++use std::collections::BTreeMap;
++
++use crate::storage::btree::{BTreeCursor, BTreeKey};
++use crate::storage::logical::{
++    AutoVacuumMode, Catalog, CatalogImport, Cookie, ImportMetadata, ImportTree, JournalContext,
++    RawRecord, ReservationMode,
++};
++use crate::storage::pager::{allocate_new_page, CreateBTreeFlags, Pager};
++use crate::storage::sqlite3_ondisk::{PageSize, TextEncoding};
++use crate::sync::{
++    atomic::{AtomicU64, Ordering},
++    Arc,
++};
++use crate::types::{IOCompletions, IOResult, IOResultOr, ImmutableRecord};
++use crate::util::IOExt;
++use crate::{Connection, Database, LimboError, Numeric, Result, Value, IO};
++
++#[derive(Clone)]
++pub(super) enum Destination {
++    Logical(Arc<dyn Catalog>),
++    Native(Arc<Pager>),
++}
++
++impl Destination {
++    pub fn new(connection: &Arc<Connection>, database: usize) -> Result<Self> {
++        if let Some(catalog) = connection.logical_catalog(database) {
++            return Ok(Self::Logical(catalog));
++        }
++        if connection.mv_store_for_db(database).is_some() {
++            return Err(LimboError::InvalidArgument(
++                "MVCC backup destination is not implemented".into(),
++            ));
++        }
++        Ok(Self::Native(
++            connection.get_pager_from_database_index(&database)?,
++        ))
++    }
++
++    pub fn io(&self, connection: &Connection) -> Arc<dyn IO> {
++        match self {
++            Self::Logical(_) => connection.db.io.clone(),
++            Self::Native(pager) => pager.io.clone(),
++        }
++    }
++
++    pub fn set_page_size(&self, size: u32) -> Result<()> {
++        match self {
++            Self::Logical(catalog) => {
++                catalog.page_size(Some(size))?;
++            }
++            Self::Native(pager) => pager.set_initial_page_size(
++                PageSize::new(size)
++                    .ok_or_else(|| LimboError::Corrupt("invalid backup page size".into()))?,
++            )?,
++        }
++        Ok(())
++    }
++
++    pub fn reserve(&self, connection: &Connection) -> Result<()> {
++        match self {
++            Self::Logical(catalog) => catalog.reserve_writer(ReservationMode::Exclusive),
++            Self::Native(pager) => {
++                pager.begin_read_tx()?;
++                pager
++                    .io
++                    .block(|| pager.begin_write_tx(connection.wal_auto_actions()))
++            }
++        }
++    }
++
++    pub fn schema_cookie(&self, connection: &Connection) -> Result<i64> {
++        match self {
++            Self::Logical(catalog) => connection
++                .db
++                .io
++                .block(|| catalog.read_cookie(Cookie::SchemaVersion)),
++            Self::Native(pager) => pager
++                .io
++                .block(|| pager.with_header(|h| i64::from(h.schema_cookie.get()))),
++        }
++    }
++
++    pub fn check_page_size(&self, size: u32) -> Result<()> {
++        let incompatible = match self {
++            Self::Logical(catalog) => {
++                catalog
++                    .journal_mode(
++                        None,
++                        JournalContext {
++                            can_change_class: false,
++                        },
++                    )?
++                    .mode
++                    == "wal"
++                    && catalog.page_size(None)? != size
++            }
++            Self::Native(pager) => pager
++                .get_page_size()
++                .is_some_and(|current| current.get() != size),
++        };
++        if incompatible {
++            return Err(LimboError::ReadOnly);
++        }
++        Ok(())
++    }
++
++    pub fn begin_import(
++        &self,
++        connection: &Arc<Connection>,
++        metadata: &ImportMetadata,
++    ) -> Result<Box<dyn CatalogImport>> {
++        match self {
++            Self::Logical(catalog) => connection.db.io.block(|| catalog.begin_import(metadata)),
++            Self::Native(pager) => Ok(Box::new(NativeImport::new(
++                connection,
++                pager.clone(),
++                metadata,
++            )?)),
++        }
++    }
++
++    pub fn commit(&self, connection: &Connection, database: usize) -> Result<()> {
++        match self {
++            Self::Logical(_) => {
++                let session = connection
++                    .logical_session
++                    .as_ref()
++                    .expect("logical destination");
++                session.prepare_commit()?;
++                connection.db.io.block(|| session.commit(false))
++            }
++            Self::Native(pager) => {
++                let sync = connection.get_sync_mode_for_database(database)?;
++                pager.io.block(|| pager.commit_tx(connection, sync, false))
++            }
++        }
++    }
++
++    pub fn rollback(&self, connection: &Connection) -> Result<()> {
++        match self {
++            Self::Logical(_) => connection
++                .logical_session
++                .as_ref()
++                .expect("logical destination")
++                .rollback(false),
++            Self::Native(pager) => {
++                pager.rollback_attached();
++                Ok(())
++            }
++        }
++    }
++}
++
++static NEXT_IMPORT: AtomicU64 = AtomicU64::new(1);
++
++struct NativeImport {
++    connection: Arc<Connection>,
++    destination: Arc<Pager>,
++    target: Arc<Connection>,
++    roots: BTreeMap<i64, i64>,
++    trees: Vec<ImportTree>,
++    tree: usize,
++    records: u64,
++    cursor: Option<BTreeCursor>,
++    auto_vacuum: AutoVacuumMode,
++    original_auto_vacuum: AutoVacuumMode,
++    mark: Option<String>,
++    finished: bool,
++    cancelled: bool,
++}
++
++impl NativeImport {
++    fn new(
++        connection: &Arc<Connection>,
++        destination: Arc<Pager>,
++        metadata: &ImportMetadata,
++    ) -> Result<Self> {
++        #[cfg(not(feature = "autovacuum"))]
++        if metadata.auto_vacuum != AutoVacuumMode::None {
++            return Err(LimboError::InvalidArgument(
++                "auto-vacuum backup requires the autovacuum build feature".into(),
++            ));
++        }
++        let io: Arc<dyn IO> = Arc::new(crate::MemoryIO::new());
++        let db = Database::open_file(io.clone(), ":memory:", connection.db.dialect())?;
++        let target = db.connect(crate::ConnectOpts::new(crate::SessionRole::Superuser))?;
++        let pager = target.get_pager();
++        pager.set_initial_page_size(
++            PageSize::new(metadata.page_size)
++                .ok_or_else(|| LimboError::Corrupt("invalid backup page size".into()))?,
++        )?;
++        let reserved = destination
++            .io
++            .block(|| destination.with_header(|h| h.reserved_space))?;
++        pager.set_reserved_space(reserved);
++        pager.persist_auto_vacuum_mode(match metadata.auto_vacuum {
++            AutoVacuumMode::Incremental => AutoVacuumMode::Full,
++            mode => mode,
++        })?;
++        target.execute("BEGIN IMMEDIATE")?;
++        io.block(|| pager.maybe_allocate_page1())?;
++        let mut roots = BTreeMap::new();
++        for tree in &metadata.trees {
++            if tree.root <= 0 || roots.contains_key(&tree.root) || (tree.root == 1 && tree.index) {
++                return Err(LimboError::Corrupt("invalid backup tree".into()));
++            }
++            let root = if tree.root == 1 {
++                1
++            } else {
++                let flags = if tree.index {
++                    CreateBTreeFlags::new_index()
++                } else {
++                    CreateBTreeFlags::new_table()
++                };
++                i64::from(io.block(|| pager.btree_create(&flags))?)
++            };
++            roots.insert(tree.root, root);
++        }
++        if !roots.contains_key(&1) {
++            return Err(LimboError::Corrupt("missing backup schema tree".into()));
++        }
++        for (cookie, value) in &metadata.cookies {
++            io.block(|| {
++                pager.with_header_mut(|h| match cookie {
++                    Cookie::SchemaVersion => h.schema_cookie = (*value as u32).into(),
++                    Cookie::DatabaseFormat => h.schema_format = (*value as u32).into(),
++                    Cookie::DefaultPageCacheSize => {
++                        h.default_page_cache_size =
++                            crate::storage::sqlite3_ondisk::CacheSize::new(*value as i32)
++                    }
++                    Cookie::DatabaseTextEncoding => {
++                        h.text_encoding = match value {
++                            1 => TextEncoding::Utf8,
++                            2 => TextEncoding::Utf16Le,
++                            3 => TextEncoding::Utf16Be,
++                            _ => TextEncoding::Unset,
++                        }
++                    }
++                    Cookie::UserVersion => h.user_version = (*value as i32).into(),
++                    Cookie::ApplicationId => h.application_id = (*value as i32).into(),
++                    _ => (),
++                })
++            })?;
++        }
++        Ok(Self {
++            connection: connection.clone(),
++            original_auto_vacuum: destination.get_auto_vacuum_mode(),
++            destination,
++            target,
++            roots,
++            trees: metadata.trees.clone(),
++            tree: 0,
++            records: 0,
++            cursor: None,
++            auto_vacuum: metadata.auto_vacuum,
++            mark: None,
++            finished: false,
++            cancelled: false,
++        })
++    }
++
++    fn current(&self, root: i64) -> Result<ImportTree> {
++        if self.cancelled || self.finished {
++            return Err(LimboError::InvalidArgument(
++                "backup import is closed".into(),
++            ));
++        }
++        self.trees
++            .get(self.tree)
++            .copied()
++            .filter(|tree| tree.root == root)
++            .ok_or_else(|| LimboError::Corrupt("backup tree order changed".into()))
++    }
++
++    fn append(&mut self, root: i64, raw: &RawRecord) -> Result<()> {
++        let tree = self.current(root)?;
++        if self.records >= tree.records || tree.index == raw.rowid.is_some() {
++            return Err(LimboError::Corrupt("invalid backup record".into()));
++        }
++        let record = if root == 1 {
++            let mut values = raw.record.get_values_owned()?;
++            let Some(Value::Numeric(Numeric::Integer(old))) = values.get_mut(3) else {
++                return Err(LimboError::Corrupt("invalid backup schema root".into()));
++            };
++            if *old > 0 {
++                *old = *self
++                    .roots
++                    .get(old)
++                    .ok_or_else(|| LimboError::Corrupt("unknown backup root".into()))?;
++            }
++            ImmutableRecord::from_values(&values, values.len())?
++        } else {
++            raw.record.clone()
++        };
++        let key = match raw.rowid {
++            Some(rowid) => BTreeKey::new_table_rowid(rowid, Some(&record)),
++            None => BTreeKey::new_index_key(record.as_record_ref()),
++        };
++        let cursor = self
++            .cursor
++            .get_or_insert_with(|| BTreeCursor::new(self.target.get_pager(), self.roots[&root], 0));
++        self.target.db.io.block(|| cursor.append_raw_record(&key))?;
++        self.records += 1;
++        Ok(())
++    }
++
++    fn install(&mut self) -> Result<()> {
++        if self.finished {
++            return Ok(());
++        }
++        if self.cancelled || self.tree != self.trees.len() {
++            return Err(LimboError::InvalidArgument(
++                "backup import is incomplete".into(),
++            ));
++        }
++        let source = self.target.get_pager();
++        #[cfg(feature = "autovacuum")]
++        if self.auto_vacuum != AutoVacuumMode::None {
++            let mut maps = crate::vdbe::vacuum::ptrmap::PointerMapBuild::from_roots(
++                self.roots.values().copied().collect(),
++            );
++            source
++                .io
++                .block(|| maps.step(&self.connection, &self.target))?;
++        }
++        let original = self
++            .destination
++            .io
++            .block(|| self.destination.with_header(|h| *h))?;
++        source.io.block(|| {
++            source.with_header_mut(|h| {
++                h.read_version = original.read_version;
++                h.write_version = original.write_version;
++                h.incremental_vacuum_enabled =
++                    u32::from(self.auto_vacuum == AutoVacuumMode::Incremental).into();
++            })
++        })?;
++        let pages = source
++            .io
++            .block(|| source.with_header(|h| h.database_size.get()))?;
++        self.destination.open_subjournal()?;
++        let serial = NEXT_IMPORT.fetch_add(1, Ordering::Relaxed);
++        assert_ne!(serial, u64::MAX, "backup import identity exhausted");
++        let mark = format!("turso-backup-{serial}");
++        self.destination.open_named_savepoint(
++            mark.clone(),
++            original.database_size.get(),
++            false,
++            0,
++        )?;
++        self.mark = Some(mark);
++        self.destination.invalidate_all_cursors();
++        // Keep the old header until all existing page preimages have been read.
++        // Reusing a page number after first shrinking the header would lose its
++        // original bytes from the savepoint journal.
++        for id in (2..=pages).chain(std::iter::once(1)) {
++            let (input, completion) = source.io.block(|| source.read_page(i64::from(id)))?;
++            if let Some(completion) = completion {
++                IOCompletions(completion).wait(source.io.as_ref())?;
++            }
++            let output = if id <= original.database_size.get() {
++                let (page, completion) = self
++                    .destination
++                    .io
++                    .block(|| self.destination.read_page(i64::from(id)))?;
++                if let Some(completion) = completion {
++                    IOCompletions(completion).wait(self.destination.io.as_ref())?;
++                }
++                page
++            } else {
++                allocate_new_page(i64::from(id), &self.destination.buffer_pool)
++            };
++            self.destination.add_dirty(&output)?;
++            output
++                .get_contents()
++                .as_ptr()
++                .copy_from_slice(input.get_contents().as_ptr());
++            self.destination
++                .upsert_page_in_cache(id as usize, output, true)?;
++        }
++        self.destination.truncate_backup_cache(pages)?;
++        self.destination.set_auto_vacuum_mode(self.auto_vacuum);
++        self.destination.set_schema_cookie(None);
++        #[cfg(feature = "autovacuum")]
++        self.destination.mark_pointer_maps_current();
++        self.finished = true;
++        Ok(())
++    }
++
++    fn settle(&mut self, result: Result<()>) -> IOResultOr<()> {
++        if result.is_err() {
++            self.cancel()?;
++        }
++        Ok(IOResult::Done(result?))
++    }
++}
++
++impl CatalogImport for NativeImport {
++    fn push(&mut self, root: i64, record: &RawRecord) -> IOResultOr<()> {
++        let result = self.append(root, record);
++        self.settle(result)
++    }
++    fn finish_tree(&mut self, root: i64) -> IOResultOr<()> {
++        let result = self.current(root).and_then(|tree| {
++            if self.records != tree.records {
++                return Err(LimboError::Corrupt("backup record count changed".into()));
++            }
++            self.tree += 1;
++            self.records = 0;
++            self.cursor = None;
++            Ok(())
++        });
++        self.settle(result)
++    }
++    fn finish(&mut self) -> IOResultOr<()> {
++        let result = self.install();
++        self.settle(result)
++    }
++    fn cancel(&mut self) -> Result<()> {
++        if let Some(mark) = self
++            .mark
++            .as_ref()
++            .filter(|_| self.destination.holds_write_lock())
++        {
++            if self
++                .destination
++                .rollback_to_named_savepoint(mark)?
++                .is_some()
++            {
++                self.destination.release_named_savepoint(mark)?;
++                self.destination
++                    .set_auto_vacuum_mode(self.original_auto_vacuum);
++                self.destination.set_schema_cookie(None);
++            }
++        }
++        self.mark = None;
++        self.cancelled = true;
++        Ok(())
++    }
++}
+diff --git a/core/connection/attached_schemas.rs b/core/connection/attached_schemas.rs
+index a03727a66..3ae9b6e57 100644
+--- a/core/connection/attached_schemas.rs
++++ b/core/connection/attached_schemas.rs
+@@ -7,6 +7,31 @@ use crate::util::IOExt;
+ use crate::{HashMap, LimboError, MvCursor, Result, Schema, TransactionMode};
+ 
+ impl Connection {
++    #[cfg(feature = "autovacuum")]
++    pub(crate) fn native_pager_for_commit(
++        &self,
++        pager: &crate::storage::pager::Pager,
++    ) -> Result<Arc<crate::storage::pager::Pager>> {
++        let main = self.pager.load().clone();
++        if std::ptr::eq(main.as_ref(), pager) {
++            return Ok(main);
++        }
++        if let Some(temp) = self.temp.database.read().as_ref() {
++            if std::ptr::eq(temp.pager.as_ref(), pager) {
++                return Ok(temp.pager.clone());
++            }
++        }
++        self.attached_databases
++            .read()
++            .index_to_data
++            .values()
++            .find(|entry| std::ptr::eq(entry.pager.as_ref(), pager))
++            .map(|entry| entry.pager.clone())
++            .ok_or_else(|| {
++                LimboError::InternalError("commit pager is not owned by this connection".into())
++            })
++    }
++
+     /// Refresh attached descriptions only at a SQLite schema-load boundary.
+     /// Keeping the read cache separate from staged DDL prevents a read-only
+     /// commit from publishing an older description over another writer's DDL.
+@@ -152,6 +177,9 @@ impl Connection {
+             }
+         };
+         if id == crate::TEMP_DB_ID {
++            if own_read {
++                *self.temp.committed_schema.write() = Some(schema.clone());
++            }
+             *db.schema.lock() = schema;
+             self.temp.rolled_back_schema.lock().take();
+         } else {
+diff --git a/core/connection/table_metadata.rs b/core/connection/table_metadata.rs
+index e9e081b66..167761ec4 100644
+--- a/core/connection/table_metadata.rs
++++ b/core/connection/table_metadata.rs
+@@ -93,6 +93,9 @@ impl Connection {
+                 self.reparse_schema()?;
+             }
+             self.refresh_attached_schema_caches()?;
++            if self.has_temp_database() {
++                self.refresh_native_attached_schema(TEMP_DB_ID)?;
++            }
+             self.sqlite_schema_initialized.store(true, Ordering::SeqCst);
+         }
+         Ok(())
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index ff7daa75c..6a81df49b 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -58,6 +58,10 @@ use super::sqlite3_ondisk::{read_varint, read_varint_len, split_varint};
+ use super::wal::{CheckpointMode, WalAutoActions};
+ use crate::storage::encryption::{CipherMode, EncryptionContext, EncryptionKey, SQLITE_HEADER};
+ 
++#[cfg(feature = "autovacuum")]
++#[path = "pager/commit_ptrmap.rs"]
++mod commit_ptrmap;
++
+ /// SQLite's default maximum page count
+ const DEFAULT_MAX_PAGE_COUNT: u32 = 0xfffffffe;
+ const RESERVED_SPACE_NOT_SET: u16 = u16::MAX;
+@@ -1737,6 +1741,10 @@ pub struct Pager {
+     subjournal: RwLock<Option<Subjournal>>,
+     savepoints: Arc<RwLock<Vec<Savepoint>>>,
+     commit_info: RwLock<CommitInfo>,
++    #[cfg(feature = "autovacuum")]
++    commit_pointer_maps: Mutex<Option<commit_ptrmap::CommitPointerMaps>>,
++    #[cfg(feature = "autovacuum")]
++    pointer_map_generation: AtomicU64,
+     checkpoint_state: RwLock<CheckpointState>,
+     syncing: Arc<AtomicBool>,
+     auto_vacuum_mode: AtomicU8,
+@@ -2050,6 +2058,10 @@ impl Pager {
+             backup_read_generation: AtomicU64::new(0),
+             subjournal: RwLock::new(None),
+             savepoints: Arc::new(RwLock::new(Vec::new())),
++            #[cfg(feature = "autovacuum")]
++            commit_pointer_maps: Mutex::new(None),
++            #[cfg(feature = "autovacuum")]
++            pointer_map_generation: AtomicU64::new(u64::MAX),
+             commit_info: RwLock::new(CommitInfo {
+                 group: None,
+                 completion_group: None,
+@@ -3114,7 +3126,7 @@ impl Pager {
+                         return_if_io!(self.do_allocate_page(page_type, 0, BtreePageAllocMode::Any));
+                     Ok(IOResult::Done(page.get().id() as u32))
+                 }
+-                AutoVacuumMode::Full => {
++                AutoVacuumMode::Full | AutoVacuumMode::Incremental => {
+                     loop {
+                         let btree_create_vacuum_full_state = {
+                             let vacuum_state = self.vacuum_state.read();
+@@ -3194,12 +3206,7 @@ impl Pager {
+                         }
+                     }
+                 }
+-                AutoVacuumMode::Incremental => {
+-                    return Err(LimboError::InternalError(
+-                        "Incremental auto-vacuum is not supported".to_string(),
+-                    )
+-                    .into());
+-                }
++
+             }
+         }
+     }
+@@ -3654,6 +3661,25 @@ impl Pager {
+             // Parent statement will handle the transaction commit.
+             return Ok(IOResult::Done(()));
+         }
++        #[cfg(feature = "autovacuum")]
++        if self.has_modified_transaction()
++            && self.get_auto_vacuum_mode() != AutoVacuumMode::None
++            && matches!(self.commit_info.read().state, CommitState::PrepareWal)
++            && self.pointer_map_generation.load(Ordering::Relaxed) != self.pages_dirtied_count()
++        {
++            let mut maps = self.commit_pointer_maps.lock();
++            if maps.is_none() {
++                *maps = Some(commit_ptrmap::CommitPointerMaps::new(
++                    connection.native_pager_for_commit(self)?,
++                ));
++            }
++            return_if_io!(maps
++                .as_mut()
++                .expect("commit map builder")
++                .step(connection, self));
++            *maps = None;
++            self.mark_pointer_maps_current();
++        }
+         let Some(wal) = self.wal.as_ref() else {
+             // TODO: Unsure what the semantics of "end_tx" is for in-memory databases, ephemeral tables and ephemeral indexes.
+             self.clear_savepoints()?;
+@@ -6373,7 +6399,7 @@ impl Pager {
+                     #[cfg(feature = "autovacuum")]
+                     if matches!(
+                         AutoVacuumMode::from(self.auto_vacuum_mode.load(Ordering::SeqCst)),
+-                        AutoVacuumMode::Full
++                        AutoVacuumMode::Full | AutoVacuumMode::Incremental
+                     ) && is_ptrmap_page(new_db_size, header.page_size.get() as usize)
+                     {
+                         ptrmap_page_id = Some(new_db_size);
+@@ -6431,6 +6457,32 @@ impl Pager {
+         }
+     }
+ 
++    /// Raw image imports already provide maps for their final physical layout.
++    #[cfg(feature = "autovacuum")]
++    pub(crate) fn mark_pointer_maps_current(&self) {
++        self.pointer_map_generation
++            .store(self.pages_dirtied_count(), Ordering::Relaxed);
++    }
++
++    /// A backup owns the complete write transaction. Pages beyond the new
++    /// image must leave both the cache and dirty set before those numbers can
++    /// be allocated again. The import savepoint retains overwritten preimages.
++    pub(crate) fn truncate_backup_cache(&self, pages: u32) -> Result<()> {
++        let mut dirty = self.dirty_pages.write();
++        let mut cache = self.page_cache.write();
++        for id in dirty.iter().filter(|&id| id > pages) {
++            if let Some(page) = cache.get(&PageCacheKey::new(id as usize))? {
++                page.clear_dirty();
++                page.try_unpin();
++            }
++        }
++        if let Some(first) = pages.checked_add(1) {
++            dirty.remove_range(first..);
++        }
++        cache.truncate(pages as usize)?;
++        Ok(())
++    }
++
+     pub fn upsert_page_in_cache(
+         &self,
+         id: usize,
+@@ -6533,6 +6585,11 @@ impl Pager {
+     }
+ 
+     fn reset_internal_states(&self) {
++        #[cfg(feature = "autovacuum")]
++        {
++            *self.commit_pointer_maps.lock() = None;
++            self.pointer_map_generation.store(u64::MAX, Ordering::Relaxed);
++        }
+         self.pending_reads.write().clear();
+         *self.checkpoint_state.write() = CheckpointState::default();
+         self.syncing.store(false, Ordering::SeqCst);
+diff --git a/core/storage/pager/commit_ptrmap.rs b/core/storage/pager/commit_ptrmap.rs
+new file mode 100644
+index 000000000..cf17aa84b
+--- /dev/null
++++ b/core/storage/pager/commit_ptrmap.rs
+@@ -0,0 +1,68 @@
++//! Complete pointer maps before publishing native auto-vacuum writes.
++use crate::storage::btree::{BTreeCursor, CursorTrait};
++use crate::storage::pager::Pager;
++use crate::sync::Arc;
++use crate::types::{IOResult, IOResultOr};
++use crate::vdbe::vacuum::ptrmap::PointerMapBuild;
++use crate::{return_if_io, Connection, LimboError, Numeric, Value};
++
++pub(super) struct CommitPointerMaps {
++    schema: Option<BTreeCursor>,
++    rewound: bool,
++    advance: bool,
++    roots: Vec<i64>,
++    maps: Option<PointerMapBuild>,
++}
++
++impl CommitPointerMaps {
++    pub fn new(pager: Arc<Pager>) -> Self {
++        Self {
++            schema: Some(BTreeCursor::new(pager, 1, 5)),
++            rewound: false,
++            advance: false,
++            roots: vec![1],
++            maps: None,
++        }
++    }
++
++    pub fn step(&mut self, connection: &Connection, pager: &Pager) -> IOResultOr<()> {
++        if let Some(schema) = self.schema.as_mut() {
++            if !self.rewound {
++                return_if_io!(schema.rewind());
++                self.rewound = true;
++            }
++            loop {
++                if self.advance {
++                    return_if_io!(schema.next());
++                    self.advance = false;
++                }
++                let Some(record) = return_if_io!(schema.record()) else {
++                    break;
++                };
++                let values = record.get_values_owned()?;
++                let Some(Value::Numeric(Numeric::Integer(root))) = values.get(3) else {
++                    return Err(
++                        LimboError::Corrupt("invalid auto-vacuum schema root".into()).into(),
++                    );
++                };
++                if *root > 0 {
++                    self.roots
++                        .try_reserve(1)
++                        .map_err(|_| LimboError::OutOfMemory)?;
++                    self.roots.push(*root);
++                }
++                self.advance = true;
++            }
++            self.schema = None;
++            self.maps = Some(PointerMapBuild::from_roots(std::mem::take(&mut self.roots)));
++        }
++        // Native commit does not evaluate application callbacks while repairing
++        // physical maps. An interrupt still cancels the uncommitted transaction.
++        return_if_io!(self
++            .maps
++            .as_mut()
++            .expect("schema roots read")
++            .step_pager(connection, pager, false));
++        Ok(IOResult::Done(()))
++    }
++}
+diff --git a/core/vdbe/vacuum/ptrmap.rs b/core/vdbe/vacuum/ptrmap.rs
+index ebe62d555..5603fc250 100644
+--- a/core/vdbe/vacuum/ptrmap.rs
++++ b/core/vdbe/vacuum/ptrmap.rs
+@@ -58,7 +58,28 @@ impl PointerMapBuild {
+     }
+ 
+     pub(crate) fn step(&mut self, source: &Connection, target: &Connection) -> IOResultOr<()> {
+-        let pager = target.pager.load();
++        if !self.initialized && self.supplied_roots.is_none() {
++            let schema = target.schema.read();
++            self.supplied_roots = Some(
++                schema
++                    .all_tables()
++                    .filter_map(|table| match table.as_ref() {
++                        Table::BTree(table) => Some(table.root_page),
++                        _ => None,
++                    })
++                    .chain(schema.all_indexes().map(|index| index.root_page))
++                    .collect(),
++            );
++        }
++        self.step_pager(source, &target.pager.load(), true)
++    }
++
++    pub(crate) fn step_pager(
++        &mut self,
++        source: &Connection,
++        pager: &crate::storage::pager::Pager,
++        progress: bool,
++    ) -> IOResultOr<()> {
+         if !self.initialized {
+             let (size, page_size, free) = crate::return_if_io!(pager.with_header(|h| (
+                 h.database_size.get(),
+@@ -71,17 +92,10 @@ impl PointerMapBuild {
+             // A WITHOUT ROWID primary index can name the same root as its table.
+             // Deduplicate roots, but reject multiple owners discovered below them.
+             self.push(1, Kind::Root, 0)?;
+-            let roots = self.supplied_roots.take().unwrap_or_else(|| {
+-                let schema = target.schema.read();
+-                schema
+-                    .all_tables()
+-                    .filter_map(|table| match table.as_ref() {
+-                        Table::BTree(table) => Some(table.root_page),
+-                        _ => None,
+-                    })
+-                    .chain(schema.all_indexes().map(|index| index.root_page))
+-                    .collect()
+-            });
++            let roots = self
++                .supplied_roots
++                .take()
++                .expect("pointer-map roots supplied");
+             for root in roots {
+                 if root > 0 {
+                     let root = u32::try_from(root).map_err(|_| {
+@@ -102,7 +116,7 @@ impl PointerMapBuild {
+             let previous = self.progress_steps;
+             self.progress_steps = previous.wrapping_add(1);
+             if source.is_interrupted()
+-                || source.should_interrupt_for_progress(previous, self.progress_steps)
++                || (progress && source.should_interrupt_for_progress(previous, self.progress_steps))
+             {
+                 return Err(LimboError::Interrupt.into());
+             }
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index a87bde602..51de36ee6 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -264,8 +264,9 @@ unimplemented.
+ ## Online backup
+ 
+ The five `sqlite3_backup_*` functions support logical destination catalogs whose
+-providers implement raw transfer and scoped writer reservations. Sources can be
+-logical catalogs with snapshot identities, TEMP databases, or native pagers.
++providers implement raw transfer and scoped writer reservations, as well as
++TEMP and native-pager destinations. Sources can be logical catalogs with snapshot
++identities, TEMP databases, or native pagers.
+ Native sources export stored records and root page types without parsing schema
+ SQL or invoking application collations. Backup retains destination writer ownership across steps,
+ releases source views acquired by each step, and preserves a source transaction
+@@ -274,8 +275,9 @@ Known commit conflicts can be retried; uncertain completion remains fenced.
+ 
+ Positive step budgets advance through records using the provider's allocation
+ units. Zero-budget steps process source changes without advancing the copy, and
+-a negative budget copies the remainder. Free allocation units and stored schema records are preserved without
+-calling application collations or SQL functions. External source changes restart
++a negative budget copies the remainder. Logical destinations preserve free
++allocation units. Stored schema records are copied without calling application
++collations or SQL functions. External source changes restart
+ the copy. Providers can certify a continuous chain of commits made through the
+ source connection. Those changes refresh the copied portion and preserve progress
+ without releasing the destination writer. Missing proof causes a restart.
+@@ -296,8 +298,15 @@ SQLite's TEMP and private-memory behavior; local file-source continuation still
+ needs work. Native page counts describe source pages; logical destinations
+ recompute allocation for their own record layout.
+ 
+-Compatibility is partial. Native and TEMP destinations and native MVCC sources
+-remain unsupported. Native record streams resume by ordinal without application
++Native destinations build a private image from raw records and install its pages
++inside the admitted pager transaction. Cancellation retains the old contents;
++schema descriptions reload after commit. Native auto-vacuum writers rebuild
++pointer maps before publishing changes, including overflow and free pages.
++This rebuild traverses the final database image at commit.
++
++Compatibility is partial. Native MVCC sources and destinations remain unsupported.
++Native destinations rebuild physical allocation rather than preserving the
++source file's exact page layout and free-page count. Native record streams resume by ordinal without application
+ comparisons; resuming can reread earlier records. Large records are
+ read and staged as complete records, so a step's copied-byte budget does not yet
+ bound all storage I/O. Allocation failures, asynchronous provider retries and
+-- 
+2.43.0
+

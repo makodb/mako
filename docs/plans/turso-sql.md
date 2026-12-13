@@ -82,6 +82,11 @@ and crash recovery here.
 
 Use the following cadence for subsequent development batches:
 
+- Use `bash ci/sql.sh dev <test-filter>` for the edit/test loop after setup.
+  It tests the production adapter and C API over MemoryBackend in one Cargo
+  invocation, reusing the installed frontend and SQLite oracle. Omit the filter
+  for the affected component batch. Keep patch reconstruction, lint and native
+  qualification at the checkpoints below; an unmatched filter is an error.
 - Reproduce and fix frontend behavior with focused model, core or standalone
   C API tests. Compare SQL results and errors with the pinned SQLite oracle.
   Expand to the affected component suite after the focused test passes.
@@ -187,8 +192,21 @@ and held readers. The 114-test component gate and two fresh Mako histories pass,
 including TEMP-to-Mako backup followed by reopen. Public Mako C API opens still
 require registered names; native file/memory source checks use the core API.
 
-Compatibility remains partial. Next implement native/TEMP backup destinations
-and deserialization. Native file-source changes currently restart even for local
+Patch 0147 adds native and TEMP backup destinations. Raw records build a private
+native image whose pages replace the destination within its pager transaction.
+Cancellation retains old data, schema descriptions reload after commit, and
+auto-vacuum pointer maps are rebuilt before subsequent native writes commit.
+All 119 component tests pass; the focused file test and strict owned lint pass
+after correcting a test-only lint issue. Two fresh RocksDB histories pass for
+TEMP round trips, source ownership and reopen. The file test covers ordinary,
+full and incremental auto-vacuum images, growth past a pointer-map boundary,
+rollback, reopen and SQLite integrity checks. The frontend reconstructs commit
+`0d18fe9640114b569f882d2240565e0927e4deab`, tree
+`25d204f5b29458e0ec39f2d9d21f5474ab992612`.
+
+Compatibility remains partial. Native destinations rebuild physical allocation;
+exact native-to-native page copies and deserialization remain open.
+Native file-source changes currently restart even for local
 commits; preserving their progress and native MVCC sources remain open.
 Large records are buffered and staged
 as complete records; copied-byte budgets do not bound all storage I/O yet.

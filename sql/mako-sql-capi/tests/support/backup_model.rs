@@ -202,50 +202,214 @@ fn backup_temp_source_never_calls_application_collations() {
         let b = unsafe { std::slice::from_raw_parts(b.cast::<u8>(), nb as usize) };
         b.cmp(a) as i32
     }
-    let pair = Pair::new(false);
-    let mut calls = 0usize;
-    assert_eq!(
-        unsafe {
-            sqlite::sqlite3_create_collation_v2(
+    for destination_name in [c"main", c"temp"] {
+        let pair = Pair::new(false);
+        let mut calls = 0usize;
+        assert_eq!(
+            unsafe {
+                sqlite::sqlite3_create_collation_v2(
+                    pair.source,
+                    c"reverse".as_ptr(),
+                    1,
+                    (&mut calls as *mut usize).cast(),
+                    Some(compare),
+                    None,
+                )
+            },
+            sqlite::SQLITE_OK
+        );
+        execute(pair.source, "CREATE TEMP TABLE copied(v TEXT); CREATE INDEX temp.by_v ON copied(v COLLATE reverse); WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<512) INSERT INTO temp.copied SELECT printf('%05d',x) FROM n");
+        calls = 0;
+        let backup = BackupHandle(unsafe {
+            sqlite::sqlite3_backup_init(
+                pair.destination,
+                destination_name.as_ptr(),
                 pair.source,
-                c"reverse".as_ptr(),
-                1,
-                (&mut calls as *mut usize).cast(),
-                Some(compare),
-                None,
+                c"temp".as_ptr(),
             )
-        },
-        sqlite::SQLITE_OK
-    );
-    execute(pair.source, "CREATE TEMP TABLE copied(v TEXT); CREATE INDEX temp.by_v ON copied(v COLLATE reverse); WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<512) INSERT INTO temp.copied SELECT printf('%05d',x) FROM n");
-    calls = 0;
+        });
+        assert!(!backup.0.is_null());
+        assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+        assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+        assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+        assert_eq!(calls, 0);
+        assert_eq!(
+            unsafe {
+                sqlite::sqlite3_create_collation_v2(
+                    pair.destination,
+                    c"reverse".as_ptr(),
+                    1,
+                    (&mut calls as *mut usize).cast(),
+                    Some(compare),
+                    None,
+                )
+            },
+            sqlite::SQLITE_OK
+        );
+        assert_eq!(scalar(pair.destination, c"SELECT cast(v AS INTEGER) FROM copied INDEXED BY by_v ORDER BY v COLLATE reverse LIMIT 1"), 512);
+    }
+}
+
+#[test]
+fn backup_temp_destination_replaces_only_temp_and_refreshes_schema() {
+    let pair = Pair::new(false);
+    execute(pair.destination, "CREATE TEMP TABLE previous(x); INSERT INTO temp.previous VALUES(7); PRAGMA temp.schema_version=99");
+    let old = prepare(pair.destination, c"SELECT x FROM temp.previous");
     let backup = BackupHandle(unsafe {
         sqlite::sqlite3_backup_init(
             pair.destination,
-            c"main".as_ptr(),
-            pair.source,
             c"temp".as_ptr(),
+            pair.source,
+            c"main".as_ptr(),
         )
     });
     assert!(!backup.0.is_null());
     assert_eq!(backup.step(1), sqlite::SQLITE_OK);
     assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
     assert_eq!(backup.finish(), sqlite::SQLITE_OK);
-    assert_eq!(calls, 0);
+    assert_eq!(unsafe { sqlite::sqlite3_step(old) }, sqlite::SQLITE_ERROR);
     assert_eq!(
-        unsafe {
-            sqlite::sqlite3_create_collation_v2(
-                pair.destination,
-                c"reverse".as_ptr(),
-                1,
-                (&mut calls as *mut usize).cast(),
-                Some(compare),
-                None,
-            )
-        },
-        sqlite::SQLITE_OK
+        unsafe { sqlite::sqlite3_finalize(old) },
+        sqlite::SQLITE_ERROR
     );
-    assert_eq!(scalar(pair.destination, c"SELECT cast(v AS INTEGER) FROM copied INDEXED BY by_v ORDER BY v COLLATE reverse LIMIT 1"), 512);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM temp.t"), 51);
+    assert_eq!(
+        scalar(pair.destination, c"SELECT rowid FROM temp.t WHERE v=42"),
+        -7
+    );
+    assert_eq!(
+        scalar(pair.destination, c"SELECT length(b) FROM temp.t WHERE v=42"),
+        10000
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT v FROM temp.wr"), 77);
+    assert_eq!(scalar(pair.destination, c"PRAGMA temp.user_version"), 123);
+    assert_eq!(scalar(pair.destination, c"PRAGMA temp.schema_version"), 100);
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM main.old"), 99);
+    execute(
+        pair.destination,
+        "BEGIN; UPDATE temp.t SET v=43 WHERE rowid=-7; ROLLBACK",
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM temp.t"), 51);
+    execute(
+        pair.destination,
+        "BEGIN; CREATE TEMP TABLE newer(x); ROLLBACK",
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM temp.t"), 51);
+}
+
+#[test]
+fn backup_temp_destination_cancellation_and_source_change() {
+    let pair = Pair::new(false);
+    execute(
+        pair.destination,
+        "CREATE TEMP TABLE previous(x,b); INSERT INTO temp.previous VALUES(7,zeroblob(80000))",
+    );
+    let start = || {
+        BackupHandle(unsafe {
+            sqlite::sqlite3_backup_init(
+                pair.destination,
+                c"temp".as_ptr(),
+                pair.source,
+                c"main".as_ptr(),
+            )
+        })
+    };
+    let backup = start();
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(
+        scalar(pair.destination, c"SELECT length(b) FROM temp.previous"),
+        80000
+    );
+    execute(
+        pair.destination,
+        "INSERT INTO temp.previous VALUES(8,x'00')",
+    );
+    let backup = start();
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7");
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM temp.t"), 52);
+    // Reuse page numbers beyond the smaller replacement's end.
+    execute(
+        pair.destination,
+        "CREATE TEMP TABLE later(x); INSERT INTO temp.later VALUES(zeroblob(160000))",
+    );
+    assert_eq!(
+        scalar(pair.destination, c"SELECT length(x) FROM temp.later"),
+        160000
+    );
+}
+
+#[test]
+fn backup_temp_destination_empty_source_and_readonly_main() {
+    let pair = Pair::new(true);
+    execute(
+        pair.destination,
+        "CREATE TEMP TABLE previous(x); INSERT INTO temp.previous VALUES(7)",
+    );
+    let backup = BackupHandle(unsafe {
+        sqlite::sqlite3_backup_init(
+            pair.destination,
+            c"temp".as_ptr(),
+            pair.source,
+            c"temp".as_ptr(),
+        )
+    });
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(0), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(
+        scalar(pair.destination, c"SELECT count(*) FROM temp.sqlite_schema"),
+        0
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM main.old"), 99);
+    execute(
+        pair.destination,
+        "CREATE TEMP TABLE later(x); INSERT INTO temp.later VALUES(8)",
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM temp.later"), 8);
+}
+
+#[test]
+fn backup_temp_destination_refuses_active_transactions_and_page_size_mismatch() {
+    let pair = Pair::new(false);
+    execute(pair.destination, "PRAGMA temp.page_size=8192; CREATE TEMP TABLE previous(x); INSERT INTO temp.previous VALUES(7)");
+    for statement in [
+        "BEGIN; SELECT * FROM temp.previous",
+        "BEGIN; UPDATE temp.previous SET x=8",
+    ] {
+        execute(pair.destination, statement);
+        let backup = unsafe {
+            sqlite::sqlite3_backup_init(
+                pair.destination,
+                c"temp".as_ptr(),
+                pair.source,
+                c"main".as_ptr(),
+            )
+        };
+        assert!(backup.is_null());
+        assert_eq!(
+            unsafe { sqlite::sqlite3_errcode(pair.destination) },
+            sqlite::SQLITE_ERROR
+        );
+        execute(pair.destination, "ROLLBACK");
+    }
+    let backup = BackupHandle(unsafe {
+        sqlite::sqlite3_backup_init(
+            pair.destination,
+            c"temp".as_ptr(),
+            pair.source,
+            c"main".as_ptr(),
+        )
+    });
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(-1), sqlite::SQLITE_READONLY);
+    assert_eq!(backup.finish(), sqlite::SQLITE_READONLY);
+    assert_eq!(scalar(pair.destination, c"SELECT x FROM temp.previous"), 7);
+    execute(pair.destination, "UPDATE temp.previous SET x=9");
 }
 
 #[test]
@@ -853,7 +1017,13 @@ fn backup_bounded_local_updates_preserve_progress_and_refresh_copied_records() {
     assert_eq!(backup.finish(), sqlite::SQLITE_OK);
     assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 52);
     assert_eq!(scalar(pair.destination, c"SELECT v FROM wr"), 78);
-    assert_eq!(scalar(pair.destination, c"SELECT count(*) FROM t INDEXED BY sqlite_autoindex_t_1 WHERE v=43"), 1);
+    assert_eq!(
+        scalar(
+            pair.destination,
+            c"SELECT count(*) FROM t INDEXED BY sqlite_autoindex_t_1 WHERE v=43"
+        ),
+        1
+    );
 }
 
 #[test]
@@ -880,7 +1050,10 @@ fn backup_local_schema_changes_refresh_at_zero_budget_and_cancel_atomically() {
     let pair = Pair::new(false);
     let backup = BackupHandle::new(&pair);
     assert_eq!(backup.step(2), sqlite::SQLITE_OK);
-    execute(pair.source, "CREATE TABLE added(x); INSERT INTO added VALUES(8); DROP TABLE wr");
+    execute(
+        pair.source,
+        "CREATE TABLE added(x); INSERT INTO added VALUES(8); DROP TABLE wr",
+    );
     let pages = scalar(pair.source, c"PRAGMA page_count");
     assert_eq!(backup.step(0), sqlite::SQLITE_OK);
     assert_eq!(backup.counters(), (pages - 2, pages));
@@ -891,7 +1064,13 @@ fn backup_local_schema_changes_refresh_at_zero_budget_and_cancel_atomically() {
     assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
     assert_eq!(backup.finish(), sqlite::SQLITE_OK);
     assert_eq!(scalar(pair.destination, c"SELECT x FROM added"), 8);
-    assert_eq!(scalar(pair.destination, c"SELECT count(*) FROM sqlite_schema WHERE name='wr'"), 0);
+    assert_eq!(
+        scalar(
+            pair.destination,
+            c"SELECT count(*) FROM sqlite_schema WHERE name='wr'"
+        ),
+        0
+    );
 }
 
 #[test]

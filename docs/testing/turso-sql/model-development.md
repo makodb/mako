@@ -1,5 +1,31 @@
 # Develop SQL against the logical storage model
 
+For routine edits after frontend and SQLite setup, run `bash ci/sql.sh dev
+<test-filter>` inside the build container. Omit the filter for the SQL and C API
+component batch. This uses the production adapter over the shared KV mock,
+retains one Cargo feature configuration, and fails if no tests match. It reuses
+the installed frontend and oracle; patch reconstruction, lint and native tests
+belong to checkpoint commands. See [setup and commands](../../../sql/README.md).
+
+The mock implements `mako_kv::Backend` and `Session` in
+`crates/mako-kv/tests/support/memory_backend.rs`. `Database::new` accepts this
+provider through the same interface as the runtime. The path under test is
+Turso, the production SQL adapter, logical trees, staged transactions, then
+MemoryBackend. No Mako process, native storage engine or RPC is needed.
+
+Recent retained runs separate the costs. The first TEMP-destination backup
+regression took 2.94 seconds overall, including 2.72 seconds of compilation and
+0.04 seconds executing the failing test. The preceding component checkpoint
+passed 114 tests in 34.28 seconds of execution; compilation and lint brought
+the command to 127.79 seconds. These are different selections, not a measured
+speedup for equivalent coverage. The subsequent native/TEMP destination checks
+are recorded in the [backup evidence](catalog-transfer.md#native-and-temp-backup-destinations).
+
+The development command's warm check passed
+`backup_temp_source_copies_raw_tables_indexes_and_schema` in 1.33 seconds
+overall. It also propagated the unfinished TEMP-destination regression's
+failure and rejected a filter matching no tests. Bash syntax validation passes.
+
 Patch 0124 moves the existing in-memory backend into
 `testing/logical-model/mod.rs` in the pinned frontend. The logical SQL tests,
 the allocation-failure target and the new C API tests share this implementation.

@@ -47,6 +47,35 @@ if ! grep -q '^rustc 1.97.1 ' "$run_dir/compiler.log"; then
     echo 'Use the Mako Rust 1.97.1 toolchain' >&2
     exit 1
 fi
+
+# The edit/test loop uses the installed frontend and one combined feature set.
+# Keep patch reconstruction, oracle builds and native qualification in other modes.
+if [[ "${1:-core}" == dev ]]; then
+    if [[ $# -gt 2 || "${2:-}" == -* ]]; then
+        echo 'Usage: bash ci/sql.sh dev [test-filter]' >&2
+        exit 2
+    fi
+    if [[ ! -f "$root/build_sql/turso/core/Cargo.toml" ]]; then
+        echo 'Prepare the frontend first: python3 scripts/sql/prepare_turso.py' >&2
+        exit 1
+    fi
+    export MAKO_SQLITE_ORACLE="${MAKO_SQLITE_ORACLE:-$sql_build_dir/sqlite-oracle/sqlite3}"
+    if [[ ! -x "$MAKO_SQLITE_ORACLE" ]]; then
+        echo 'Prepare SQLite once with: bash ci/sql.sh adapter-model-capi' >&2
+        exit 1
+    fi
+    echo 'sql: development tests against the installed frontend and KV mock'
+    run dev cargo test --locked --manifest-path sql/Cargo.toml \
+        -p mako-sql -p mako-sql-capi --no-default-features \
+        --lib --test model "${@:2}" -- --test-threads=1
+    if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed;' "$run_dir/dev.log"; then
+        echo 'No tests matched the filter' >&2
+        exit 1
+    fi
+    grep -E 'Finished |test result:' "$run_dir/dev.log"
+    echo "sql: development tests PASS; $run_dir"
+    exit 0
+fi
 run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
 
 case "${1:-core}" in
@@ -330,6 +359,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

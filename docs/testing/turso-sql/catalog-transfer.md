@@ -309,3 +309,63 @@ The 146-patch frontend reconstructs commit
 MVCC sources remain unsupported. Native file-source local commits still restart;
 native streams resume by ordinal and can reread earlier records. Bounded I/O,
 async/allocation failures, private/URI opens and deserialization remain open.
+
+## Native and TEMP backup destinations
+
+Patch 0147 builds a private native image from the raw source records. It allocates
+the destination roots before rewriting schema root references, and appends records
+in their stored order without resolving functions or collations. The selected
+destination pager holds its write transaction across incremental steps and source
+restarts. Final installation journals each overwritten page before changing it
+and replaces page 1 last. Cancellation rolls back the admitted destination.
+
+The first TEMP destination test failed because the endpoint was unsupported.
+The initial implementation then exposed a logical-only cursor invalidation path,
+which is now conditional on the destination kind. A file-growth regression found
+stale cached pages beyond the smaller replacement's end. The importer now removes
+those pages from both the cache and dirty set before their numbers can be reused.
+TEMP descriptions reload at the next schema access; the loaded description also
+becomes the committed TEMP cache for later DDL rollback.
+
+SQLite integrity checks after further file growth exposed missing native
+auto-vacuum pointer-map updates. Native commit now reads schema roots through a
+resumable raw cursor and rebuilds child, overflow and free-page entries before
+preparing WAL frames. It does not invoke application callbacks during that work.
+Incremental mode also uses the shared root and pointer-map allocation path.
+Raw backup images mark their already-built maps current. This adds a full image
+traversal to commits that modify native auto-vacuum databases; incremental map
+maintenance and full native auto-vacuum behavior still need broader qualification.
+
+Seven pinned SQLite reference cases cover replacement, cancellation, source
+changes, empty sources, active destination readers/writers and page-size mismatch.
+The focused mock run passes 38 C API backup tests and three core API tests. The
+native-file destination test covers all three auto-vacuum modes, negative rowids,
+indexes, WITHOUT ROWID data, cookies, cancellation, source updates, a second
+connection, growth past a pointer-map boundary, savepoints, DDL rollback and reopen.
+Pinned SQLite reports valid final files and the expected contents.
+
+All 119 SQL/C API component tests pass. Strict lint initially rejected an
+unnecessary borrow in the new fixture. Removing it changed no SQL or expectation;
+the affected file test and strict SQL/C API/KV lint pass in 5.44 seconds. Two fresh
+RocksDB histories pass in 129.17 seconds including compilation. They cover both
+TEMP source ownership and Mako-to-TEMP-to-Mako transfer followed by Mako reopen.
+Source guards stayed unchanged during every run. The final identity check records
+the one test-only borrow change after the full component and native runs.
+
+The retained failures include two compiler type errors, one installed-source copy
+error, the cursor invalidation panic, cache-growth panic and pointer-map integrity
+failure. Two fixture revisions incorrectly assumed schema-version assignment was
+enabled, first in native Turso and then in the SQLite shell. The final fixture is
+created by pinned SQLite with shell defensive mode explicitly disabled and checks
+its starting cookie. Failed native-file fixtures remain in the build container;
+no failed Mako runtime history was created by this batch.
+
+The 147-patch series reconstructs commit
+`0d18fe9640114b569f882d2240565e0927e4deab`, tree
+`25d204f5b29458e0ec39f2d9d21f5474ab992612`. Mainline was fetched and remains an
+ancestor at `5f36c3724663a60540a3df29ffc55f6249da082b`.
+Native destinations reconstruct physical allocation rather than preserving the
+source's exact pages and free-page geometry. Native MVCC, local file-source progress,
+bounded I/O, allocation/I/O failures, private/URI opens and deserialization remain
+open. Public C API opens still use registered Mako names; direct native file and
+memory endpoints are exercised through the core API.

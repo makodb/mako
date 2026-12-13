@@ -2,6 +2,77 @@ use super::*;
 use turso_core::backup::{Backup, BackupStep};
 
 #[test]
+fn temp_backup_destination_roundtrips_to_mako_and_survives_reopen() {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let source_db = Database::new(backend.clone(), 1, [133; 16]);
+    let destination_db = Database::new(backend.clone(), 1, [134; 16]);
+    source_db.initialize().unwrap();
+    destination_db.initialize().unwrap();
+    let source = source_db.connect().unwrap();
+    let destination = destination_db.connect().unwrap();
+    source
+        .execute("CREATE TABLE t(v INTEGER UNIQUE,b); INSERT INTO t VALUES(7,zeroblob(20000))")
+        .unwrap();
+    destination.execute("CREATE TABLE main_only(x); INSERT INTO main_only VALUES(99); CREATE TEMP TABLE old(x); INSERT INTO temp.old VALUES(88)").unwrap();
+    let start = || {
+        Backup::new(
+            destination.frontend().clone(),
+            "temp",
+            source.frontend().clone(),
+            "main",
+        )
+        .unwrap()
+    };
+    let mut backup = start();
+    assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+    backup.finish().unwrap();
+    drop(backup);
+    assert_eq!(integers(&destination, "SELECT x FROM temp.old"), [vec![88]]);
+    let mut backup = start();
+    assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+    source.execute("UPDATE t SET v=8").unwrap();
+    assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+    backup.finish().unwrap();
+    drop(backup);
+    assert_eq!(
+        integers(&destination, "SELECT v,length(b) FROM temp.t"),
+        [vec![8, 20000]]
+    );
+    assert_eq!(
+        integers(&destination, "SELECT x FROM main_only"),
+        [vec![99]]
+    );
+    destination
+        .execute("BEGIN; CREATE TEMP TABLE later(x); ROLLBACK; UPDATE temp.t SET v=9")
+        .unwrap();
+    let mut backup = Backup::new(
+        source.frontend().clone(),
+        "main",
+        destination.frontend().clone(),
+        "temp",
+    )
+    .unwrap();
+    assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+    backup.finish().unwrap();
+    drop(backup);
+    drop(source);
+    drop(destination);
+    drop(source_db);
+    drop(destination_db);
+    let backend = Arc::try_unwrap(backend).unwrap_or_else(|_| panic!("backup retained backend"));
+    let source_db = Database::new(Arc::new(backend.reopen()), 1, [133; 16]);
+    let source = source_db.connect().unwrap();
+    assert_eq!(
+        integers(&source, "SELECT v,length(b) FROM t"),
+        [vec![9, 20000]]
+    );
+    assert_eq!(
+        query(&source, "PRAGMA integrity_check"),
+        [vec![json!("ok")]]
+    );
+}
+
+#[test]
 fn publication_receipt_matches_a_fresh_native_catalog_capture() {
     use mako_kv::{AliasCapture, SqlScope, staged::{Limits, StagedSession}};
     let backend = support::Cluster::new_sql();

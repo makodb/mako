@@ -19,16 +19,20 @@ bash ci/sql.sh adapter-model-corpus
 
 These commands use the real SQL adapter and logical trees through
 `mako_kv::Backend`, with no Mako node, RocksDB, Masstree or RPC dependency.
-For an edit/test loop after setup, run a focused test directly:
+After setup, use the development command for an edit/test loop:
 
 ```sh
-cargo test --locked --manifest-path sql/Cargo.toml -p mako-sql \
-    --no-default-features --test model failed_statement_and_nested_savepoint
+bash ci/sql.sh dev failed_statement_and_nested_savepoint
+bash ci/sql.sh dev
 ```
 
-For changes shared by SQL and its C API, test both packages in one Cargo command.
-This lets Cargo use one combined frontend feature configuration. After the
-`adapter-model-capi` setup has built the pinned SQLite shell and shared library:
+The optional filter selects tests in both SQL and C API packages. An unmatched
+filter fails. This mode reuses the installed frontend, SQLite oracle and Cargo
+cache. It does not reconstruct the patch series, build the oracle, run lint or
+start Mako. It reports build and test timings separately in its log. Source
+verification and broader qualification remain part of the checkpoint commands.
+Both packages use one combined frontend feature configuration to avoid rebuilds
+caused by alternating package selections. The equivalent direct command is:
 
 ```sh
 export MAKO_SQLITE_ORACLE=/build/sqlite-oracle/sqlite3
