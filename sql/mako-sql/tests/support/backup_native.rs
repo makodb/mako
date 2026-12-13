@@ -128,6 +128,64 @@ fn retained_backup_source(policy: mako_sql::JournalPolicy) {
 }
 
 #[test]
+fn temp_backup_source_preserves_writer_ownership_and_survives_mako_reopen() {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let source_db = Database::new(backend.clone(), 1, [131; 16]);
+    let destination_db = Database::new(backend.clone(), 1, [132; 16]);
+    source_db.initialize().unwrap();
+    destination_db.initialize().unwrap();
+    let source = source_db.connect().unwrap();
+    let destination = destination_db.connect().unwrap();
+    source.execute("CREATE TEMP TABLE t(v INTEGER UNIQUE,b BLOB); INSERT INTO temp.t VALUES(7,zeroblob(20000)); BEGIN; UPDATE temp.t SET v=8").unwrap();
+    destination
+        .execute("CREATE TABLE old(x); INSERT INTO old VALUES(99)")
+        .unwrap();
+    let mut backup = Backup::new(
+        destination.frontend().clone(),
+        "main",
+        source.frontend().clone(),
+        "temp",
+    )
+    .unwrap();
+    assert!(matches!(backup.step(1), Err(turso_core::LimboError::Busy)));
+    source.execute("COMMIT").unwrap();
+    assert!(matches!(backup.step(2).unwrap(), BackupStep::More));
+    source.execute("BEGIN; UPDATE temp.t SET v=9").unwrap();
+    assert!(matches!(backup.step(1), Err(turso_core::LimboError::Busy)));
+    let other = destination_db.connect().unwrap();
+    assert!(matches!(
+        other.execute("INSERT INTO old VALUES(1)"),
+        Err(turso_core::LimboError::Busy)
+    ));
+    source.execute("COMMIT").unwrap();
+    assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+    assert_eq!(backup.remaining(), backup.page_count() - 1);
+    assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+    backup.finish().unwrap();
+    drop(backup);
+    assert_eq!(
+        integers(&destination, "SELECT v,length(b) FROM t"),
+        [vec![9, 20000]]
+    );
+    assert_eq!(
+        query(&destination, "PRAGMA integrity_check"),
+        [vec![json!("ok")]]
+    );
+    drop(other);
+    drop(source);
+    drop(destination);
+    drop(source_db);
+    drop(destination_db);
+    let backend = Arc::try_unwrap(backend).unwrap_or_else(|_| panic!("backup retained backend"));
+    let destination_db = Database::new(Arc::new(backend.reopen()), 1, [132; 16]);
+    let destination = destination_db.connect().unwrap();
+    assert_eq!(
+        integers(&destination, "SELECT v,length(b) FROM t"),
+        [vec![9, 20000]]
+    );
+}
+
+#[test]
 fn local_backup_updates_preserve_progress_but_foreign_interleaving_restarts() {
     let backend = Arc::new(support::Cluster::new_sql());
     let source_db = Database::new(backend.clone(), 1, [125; 16]);

@@ -15,6 +15,9 @@ mod vacuum;
 #[path = "support/vacuum_into_model.rs"]
 mod vacuum_into;
 
+#[path = "support/backup_source_model.rs"]
+mod backup_source;
+
 fn database() -> (Arc<MemoryBackend>, Database) {
     let backend = Arc::new(MemoryBackend::new([1]));
     let database = Database::new(backend.clone(), 1, [7; 16]);

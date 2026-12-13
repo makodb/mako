@@ -1,0 +1,601 @@
+From 500470e3537b07628d2a6255aef6992c66cf17d6 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 21:40:43 +0000
+Subject: [PATCH] core: export native and temp backup sources as raw records
+
+---
+ core/backup.rs                       |  66 +++---
+ core/backup_source.rs                | 312 +++++++++++++++++++++++++++
+ core/storage/pager.rs                |  12 ++
+ docs/sql-reference/compatibility.mdx |  21 +-
+ 4 files changed, 370 insertions(+), 41 deletions(-)
+ create mode 100644 core/backup_source.rs
+
+diff --git a/core/backup.rs b/core/backup.rs
+index 74ff0d5f7..4aaf46c45 100644
+--- a/core/backup.rs
++++ b/core/backup.rs
+@@ -7,6 +7,10 @@ use crate::sync::{atomic::Ordering, Arc};
+ use crate::util::IOExt;
+ use crate::{Connection, LimboError, Result, IO};
+ 
++#[path = "backup_source.rs"]
++mod source;
++use source::Source;
++
+ pub enum BackupStep {
+     More,
+     Done,
+@@ -94,10 +98,11 @@ impl Backup {
+         }
+         self.source.check_logical_connection()?;
+         self.destination.check_logical_connection()?;
+-        if self.source.is_in_write_tx() {
++        let source = Source::new(&self.source, self.source_id)?;
++        if self.source.is_in_write_tx() || source.is_writing() {
+             return Err(LimboError::Busy);
+         }
+-        if let Err(error) = self.copy(pages) {
++        if let Err(error) = self.copy(pages, &source) {
+             if matches!(error, LimboError::Busy | LimboError::BusySnapshot) {
+                 // An import error cancels its earlier batches. A retry must
+                 // start a complete candidate, including records already read.
+@@ -152,29 +157,18 @@ impl Backup {
+         Ok(BackupStep::Done)
+     }
+ 
+-    fn copy(&mut self, pages: i32) -> Result<()> {
+-        let source = self.source.logical_catalog(self.source_id).ok_or_else(|| {
+-            LimboError::InvalidArgument("native backup source is not implemented".into())
+-        })?;
++    fn copy(&mut self, pages: i32, source: &Source) -> Result<()> {
+         let destination = self
+             .destination
+             .logical_catalog(self.destination_id)
+             .ok_or_else(|| {
+                 LimboError::InvalidArgument("native backup destination is not implemented".into())
+             })?;
+-        let close_source = self.source.get_tx_state().no_btree_tx_open();
++        let close_source = source.begin()?;
+         let result = self.copy_view(pages, source, destination);
+         // Only release a source view acquired by this step. Existing SQL reads
+         // keep their transaction. Rollback avoids committing a read-only probe.
+-        let cleanup = if close_source {
+-            self.source
+-                .logical_session
+-                .as_ref()
+-                .expect("logical source")
+-                .rollback(false)
+-        } else {
+-            Ok(())
+-        };
++        let cleanup = source.release(close_source);
+         match (result, cleanup) {
+             (Err(error), _) | (_, Err(error)) => Err(error),
+             (Ok(()), Ok(())) => Ok(()),
+@@ -184,15 +178,14 @@ impl Backup {
+     fn copy_view(
+         &mut self,
+         pages: i32,
+-        source: Arc<dyn Catalog>,
++        source: &Source,
+         destination: Arc<dyn Catalog>,
+     ) -> Result<()> {
+-        let source_io = self.source.db.io.clone();
+-        source_io.block(|| source.begin(false))?;
++        let source_io = source.io();
+         if self.destination.is_readonly(self.destination_id) {
+             return Err(LimboError::ReadOnly);
+         }
+-        let snapshot = source_io.block(|| source.snapshot_identity())?;
++        let snapshot = source.snapshot_identity()?;
+         let previous = self
+             .transfer
+             .as_ref()
+@@ -225,7 +218,7 @@ impl Backup {
+             }
+         }
+         if self.transfer.is_none() {
+-            let mut metadata = source_io.block(|| source.export_metadata())?;
++            let mut metadata = source.export_metadata()?;
+             if !self.destination_admitted {
+                 destination.page_size(Some(metadata.page_size))?;
+                 self.destination_attempt = true;
+@@ -249,7 +242,7 @@ impl Backup {
+             if mode.mode == "wal" && destination.page_size(None)? != metadata.page_size {
+                 return Err(LimboError::ReadOnly);
+             }
+-            self.page_count = source_io.block(|| source.page_count())?;
++            self.page_count = source.page_count()?;
+             self.remaining = self.page_count;
+             let cookie = (self.destination_cookie.expect("destination schema cookie") as i32)
+                 .wrapping_add(1) as i64;
+@@ -279,7 +272,7 @@ impl Backup {
+             transfer.copy(
+                 &source_io,
+                 self.destination.db.io.as_ref(),
+-                source.as_ref(),
++                source,
+                 snapshot.as_ref(),
+                 refresh.min(transfer.left),
+             )?;
+@@ -303,7 +296,7 @@ impl Backup {
+         transfer.copy(
+             &source_io,
+             self.destination.db.io.as_ref(),
+-            source.as_ref(),
++            source,
+             snapshot.as_ref(),
+             budget,
+         )?;
+@@ -378,7 +371,7 @@ impl Transfer {
+         &mut self,
+         source_io: &Arc<dyn IO>,
+         destination_io: &dyn IO,
+-        source: &dyn Catalog,
++        source: &Source,
+         snapshot: &dyn SnapshotIdentity,
+         mut budget: u64,
+     ) -> Result<()> {
+@@ -388,8 +381,7 @@ impl Transfer {
+         while self.tree < self.metadata.trees.len() {
+             let tree = self.metadata.trees[self.tree];
+             if self.stream.is_none() {
+-                let mut stream =
+-                    source_io.block(|| source.open_record_stream(tree.root, tree.index))?;
++                let mut stream = source.open_record_stream(tree.root, tree.index)?;
+                 source_io.block(|| stream.resume(snapshot))?;
+                 self.stream = Some(stream);
+             }
+@@ -438,26 +430,27 @@ impl Transfer {
+ 
+ struct PendingRecord {
+     source: RawRecord,
+-    header: [u8; 9],
+-    copied_header: [u8; 9],
++    header: [u8; 10],
++    copied_header: [u8; 10],
+     header_len: usize,
+     header_offset: usize,
+     payload: Vec<u8>,
+ }
+ impl PendingRecord {
+     fn new(source: RawRecord) -> Self {
+-        let mut header = [0; 9];
++        let mut header = [0; 10];
+         let header_len = if let Some(rowid) = source.rowid {
+             header[0] = 1;
+-            header[1..].copy_from_slice(&rowid.to_be_bytes());
+-            9
++            // Match SQLite's compact rowid size. Fixed-width accounting can
++            // exceed the physical allocation of a source with many small rows.
++            1 + crate::storage::sqlite3_ondisk::write_varint(&mut header[1..], rowid as u64)
+         } else {
+             1
+         };
+         Self {
+             source,
+             header,
+-            copied_header: [0; 9],
++            copied_header: [0; 10],
+             header_len,
+             header_offset: 0,
+             payload: Vec::new(),
+@@ -487,8 +480,11 @@ impl PendingRecord {
+     }
+     fn finish(&mut self) -> RawRecord {
+         assert!(self.complete());
+-        let rowid = (self.copied_header[0] != 0)
+-            .then(|| i64::from_be_bytes(self.copied_header[1..].try_into().expect("copied rowid")));
++        let rowid = (self.copied_header[0] != 0).then(|| {
++            crate::storage::sqlite3_ondisk::read_varint(&self.copied_header[1..self.header_len])
++                .expect("copied rowid")
++                .0 as i64
++        });
+         RawRecord {
+             rowid,
+             record: crate::types::ImmutableRecord::from_bin_record(std::mem::take(
+diff --git a/core/backup_source.rs b/core/backup_source.rs
+new file mode 100644
+index 000000000..15d99dac6
+--- /dev/null
++++ b/core/backup_source.rs
+@@ -0,0 +1,312 @@
++//! Raw backup reads from logical catalogs and private/native pagers.
++use std::collections::BTreeSet;
++
++use crate::storage::btree::{BTreeCursor, CursorTrait};
++use crate::storage::logical::{
++    AutoVacuumMode, Catalog, Cookie, ImportMetadata, ImportTree, RawRecord, RecordStream,
++    SnapshotIdentity,
++};
++use crate::storage::pager::Pager;
++use crate::storage::sqlite3_ondisk::TextEncoding;
++use crate::sync::{Arc, Weak};
++use crate::types::{IOResult, IOResultOr};
++use crate::util::IOExt;
++use crate::{Connection, LimboError, Numeric, Result, Value, IO};
++
++pub(super) enum Source {
++    Logical {
++        connection: Arc<Connection>,
++        catalog: Arc<dyn Catalog>,
++    },
++    Native(Arc<Pager>),
++}
++
++impl Source {
++    pub fn new(connection: &Arc<Connection>, database: usize) -> Result<Self> {
++        if let Some(catalog) = connection.logical_catalog(database) {
++            return Ok(Self::Logical {
++                connection: connection.clone(),
++                catalog,
++            });
++        }
++        if connection.mv_store_for_db(database).is_some() {
++            return Err(LimboError::InvalidArgument(
++                "MVCC backup source is not implemented".into(),
++            ));
++        }
++        Ok(Self::Native(
++            connection.get_pager_from_database_index(&database)?,
++        ))
++    }
++
++    pub fn io(&self) -> Arc<dyn IO> {
++        match self {
++            Self::Logical { connection, .. } => connection.db.io.clone(),
++            Self::Native(pager) => pager.io.clone(),
++        }
++    }
++
++    /// Return whether this step acquired a read that it must release.
++    pub fn begin(&self) -> Result<bool> {
++        match self {
++            Self::Logical {
++                connection,
++                catalog,
++            } => {
++                let owned = connection.get_tx_state().no_btree_tx_open();
++                if let Err(error) = connection.db.io.block(|| catalog.begin(false)) {
++                    // A provider can fail after starting its read attempt.
++                    // Preserve the same cleanup ownership as a failed copy.
++                    let _ = self.release(owned);
++                    return Err(error);
++                }
++                Ok(owned)
++            }
++            Self::Native(pager) => {
++                let owned = pager.wal.as_ref().is_none_or(|wal| !wal.holds_read_lock());
++                if owned {
++                    pager.begin_read_tx()?;
++                }
++                Ok(owned)
++            }
++        }
++    }
++
++    pub fn is_writing(&self) -> bool {
++        match self {
++            Self::Logical { .. } => false,
++            Self::Native(pager) => {
++                pager.holds_write_lock() || (!pager.has_wal() && pager.has_modified_transaction())
++            }
++        }
++    }
++
++    pub fn release(&self, owned: bool) -> Result<()> {
++        if !owned {
++            return Ok(());
++        }
++        match self {
++            Self::Logical { connection, .. } => connection
++                .logical_session
++                .as_ref()
++                .expect("logical source")
++                .rollback(false),
++            Self::Native(pager) => {
++                pager.end_read_tx();
++                Ok(())
++            }
++        }
++    }
++
++    pub fn snapshot_identity(&self) -> Result<Arc<dyn SnapshotIdentity>> {
++        match self {
++            Self::Logical {
++                connection,
++                catalog,
++            } => connection.db.io.block(|| catalog.snapshot_identity()),
++            Self::Native(pager) => Ok(Arc::new(NativeSnapshot::new(pager))),
++        }
++    }
++
++    pub fn page_count(&self) -> Result<u32> {
++        match self {
++            Self::Logical {
++                connection,
++                catalog,
++            } => connection.db.io.block(|| catalog.page_count()),
++            Self::Native(pager) => pager
++                .io
++                .block(|| pager.with_header(|header| header.database_size.get())),
++        }
++    }
++
++    pub fn export_metadata(&self) -> Result<ImportMetadata> {
++        match self {
++            Self::Logical {
++                connection,
++                catalog,
++            } => connection.db.io.block(|| catalog.export_metadata()),
++            Self::Native(pager) => native_metadata(pager),
++        }
++    }
++
++    pub fn open_record_stream(&self, root: i64, index: bool) -> Result<Box<dyn RecordStream>> {
++        match self {
++            Self::Logical {
++                connection,
++                catalog,
++            } => connection
++                .db
++                .io
++                .block(|| catalog.open_record_stream(root, index)),
++            Self::Native(pager) => Ok(Box::new(NativeStream::new(pager.clone(), root, index))),
++        }
++    }
++}
++
++struct NativeSnapshot {
++    pager: Weak<Pager>,
++    generation: (u64, u64),
++}
++impl NativeSnapshot {
++    fn new(pager: &Arc<Pager>) -> Self {
++        Self {
++            pager: Arc::downgrade(pager),
++            generation: pager.backup_image_generation(),
++        }
++    }
++}
++impl SnapshotIdentity for NativeSnapshot {
++    fn same(&self, other: &dyn SnapshotIdentity) -> bool {
++        (other as &dyn std::any::Any)
++            .downcast_ref::<Self>()
++            .is_some_and(|other| {
++                Weak::ptr_eq(&self.pager, &other.pager) && self.generation == other.generation
++            })
++    }
++}
++
++struct NativeStream {
++    pager: Arc<Pager>,
++    root: i64,
++    index: bool,
++    snapshot: NativeSnapshot,
++    next: u64,
++    cursor: Option<BTreeCursor>,
++}
++impl NativeStream {
++    fn new(pager: Arc<Pager>, root: i64, index: bool) -> Self {
++        let snapshot = NativeSnapshot::new(&pager);
++        Self {
++            pager,
++            root,
++            index,
++            snapshot,
++            next: 0,
++            cursor: None,
++        }
++    }
++    fn check(&self) -> Result<()> {
++        if self
++            .pager
++            .wal
++            .as_ref()
++            .is_some_and(|wal| !wal.holds_read_lock())
++            || !self.snapshot.same(&NativeSnapshot::new(&self.pager))
++        {
++            return Err(LimboError::BusySnapshot);
++        }
++        Ok(())
++    }
++}
++impl RecordStream for NativeStream {
++    fn resume(&mut self, snapshot: &dyn SnapshotIdentity) -> IOResultOr<()> {
++        self.check()?;
++        if !self.snapshot.same(snapshot) {
++            return Err(LimboError::BusySnapshot.into());
++        }
++        // Pages may have been evicted since the preceding step released its
++        // reader. Rebuild the position by ordinal, without collation callbacks.
++        self.cursor = None;
++        Ok(IOResult::Done(()))
++    }
++
++    fn next_record(&mut self) -> IOResultOr<Option<RawRecord>> {
++        self.check()?;
++        let io = &self.pager.io;
++        if self.cursor.is_none() {
++            let mut cursor = BTreeCursor::new(self.pager.clone(), self.root, 0);
++            io.block(|| cursor.rewind())?;
++            for _ in 0..self.next {
++                io.block(|| cursor.next())?;
++            }
++            self.cursor = Some(cursor);
++        }
++        let cursor = self.cursor.as_mut().expect("positioned source stream");
++        let Some(record) = io.block(|| {
++            cursor
++                .record()
++                .map(|result| result.map(|record| record.cloned()))
++        })?
++        else {
++            return Ok(IOResult::Done(None));
++        };
++        let rowid = if self.index {
++            None
++        } else {
++            io.block(|| cursor.rowid())?
++        };
++        io.block(|| cursor.next())?;
++        self.next += 1;
++        Ok(IOResult::Done(Some(RawRecord { rowid, record })))
++    }
++}
++
++fn native_metadata(pager: &Arc<Pager>) -> Result<ImportMetadata> {
++    let io = &pager.io;
++    let header = io.block(|| pager.with_header(|header| *header))?;
++    let mut roots = BTreeSet::from([1]);
++    let mut schema = NativeStream::new(pager.clone(), 1, false);
++    while let Some(row) = io.block(|| schema.next_record())? {
++        let values = row.record.get_values_owned()?;
++        let Some(Value::Numeric(Numeric::Integer(root))) = values.get(3) else {
++            return Err(LimboError::Corrupt("invalid schema root page".into()));
++        };
++        if *root > 0 && !roots.insert(*root) {
++            return Err(LimboError::Corrupt("duplicate schema root page".into()));
++        }
++    }
++    let mut trees = Vec::new();
++    for root in roots {
++        let index = if root == 1 {
++            false
++        } else {
++            let (page, completion) = io.block(|| pager.read_page(root))?;
++            if let Some(completion) = completion {
++                crate::types::IOCompletions(completion).wait(io.as_ref())?;
++            }
++            !page.get_contents().page_type()?.is_table()
++        };
++        let mut cursor = BTreeCursor::new(pager.clone(), root, 0);
++        let records = io.block(|| cursor.count())? as u64;
++        trees.push(ImportTree {
++            root,
++            index,
++            records,
++        });
++    }
++    let encoding = match header.text_encoding {
++        TextEncoding::Unset | TextEncoding::Utf8 => 1,
++        TextEncoding::Utf16Le => 2,
++        TextEncoding::Utf16Be => 3,
++        _ => return Err(LimboError::Corrupt("invalid source encoding".into())),
++    };
++    Ok(ImportMetadata {
++        trees,
++        page_size: header.page_size.get(),
++        // Physical SQLite pages and logical allocation units have different
++        // layouts. Let the destination account for the imported records.
++        allocated_pages: None,
++        auto_vacuum: if header.vacuum_mode_largest_root_page.get() == 0 {
++            AutoVacuumMode::None
++        } else if header.incremental_vacuum_enabled.get() != 0 {
++            AutoVacuumMode::Incremental
++        } else {
++            AutoVacuumMode::Full
++        },
++        cookies: vec![
++            (Cookie::SchemaVersion, header.schema_cookie.get().into()),
++            (
++                Cookie::DatabaseFormat,
++                i64::from(header.schema_format.get().max(1)),
++            ),
++            (
++                Cookie::DefaultPageCacheSize,
++                header.default_page_cache_size.get().into(),
++            ),
++            (Cookie::DatabaseTextEncoding, encoding),
++            (Cookie::UserVersion, header.user_version.get().into()),
++            (Cookie::ApplicationId, header.application_id.get().into()),
++        ],
++    })
++}
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index f8e40473c..ff7daa75c 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -1732,6 +1732,8 @@ pub struct Pager {
+     /// itself cannot tell whether a page was dirtied in a time window,
+     /// because spills shrink it.
+     pages_dirtied_count: AtomicU64,
++    /// Distinguishes images recaptured after another native connection writes.
++    backup_read_generation: AtomicU64,
+     subjournal: RwLock<Option<Subjournal>>,
+     savepoints: Arc<RwLock<Vec<Savepoint>>>,
+     commit_info: RwLock<CommitInfo>,
+@@ -2045,6 +2047,7 @@ impl Pager {
+             dirty_pages: Arc::new(RwLock::new(RoaringBitmap::new())),
+             transaction_modified: AtomicBool::new(false),
+             pages_dirtied_count: AtomicU64::new(0),
++            backup_read_generation: AtomicU64::new(0),
+             subjournal: RwLock::new(None),
+             savepoints: Arc::new(RwLock::new(Vec::new())),
+             commit_info: RwLock::new(CommitInfo {
+@@ -3529,6 +3532,8 @@ impl Pager {
+         self.application_wal_opened.store(true, Ordering::Release);
+         let changed = wal.begin_read_tx()?;
+         if changed {
++            let previous = self.backup_read_generation.fetch_add(1, Ordering::Relaxed);
++            assert_ne!(previous, u64::MAX, "backup image generation exhausted");
+             // Someone else changed the database -> assume our page cache is invalid (this is default SQLite behavior, we can probably do better with more granular invalidation)
+             self.clear_page_cache(false);
+             // Invalidate cached schema cookie to force re-read on next access
+@@ -4176,6 +4181,13 @@ impl Pager {
+         self.pages_dirtied_count.load(Ordering::Relaxed)
+     }
+ 
++    pub(crate) fn backup_image_generation(&self) -> (u64, u64) {
++        (
++            self.backup_read_generation.load(Ordering::Relaxed),
++            self.pages_dirtied_count(),
++        )
++    }
++
+     pub fn wal_state(&self) -> Result<WalState> {
+         self.check_native_storage()?;
+         let Some(wal) = self.wal.as_ref() else {
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 87d9768be..a87bde602 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -263,9 +263,11 @@ unimplemented.
+ 
+ ## Online backup
+ 
+-The five `sqlite3_backup_*` functions support logical source and destination
+-catalogs whose providers implement raw transfer, snapshot identity and scoped
+-writer reservations. Backup retains destination writer ownership across steps,
++The five `sqlite3_backup_*` functions support logical destination catalogs whose
++providers implement raw transfer and scoped writer reservations. Sources can be
++logical catalogs with snapshot identities, TEMP databases, or native pagers.
++Native sources export stored records and root page types without parsing schema
++SQL or invoking application collations. Backup retains destination writer ownership across steps,
+ releases source views acquired by each step, and preserves a source transaction
+ already held by the caller. An unfinished backup rolls back its destination.
+ Known commit conflicts can be retried; uncertain completion remains fenced.
+@@ -287,9 +289,16 @@ transaction has the same effect. Empty/read-only rollbacks and ordinary nested
+ savepoint rollbacks preserve progress. Source-triggered restarts retain the
+ destination writer reservation.
+ 
+-Compatibility is partial. Source views with inherited committed overlays do not
+-yet have equivalent-image provenance and can still restart. Native and TEMP
+-endpoints remain unsupported. Large records are
++Providers can preserve logical source identities through retained committed
++overlays and certified successor transactions. Native source changes currently
++restart the copy, including changes through the source connection. This matches
++SQLite's TEMP and private-memory behavior; local file-source continuation still
++needs work. Native page counts describe source pages; logical destinations
++recompute allocation for their own record layout.
++
++Compatibility is partial. Native and TEMP destinations and native MVCC sources
++remain unsupported. Native record streams resume by ordinal without application
++comparisons; resuming can reread earlier records. Large records are
+ read and staged as complete records, so a step's copied-byte budget does not yet
+ bound all storage I/O. Allocation failures, asynchronous provider retries and
+ physical SQLite page accounting need further work.
+-- 
+2.43.0
+

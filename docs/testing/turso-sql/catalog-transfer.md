@@ -272,3 +272,40 @@ Mainline was fetched and remains an ancestor at
 `5f36c3724663a60540a3df29ffc55f6249da082b`. The frontend remains at patch 0145.
 Native/TEMP endpoints, bounded large-record I/O, async/allocation failures and
 deserialization remain open.
+
+## TEMP and native backup sources
+
+Patch 0146 reads native B-tree roots and records directly into the logical
+importer. Schema records supply root IDs; page types identify tables and indexes.
+This avoids SQL execution and application collation callbacks during transfer.
+Source counters describe physical source pages. The logical destination computes
+allocation for its own layout instead of copying physical free-page geometry.
+
+The first TEMP source regression failed because the endpoint was unsupported.
+Further mock tests exposed fixed-width rowid accounting that exceeded a compact
+source's allocation, acceptance of a TEMP-only private writer, and loss of the
+destination reservation on a source Busy result. Compact varint accounting and
+an early writer check fix those failures. Six pinned SQLite cases confirm the
+TEMP source behavior, including Busy, local-update restart and empty completion.
+
+The component gate passes 114 SQL/C API tests and strict owned lint. The 34 backup
+C API cases include raw indexes, WITHOUT ROWID data, large values, 4,000 compact
+rows, custom collations, cancellation and empty sources. Two core API model cases
+use native file/memory sources and the production Mako adapter with MemoryBackend;
+they verify foreign-write refresh and preservation of a held source reader.
+The first file-source assertion incorrectly assumed UPDATE preserved the physical
+page count. Its corrected expectation uses the new source allocation; the failed
+fixture remains at `/tmp/mako-backup-native-source-2406624` in the build container.
+
+Two fresh RocksDB histories pass. One covers TEMP-to-Mako writer ownership,
+source restart, final contents, integrity and reopen. The other rechecks logical
+incremental backup and preserved allocation with the compact record accounting.
+The final component and native source guards match the current inputs.
+
+The 146-patch frontend reconstructs commit
+`500470e3537b07628d2a6255aef6992c66cf17d6`, tree
+`7b37801f55bce13c47d3fec8e5600d704c0d89bd`. Mainline remains an ancestor at
+`5f36c3724663a60540a3df29ffc55f6249da082b`. Native/TEMP destinations and native
+MVCC sources remain unsupported. Native file-source local commits still restart;
+native streams resume by ordinal and can reread earlier records. Bounded I/O,
+async/allocation failures, private/URI opens and deserialization remain open.

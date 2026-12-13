@@ -178,8 +178,18 @@ recapturing the changed source restarts the backup. The 16-case SQLite compariso
 29 backup API model tests, 107 affected component tests and four fresh native
 histories pass. This change uses the existing 145-patch frontend.
 
-Compatibility remains partial. Next implement native/TEMP backup endpoints and
-deserialization.
+Patch 0146 adds TEMP and native-pager backup sources. Raw B-tree traversal feeds
+the existing logical importer without parsing schema SQL or calling application
+collations. TEMP writer contention preserves destination ownership; source
+changes restart the copy. Five new C API model cases and two native-source model
+cases cover compact rows, raw indexes, empty images, cancellation, source refresh
+and held readers. The 114-test component gate and two fresh Mako histories pass,
+including TEMP-to-Mako backup followed by reopen. Public Mako C API opens still
+require registered names; native file/memory source checks use the core API.
+
+Compatibility remains partial. Next implement native/TEMP backup destinations
+and deserialization. Native file-source changes currently restart even for local
+commits; preserving their progress and native MVCC sources remain open.
 Large records are buffered and staged
 as complete records; copied-byte budgets do not bound all storage I/O yet.
 Provider allocation counts are not physical SQLite page counts. Async retries,

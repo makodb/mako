@@ -56,6 +56,199 @@ impl Drop for Pair {
 }
 
 #[test]
+fn backup_temp_source_copies_raw_tables_indexes_and_schema() {
+    let pair = Pair::new(false);
+    execute(pair.source, "CREATE TEMP TABLE copied(v INTEGER UNIQUE,b BLOB); INSERT INTO temp.copied(rowid,v,b) VALUES(-7,42,zeroblob(20000)),(1007,9,x'00ff'); CREATE TEMP TABLE primary_rows(k TEXT PRIMARY KEY,v) WITHOUT ROWID; INSERT INTO temp.primary_rows VALUES('key',77); CREATE TEMP TABLE dense(v); WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000) INSERT INTO temp.dense SELECT x FROM n; PRAGMA temp.user_version=321");
+    let pages = scalar(pair.source, c"PRAGMA temp.page_count");
+    let backup = BackupHandle(unsafe {
+        sqlite::sqlite3_backup_init(
+            pair.destination,
+            c"main".as_ptr(),
+            pair.source,
+            c"temp".as_ptr(),
+        )
+    });
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 2, pages));
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 3, pages));
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM copied"), 51);
+    assert_eq!(
+        scalar(pair.destination, c"SELECT rowid FROM copied WHERE v=42"),
+        -7
+    );
+    assert_eq!(
+        scalar(pair.destination, c"SELECT length(b) FROM copied WHERE v=42"),
+        20000
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT v FROM primary_rows"), 77);
+    assert_eq!(
+        scalar(pair.destination, c"SELECT count(*) FROM dense"),
+        2000
+    );
+    assert_eq!(scalar(pair.destination, c"PRAGMA user_version"), 321);
+    assert_eq!(scalar(pair.source, c"SELECT sum(v) FROM main.t"), 51);
+}
+
+#[test]
+fn backup_temp_source_handles_compact_rowid_records() {
+    let pair = Pair::new(false);
+    execute(pair.source, "CREATE TEMP TABLE compact(v); WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4000) INSERT INTO temp.compact SELECT 0 FROM n");
+    let backup = BackupHandle(unsafe {
+        sqlite::sqlite3_backup_init(
+            pair.destination,
+            c"main".as_ptr(),
+            pair.source,
+            c"temp".as_ptr(),
+        )
+    });
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(
+        scalar(pair.destination, c"SELECT count(*) FROM compact"),
+        4000
+    );
+}
+
+#[test]
+fn backup_temp_source_rejects_private_writes_and_restarts_after_commit() {
+    let pair = Pair::new(false);
+    execute(pair.source, "CREATE TEMP TABLE copied(v,b); INSERT INTO temp.copied VALUES(7,zeroblob(20000)); BEGIN; UPDATE temp.copied SET v=8");
+    let backup = BackupHandle(unsafe {
+        sqlite::sqlite3_backup_init(
+            pair.destination,
+            c"main".as_ptr(),
+            pair.source,
+            c"temp".as_ptr(),
+        )
+    });
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(2), sqlite::SQLITE_BUSY);
+    execute(pair.source, "COMMIT");
+    let pages = scalar(pair.source, c"PRAGMA temp.page_count");
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    let owner = pair.backend.active_writers();
+    execute(pair.source, "BEGIN; UPDATE temp.copied SET v=9");
+    assert_eq!(backup.step(1), sqlite::SQLITE_BUSY);
+    assert_eq!(pair.backend.active_writers(), owner);
+    execute(pair.source, "COMMIT");
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 1, pages));
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT v FROM copied"), 9);
+}
+
+#[test]
+fn backup_temp_source_cancellation_and_empty_source_preserve_connection_state() {
+    for empty in [false, true] {
+        let pair = Pair::new(false);
+        if !empty {
+            execute(
+                pair.source,
+                "CREATE TEMP TABLE copied(v,b); INSERT INTO temp.copied VALUES(7,zeroblob(20000))",
+            );
+        }
+        let backup = BackupHandle(unsafe {
+            sqlite::sqlite3_backup_init(
+                pair.destination,
+                c"main".as_ptr(),
+                pair.source,
+                c"temp".as_ptr(),
+            )
+        });
+        assert!(!backup.0.is_null());
+        assert_eq!(
+            backup.step(if empty { 0 } else { 1 }),
+            if empty {
+                sqlite::SQLITE_DONE
+            } else {
+                sqlite::SQLITE_OK
+            }
+        );
+        assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+        if empty {
+            assert_eq!(
+                scalar(pair.destination, c"SELECT count(*) FROM sqlite_schema"),
+                0
+            );
+        } else {
+            assert_eq!(scalar(pair.destination, c"SELECT x FROM old"), 99);
+        }
+        execute(
+            pair.source,
+            "CREATE TEMP TABLE later(x); INSERT INTO temp.later VALUES(7)",
+        );
+        assert_eq!(scalar(pair.source, c"SELECT sum(v) FROM main.t"), 51);
+    }
+}
+
+#[test]
+fn backup_temp_source_never_calls_application_collations() {
+    unsafe extern "C" fn compare(
+        context: *mut std::ffi::c_void,
+        na: i32,
+        a: *const std::ffi::c_void,
+        nb: i32,
+        b: *const std::ffi::c_void,
+    ) -> i32 {
+        let calls = unsafe { &mut *context.cast::<usize>() };
+        *calls += 1;
+        let a = unsafe { std::slice::from_raw_parts(a.cast::<u8>(), na as usize) };
+        let b = unsafe { std::slice::from_raw_parts(b.cast::<u8>(), nb as usize) };
+        b.cmp(a) as i32
+    }
+    let pair = Pair::new(false);
+    let mut calls = 0usize;
+    assert_eq!(
+        unsafe {
+            sqlite::sqlite3_create_collation_v2(
+                pair.source,
+                c"reverse".as_ptr(),
+                1,
+                (&mut calls as *mut usize).cast(),
+                Some(compare),
+                None,
+            )
+        },
+        sqlite::SQLITE_OK
+    );
+    execute(pair.source, "CREATE TEMP TABLE copied(v TEXT); CREATE INDEX temp.by_v ON copied(v COLLATE reverse); WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<512) INSERT INTO temp.copied SELECT printf('%05d',x) FROM n");
+    calls = 0;
+    let backup = BackupHandle(unsafe {
+        sqlite::sqlite3_backup_init(
+            pair.destination,
+            c"main".as_ptr(),
+            pair.source,
+            c"temp".as_ptr(),
+        )
+    });
+    assert!(!backup.0.is_null());
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(calls, 0);
+    assert_eq!(
+        unsafe {
+            sqlite::sqlite3_create_collation_v2(
+                pair.destination,
+                c"reverse".as_ptr(),
+                1,
+                (&mut calls as *mut usize).cast(),
+                Some(compare),
+                None,
+            )
+        },
+        sqlite::SQLITE_OK
+    );
+    assert_eq!(scalar(pair.destination, c"SELECT cast(v AS INTEGER) FROM copied INDEXED BY by_v ORDER BY v COLLATE reverse LIMIT 1"), 512);
+}
+
+#[test]
 fn backup_finish_without_step_preserves_destination_and_releases_source() {
     let pair = Pair::new(false);
     unsafe {
