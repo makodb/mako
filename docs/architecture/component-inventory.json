@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "de9e0545ae2a5acb863d2233a504f36d2e69f2e49785fe06f897f634fc0d3264",
+  "source_sha256": "f745982c285544a79ecca334a865cfac37837361fc2eeab146b4189dd00be96b",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -146,14 +146,14 @@
     "mako-sql": {
       "path": "sql/mako-sql",
       "kind": "cargo",
-      "source": 2861,
-      "tests": 13767,
+      "source": 2862,
+      "tests": 13777,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 64,
-      "lines": 17196,
-      "nloc": 16628,
+      "lines": 17208,
+      "nloc": 16639,
       "pub_hits": 36,
       "out": [
         "mako-kv",
@@ -3817,11 +3817,11 @@
     {"path": "sql/mako-sql/src/lib.rs", "component": "mako-sql", "category": "source", "lines": 30, "nloc": 25, "pub_hits": 3},
     {"path": "sql/mako-sql/src/page_size.rs", "component": "mako-sql", "category": "source", "lines": 118, "nloc": 112, "pub_hits": 0},
     {"path": "sql/mako-sql/src/record.rs", "component": "mako-sql", "category": "source", "lines": 28, "nloc": 27, "pub_hits": 0},
-    {"path": "sql/mako-sql/src/session.rs", "component": "mako-sql", "category": "source", "lines": 1077, "nloc": 1062, "pub_hits": 17},
+    {"path": "sql/mako-sql/src/session.rs", "component": "mako-sql", "category": "source", "lines": 1078, "nloc": 1063, "pub_hits": 17},
     {"path": "sql/mako-sql/src/sqlite.rs", "component": "mako-sql", "category": "source", "lines": 87, "nloc": 86, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/differential.rs", "component": "mako-sql", "category": "tests", "lines": 1475, "nloc": 1441, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/distributed.rs", "component": "mako-sql", "category": "tests", "lines": 473, "nloc": 461, "pub_hits": 0},
-    {"path": "sql/mako-sql/tests/model.rs", "component": "mako-sql", "category": "tests", "lines": 169, "nloc": 161, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/model.rs", "component": "mako-sql", "category": "tests", "lines": 180, "nloc": 171, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/native.rs", "component": "mako-sql", "category": "tests", "lines": 1354, "nloc": 1294, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/replication.rs", "component": "mako-sql", "category": "tests", "lines": 906, "nloc": 892, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/analyze.rs", "component": "mako-sql", "category": "tests", "lines": 61, "nloc": 58, "pub_hits": 0},

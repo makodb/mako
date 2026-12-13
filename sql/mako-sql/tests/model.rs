@@ -165,5 +165,16 @@ fn record_database() -> Database {
     database().1
 }
 
+#[test]
+fn locale_names_require_application_registration() {
+    let (_, db) = database();
+    let conn = db.connect().unwrap();
+    for name in ["en", "fr-FR", "en-US-u-kf-upper"] {
+        let sql = format!("SELECT 'a'='A' COLLATE \"{name}\"");
+        assert!(conn.execute(&sql).is_err(), "unregistered {name}");
+    }
+    assert_eq!(integers(&conn, "SELECT 'a'='A' COLLATE NOCASE"), [vec![1]]);
+}
+
 #[path = "support/large_records.rs"]
 mod large_records;

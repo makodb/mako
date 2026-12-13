@@ -430,3 +430,15 @@ See the [disabled-index evidence](../../docs/testing/turso-sql/collations.md#dis
 The final tree also passes core, binding, logical-model, production-adapter
 model and lint checks. All 24 new comparisons pass on standalone Turso. Native
 Mako collation qualification remains separate.
+
+Patch 0133 requires registered locale names in SQLite C handles, resolves
+compound ordering through the application registry, and supports custom
+collations in DISTINCT through a temporary ordered index. REINDEX retains
+registered-name lookup after comparator removal. Core users can retain the
+implicit ICU extension; Mako disables it on its connections. All 222 C mock
+comparisons and 299 affected SQL corpus cases pass. See the
+[locale/DISTINCT checkpoint](../../docs/testing/turso-sql/collations.md#locale-registration-and-custom-distinct).
+The shared frontend model also propagates comparison errors without partially
+removing rows. Its 279 logical tests, nineteen C API/model tests and 307 corpus
+cases pass. The 133-patch series reconstructs
+`0dc28cba2a1c11994571e4acb4febcda734533ac`.

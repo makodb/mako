@@ -340,6 +340,22 @@ passed five cases, then failed at the first database open in
 `schema-collation/5`, before collation registration or SQL execution. Its
 frozen history has eleven CRC-valid journal entries and retains the metadata
 read's durable abort. Seven fresh diagnostic attempts passed; they do not
-explain or close the original failure. RocksDB execution and the unattempted
-Masstree suites continue from captured binaries. No failed history is reopened.
+explain or close the original failure. A second Masstree batch passed 25
+unattempted cases before catalog initialization reported a saved commit with
+a participant completion RPC timeout. Its history is also frozen. All 213
+RocksDB cases passed using unchanged captured binaries and inputs, in 52.6
+minutes of execution including cluster startup and shutdown per case.
+No failed history is reopened.
 See [the evidence hashes](native-c-fixture-runner-logs.sha256).
+
+The next frontend batch used the mock while those native checks ran. Locale
+registration and custom DISTINCT now pass all 222 C comparisons with 1,496
+observations in 8.70 seconds, plus 299 affected SQL corpus cases in 7.36 seconds.
+No native cluster was needed for either edit/test loop. See the
+[locale and DISTINCT checkpoint](collations.md#locale-registration-and-custom-distinct).
+
+An additional indexed-query fault test exposed a panic in the frontend model's
+comparison wrapper. The model now returns comparison errors and preserves rows
+when a removal fails. The updated backend passes 279 logical tests and nineteen
+C API/model tests. These include its shared sort/heap controls and a cursor
+state regression. The production adapter's MemoryBackend is unchanged.

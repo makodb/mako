@@ -507,3 +507,79 @@ model tests. Strict binding lint passes. `sql-collation-factory-integration-01.j
 binds these results to the exported source. Mainline was already included;
 no Mako service was started. Locale auto-loading without a factory remains an
 upstream extension that needs SQLite compatibility work.
+
+## Locale registration and custom DISTINCT
+
+Patch 0133 requires application registration for locale-like names on the
+SQLite C API and Mako SQL connections. Previously, names such as `en` and
+`fr-FR` silently selected an ICU comparator. This could also make a reopened
+connection read a custom index using a different ordering. Core embeddings
+retain the ICU extension by default and can disable it per connection.
+Changing that policy invalidates prepared statements. Schema-only reads still
+work without a comparator; comparisons require registration.
+
+Compound SELECT ordering now resolves the application's comparator through
+the same lookup as ordinary ordering. `REINDEX` recognizes a registered name
+after its comparator has been removed and matches indexes by collation name.
+An actual index rebuild still requires an implementation.
+
+Custom collations now work with SELECT DISTINCT and distinct aggregate
+arguments. Ordered input compares adjacent keys. Unordered input uses an
+execution-local ordered index, because an arbitrary application comparator
+does not provide a compatible hash. This preserves mixed numeric/NULL/blob
+keys, multi-column keys, repeated groups and correlated subqueries. Comparison
+errors propagate through both paths.
+
+All nine new C cases fail against patch 0132 and pass after these changes.
+They cover three locale names and UTF-8/UTF-16LE/UTF-16BE comparators with table
+and indexed scans. The complete 222-case selection matches SQLite across
+1,496 observations in 8.70 seconds of model execution. The original locale
+fixture also exposed the DISTINCT refusal and deleted-name REINDEX mismatch;
+the intermediate failed comparisons are retained.
+
+The affected checks pass 279 logical model tests, seventeen collation core
+tests, twenty C binding tests, nineteen frontend C API/model tests, nine
+production adapter tests and six production C API/model tests. All 299 cases
+in the DISTINCT, COLLATE, REINDEX and compound-ORDER-BY SQL files pass through
+the production adapter mock in 7.36 seconds. Strict binding and owned SQL
+lint pass. The initial focused logical invocation selected zero tests because
+its exact filter omitted the module; the corrected invocation runs and passes
+the new comparison-error test. That zero-test run is not qualification.
+
+Expanding that test to an indexed DISTINCT scan exposed an `unwrap` in the
+frontend test backend's comparator. The backend now propagates decoding and
+comparison errors through sorting, cursor movement, inserts and deletes. It
+finishes comparisons before removing rows. The original panic is retained;
+the corrected case and a cursor-state regression pass. The counts above
+include six reused fallible-sort/heap tests and the new cursor regression.
+Six statement-mark allocation-failure checks also pass. This backend change
+does not alter the production adapter's MemoryBackend or its C comparisons.
+The updated frontend model passes 307 affected and smoke corpus cases in
+65.13 seconds. Its whole-image operations make the 3,000-row duplicate-spill
+case take 61.91 seconds; the production-adapter model remains the faster path
+for that workload.
+
+The integration collation selection passes eighteen cases and finds a stale
+typed-value test that expected an internal sorter sequence comparison. Ordered
+compound queries now merge their inputs. The corrected test requires no text
+comparison and checks that numeric 9.5 sorts before 10; it passes on a focused
+rerun. The remaining eighteen results are reused because production code did
+not change. Earlier tests that rejected custom schema collations or DISTINCT
+now verify supported results.
+
+All 213 cases in the preceding 132-patch collation batch pass on RocksDB,
+using unchanged captured binaries and inputs. Native qualification remains
+incomplete on Masstree. A second run passed 25 unattempted cases before catalog
+initialization returned an unknown outcome with saved Commit and a participant
+completion RPC deadline. No SQL observations ran in that failed case. The
+original history and a verified copy are frozen. Read-only decoding finds six
+CRC-valid journal entries, including coordinator Commit/Complete and the
+peer's PrepareWriter. SST data and live RPC events were not inspected; the
+transport failure's cause is still unknown. Passing fresh attempts do not
+close either retained startup failure. UTF-16 database encoding and the wider
+SQLite compatibility/recovery gates remain open.
+
+The [evidence hashes](locale-distinct-logs.sha256) identify the comparisons,
+component checks and preserved native failure.
+The 133-patch series reconstructs `0dc28cba2a1c11994571e4acb4febcda734533ac`,
+matching the tested installed source.

@@ -265,5 +265,32 @@
     "paths": 2,
     "guard": null,
     "void": false
+  },
+  {
+    "name": "locale-registration",
+    "file": "sqlite3_locale_registration_tests.c",
+    "modes": {
+      "0": 39,
+      "1": 39,
+      "2": 39
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "distinct-collation",
+    "file": "sqlite3_distinct_collation_tests.c",
+    "modes": {
+      "0": 8,
+      "1": 8,
+      "2": 8,
+      "3": 8,
+      "4": 8,
+      "5": 8
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

@@ -125,6 +125,21 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Patch 0133 makes Mako and the SQLite C API require registrations for locale
+names and adds custom collations to DISTINCT and distinct aggregates. It also
+uses registered comparators for compound ordering and preserves REINDEX name
+lookup after removal. All 222 C comparisons match SQLite through the mock,
+covering 1,496 observations. The 299 affected SQL corpus cases, 279 logical
+models, binding/core checks and fifteen production adapter/C API model cases
+pass. See the [locale and DISTINCT evidence](../testing/turso-sql/collations.md#locale-registration-and-custom-distinct).
+
+The native 132-patch collation batch passes all 213 RocksDB cases, with two
+retained Masstree startup failures.
+The second identifies a participant completion RPC timeout after saved Commit.
+Its history is frozen, with no SQL replay or outcome assumption. Diagnose the
+runtime failure while continuing the remaining frontend/API work with the mock.
+Full SQLite compatibility and native recovery qualification remain incomplete.
+
 Patch 0132 adds the UTF-8/UTF-16 collation creation and factory APIs. Callbacks
 can register comparators, replace themselves and execute nested SQL without
 holding compiler locks. All 213 C cases match SQLite through the production
@@ -139,8 +154,8 @@ captured binaries. The first Masstree selection stopped at a database-open
 failure before SQL execution; its history is frozen and the cause remains open.
 The remaining native comparisons run independently of frontend development.
 See the [native fixture workflow](../testing/turso-sql/model-development.md#native-integration-from-the-same-c-fixtures).
-Preserve the earlier frozen reader restart failure too. UTF-16 database encoding and locale auto-loading
-without a factory remain open compatibility work. See the
+Preserve the earlier frozen reader restart failure too. UTF-16 database encoding
+remains open compatibility work. See the
 [factory API evidence](../testing/turso-sql/collations.md#collation-registration-and-factory-apis).
 
 Patch 0131 keeps missing-collation index failures in connection-local planning

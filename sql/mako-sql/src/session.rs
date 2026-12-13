@@ -231,6 +231,7 @@ impl Database {
                     .last_error
                     .clone(),
             })?;
+        frontend.set_implicit_locale_collations(false);
         Ok(Connection { frontend, session })
     }
     pub fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
