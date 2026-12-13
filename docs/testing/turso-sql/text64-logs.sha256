@@ -26,3 +26,7 @@ c373f53f7ee2d8d9189199dc21d86f0b79219ecf60e92a5afc0a9f87911e6e4f  logs/sql-text6
 72f7cdaa1745667d76a8553a4a5c74ca14008f070612f6c626d066bab06c10fb  logs/sql-text64-c-regressions-02.json
 c2f6ab24a816d0d97c61f33f125ff26a3e4048b1ebb0bd44d8e560e4d9e49a1b  logs/sql-text64-edit-07.json
 df4ac66c6dd34a69c885f3a3f57d6a5935bfd16b98320fa1ccd623096a116b0b  logs/sql-text64-provider-edit-01.json
+6b5c2e200ec24203fb497b92b1bd17ab3f8fc6e13c6dcc126441f64f88ab9926  logs/sql-text64-bom-memory-before-01.json
+89813f7b9bf872c8b54bb83ccd71983f7159db4fcd387ae4fd7972c7ca122fbd  logs/sql-text64-bom-copy-memory-before-01.json
+8c0ea826b4d8babe768dc163edb5b4af3e9ece597e04ebe9ee7465e73bfc47f0  logs/sql-text64-bom-preparation-01.json
+70eabf404c464a8ce6b43a337e9e7a74fee0d7d552dc30eeb1ba38627b7d412d  logs/sql-text64-bom-edit-01.json

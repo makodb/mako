@@ -78,6 +78,20 @@ pending; the standalone close/reopen results do not establish runtime restart
 coverage. A final frontend edit adds Rust reexports for the two C functions and
 maintains the nested and storage fixtures, without changing function bodies.
 
+A later memory check covers the allocation needed to remove a byte-order mark.
+With a 160 MiB input under the same 384 MiB ceiling, both SQLite builds copy
+and release the custom input before conversion fails. The candidate releases it
+later, producing four differences. With a 240 MiB input, copying itself fails:
+SQLite releases custom input and leaves a NULL binding. The candidate retains
+the original input, producing five differences. Both probe records retain all sixty observations
+and every difference. This is a newly identified integration blocker.
+
+A separate draft, `/build/turso-text64-bom-draft`, now distinguishes copying from
+conversion. It releases original ownership at the copy attempt, keeps a successful
+copy when conversion fails, and leaves NULL after a failed copy. Its source record
+is `sql-text64-bom-edit-01.json`; it has not been compiled or qualified. The native
+run continues on frozen edit 07 and cannot close these allocation failures.
+
 The behavioral oracle remains pinned to SQLite 3.50.4. Current online
 [binding documentation](https://www.sqlite.org/c3ref/bind_blob.html) and
 [result documentation](https://www.sqlite.org/c3ref/result_blob.html) describe
