@@ -1,4 +1,4 @@
-//! Describe a failed local wait without retaining request keys or values.
+//! Describe failed local and remote waits without retaining request keys or values.
 use crate::wire::*;
 use std::{
     sync::mpsc,
@@ -59,6 +59,7 @@ impl Context {
         context
     }
 
+    #[cfg(any(feature = "runtime-storage", test))]
     pub(crate) fn receive(
         self,
         receiver: &mpsc::Receiver<Reply>,
@@ -75,6 +76,26 @@ impl Context {
                 self.action, self.transaction, self.sequence, start.elapsed().as_millis(), timeout.as_millis(),
             ))
         })
+    }
+
+    pub(crate) fn receive_remote(
+        self,
+        receiver: &mpsc::Receiver<Result<Reply>>,
+        endpoint: &str,
+        timeout: Duration,
+        remaining: Duration,
+    ) -> Result<Reply> {
+        let start = Instant::now();
+        receiver.recv_timeout(remaining).map_err(|error| {
+            let reason = match error {
+                mpsc::RecvTimeoutError::Timeout => "RPC deadline elapsed",
+                mpsc::RecvTimeoutError::Disconnected => "RPC reply channel disconnected",
+            };
+            Error::new(ErrorCode::Transport, format!(
+                "{reason}; action={}; transaction={:?}; sequence={:?}; endpoint={endpoint}; waited_ms={}; timeout_ms={}; remaining_ms={}",
+                self.action, self.transaction, self.sequence, start.elapsed().as_millis(), timeout.as_millis(), remaining.as_millis(),
+            ))
+        })?
     }
 }
 
@@ -221,5 +242,77 @@ mod tests {
         assert_eq!(context.action, "transaction.lock_read_view");
         assert_eq!(context.transaction, Some(id));
         assert_eq!(context.sequence, None);
+    }
+
+    #[test]
+    fn remote_sender_loss_is_not_reported_as_a_deadline() {
+        let (send, receive) = mpsc::sync_channel(1);
+        drop(send);
+        let error = Context::capture(&request())
+            .receive_remote(
+                &receive,
+                "127.0.0.1:1234",
+                Duration::from_secs(2),
+                Duration::from_secs(1),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Transport);
+        assert!(error.message.starts_with("RPC reply channel disconnected;"));
+        assert!(!error.message.contains("deadline elapsed"));
+        for field in [
+            "action=participant.begin",
+            "sequence=Some(9)",
+            "endpoint=127.0.0.1:1234",
+            "timeout_ms=2000",
+            "remaining_ms=1000",
+        ] {
+            assert!(error.message.contains(field), "{error}");
+        }
+    }
+
+    #[test]
+    fn remote_timeout_omits_keys_and_does_not_consume_a_late_reply() {
+        let mut request = request();
+        let Message::Participant(ref mut participant) = request else {
+            unreachable!()
+        };
+        participant.action = Action::Get {
+            access: Access {
+                table: TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                route: None,
+            },
+            key: b"private-sql-key".to_vec(),
+        };
+        let (send, receive) = mpsc::sync_channel(1);
+        let error = Context::capture(&request)
+            .receive_remote(&receive, "peer", Duration::from_secs(2), Duration::ZERO)
+            .unwrap_err();
+        assert!(error.message.starts_with("RPC deadline elapsed;"));
+        assert!(error.message.contains("action=participant.get"));
+        assert!(error.message.contains("incarnation: 17"));
+        assert!(!error.message.contains("private-sql-key"));
+        send.send(Ok(Reply::OpenStream(Ok(23)))).unwrap();
+        assert!(matches!(
+            receive.try_recv(),
+            Ok(Ok(Reply::OpenStream(Ok(23))))
+        ));
+    }
+
+    #[test]
+    fn remote_reply_errors_keep_their_code_and_message() {
+        let (send, receive) = mpsc::sync_channel(1);
+        send.send(Err(Error::new(
+            ErrorCode::Transport,
+            "SRPC reply failed: 17",
+        )))
+        .unwrap();
+        let error = Context::capture(&request())
+            .receive_remote(&receive, "peer", Duration::ZERO, Duration::ZERO)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Transport);
+        assert_eq!(error.message, "SRPC reply failed: 17");
     }
 }

@@ -140,6 +140,15 @@ Its history is frozen, with no SQL replay or outcome assumption. Diagnose the
 runtime failure while continuing the remaining frontend/API work with the mock.
 Full SQLite compatibility and native recovery qualification remain incomplete.
 
+Runtime RPC wait errors now identify the original request action, transaction,
+endpoint and timing budget, and distinguish deadline expiry from reply-channel
+loss. The retained saved-Commit failure points to the participant's nested
+coordinator decision lookup. A focused socket test verifies that its diagnostic
+survives the outer completion response. Fresh coordinator-restart histories
+exercise scoped writes and certified reads while a peer stays alive; they do
+not close the original failures. See the
+[startup RPC investigation](../testing/turso-sql/startup-rpc.md).
+
 Patch 0132 adds the UTF-8/UTF-16 collation creation and factory APIs. Callbacks
 can register comparators, replace themselves and execute nested SQL without
 holding compiler locks. All 213 C cases match SQLite through the production

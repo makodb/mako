@@ -5,6 +5,8 @@ use mako_kv::{Backend, Bound, ErrorKind};
 mod support;
 #[path = "support/sql_metadata.rs"]
 mod sql_metadata;
+#[path = "support/startup.rs"]
+mod startup;
 use support::Cluster;
 #[path = "support/reader_exclusion.rs"]
 mod reader_exclusion;

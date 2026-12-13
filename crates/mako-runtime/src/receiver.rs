@@ -18,8 +18,7 @@ use std::{
     time::Duration,
 };
 
-#[path = "local_call.rs"]
-mod local_call;
+use crate::local_call;
 
 enum WorkKind {
     Participant(Request),

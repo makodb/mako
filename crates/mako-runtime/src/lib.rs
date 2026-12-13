@@ -53,6 +53,7 @@ pub mod receiver;
 #[cfg(feature = "runtime-storage")]
 pub mod redis;
 pub mod redo;
+mod local_call;
 pub mod rpc;
 #[cfg(feature = "runtime-storage")]
 mod scan;
