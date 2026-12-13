@@ -46,6 +46,15 @@ allocation failures. Two patch-format failures and eight corpus setup errors
 remain retained with their corrections. The new C inventory declares all 128
 exported functions. See the [zero-BLOB evidence](../testing/turso-sql/zero-blobs.md).
 
+The next isolated candidate adds 64-bit text bindings and callback results.
+SQLite release/debug references agree on 11,344 bounded and Unicode observations.
+A thirty-observation memory probe exposes retained-binding and destructor timing
+differences after UTF-16 conversion fails. The correction preserves the input in
+the existing binding-owner slot and retains callback input until cleanup. All
+11,467 observations, 18 binding tests and strict binding lint now pass. Broader
+lifecycle, C regression, sanitizer and two-engine native gates remain open.
+See the [text API work and evidence](../testing/turso-sql/text64.md).
+
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate
 callbacks during schema retry. A full model run also exposed a selected-table
