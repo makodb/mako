@@ -155,7 +155,7 @@ impl Stage {
                     let stats = &cursor.scan.as_ref().expect("explain scan").stats;
                     result.insert("keysExamined", stats.keys as i64);
                     result.insert("seeks", stats.seeks as i64);
-                    result.insert("dupsTested", 0i64);
+                    result.insert("dupsTested", stats.duplicate_checks as i64);
                     result.insert("dupsDropped", stats.duplicates as i64);
                 }
                 Kind::Fetch(_) => {
@@ -182,10 +182,15 @@ impl Cursor {
         if self.plan_eof {
             return Ok(Stage::new(Kind::Eof, doc! {"stage":"EOF"}, None));
         }
-        if self.sort.is_some() || self.trial.is_some() || self.merge.is_some() || self.dedup {
-            return Err(Error::unsupported("explain for multikey, merge, trial or blocking-sort secondary plans is not implemented"));
+        if self.sort.is_some() || self.trial.is_some() || self.merge.is_some() {
+            return Err(Error::unsupported(
+                "explain for merge, trial or blocking-sort secondary plans is not implemented",
+            ));
         }
         let index = self.index.as_ref().expect("resolved explain index");
+        let multikey_paths = index.paths.as_ref().ok_or_else(|| {
+            Error::unsupported("explain requires recorded secondary multikey paths")
+        })?;
         let key = index
             .spec
             .get_document("key")
@@ -193,7 +198,7 @@ impl Cursor {
         let mut specification = doc! {
             "stage":"IXSCAN", "keyPattern":key.clone(),
             "indexName":index.spec.get_str("name").expect("normalized index name"),
-            "isMultiKey":false,
+            "isMultiKey":self.dedup,
             "isUnique":index.spec.get_bool("unique").unwrap_or(false),
             "isSparse":index.spec.get_bool("sparse").unwrap_or(false),
             "isPartial":index.spec.contains_key("partialFilterExpression"),
@@ -204,7 +209,15 @@ impl Cursor {
         if !self.bounds.components.iter().any(|field| field.hashed) {
             let paths: Document = key
                 .keys()
-                .map(|name| (name.clone(), Bson::Array(Vec::new())))
+                .zip(multikey_paths)
+                .map(|(name, offsets)| {
+                    let components: Vec<_> = name.split('.').collect();
+                    let paths = offsets
+                        .iter()
+                        .map(|offset| Bson::from(components[..=*offset].join_names(".")))
+                        .collect();
+                    (name.clone(), Bson::Array(paths))
+                })
                 .collect();
             specification.insert("multiKeyPaths", paths);
         }

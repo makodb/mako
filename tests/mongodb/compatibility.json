@@ -1912,14 +1912,20 @@
         "crates/mako-mongodb/src/secondary_explain.rs",
         "crates/mako-mongodb/src/secondary_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/secondary_explain.hex",
-        "tests/mongodb/secondary_explain_provenance.json"
+        "tests/mongodb/secondary_explain_provenance.json",
+        "tests/mongodb/index_multikey_explain_cases.py",
+        "tests/mongodb/index_multikey_explain_driver.mjs",
+        "crates/mako-mongodb/src/secondary_step.rs",
+        "crates/mako-mongodb/src/multikey_explain_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/multikey_explain.hex",
+        "tests/mongodb/multikey_explain_provenance.json"
       ],
       "gaps": [
-        "Broader secondary endpoints and predicates, covered and multikey secondary plans, secondary blocking sorts, and branch/trial/merge explanations",
+        "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, and branch/trial/merge explanations",
         "Explain for aggregate, count, distinct, update, delete, findAndModify and other commands",
         "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
-        "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar secondary scans, security and distributed execution",
+        "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar and multikey secondary scans, security and distributed execution",
         "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics"
       ]
     },
@@ -2405,7 +2411,12 @@
         "crates/mako-mongodb/src/secondary_explain.rs",
         "crates/mako-mongodb/src/secondary_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/secondary_explain.hex",
-        "tests/mongodb/secondary_explain_provenance.json"
+        "tests/mongodb/secondary_explain_provenance.json",
+        "tests/mongodb/index_multikey_explain_cases.py",
+        "tests/mongodb/index_multikey_explain_driver.mjs",
+        "crates/mako-mongodb/src/multikey_explain_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/multikey_explain.hex",
+        "tests/mongodb/multikey_explain_provenance.json"
       ]
     },
     "findAndModify": {
@@ -7840,7 +7851,8 @@
     "Hashed indexes add 6055 registered Python comparisons: 5947 command cases, 96 restart cases and 12 TTL-cycle checks. The candidate passes 414 distinct native tests, 81475 targeted Python checks and 94 Node scenarios. Failed-build progress diagnostics and nonbinary collation remain explicit gaps. Full registered expectations are 2020865 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/index_hashed_provenance.json.",
     "Count builtin repair adds 9624 registered Python comparisons, including controlled timestamp activation and deferred JS_SCOPE query errors. The candidate passes 415 distinct native tests, 67746 targeted Python comparisons, 14 protocol checks and 94 Node scenarios. Historical full-run count failures also reproduced on the hashed-index checkpoint after timestamp writes; fresh isolated passes did not establish a repair. Native group builtin preparation remains an explicit gap. Full registered expectations are 2030489 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/count_builtin_clock_provenance.json.",
     "Native group builtin preparation adds 7920 registered Python comparisons, including the entire previously failing 1152-case context matrix. The candidate passes 417 distinct native tests, 102837 targeted Python comparisons, 14 protocol checks and 94 Node scenarios. The 300 group baseline mismatches and 10 context baseline mismatches are repaired in the captured matrices. Full registered expectations are 2038409 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/group_builtin_provenance.json.",
-    "Scalar secondary find explain adds 3456 registered Python cases and one Node scenario with 222 explain requests. The candidate passes 418 distinct native tests, 16449 targeted Python comparisons, 14 protocol checks and 95 Node scenarios. Ordinary, sparse, partial and hashed bounds, collision FETCH predicates, skip placement and deterministic stage work are compared to MongoDB 8.0.38. Full expectations are 2041865 Python checks including 24 safety checks and 95 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/secondary_explain_provenance.json."
+    "Scalar secondary find explain adds 3456 registered Python cases and one Node scenario with 222 explain requests. The candidate passes 418 distinct native tests, 16449 targeted Python comparisons, 14 protocol checks and 95 Node scenarios. Ordinary, sparse, partial and hashed bounds, collision FETCH predicates, skip placement and deterministic stage work are compared to MongoDB 8.0.38. Full expectations are 2041865 Python checks including 24 safety checks and 95 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/secondary_explain_provenance.json.",
+    "Multikey secondary find explain adds 2592 registered Python cases and one Node scenario with 342 explain requests. The candidate passes 419 distinct native tests, 19989 targeted Python comparisons, 14 protocol checks and 96 Node scenarios. Ordinary, sparse and partial index paths and duplicate checks are compared to MongoDB 8.0.38 before and after deleting array records. Full expectations are 2044457 Python checks including 24 safety checks and 96 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/multikey_explain_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

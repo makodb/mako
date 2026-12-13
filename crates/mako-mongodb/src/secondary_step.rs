@@ -14,6 +14,7 @@ use crate::{
 pub(crate) struct Stats {
     pub keys: usize,
     pub seeks: usize,
+    pub duplicate_checks: usize,
     pub duplicates: usize,
 }
 
@@ -125,6 +126,7 @@ impl Scan {
         self.seek = false;
         slots.set(self.slot, key.clone())?;
         if let Some(seen) = &mut self.seen {
+            self.stats.duplicate_checks += 1;
             if !seen.insert(key[key.len() - 12..].to_vec())? {
                 self.stats.duplicates += 1;
                 return Ok(Step::NeedTime);

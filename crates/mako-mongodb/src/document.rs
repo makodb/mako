@@ -2719,3 +2719,7 @@ mod group_builtin_tests;
 #[cfg(test)]
 #[path = "secondary_explain_tests.rs"]
 mod secondary_explain_tests;
+
+#[cfg(test)]
+#[path = "multikey_explain_tests.rs"]
+mod multikey_explain_tests;

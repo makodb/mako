@@ -8035,3 +8035,39 @@ explain commands remain pending. The command inventory remains 40 partial and
 120 pending, with complete compatibility and the final audit still open. The full
 runner expects 2,041,865 Python checks including 24 safety checks and 95 Node
 scenarios; these are expectations, not a completed full-suite pass.
+
+
+## Multikey secondary find explain
+
+Single multikey find plans now report the stored array paths for ordinary,
+sparse and partial secondary indexes. Those paths remain marked after deleting
+array records or emptying the collection. The index scan counts duplicate checks
+after checking bounds and counts discarded duplicate records separately.
+Explain uses those counters during its actual scan.
+
+The 2,592-case Python matrix covers single and compound keys, nested array paths,
+null and missing fields, equality, ranges and disjoint points, pagination,
+computed projections and all three verbosity levels. It checks plans and work
+counts with array records present, after deleting them and after deleting every
+record. All cases pass in a native BSON replay and through live Python clients.
+The new Node scenario checks 324 explains across the same deletion states plus
+18 scans in ascending or descending order, sessions and cursor cleanup.
+Eleven deliberate comparator mutations fail, including changed multikey flags,
+path metadata and duplicate counters. Timings, yields, server/build metadata,
+engine parameters and cache/shape hashes remain outside the comparisons;
+raw replies are retained.
+
+Validation passes 419 distinct native tests, 19,989 targeted Python comparisons,
+14 protocol checks, Clippy and all 96 Node scenarios. The one focused native replay
+is excluded from the distinct total. A stalled whole-tree copy was stopped before
+any edits or build. Its replacement extracts the verified source archive and
+links unchanged workspace metadata to the sealed parent candidate. The production
+inputs themselves are separate files. Source and runtime evidence are recorded in
+`tests/mongodb/multikey_explain_provenance.json`.
+
+Covered plans, merge/trial explanations, blocking sorts, broader multikey query
+shapes and endpoints, failure/resource/cancellation audits and other explain
+commands remain pending. The command inventory remains 40 partial and 120 pending.
+Complete compatibility and the final inventory audit remain open. The full runner
+expects 2,044,457 Python checks including 24 safety checks and 96 Node scenarios;
+these are expectations, not a completed full-suite pass.
