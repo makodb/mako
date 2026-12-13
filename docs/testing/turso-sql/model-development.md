@@ -21,6 +21,14 @@ the command to 127.79 seconds. These are different selections, not a measured
 speedup for equivalent coverage. The subsequent native/TEMP destination checks
 are recorded in the [backup evidence](catalog-transfer.md#native-and-temp-backup-destinations).
 
+A later native-page backup regression took 2.55 seconds to compile and
+0.58 seconds to execute through `dev`. That test uses local native SQLite
+files, without a Mako process. The corresponding 120-test adapter/C API
+component batch took 16.42 seconds to execute and 47.41 seconds including
+builds and strict lint. Two targeted real-Mako checks took 130.88 seconds
+including their separate native build. These selections exercise different
+contracts; they are scheduling measurements, not equivalent-coverage benchmarks.
+
 The development command's warm check passed
 `backup_temp_source_copies_raw_tables_indexes_and_schema` in 1.33 seconds
 overall. It also propagated the unfinished TEMP-destination regression's

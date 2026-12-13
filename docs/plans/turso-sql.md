@@ -204,8 +204,17 @@ rollback, reopen and SQLite integrity checks. The frontend reconstructs commit
 `0d18fe9640114b569f882d2240565e0927e4deab`, tree
 `25d204f5b29458e0ec39f2d9d21f5474ab992612`.
 
-Compatibility remains partial. Native destinations rebuild physical allocation;
-exact native-to-native page copies and deserialization remain open.
+Patch 0148 copies native pages directly when neither endpoint uses a codec.
+It preserves free pages, record layout and auto-vacuum pointer maps, journals
+the original destination pages and installs the header last. One regression
+covers ordinary and incremental auto-vacuum images, exact cancellation,
+foreign source commits and held read snapshots. All 120 component tests and
+strict owned lint pass; two fresh RocksDB integration histories pass.
+The frontend reconstructs commit `98e4a624071cf13af8a6f8ac754a3382928a114a`,
+tree `e6cf8b6f3b2e0e42cb9d48b43565a08dc070c8d9`.
+
+Compatibility remains partial. Codec-converting destinations still rebuild
+physical allocation. Deserialization and private/URI opens remain open.
 Native file-source changes currently restart even for local
 commits; preserving their progress and native MVCC sources remain open.
 Large records are buffered and staged

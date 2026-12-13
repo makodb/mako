@@ -369,3 +369,39 @@ source's exact pages and free-page geometry. Native MVCC, local file-source prog
 bounded I/O, allocation/I/O failures, private/URI opens and deserialization remain
 open. Public C API opens still use registered Mako names; direct native file and
 memory endpoints are exercised through the core API.
+
+## Exact native page backups
+
+Patch 0148 preserves the physical image for native-to-native copies without
+encryption or external page codecs. Each step copies its page budget directly,
+including free pages and auto-vacuum pointer maps. Page 1 is buffered until the
+other pages have their original destination contents saved in the subjournal.
+The common replacement helper also serves the existing logical-to-native
+importer. Completion updates destination journal policy, schema cookie, format
+caches and commit bookkeeping; other source bytes remain unchanged.
+
+The regression failed before the change: its source had 296 pages and the rebuilt
+destination had 139. It now checks identical page contents, page and free-page
+counts, exact restoration on cancellation, foreign-source restart and retention
+of an existing source read snapshot. Both ordinary and incremental auto-vacuum
+fixtures pass, and pinned SQLite accepts the checkpointed destination files.
+The first expanded fixture run opened auto-vacuum sources read-only because the
+Turso option was omitted. The fixture now explicitly enables that option; its
+failed native-file directory remains in the build container. No failed Mako
+runtime history was created by this batch.
+
+All 120 SQL/C API component tests and strict owned SQL/C API/KV lint pass in
+47.41 seconds. Two fresh RocksDB histories pass in 130.88 seconds including
+compilation, covering TEMP source ownership and Mako/TEMP round trips with
+reopen through the shared replacement code. Both final source guards match the
+current inputs. The focused regression took 2.55 seconds to compile and 0.58
+seconds to execute without Mako.
+
+The 148-patch series reconstructs commit
+`98e4a624071cf13af8a6f8ac754a3382928a114a`, tree
+`e6cf8b6f3b2e0e42cb9d48b43565a08dc070c8d9`. Mainline was fetched and remains an
+ancestor at `5f36c3724663a60540a3df29ffc55f6249da082b`. Codec conversion still uses
+record reconstruction. Reserved-space changes, the locking-byte page, I/O and
+allocation failures need targeted coverage. Local native file-source writes
+still restart; private/URI opens, deserialization and final compatibility remain
+open.

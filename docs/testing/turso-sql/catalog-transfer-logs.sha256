@@ -224,3 +224,17 @@ ae4cf2fe2dfac37c3088540741e021372be2969ace30fa01c93c44dde54b5edd  /workspace/bui
 61430eb73c9ee34908add6fcd17fec2b7d30a9cff3dc2a080fbac98d669b45fa  /workspace/build_sql/probes/check_sql_backup_native_destination_lint_v1.py
 131319740507cb8c5d12db0f8863f2dc63bac5bc6e3df2b64616682067f6afd6  /workspace/build_sql/probes/sql_backup_frontend_147.json
 9edf2975f83b676310c37241b6febde6b353120133a2ef7367b7ef9142b8417a  /workspace/build_sql/probes/sql_backup_147_next.json
+6183e6a33fdd1bba57be7cd81cd8190df3f34f76a0dc5c739a21e58acdbb509f  /build/logs/sql-backup-native-pages-before-01.json
+ebcf8b69acc69c0e6e2a7b777de24914757da3b752b98075db0a9513b4be66b9  /workspace/build_sql/cold-artifacts/sql-backup-native-pages-before-01/command.log
+7dc5f9f8e4bd896bec0a98a8f5081b9cd475cd76052e8b5b77da9059c0b2ea64  /build/logs/sql-backup-native-pages-model-01.json
+e9760f7bf8b9aa63e5404ebecd646332542b4b8af5d7642a5b976aebf5f57600  /workspace/build_sql/cold-artifacts/sql-backup-native-pages-model-01/command.log
+8ecf1bf169bcca9568aed71067bb8ce485e6e176709da1acb310f6797785c141  /build/logs/sql-backup-native-pages-model-02.json
+03edee5033dcd675ec64769efd59940e40c90bfb7533cc188ebe8e04fc211fa6  /workspace/build_sql/cold-artifacts/sql-backup-native-pages-model-02/command.log
+139627e42ab5e68d7182b6f3f3801958ed9bb031798cf7cc99740a1ca4e99eb2  /build/logs/sql-backup-native-pages-model-03.json
+3ca3d506edd1746b06532a48cb12a91aa15e4e5aacf51f15f4fb36443afc941a  /workspace/build_sql/cold-artifacts/sql-backup-native-pages-model-03/command.log
+bc929e25fc2d3ca54266cf694cf33c76eb4d1246e1117a3d5d7d6dad37bc9acc  /build/logs/sql-backup-native-pages-components-01.json
+cadfd50b216e462ec05865a75a0e75ee79c94f6592e20ccb2a3ef09e39e4eca3  /workspace/build_sql/cold-artifacts/sql-backup-native-pages-components-01/command.log
+c5e8fc621c344f691d7c2b120f7faf2337f263f3a398d352902d68f209b1aa9d  /build/logs/sql-backup-native-pages-native-01.json
+1358b1066d69d30979bdee6b84c0d3252477435b716fa4fafae49405b133562e  /workspace/build_sql/cold-artifacts/sql-backup-native-pages-native-01/command.log
+f669450e4bf6ce2d38abd1c56c285d8e7712b777a2c806b0bb6283c50f3a720a  /workspace/build_sql/probes/sql_backup_frontend_148.json
+2f47ca274b5ce8e4f353d0d1c91bac3a2464e3bc9d760918fdcc163829a3413d  /workspace/build_sql/probes/sql_backup_148_next.json
