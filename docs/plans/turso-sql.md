@@ -93,8 +93,10 @@ verifies all ten failed histories and 2,270 captured C observations per engine
 against 2,279 expected observations. It records compatibility failure. A separate
 draft releases the diagnostic mutex during BLOB schema loading. It now passes
 all 335 standalone C cases and 2,823 observations, including the three former
-timeouts. Allocation, lint and sanitizer checks are running; native validation
-remains queued. A fresh diagnostic reproduces the reader
+timeouts. Six allocation-failure cases, 18 binding tests, PostgreSQL compilation
+and strict binding lint pass; core lint matches its 104 baseline findings.
+All 670 sanitizer-enabled C fixture runs pass, with database libraries still
+uninstrumented. Native validation is starting. A fresh diagnostic reproduces the reader
 failure and reports that its logical transaction has not begun. Three new model
 tests will check the proposed completion-flag correction before integration.
 No rollback patch is integrated yet.

@@ -304,7 +304,11 @@ verification passes while its compatibility result remains false.
 The BLOB correction now passes all 335 standalone C cases and 2,823 observations.
 All seven BLOB-open contexts match SQLite, including the three former timeouts.
 `sql-writer-blob-schema-after-01.json` retains the corrected library, source hashes
-and complete results. Allocation, lint and sanitizer checks are running; native
-validation remains queued. Reader and live-writer validation follow those jobs.
+and complete results. Six allocation-failure cases, 18 binding tests, PostgreSQL
+compilation and strict binding lint pass. Core lint retains exactly its 104
+baseline findings. All 670 C fixture executions pass ASan, UBSan and leak checks,
+matching 2,823 observations per library. The database libraries remain
+uninstrumented. Native validation is starting. Reader and live-writer validation
+follow those jobs.
 No rollback, BLOB or reader correction is integrated. Mainline check 121 again
 found the remote branch already included.
