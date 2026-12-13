@@ -76,8 +76,39 @@ write has produced RETURNING rows. The 64-case comparison records that gap.
 An additional 96-case probe finishes the older statement from a later callback.
 Pinned SQLite's debug build asserts on 48 of those cases and two ordinary
 out-of-order completion cases. Release-build results are retained too; these
-reference discrepancies need contract review before defining expected behavior.
-No assertion failure is treated as a passing comparison.
+reference discrepancies were retained for contract review. No assertion failure
+is treated as a passing comparison.
+
+An isolated reference now checks the exact upstream SQLite correction
+[`793922f2568b80cc`](https://sqlite.org/src/info/793922f2568b80cc), identified by
+the [SQLite bug report](https://sqlite.org/bugs/forumpost/64c52890a4). The official
+source archive, Fossil manifest, generated amalgamation and both shared libraries
+are captured and hashed. The maintained 3.50.4 oracle is unchanged.
+
+The isolated release and debug builds each pass 184 cases and 304 observations:
+the existing 64 independent-writer and 96 older-callback cases, plus 24 new
+file-backed cases. Both builds agree. The new fixture checks explicit and
+autocommit transactions, ordinary and RETURNING successor writes, both cleanup
+orders, drain/reset/finalize, another connection's visibility, index reads and
+complete reopen. Pinned SQLite release agrees on those 144 observations; its
+debug build asserts in three older-first cleanup modes. Those failures remain
+preserved, including the first run that stopped at its first assertion.
+
+Both the captured integrated frontend and the current rollback candidate still
+return BUSY for the second live writer in all 24 file-backed cases. All processes
+exit normally, with 144 observations per candidate and no matching cases. The
+terminal audit verifies the reference, fixtures, binaries and output identities;
+it explicitly records compatibility failure. Evidence is in
+`sql-live-writer-upstream-01.json` and `sql-live-writer-upstream-audit-01.json`,
+listed in the [rollback log manifest](writer-rollback-logs.sha256).
+
+After the rollback/BLOB correction checkpoint, the next admission change must
+distinguish writers still mutating storage from statements only delivering
+buffered RETURNING rows. Releasing statement-journal ownership at that boundary
+must retain the open-writer COMMIT guard. Qualification must include cleanup
+from a later callback and errors after the first returned row, alongside the
+new reference matrices and both Mako engines. That production change is not
+implemented yet.
 
 A synchronous callback write also refuses entry while its parent has unconsumed
 materialized-view changes. Pending I/O and concurrent statement ownership need

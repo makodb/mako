@@ -94,3 +94,8 @@ d494bb6c85fb67705b62356cbf5fc5c8d41934a513d52616a09e75640b14d050  /var/tmp/mako-
 330a346fa972bd21c97a7d766bc6b30d43f6988426f18b2383c0a893a788a79a  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-edit-01.json
 cb4ef8e15648339497cc674d634dde8b187d61f9a71ef7f97b3a4b6449b3c560  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-provider-edit-01.json
 868c16004b3ffab0cb754ee811e59043650237defb7b631402334228c6a19cc3  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-118.json
+3963126713c48d3dc3c5e3a03538230fbd41abdeb33120a35ca25d0111c8efd5  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-admission-before-01.json
+66a2a7cd57e0d96009ba14a06152f7edf27ff9d9f4c929daf2def3a40ca7fe99  /var/tmp/mako-turso-sql-build/logs/sqlite-live-writer-upstream-source-01.json
+5a29870ba1b0e284d502e2add0e393e148d6cc907f324a2722796e2a9e86037f  /var/tmp/mako-turso-sql-build/logs/sqlite-live-writer-upstream-build-01.json
+d25b0d718bec86384f575ee7c05288fe6ba9b59da9472a57172783dcc1f09e0c  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-upstream-01.json
+9a8839ec776fd54469138dfff04c1ca7a596beaeb8f6b655751e9d9885bc4c0c  /var/tmp/mako-turso-sql-build/logs/sql-live-writer-upstream-audit-01.json

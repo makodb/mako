@@ -1172,11 +1172,16 @@ checkpoint uses the same frontend source. The latest mainline fetch,
 `sql-limits-mainline-05.json`, still finds `ad12db5ee` already included in the
 feature branch.
 
-Independent overlapping ordinary writers still return BUSY. Some out-of-order
-cleanup scenarios also hit assertions in pinned SQLite; their release and debug
-results remain retained for contract review. The new fixtures check parameter,
-ownership and metadata behavior. Broader recursive-destructor, callback-count
-and cleanup behavior still needs qualification.
+Independent overlapping ordinary writers still return BUSY. Pinned SQLite's
+out-of-order cleanup assertions remain retained. An isolated build at upstream
+fix `793922f2568b80cc` now resolves that reference ambiguity: release and debug
+agree on all 184 cases and 304 observations. Both captured frontend candidates
+still fail all 24 new file-backed admission modes. The maintained SQLite pin is
+unchanged. Admission after buffered RETURNING remains the next transaction
+compatibility task after the rollback/BLOB checkpoint; see the
+[reference investigation](../testing/turso-sql/window-callbacks.md#open-compatibility-work).
+Broader recursive-destructor, callback-count and cleanup behavior still needs
+qualification.
 
 The earlier distributed local-participant timeout is still unresolved. The
 new diagnostic runs and current passing recovery suite do not establish its

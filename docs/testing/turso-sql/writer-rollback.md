@@ -224,3 +224,12 @@ it provides no runtime stack evidence. Validation is queued after the unchanged
 native campaign: 335 standalone C cases, allocation and lint checks, then 338
 native cases per engine. The original failures remain open until the correction
 passes. Full SQLite compatibility remains incomplete.
+
+
+The ordinary overlapping-writer gap has a separate reference follow-up. An
+isolated build of SQLite's upstream RETURNING correction passes all 184 cases
+and 304 observations in both release and debug configurations. Both captured
+frontend candidates still return BUSY in all 24 new file-backed modes. The
+maintained oracle is unchanged, and all three pinned-debug assertions are
+retained. See the [live-writer investigation](window-callbacks.md#open-compatibility-work).
+This does not change or qualify the active rollback/BLOB candidates.
