@@ -125,18 +125,19 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
-The storage operation for logical `VACUUM` is implemented. It bulk-rebuilds the
-catalog, tables and indexes into new generations, applies page geometry and
-auto-vacuum policy, and recomputes allocation in one undo mark. All 76 storage
-integration tests, two unit tests and strict storage Clippy pass. Ten new
-integration cases cover compaction, custom order, chunked records, retained
-views, all mode transitions and failure at every write. The pinned SQLite probe
-records 28 vacuum histories. SQL dispatch is still unimplemented: wire the
-operation into the logical frontend, retain connection-wide deferred requests,
-and qualify admission, schema invalidation, cancellation and uncertain commit
-through the production adapter model next. The existing integrity-reference
-and KV transaction budgets remain limits to address before full compatibility.
-See the [vacuum storage checkpoint](../testing/turso-sql/vacuum.md).
+Logical SQL `VACUUM` now rebuilds catalogs, tables and indexes through the
+original admitted Mako transaction. It applies deferred connection-wide format
+requests, advances the schema version, preserves retained readers and publishes
+the format cache only after known commit. Prepared tree descriptors retain
+resolved custom collations and refresh after schema changes. All 23 adapter
+model tests and 35 selected SQL cases pass; the 14 new SQL cases also pass on
+pinned SQLite. Four fresh native histories pass across RocksDB and Masstree,
+including retained readers, attachments, rollback-policy geometry and restart.
+The storage prerequisite passed 76 integration tests, two unit tests and strict
+lint. Continue with progress callbacks during the bulk operation, WAL pending
+page-size behavior after failure, and `VACUUM INTO`. The integrity-reference and
+KV transaction budgets remain limits before full compatibility. See the
+[vacuum checkpoint](../testing/turso-sql/vacuum.md).
 
 Logical auto-vacuum now persists NONE/FULL/INCREMENTAL policy, reclaims FULL-mode
 free units at commit, and implements bounded incremental steps with zero-column
@@ -144,8 +145,8 @@ results and SQLite reset/rollback behavior. All 18 adapter model tests, 66 stora
 tests, 251 selected frontend logical tests and 1,900 core tests pass. Six fresh
 restart histories pass across RocksDB and Masstree. The 13 pragma cases pass
 against pinned SQLite and, with eight smoke cases, through Mako's mock provider.
-Continue with logical `VACUUM` and deferred mode transitions; this checkpoint
-does not close full compatibility. See the
+The logical vacuum work above builds on these policy and incremental-operation
+checks. Full compatibility remains open. See the
 [auto-vacuum evidence](../testing/turso-sql/auto-vacuum.md).
 
 The production-adapter mock now uses the shared SQLite fixture importer. Each

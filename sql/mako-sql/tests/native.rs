@@ -1355,3 +1355,6 @@ mod record_restart;
 
 #[path = "support/auto_vacuum_native.rs"]
 mod auto_vacuum_native;
+
+#[path = "support/vacuum_native.rs"]
+mod vacuum_native;

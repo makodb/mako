@@ -57,7 +57,7 @@ impl Session {
     }
 }
 
-fn validate(record: &Record, tree: &Tree) -> Result<()> {
+pub(crate) fn validate(record: &Record, tree: &Tree) -> Result<()> {
     let payload = match tree {
         Tree::Table { .. } => {
             mako_sql_storage::decode_rowid::<Failure>(&record.key).map_err(crate::kv::sql_error)?;

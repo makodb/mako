@@ -63,13 +63,65 @@ The [evidence manifest](vacuum-logs.sha256) covers the source, oracle probe,
 observations, test logs and qualification record. Mainline was fetched and
 `5f36c3724663a60540a3df29ffc55f6249da082b` was already an ancestor.
 
-## Remaining integration
+## SQL integration
 
-SQL `VACUUM` still reaches the native-storage guard. The next change must add
-logical dispatch, connection-wide pending settings, admission and schema
-invalidation, then exercise rollback, cancellation, retained readers and
-uncertain completion through the production adapter model. Native persistence
-and recovery checks follow that integration. `VACUUM INTO` and full SQLite
-compatibility remain open. The existing 262,144-reference integrity budget and
-32 MiB KV transaction budget also remain limits; this checkpoint does not
-establish unbounded vacuum support or physical erasure of retained history.
+Patch 0136 reconstructs frontend tree
+`eeba13a088dd74c7e91aeb77c08645453a821ebb`. The source audit verifies that the
+tested frontend and adapter files match the installed patch series.
+
+The frontend now sends in-place `VACUUM` to the logical catalog in the original
+admitted writer. Transaction and active-statement errors precede write
+admission. The selected catalog includes attached databases; `temp` is a no-op.
+Pending page-size and auto-vacuum requests remain connection-wide. WAL preserves
+page geometry, while rollback policy permits a transactional geometry change.
+The schema cookie advances and prepared statements reload the schema. Public
+format caches change only after a known successful completion.
+
+Index descriptors come from the resolved schema during preparation. Looking
+them up from the raw schema at execution initially failed for a registered
+custom collation. A model regression reproduced that error. The corrected
+operation retains the resolved descriptors, including after schema reprepare.
+An interrupt injected after the table rebuild but during index validation
+rolls back the private changes and preserves the earlier format and schema.
+The storage wrapper polls external interruption and query deadlines without
+allowing cancellation to prevent rollback cleanup.
+
+The production adapter passes all 23 model tests in 0.34 seconds after
+compilation. Five new tests cover admission, active readers and schema retries,
+deferred requests across attachments, cancellation and lost commit replies.
+An uncertain completion fences the original connection and resolves the same
+transaction; it does not replay the SQL.
+
+Fourteen SQL cases pass on pinned SQLite and the production adapter model.
+They cover ordinary and WITHOUT ROWID tables, indexes, triggers, views,
+AUTOINCREMENT metadata, empty catalogs, query-only access and all nine
+auto-vacuum transitions. Together with earlier pragma and smoke files, all
+35 cases pass through the adapter in 0.37 seconds. Strict adapter Clippy passes.
+Three frontend tests additionally cover resumable rebuild and commit, reset
+or drop during suspended work, and callback failure preserving data and schema.
+The full selected frontend suite passes all 254 logical tests in 37.00 seconds,
+and all 1,900 core tests pass with nine existing ignores.
+
+Four fresh native histories pass, two on each engine. WAL checks preserve an
+older reader across compaction, rebuild attached catalogs and reopen the data.
+Rollback-policy checks change page size, raise the page ceiling when necessary,
+switch auto-vacuum modes and reopen the data. Their combined test execution is
+8.93 seconds after a 52.77-second build. These targeted checks do not resolve
+the older frozen native completion failures recorded elsewhere in the plan.
+
+The retained preparation failures include an incorrect test API call, the
+unimplemented frontend baseline, and the unresolved custom-collation failure.
+An initial frontend build used the wrong working directory and missed its
+Cargo configuration. It was stopped; the corrected command runs from the
+frontend directory and reuses the configured cache.
+
+## Remaining work
+
+Progress callbacks are still consulted between VM instructions, not during the
+single bulk rebuild. WAL clears the pending page-size request after successful
+rebuild; the pinned SQLite source clears it after acquiring the source
+transaction, before later rebuild failures. Add differential failure checks
+and correct that timing. Logical `VACUUM INTO` and full SQLite compatibility
+remain open. The existing 262,144-reference integrity budget and 32 MiB KV
+transaction budget remain limits. This checkpoint does not establish unbounded
+vacuum support or physical erasure of retained history.

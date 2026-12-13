@@ -11,6 +11,8 @@ mod checkpoint;
 mod journal;
 #[path = "page_size.rs"]
 mod page_size;
+#[path = "vacuum.rs"]
+mod vacuum;
 use crate::cursor::Cursor;
 use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
 use journal::{Access, JournalState, Membership};
@@ -320,6 +322,7 @@ struct CatalogState {
     rollback_mode: RollbackMode,
     journal: JournalState,
     format: FormatState,
+    vacuum_format: Option<FormatState>,
 }
 #[derive(Default)]
 struct State {
@@ -819,7 +822,7 @@ impl Session {
                 if !cached.sql_write {
                     continue;
                 }
-                let mode = cached.format.auto_vacuum;
+                let mode = cached.vacuum_format.unwrap_or(cached.format).auto_vacuum;
                 catalog.select_catalog(&mut state)?;
                 let Source::Active(writer) = &mut state.source else {
                     unreachable!("vacuum maintenance keeps the original writer");
@@ -867,6 +870,11 @@ impl Session {
         let empty = matches!(state.source, Source::Empty);
         state.begun = keep && !empty;
         for catalog in state.catalogs.values_mut() {
+            if let Some(format) = catalog.vacuum_format.take() {
+                if publish && result.is_ok() {
+                    catalog.format = format;
+                }
+            }
             catalog.sql_write = false;
             catalog.format.materialized = false;
             catalog.exclusion_requested = false;
@@ -917,6 +925,18 @@ impl logical::Catalog for Session {
         Ok(IOResult::Done(
             self.write(|s, db| db.incremental_vacuum(s, 1))? != 0,
         ))
+    }
+    fn vacuum(
+        &self,
+        roots: &[(i64, Tree)],
+        options: logical::VacuumOptions,
+        check_interrupt: &dyn Fn() -> Result<()>,
+    ) -> IOResultOr<logical::VacuumResult> {
+        Ok(IOResult::Done(self.vacuum_catalog(
+            roots,
+            options,
+            check_interrupt,
+        )?))
     }
     fn max_page_count(&self, requested: u32) -> IOResultOr<u32> {
         Ok(IOResult::Done(self.maximum_page_count(requested)?))
