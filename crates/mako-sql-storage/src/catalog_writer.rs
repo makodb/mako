@@ -10,6 +10,7 @@ pub struct CatalogWriter<M> {
     mark: Option<M>,
     database: Database,
     page_size: u32,
+    allocated_pages: Option<u32>,
     trees: Vec<ImportTree>,
     position: usize,
     current: Option<RecordWriter<M>>,
@@ -35,6 +36,7 @@ impl Database {
             mark: Some(mark),
             database: *self,
             page_size: format.page_size,
+            allocated_pages: format.allocated_pages,
             trees: owned,
             position: 0,
             current: None,
@@ -81,6 +83,21 @@ impl<M: Copy> CatalogWriter<M> {
             }
             self.database
                 .rebase_allocation(store, self.page_size, store.maximum_pages())?;
+            if let Some(allocated) = self.allocated_pages {
+                let mut usage = self.database.allocation(store)?;
+                if allocated < usage.used {
+                    return Err(Error::Invalid(
+                        "import allocation is smaller than live contents",
+                    ));
+                }
+                if allocated > store.maximum_pages().min(crate::MAX_PAGE_COUNT) {
+                    return Err(Error::Full);
+                }
+                if allocated != usage.allocated {
+                    usage.allocated = allocated;
+                    self.database.store_allocation(store, usage)?;
+                }
+            }
             store.release(mark).map_err(Error::Backend)?;
             self.mark = None;
             Ok(())

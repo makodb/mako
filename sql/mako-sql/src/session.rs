@@ -13,6 +13,8 @@ mod import;
 mod journal;
 #[path = "page_size.rs"]
 mod page_size;
+#[path = "snapshot.rs"]
+mod snapshot;
 #[path = "vacuum.rs"]
 mod vacuum;
 use crate::cursor::Cursor;
@@ -333,6 +335,7 @@ struct CatalogState {
 #[derive(Default)]
 struct State {
     begun: bool,
+    active_import: Option<u64>,
     catalogs: BTreeMap<u64, CatalogState>,
     next_catalog: u64,
     source: Source,
@@ -344,6 +347,12 @@ struct State {
     fenced: Option<Error>,
 }
 impl State {
+    fn no_import(&self) -> Result<()> {
+        if self.active_import.is_some() {
+            return Err(LimboError::Busy);
+        }
+        Ok(())
+    }
     fn catalog(&mut self, id: u64) -> &mut CatalogState {
         self.catalogs.get_mut(&id).expect("registered SQL catalog")
     }
@@ -614,6 +623,7 @@ impl Session {
     }
     fn begin_storage_access_locked(&self, state: &mut State, access: Access) -> Result<()> {
         state.healthy()?;
+        state.no_import()?;
         if self.readonly && access != Access::Read {
             return Err(LimboError::ReadOnly);
         }
@@ -688,6 +698,7 @@ impl Session {
     }
     fn capture(&self, state: &mut State) -> Result<()> {
         state.healthy()?;
+        state.no_import()?;
         if !state.begun {
             return Err(LimboError::InternalError(
                 "logical transaction has not begun".into(),
@@ -767,6 +778,7 @@ impl Session {
     ) -> Result<T> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         if self.readonly {
             return Err(LimboError::ReadOnly);
         }
@@ -794,6 +806,9 @@ impl Session {
     fn finish(&self, commit: bool, keep: bool) -> Result<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        if commit {
+            state.no_import()?;
+        }
         if !commit {
             state.advance()?;
         }
@@ -843,6 +858,7 @@ impl Session {
                     })?;
             }
         }
+        state.active_import = None;
         let source = std::mem::take(&mut state.source);
         let result = match source {
             Source::Empty => Ok(()),
@@ -901,6 +917,13 @@ impl Session {
     }
 }
 impl logical::Catalog for Session {
+    fn reserve_writer(&self, mode: ReservationMode) -> Result<()> {
+        self.begin_storage_access(match mode {
+            ReservationMode::Immediate => Access::Immediate,
+            ReservationMode::Exclusive => Access::Exclusive,
+        })
+    }
+
     fn checkpoint(&self, mode: turso_core::CheckpointMode) -> Result<()> {
         self.checkpoint_catalog(mode)
     }
@@ -962,6 +985,7 @@ impl logical::Catalog for Session {
     fn begin_schema_probe(&self) -> IOResultOr<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         state.catalog(self.catalog_id).journal.schema_probe = true;
         state.begun = true;
         Ok(IOResult::Done(()))
@@ -1005,7 +1029,13 @@ impl logical::Catalog for Session {
             table,
             stream: mako_sql_storage::RecordStream::default(),
             stamp: Some(stamp),
+            snapshot: None,
         })))
+    }
+    fn snapshot_identity(&self) -> IOResultOr<Arc<dyn logical::SnapshotIdentity>> {
+        let (snapshot, _) = self
+            .read_stamped(|view, database, stamp| self.snapshot_in_view(view, database, stamp))?;
+        Ok(IOResult::Done(Arc::new(snapshot)))
     }
     fn export_metadata(&self) -> IOResultOr<logical::ImportMetadata> {
         Ok(IOResult::Done(self.export_catalog()?))
@@ -1022,6 +1052,14 @@ impl logical::Catalog for Session {
         source: &mut dyn logical::RecordImport,
     ) -> IOResultOr<()> {
         Ok(IOResult::Done(self.replace_catalog(metadata, source)?))
+    }
+    fn begin_import(
+        &self,
+        metadata: &logical::ImportMetadata,
+    ) -> IOResultOr<Box<dyn logical::CatalogImport>> {
+        Ok(IOResult::Done(Box::new(
+            self.begin_catalog_import(metadata)?,
+        )))
     }
     fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
         Ok(IOResult::Done(
@@ -1091,6 +1129,7 @@ impl logical::Session for Session {
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         let catalogs = self.registered_catalogs(&state);
         for catalog in catalogs {
             if self.readonly {
@@ -1111,6 +1150,7 @@ impl logical::Session for Session {
     fn prepare_commit(&self) -> Result<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         let catalogs = self.registered_catalogs(&state);
         for catalog in catalogs {
             let cached = state.catalog(catalog.catalog_id);
@@ -1128,6 +1168,7 @@ impl logical::Session for Session {
     fn savepoint(&self) -> Result<u64> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         state.next_mark = state
             .next_mark
             .checked_add(1)
@@ -1143,6 +1184,7 @@ impl logical::Session for Session {
     fn release(&self, mark: u64) -> Result<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         let i = state
             .marks
             .iter()
@@ -1158,6 +1200,7 @@ impl logical::Session for Session {
     fn rollback_to(&self, mark: u64) -> Result<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
+        state.no_import()?;
         state.advance()?;
         let i = state
             .marks

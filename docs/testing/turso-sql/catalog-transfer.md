@@ -109,3 +109,49 @@ ancestor of the feature branch.
 
 [Evidence hashes](catalog-transfer-logs.sha256) identify the component run, the
 before/fix regression, retained setup failures and patch reconstruction.
+
+
+## Incremental logical backup checkpoint
+
+Patch 0143 adds the typed public backup handle and all five `sqlite3_backup_*`
+functions. The production adapter exposes resumable imports and equivalent-image
+stream resumption. Imports exclude ordinary reads, savepoints and publication
+until complete; stale import handles cannot cancel a later transaction. Source
+views acquired by a step are released before it returns. A caller's existing SQL
+read remains active. Destination writer ownership applies only to the selected
+catalog and is retained across steps. Cancellation restores all earlier batches.
+Uncertain completion stays fenced under the original transaction identity.
+
+Positive budgets copy record bytes in provider allocation units. Zero-budget
+steps preserve progress, and negative budgets copy the remainder. External source
+changes restart against a new certified image, including same-size changes.
+Source allocation includes free units; the importer now preserves that capacity
+subject to the destination limit. An empty source reports zero backup pages and
+materializes the destination's single empty catalog unit, matching the pinned
+SQLite probe. Schema version advances from the old destination and invalidates
+its prepared statements after known commit. Stored records need no application
+collation or SQL evaluation during transfer.
+
+The three bounded-step regressions failed against the full-copy draft and pass
+after the transfer change. Further regressions reproduced lost free allocation
+and missing destination writer exclusion. Both pass after their fixes. Eighteen
+backup C API model cases now pass in 0.58 seconds after compilation. The nine
+storage import tests include failure injection at every destination write, with
+and without preserved free allocation. The combined component run passes 188
+tests and strict owned SQL, C API and storage lint in 80.85 seconds. All recorded
+source guards stayed unchanged. The final installed frontend matches the
+143-patch reconstruction, commit `e1e43e777cec52b6b6dfc5f0a38d280c05f370ca` and
+tree `97448752f6cebe7ee3ab679b0f5c73bb8e1b2bd1`.
+
+Two fresh RocksDB histories exercise the same core backup implementation through
+Mako. One covers cancellation, writer exclusion, external source change,
+preserved allocation, integrity and reopen. The other holds a rollback-journal
+destination reader, checks Busy, releases it, retries and cancels. Both pass;
+these tests do not qualify the native C ABI or the Masstree path. The C ABI is
+covered by the model tests at this checkpoint.
+
+Remaining work includes updates through the source connection, which currently
+restart too; native/TEMP endpoints; bounded large-record storage I/O; async and
+allocation-failure paths; physical SQLite page accounting; and deserialization.
+The copied-byte budget currently permits a complete-record source read and
+complete-record staging. No full backup or SQLite compatibility claim is made.

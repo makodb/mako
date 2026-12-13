@@ -33,6 +33,8 @@ pub struct ImportTree {
 pub struct ImportFormat {
     pub page_size: u32,
     pub auto_vacuum: AutoVacuum,
+    /// Preserve this total allocation, including free units. None compacts it.
+    pub allocated_pages: Option<u32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Database {

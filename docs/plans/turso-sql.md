@@ -140,23 +140,26 @@ confirmation and counter reuse across restart; both are corrected. The affected
 model selection passes 28 tests and strict KV lint. Mainline remains current at
 `5f36c3724663a60540a3df29ffc55f6249da082b`.
 
-Resumable tree and catalog writers now stage records across calls under one undo
-mark. Cancellation or a later failure restores all earlier batches and metadata.
-The affected component run passes 172 tests and strict owned-code lint without
-starting Mako. Ten of those tests cover the unintegrated full-copy backup API
-draft. The frontend import ownership and stream-resumption consumer remains an
-unintegrated draft; its component run passes 105 SQL, C API and KV tests plus
-lint in 47.55 seconds without Mako. Next, integrate bounded backup steps with
-source-change detection and correct progress. The installed full-copy draft still
-rejects small positive step budgets; the bounded-copy draft has not been qualified.
+Patch 0143 integrates the logical `sqlite3_backup_*` API, resumable imports and
+source stream resumption. Eighteen C API model cases pass, including one-page
+progress, cancellation, external source changes, retained source readers,
+uncertain completion, free allocation, empty sources and attached destinations.
+The destination holds a scoped writer reservation through completion. Imports
+block ordinary access and publication until all trees finish, and restore every
+batch on failure. The component suite passes 188 tests and strict owned SQL,
+C API and storage lint in 80.85 seconds. Two fresh RocksDB histories pass for
+restart persistence and rollback-journal reader exclusion.
 
-The [catalog-transfer prerequisite](../testing/turso-sql/catalog-transfer.md)
-exports stored root metadata without parsing SQL and replaces raw records inside
-the destination's admitted transaction. Seven focused production-adapter mock
-tests pass, including absent collations, source snapshot retention, rollback and
-uncertain completion. The stream regression binds its view at open, before its
-first record. Backup step ownership, progress, source updates and deserialization
-buffer/private-database semantics remain the next API work.
+The 143-patch series reconstructs
+`e1e43e777cec52b6b6dfc5f0a38d280c05f370ca`, tree
+`97448752f6cebe7ee3ab679b0f5c73bb8e1b2bd1`. See the
+[catalog-transfer and backup evidence](../testing/turso-sql/catalog-transfer.md).
+Compatibility remains partial. Next implement propagation of updates made
+through the source connection, which currently restart the copy, then native
+and TEMP endpoints and deserialization. Large records are buffered and staged
+as complete records; copied-byte budgets do not bound all storage I/O yet.
+Provider allocation counts are not physical SQLite page counts. Async retries,
+allocation failure and full native compatibility still require qualification.
 
 Logical SQL `VACUUM` now rebuilds catalogs, tables and indexes through the
 original admitted Mako transaction. It applies deferred connection-wide format

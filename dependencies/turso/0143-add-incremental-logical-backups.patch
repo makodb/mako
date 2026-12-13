@@ -1,0 +1,924 @@
+From e1e43e777cec52b6b6dfc5f0a38d280c05f370ca Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 20:25:21 +0000
+Subject: [PATCH] core: add incremental logical backup ownership and transfer
+
+Replace the backup stubs for logical catalogs with scoped writer ownership, resumable raw imports, source snapshot comparison and known-outcome completion. This is used by Mako SQL. Native and TEMP endpoints, local-source update propagation and bounded large-record I/O remain open.
+---
+ bindings/c/include/sqlite3.h         |  12 +-
+ bindings/c/src/backup.rs             | 163 ++++++++++
+ bindings/c/src/lib.rs                |  46 +--
+ core/backup.rs                       | 441 +++++++++++++++++++++++++++
+ core/lib.rs                          |   1 +
+ core/storage/logical.rs              |  57 ++++
+ docs/sql-reference/compatibility.mdx |  34 ++-
+ 7 files changed, 710 insertions(+), 44 deletions(-)
+ create mode 100644 bindings/c/src/backup.rs
+ create mode 100644 core/backup.rs
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 6c65431be..9172bd13c 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -289,15 +289,17 @@ const char *sqlite3_errstr(int _err);
+ 
+ void *sqlite3_user_data(void *_context);
+ 
+-void *sqlite3_backup_init(sqlite3 *_dest_db, const char *_dest_name, sqlite3 *_source_db, const char *_source_name);
++typedef struct sqlite3_backup sqlite3_backup;
+ 
+-int sqlite3_backup_step(void *_backup, int _n_pages);
++sqlite3_backup *sqlite3_backup_init(sqlite3 *_dest_db, const char *_dest_name, sqlite3 *_source_db, const char *_source_name);
+ 
+-int sqlite3_backup_remaining(void *_backup);
++int sqlite3_backup_step(sqlite3_backup *_backup, int _n_pages);
+ 
+-int sqlite3_backup_pagecount(void *_backup);
++int sqlite3_backup_remaining(sqlite3_backup *_backup);
+ 
+-int sqlite3_backup_finish(void *_backup);
++int sqlite3_backup_pagecount(sqlite3_backup *_backup);
++
++int sqlite3_backup_finish(sqlite3_backup *_backup);
+ 
+ const char *sqlite3_sql(sqlite3_stmt *stmt);
+ 
+diff --git a/bindings/c/src/backup.rs b/bindings/c/src/backup.rs
+new file mode 100644
+index 000000000..09a811d3b
+--- /dev/null
++++ b/bindings/c/src/backup.rs
+@@ -0,0 +1,163 @@
++use super::*;
++
++pub struct sqlite3_backup {
++    source: Arc<sqlite3>,
++    destination: Arc<sqlite3>,
++    state: Mutex<State>,
++}
++
++struct State {
++    operation: turso_core::backup::Backup,
++    code: i32,
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_backup_init(
++    destination: *mut sqlite3,
++    destination_name: *const ffi::c_char,
++    source: *mut sqlite3,
++    source_name: *const ffi::c_char,
++) -> *mut sqlite3_backup {
++    if destination.is_null()
++        || source.is_null()
++        || destination_name.is_null()
++        || source_name.is_null()
++    {
++        return std::ptr::null_mut();
++    }
++    let _source_api = unsafe { enter_db(source) };
++    let _destination_api = unsafe { enter_db(destination) };
++    let source_owner = unsafe { sqlite3::clone_from_raw(source) };
++    let destination_owner = unsafe { sqlite3::clone_from_raw(destination) };
++    let result = (|| {
++        let source = source_owner.inner.lock().unwrap();
++        if source.e_open_state != SQLITE_STATE_OPEN {
++            return Err(LimboError::CallbackError {
++                code: SQLITE_MISUSE,
++                message: "source connection is not open".into(),
++            });
++        }
++        let source_connection = source.connection().expect("open source connection");
++        drop(source);
++        let destination = destination_owner.inner.lock().unwrap();
++        if destination.e_open_state != SQLITE_STATE_OPEN {
++            return Err(LimboError::CallbackError {
++                code: SQLITE_MISUSE,
++                message: "destination connection is not open".into(),
++            });
++        }
++        let destination_connection = destination
++            .connection()
++            .expect("open destination connection");
++        drop(destination);
++        let source_name = unsafe { CStr::from_ptr(source_name) }
++            .to_str()
++            .map_err(|_| LimboError::InvalidArgument("invalid source database name".into()))?;
++        let destination_name = unsafe { CStr::from_ptr(destination_name) }
++            .to_str()
++            .map_err(|_| LimboError::InvalidArgument("invalid destination database name".into()))?;
++        turso_core::backup::Backup::new(
++            destination_connection,
++            destination_name,
++            source_connection,
++            source_name,
++        )
++    })();
++    let operation = match result {
++        Ok(operation) => operation,
++        Err(error) => {
++            let mut destination = destination_owner.inner.lock().unwrap();
++            match error {
++                LimboError::InvalidArgument(message) => {
++                    unsafe { set_db_err_msg(&mut destination, SQLITE_ERROR, &message) };
++                }
++                error => {
++                    unsafe { set_db_err(&mut destination, error) };
++                }
++            }
++            return std::ptr::null_mut();
++        }
++    };
++    let pointer = unsafe { sqlite3_malloc64(std::mem::size_of::<sqlite3_backup>() as u64) }
++        .cast::<sqlite3_backup>();
++    if pointer.is_null() {
++        set_db_err_code(&mut destination_owner.inner.lock().unwrap(), SQLITE_NOMEM);
++        return pointer;
++    }
++    source_owner.inner.lock().unwrap().open_backups += 1;
++    destination_owner.inner.lock().unwrap().open_backups += 1;
++    unsafe {
++        pointer.write(sqlite3_backup {
++            source: source_owner,
++            destination: destination_owner,
++            state: Mutex::new(State {
++                operation,
++                code: SQLITE_OK,
++            }),
++        })
++    };
++    pointer
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_backup_step(
++    backup: *mut sqlite3_backup,
++    pages: ffi::c_int,
++) -> ffi::c_int {
++    let Some(backup) = (unsafe { backup.as_ref() }) else {
++        return SQLITE_MISUSE;
++    };
++    let _source_api = unsafe { enter_db(Arc::as_ptr(&backup.source).cast_mut()) };
++    let _destination_api = unsafe { enter_db(Arc::as_ptr(&backup.destination).cast_mut()) };
++    let mut state = backup.state.lock().unwrap();
++    if !matches!(state.code, SQLITE_OK | SQLITE_BUSY | SQLITE_LOCKED) {
++        return state.code;
++    }
++    state.code = match state.operation.step(pages) {
++        Ok(turso_core::backup::BackupStep::More) => SQLITE_OK,
++        Ok(turso_core::backup::BackupStep::Done) => SQLITE_DONE,
++        Err(error) => limbo_err_code(&error),
++    };
++    state.code
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_backup_remaining(backup: *mut sqlite3_backup) -> ffi::c_int {
++    unsafe { backup.as_ref() }.map_or(0, |backup| {
++        backup.state.lock().unwrap().operation.remaining() as i32
++    })
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_backup_pagecount(backup: *mut sqlite3_backup) -> ffi::c_int {
++    unsafe { backup.as_ref() }.map_or(0, |backup| {
++        backup.state.lock().unwrap().operation.page_count() as i32
++    })
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_backup_finish(backup: *mut sqlite3_backup) -> ffi::c_int {
++    if backup.is_null() {
++        return SQLITE_OK;
++    }
++    let mut backup_value = unsafe { backup.read() };
++    unsafe { sqlite3_free(backup.cast()) };
++    let _source_api = unsafe { enter_db(Arc::as_ptr(&backup_value.source).cast_mut()) };
++    let _destination_api = unsafe { enter_db(Arc::as_ptr(&backup_value.destination).cast_mut()) };
++    let state = backup_value.state.get_mut().unwrap();
++    let mut code = if state.code == SQLITE_DONE {
++        SQLITE_OK
++    } else {
++        state.code
++    };
++    if let Err(error) = state.operation.finish() {
++        if matches!(code, SQLITE_OK | SQLITE_BUSY | SQLITE_LOCKED) {
++            code = limbo_err_code(&error);
++        }
++    }
++    backup_value.source.inner.lock().unwrap().open_backups -= 1;
++    let mut destination = backup_value.destination.inner.lock().unwrap();
++    destination.open_backups -= 1;
++    set_db_err_code(&mut destination, code);
++    code
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index d94945149..38ca2f9f8 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -13,6 +13,11 @@ use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+ use turso_ext::Value as ExtValue;
+ 
+ mod aggregate;
++mod backup;
++pub use backup::{
++    sqlite3_backup, sqlite3_backup_finish, sqlite3_backup_init, sqlite3_backup_pagecount,
++    sqlite3_backup_remaining, sqlite3_backup_step,
++};
+ mod api_lock;
+ mod collation;
+ mod collation_encoding;
+@@ -267,6 +272,8 @@ struct sqlite3Inner {
+     pub(crate) stmt_list: *mut sqlite3_stmt,
+     /// Open BLOB handles keep the connection alive through close_v2.
+     open_blobs: usize,
++    /// Backup handles retain both C connection owners through finish.
++    open_backups: usize,
+     /// Set when the caller opened "" and we created a private on-disk
+     /// database for it; the file is removed when the handle goes away.
+     pub(crate) temp_path: Option<std::path::PathBuf>,
+@@ -338,6 +345,7 @@ impl sqlite3 {
+             filename,
+             stmt_list: std::ptr::null_mut(),
+             open_blobs: 0,
++            open_backups: 0,
+             temp_path: None,
+             table_metadata: None,
+             #[cfg(feature = "external-storage")]
+@@ -373,6 +381,7 @@ impl sqlite3 {
+                 filename: CString::default(),
+                 stmt_list: std::ptr::null_mut(),
+                 open_blobs: 0,
++                open_backups: 0,
+                 temp_path: None,
+                 table_metadata: None,
+                 #[cfg(feature = "external-storage")]
+@@ -1138,7 +1147,7 @@ pub unsafe extern "C" fn sqlite3_close(db: *mut sqlite3) -> ffi::c_int {
+     trace_callback::emit_close(db);
+     {
+         let mut inner = (*db).inner.lock().unwrap();
+-        if !inner.stmt_list.is_null() || inner.open_blobs != 0 {
++        if !inner.stmt_list.is_null() || inner.open_blobs != 0 || inner.open_backups != 0 {
+             set_db_err_msg(
+                 &mut inner,
+                 SQLITE_BUSY,
+@@ -1164,7 +1173,7 @@ pub unsafe extern "C" fn sqlite3_close_v2(db: *mut sqlite3) -> ffi::c_int {
+     trace_callback::emit_close(db);
+     {
+         let mut inner = (*db).inner.lock().unwrap();
+-        if !inner.stmt_list.is_null() || inner.open_blobs != 0 {
++        if !inner.stmt_list.is_null() || inner.open_blobs != 0 || inner.open_backups != 0 {
+             inner.e_open_state = SQLITE_STATE_ZOMBIE;
+         }
+     }
+@@ -2320,39 +2329,6 @@ pub unsafe extern "C" fn sqlite3_user_data(context: *mut ffi::c_void) -> *mut ff
+     ctx.p_app
+ }
+ 
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_backup_init(
+-    _dest_db: *mut sqlite3,
+-    _dest_name: *const ffi::c_char,
+-    _source_db: *mut sqlite3,
+-    _source_name: *const ffi::c_char,
+-) -> *mut ffi::c_void {
+-    stub!();
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_backup_step(
+-    _backup: *mut ffi::c_void,
+-    _n_pages: ffi::c_int,
+-) -> ffi::c_int {
+-    stub!();
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_backup_remaining(_backup: *mut ffi::c_void) -> ffi::c_int {
+-    stub!();
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_backup_pagecount(_backup: *mut ffi::c_void) -> ffi::c_int {
+-    stub!();
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_backup_finish(_backup: *mut ffi::c_void) -> ffi::c_int {
+-    stub!();
+-}
+-
+ /// Returns the statement's original SQL text. The pointer is owned by the
+ /// statement and stays valid until sqlite3_finalize.
+ #[no_mangle]
+diff --git a/core/backup.rs b/core/backup.rs
+new file mode 100644
+index 000000000..720886738
+--- /dev/null
++++ b/core/backup.rs
+@@ -0,0 +1,441 @@
++//! Ownership and completion of a logical database backup.
++use crate::storage::logical::{
++    Catalog, CatalogImport, Cookie, ImportMetadata, JournalContext, RawRecord, RecordStream,
++    ReservationMode, SnapshotIdentity,
++};
++use crate::sync::{atomic::Ordering, Arc};
++use crate::util::IOExt;
++use crate::{Connection, LimboError, Result, IO};
++
++pub enum BackupStep {
++    More,
++    Done,
++}
++
++pub struct Backup {
++    source: Arc<Connection>,
++    destination: Arc<Connection>,
++    source_id: usize,
++    destination_id: usize,
++    destination_attempt: bool,
++    destination_admitted: bool,
++    destination_cookie: Option<i64>,
++    transfer: Option<Transfer>,
++    copied: bool,
++    done: bool,
++    remaining: u32,
++    page_count: u32,
++}
++
++impl Backup {
++    pub fn new(
++        destination: Arc<Connection>,
++        destination_name: &str,
++        source: Arc<Connection>,
++        source_name: &str,
++    ) -> Result<Self> {
++        if Arc::ptr_eq(&source, &destination) {
++            return Err(LimboError::InvalidArgument(
++                "source and destination must be distinct".into(),
++            ));
++        }
++        let source_id = source
++            .get_database_id_by_name(source_name)
++            .map_err(|_| LimboError::InvalidArgument(format!("unknown database {source_name}")))?;
++        let destination_id = destination
++            .get_database_id_by_name(destination_name)
++            .map_err(|_| {
++                LimboError::InvalidArgument(format!("unknown database {destination_name}"))
++            })?;
++        if !destination.get_tx_state().no_btree_tx_open()
++            || destination.has_active_root_statement()
++            || destination.get_mv_tx().is_some()
++            || destination.next_attached_mv_tx().is_some()
++        {
++            return Err(LimboError::InvalidArgument(
++                "destination database is in use".into(),
++            ));
++        }
++        source.check_logical_connection()?;
++        destination.check_logical_connection()?;
++        Ok(Self {
++            source,
++            destination,
++            source_id,
++            destination_id,
++            destination_attempt: false,
++            destination_admitted: false,
++            destination_cookie: None,
++            transfer: None,
++            copied: false,
++            done: false,
++            remaining: 0,
++            page_count: 0,
++        })
++    }
++
++    pub fn remaining(&self) -> u32 {
++        self.remaining
++    }
++    pub fn page_count(&self) -> u32 {
++        self.page_count
++    }
++
++    pub fn step(&mut self, pages: i32) -> Result<BackupStep> {
++        if self.done {
++            return Ok(BackupStep::Done);
++        }
++        self.source.check_logical_connection()?;
++        self.destination.check_logical_connection()?;
++        if self.source.is_in_write_tx() {
++            return Err(LimboError::Busy);
++        }
++        if let Err(error) = self.copy(pages) {
++            if matches!(error, LimboError::Busy | LimboError::BusySnapshot) {
++                // An import error cancels its earlier batches. A retry must
++                // start a complete candidate, including records already read.
++                self.restart_destination()?;
++            }
++            return Err(error);
++        }
++        if !self.copied {
++            return Ok(BackupStep::More);
++        }
++        let session = self
++            .destination
++            .logical_session
++            .as_ref()
++            .expect("logical destination");
++        session.prepare_commit()?;
++        match self.destination.db.io.block(|| session.commit(false)) {
++            Ok(()) => (),
++            Err(error) => {
++                // A known conflict can discard the candidate. A later caller
++                // retry must build a new image, never commit an empty candidate.
++                // Unknown completion stays fenced and is not replayed.
++                if matches!(error, LimboError::Busy | LimboError::BusySnapshot) {
++                    self.restart_destination()?;
++                }
++                return Err(error);
++            }
++        }
++        self.destination_attempt = false;
++        self.done = true;
++        self.remaining = 0;
++        // Do not parse the copied schema here: its functions or collations may
++        // not be registered. The next SQL access reads the replacement cookie.
++        self.destination
++            .sqlite_schema_initialized
++            .store(false, Ordering::SeqCst);
++        if self.destination_id == crate::MAIN_DB_ID {
++            self.destination
++                .logical_schema_initialized
++                .store(false, Ordering::SeqCst);
++        }
++        self.destination
++            .schema_function_checks
++            .lock()
++            .remove(&self.destination_id);
++        self.destination.bump_prepare_context_generation();
++        let epoch = self
++            .destination
++            .logical_catalog_cursor_epoch(self.destination_id);
++        let previous = epoch.fetch_add(1, Ordering::SeqCst);
++        assert_ne!(previous, u64::MAX, "logical cursor epoch exhausted");
++        Ok(BackupStep::Done)
++    }
++
++    fn copy(&mut self, pages: i32) -> Result<()> {
++        let source = self.source.logical_catalog(self.source_id).ok_or_else(|| {
++            LimboError::InvalidArgument("native backup source is not implemented".into())
++        })?;
++        let destination = self
++            .destination
++            .logical_catalog(self.destination_id)
++            .ok_or_else(|| {
++                LimboError::InvalidArgument("native backup destination is not implemented".into())
++            })?;
++        let close_source = self.source.get_tx_state().no_btree_tx_open();
++        let result = self.copy_view(pages, source, destination);
++        // Only release a source view acquired by this step. Existing SQL reads
++        // keep their transaction. Rollback avoids committing a read-only probe.
++        let cleanup = if close_source {
++            self.source
++                .logical_session
++                .as_ref()
++                .expect("logical source")
++                .rollback(false)
++        } else {
++            Ok(())
++        };
++        match (result, cleanup) {
++            (Err(error), _) | (_, Err(error)) => Err(error),
++            (Ok(()), Ok(())) => Ok(()),
++        }
++    }
++
++    fn copy_view(
++        &mut self,
++        pages: i32,
++        source: Arc<dyn Catalog>,
++        destination: Arc<dyn Catalog>,
++    ) -> Result<()> {
++        let source_io = self.source.db.io.clone();
++        source_io.block(|| source.begin(false))?;
++        if self.destination.is_readonly(self.destination_id) {
++            return Err(LimboError::ReadOnly);
++        }
++        let snapshot = source_io.block(|| source.snapshot_identity())?;
++        if self
++            .transfer
++            .as_ref()
++            .is_some_and(|transfer| !transfer.snapshot.same(snapshot.as_ref()))
++        {
++            self.restart_destination()?;
++        }
++        if self.transfer.is_none() {
++            let mut metadata = source_io.block(|| source.export_metadata())?;
++            if !self.destination_admitted {
++                destination.page_size(Some(metadata.page_size))?;
++                self.destination_attempt = true;
++                destination.reserve_writer(ReservationMode::Exclusive)?;
++                self.destination_admitted = true;
++            }
++            if self.destination_cookie.is_none() {
++                self.destination_cookie = Some(
++                    self.destination
++                        .db
++                        .io
++                        .block(|| destination.read_cookie(Cookie::SchemaVersion))?,
++                );
++            }
++            let mode = destination.journal_mode(
++                None,
++                JournalContext {
++                    can_change_class: false,
++                },
++            )?;
++            if mode.mode == "wal" && destination.page_size(None)? != metadata.page_size {
++                return Err(LimboError::ReadOnly);
++            }
++            self.page_count = source_io.block(|| source.page_count())?;
++            self.remaining = self.page_count;
++            let cookie = (self.destination_cookie.expect("destination schema cookie") as i32)
++                .wrapping_add(1) as i64;
++            for (field, value) in &mut metadata.cookies {
++                if matches!(field, Cookie::SchemaVersion) {
++                    *value = cookie;
++                }
++            }
++            let import = self
++                .destination
++                .db
++                .io
++                .block(|| destination.begin_import(&metadata))?;
++            self.transfer = Some(Transfer {
++                left: u64::from(self.page_count) * u64::from(metadata.page_size),
++                metadata,
++                snapshot: snapshot.clone(),
++                import,
++                tree: 0,
++                stream: None,
++                pending: None,
++                finished: false,
++            });
++        }
++        let transfer = self.transfer.as_mut().expect("started import");
++        if transfer.finished {
++            return Ok(());
++        }
++        if pages == 0 && self.page_count != 0 {
++            return Ok(());
++        }
++        let budget = if pages < 0 {
++            transfer.left
++        } else {
++            (pages as u64 * u64::from(transfer.metadata.page_size)).min(transfer.left)
++        };
++        transfer.copy(
++            &source_io,
++            self.destination.db.io.as_ref(),
++            source.as_ref(),
++            snapshot.as_ref(),
++            budget,
++        )?;
++        self.remaining = transfer
++            .left
++            .div_ceil(u64::from(transfer.metadata.page_size)) as u32;
++        self.copied = transfer.finished;
++        Ok(())
++    }
++
++    fn restart_destination(&mut self) -> Result<()> {
++        if self.destination_attempt {
++            self.destination
++                .logical_session
++                .as_ref()
++                .expect("logical destination")
++                .rollback(false)?;
++        }
++        self.transfer = None;
++        self.destination_attempt = false;
++        self.destination_admitted = false;
++        self.destination_cookie = None;
++        self.copied = false;
++        Ok(())
++    }
++
++    pub fn finish(&mut self) -> Result<()> {
++        if self.destination_attempt {
++            self.destination_attempt = false;
++            self.destination
++                .logical_session
++                .as_ref()
++                .expect("logical destination")
++                .rollback(false)?;
++        }
++        Ok(())
++    }
++}
++
++impl Drop for Backup {
++    fn drop(&mut self) {
++        let _ = self.finish();
++    }
++}
++
++struct Transfer {
++    metadata: ImportMetadata,
++    snapshot: Arc<dyn SnapshotIdentity>,
++    import: Box<dyn CatalogImport>,
++    tree: usize,
++    stream: Option<Box<dyn RecordStream>>,
++    pending: Option<PendingRecord>,
++    left: u64,
++    finished: bool,
++}
++
++impl Transfer {
++    fn copy(
++        &mut self,
++        source_io: &Arc<dyn IO>,
++        destination_io: &dyn IO,
++        source: &dyn Catalog,
++        snapshot: &dyn SnapshotIdentity,
++        mut budget: u64,
++    ) -> Result<()> {
++        if let Some(stream) = self.stream.as_mut() {
++            source_io.block(|| stream.resume(snapshot))?;
++        }
++        while self.tree < self.metadata.trees.len() {
++            let tree = self.metadata.trees[self.tree];
++            if self.stream.is_none() {
++                let mut stream =
++                    source_io.block(|| source.open_record_stream(tree.root, tree.index))?;
++                source_io.block(|| stream.resume(snapshot))?;
++                self.stream = Some(stream);
++            }
++            if self.pending.is_none() {
++                let stream = self.stream.as_mut().expect("current tree stream");
++                let Some(record) = source_io.block(|| stream.next_record())? else {
++                    destination_io.block(|| self.import.finish_tree(tree.root))?;
++                    self.stream = None;
++                    self.tree += 1;
++                    continue;
++                };
++                self.pending = Some(PendingRecord::new(record));
++            }
++            if budget == 0 {
++                if self.left == 0 {
++                    return Err(LimboError::Corrupt(
++                        "backup records exceed source allocation".into(),
++                    ));
++                }
++                return Ok(());
++            }
++            let pending = self.pending.as_mut().expect("pending record");
++            let consumed = pending.copy(budget)?;
++            budget -= consumed;
++            self.left = self.left.checked_sub(consumed).ok_or_else(|| {
++                LimboError::Corrupt("backup records exceed source allocation".into())
++            })?;
++            if pending.complete() {
++                let record = pending.finish();
++                destination_io.block(|| self.import.push(tree.root, &record))?;
++                self.pending = None;
++            }
++        }
++        // Page counts include node encoding overhead and free allocation units.
++        // They carry no further logical records, but remain part of the source
++        // allocation traversed by this backup. Do not publish before its budget
++        // reaches the end of that allocation.
++        self.left -= budget;
++        if self.left == 0 {
++            destination_io.block(|| self.import.finish())?;
++            self.finished = true;
++        }
++        Ok(())
++    }
++}
++
++struct PendingRecord {
++    source: RawRecord,
++    header: [u8; 9],
++    copied_header: [u8; 9],
++    header_len: usize,
++    header_offset: usize,
++    payload: Vec<u8>,
++}
++impl PendingRecord {
++    fn new(source: RawRecord) -> Self {
++        let mut header = [0; 9];
++        let header_len = if let Some(rowid) = source.rowid {
++            header[0] = 1;
++            header[1..].copy_from_slice(&rowid.to_be_bytes());
++            9
++        } else {
++            1
++        };
++        Self {
++            source,
++            header,
++            copied_header: [0; 9],
++            header_len,
++            header_offset: 0,
++            payload: Vec::new(),
++        }
++    }
++    fn copy(&mut self, budget: u64) -> Result<u64> {
++        let mut remaining = usize::try_from(budget).unwrap_or(usize::MAX);
++        let header = (self.header_len - self.header_offset).min(remaining);
++        let end = self.header_offset + header;
++        self.copied_header[self.header_offset..end]
++            .copy_from_slice(&self.header[self.header_offset..end]);
++        self.header_offset = end;
++        remaining -= header;
++        let source = self.source.record.get_payload();
++        let bytes = (source.len() - self.payload.len()).min(remaining);
++        self.payload
++            .try_reserve(bytes)
++            .map_err(|_| LimboError::OutOfMemory)?;
++        let offset = self.payload.len();
++        self.payload
++            .extend_from_slice(&source[offset..offset + bytes]);
++        Ok((header + bytes) as u64)
++    }
++    fn complete(&self) -> bool {
++        self.header_offset == self.header_len
++            && self.payload.len() == self.source.record.get_payload().len()
++    }
++    fn finish(&mut self) -> RawRecord {
++        assert!(self.complete());
++        let rowid = (self.copied_header[0] != 0)
++            .then(|| i64::from_be_bytes(self.copied_header[1..].try_into().expect("copied rowid")));
++        RawRecord {
++            rowid,
++            record: crate::types::ImmutableRecord::from_bin_record(std::mem::take(
++                &mut self.payload,
++            )),
++        }
++    }
++}
+diff --git a/core/lib.rs b/core/lib.rs
+index c52fce65d..fc908e84a 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -14,6 +14,7 @@
+ 
+ pub mod alloc;
+ pub use turso_ast as ast;
++pub mod backup;
+ pub mod busy;
+ pub mod cdc;
+ #[cfg(feature = "cli_only")]
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index ababef198..8cc068cb5 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -27,6 +27,21 @@ pub trait RecordStream: Send {
+     /// The catalog's existing read view owns the stream. A failed or changed
+     /// transaction must fail this operation rather than restart its position.
+     fn next_record(&mut self) -> IOResultOr<Option<RawRecord>>;
++    /// Bind the initial stream to an exact immutable image, or resume it in
++    /// another certified view of that same image. The provider must check both
++    /// provenance and current authority. A token alone never authorizes reads.
++    fn resume(&mut self, _snapshot: &dyn SnapshotIdentity) -> IOResultOr<()> {
++        Err(crate::LimboError::InvalidArgument(
++            "record stream resumption is not implemented by this provider".into(),
++        )
++        .into())
++    }
++}
++
++/// Comparable identity of a captured catalog image, without owning a read
++/// lock or retaining a snapshot. Equality never substitutes for a live view.
++pub trait SnapshotIdentity: std::any::Any + Send + Sync {
++    fn same(&self, other: &dyn SnapshotIdentity) -> bool;
+ }
+ 
+ #[derive(Clone, Copy, Debug)]
+@@ -39,6 +54,9 @@ pub struct ImportTree {
+ pub struct ImportMetadata {
+     pub trees: Vec<ImportTree>,
+     pub page_size: u32,
++    /// Total destination allocation, including free units. None compacts it.
++    /// Exporting an unmaterialized source requests its single empty root unit.
++    pub allocated_pages: Option<u32>,
+     pub auto_vacuum: AutoVacuumMode,
+     pub cookies: Vec<(Cookie, i64)>,
+ }
+@@ -50,6 +68,21 @@ pub trait RecordImport {
+     fn next_record(&mut self, root: i64) -> Result<Option<RawRecord>>;
+ }
+ 
++/// One resumable replacement inside the destination's admitted transaction.
++/// Supply trees in metadata order, finish each tree, then finish the import.
++/// Each successful call accepts its record exactly once. On IO, re-enter that
++/// call with the same arguments. Errors cancel all accepted records; failure to
++/// cancel must prevent publication until the surrounding transaction rolls back.
++/// An unfinished import must not be committed or used for ordinary SQL reads.
++pub trait CatalogImport: Send {
++    fn push(&mut self, root: i64, record: &RawRecord) -> IOResultOr<()>;
++    fn finish_tree(&mut self, root: i64) -> IOResultOr<()>;
++    fn finish(&mut self) -> IOResultOr<()>;
++    /// Restore the previous destination image. This never rolls back a newer
++    /// transaction if the original owner has already completed or been aborted.
++    fn cancel(&mut self) -> Result<()>;
++}
++
+ #[derive(Clone, Debug)]
+ pub enum Tree {
+     Table {
+@@ -134,6 +167,15 @@ pub trait Backend: Send + Sync {
+ /// transaction; they cannot commit independently. Every yielding operation
+ /// resumes the same attempt when called again.
+ pub trait Catalog: Send + Sync {
++    /// Reserve this catalog alone for an explicit writer. The provider applies
++    /// its WAL/rollback reader policy and retains ownership until completion.
++    /// Busy preserves the transaction; success must not reserve other catalogs.
++    fn reserve_writer(&self, mode: ReservationMode) -> Result<()> {
++        Err(crate::LimboError::InvalidArgument(format!(
++            "{mode:?} catalog reservation is not implemented by this provider"
++        )))
++    }
++
+     /// Refresh preparation metadata without capturing a new data view. If this
+     /// catalog already owns a view, read its exact schema and private effects.
+     /// Otherwise complete an independent certified schema probe, preserving
+@@ -321,6 +363,12 @@ pub trait Catalog: Send + Sync {
+         )
+         .into())
+     }
++    fn snapshot_identity(&self) -> IOResultOr<Arc<dyn SnapshotIdentity>> {
++        Err(crate::LimboError::InvalidArgument(
++            "catalog snapshot identity is not implemented by this provider".into(),
++        )
++        .into())
++    }
+     /// Replace the complete catalog in an admitted write transaction. Preserve
+     /// the destination journal policy and old readers. Failure undoes all
+     /// accepted effects; completion remains owned by the caller. The caller
+@@ -338,6 +386,15 @@ pub trait Catalog: Send + Sync {
+         )
+         .into())
+     }
++    /// Start a resumable replacement with the same ownership, format and
++    /// callback rules as `replace_contents`. Its handle retains the original
++    /// transaction identity through every batch, cancellation and completion.
++    fn begin_import(&self, _metadata: &ImportMetadata) -> IOResultOr<Box<dyn CatalogImport>> {
++        Err(crate::LimboError::InvalidArgument(
++            "resumable catalog import is not implemented by this provider".into(),
++        )
++        .into())
++    }
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()>;
+     fn clear_tree(&self, tree: i64) -> IOResultOr<u64>;
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 7846e89b2..63ca68e19 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -249,11 +249,37 @@ The provider contract also supports raw catalog metadata export and transactiona
+ replacement. These operations do not resolve schema collations or evaluate SQL.
+ The embedding must retain the source view, exclusively own the destination
+ connection, and complete or roll back its transaction before using old cursors.
+-These storage operations are prerequisites for the backup and import APIs;
+-they do not implement those public APIs on their own.
++Import writers can accept records across calls under one undo mark. They block
++publication and ordinary catalog access until completion. Errors or cancellation
++restore all earlier batches. Imports can preserve free allocation units as well
++as live records. A snapshot identity can establish equivalent source contents
++across separately acquired read views; each read still checks current authority.
+ 
+ This support is partial. NOCOPY reports the size and returns NULL for storage
+ without a contiguous image, but logical image sizing still allocates temporary
+ storage. Allocation failures, empty-image trace resets, callback reentry, native
+-MVCC and database encodings need further qualification. Deserialization and the
+-online backup API remain unimplemented.
++MVCC and database encodings need further qualification. Deserialization remains
++unimplemented.
++
++## Online backup
++
++The five `sqlite3_backup_*` functions support logical source and destination
++catalogs whose providers implement raw transfer, snapshot identity and scoped
++writer reservations. Backup retains destination writer ownership across steps,
++releases source views acquired by each step, and preserves a source transaction
++already held by the caller. An unfinished backup rolls back its destination.
++Known commit conflicts can be retried; uncertain completion remains fenced.
++
++Positive step budgets advance through records using the provider's allocation
++units. Zero-budget steps retain progress, and a negative budget copies the
++remainder. Free allocation units and stored schema records are preserved without
++calling application collations or SQL functions. External source changes restart
++the copy. The destination schema cookie advances from its previous value, and
++old prepared statements refresh after known commit. Attached destinations reserve
++only the selected catalog.
++
++Compatibility is partial. Updates through the source connection currently also
++restart the copy. Native and TEMP endpoints remain unsupported. Large records are
++read and staged as complete records, so a step's copied-byte budget does not yet
++bound all storage I/O. Allocation failures, asynchronous provider retries and
++physical SQLite page accounting need further work.
+-- 
+2.43.0
+

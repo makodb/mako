@@ -36,10 +36,15 @@ have no SQLite WAL frame counts; the output counters remain -1. Full backend
 recovery qualification remains open. See the
 [checkpoint evidence](../../docs/testing/turso-sql/recovery-checkpoints.md).
 
-The C API remains incomplete. The current inventory has 152 missing reference
-functions, three missing globals and seven aborting stubs. Instruction-budget
-enforcement, some schema diagnostics and deferred zero-BLOB allocation remain
-open. The full fixture manifest retains known failing runtime categories;
+The five `sqlite3_backup_*` functions support logical source and destination
+catalogs. Incremental steps retain a destination writer reservation and publish
+only on completion. Cancellation restores the previous destination, and unknown
+commit outcomes remain fenced. The
+[backup checkpoint](../../docs/testing/turso-sql/catalog-transfer.md#incremental-logical-backup-checkpoint)
+records the tests and limits. Local source updates currently restart the copy;
+native/TEMP backup endpoints and deserialization remain unimplemented.
+
+The C API remains incomplete. The symbol inventory records its audit revision;
 selected native passes do not imply that `ci/sql.sh capi` is fully passing.
 
 Build inside the Mako container after `scripts/sql/prepare_turso.py` has prepared

@@ -15,9 +15,38 @@ pub(crate) struct RecordStream {
     pub table: bool,
     pub stream: mako_sql_storage::RecordStream,
     pub stamp: Option<ReadStamp>,
+    pub snapshot: Option<Arc<dyn turso_core::storage::logical::SnapshotIdentity>>,
 }
 
 impl turso_core::storage::logical::RecordStream for RecordStream {
+    fn resume(
+        &mut self,
+        snapshot: &dyn turso_core::storage::logical::SnapshotIdentity,
+    ) -> IOResultOr<()> {
+        use turso_core::storage::logical::SnapshotIdentity;
+        let (current, stamp) = self.session.read_stamped(|view, database, stamp| {
+            if self.snapshot.is_none() && self.stamp.as_ref().is_some_and(|old| old != stamp) {
+                return Err(mako_sql_storage::Error::Invalid(
+                    "initial record stream view changed",
+                ));
+            }
+            let current = self.session.snapshot_in_view(view, database, stamp)?;
+            if !current.same(snapshot)
+                || self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|old| !old.same(&current))
+            {
+                return Err(mako_sql_storage::Error::Invalid(
+                    "record stream source image changed",
+                ));
+            }
+            Ok(current)
+        })?;
+        self.snapshot = Some(Arc::new(current));
+        self.stamp = Some(stamp);
+        Ok(IOResult::Done(()))
+    }
     fn next_record(&mut self) -> IOResultOr<Option<turso_core::storage::logical::RawRecord>> {
         let (record, stamp) = self.session.read_stamped(|s, db, stamp| {
             if self

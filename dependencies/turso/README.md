@@ -460,3 +460,11 @@ production adapter passes 18 model tests and six two-engine restart histories.
 The 135-patch series reconstructs
 `6280aa571e7dae1ccf02fa23cf8fb7a4acb3d78a`. Logical `VACUUM` remains pending.
 See the [auto-vacuum evidence](../../docs/testing/turso-sql/auto-vacuum.md).
+
+
+Patch 0143 adds incremental backup for logical catalogs with resumable imports,
+lease-free source identities and scoped destination writer reservations. The
+143-patch series reconstructs `e1e43e777cec52b6b6dfc5f0a38d280c05f370ca`.
+Eighteen C API model cases and two fresh native Mako histories pass. Local source
+updates, native/TEMP endpoints and bounded large-record I/O remain open. See the
+[backup checkpoint](../../docs/testing/turso-sql/catalog-transfer.md#incremental-logical-backup-checkpoint).

@@ -109,6 +109,205 @@ fn replace(target: &Connection, metadata: &ImportMetadata, source: &mut Source) 
     }
 }
 
+fn copy_batches(
+    import: &mut dyn logical::CatalogImport,
+    metadata: &ImportMetadata,
+    source: &mut Source,
+) {
+    for tree in &metadata.trees {
+        while let Some(record) = source.next_record(tree.root).unwrap() {
+            done(import.push(tree.root, &record)).unwrap();
+        }
+        done(import.finish_tree(tree.root)).unwrap();
+    }
+    done(import.finish()).unwrap();
+}
+
+#[test]
+fn resumed_import_blocks_publication_and_reads_until_all_trees_finish() {
+    let (_, _, source, target) = setup();
+    let (mut source, metadata) = Source::new(source, 100);
+    target.execute("BEGIN IMMEDIATE").unwrap();
+    let mut import = done(target.session.begin_import(&metadata)).unwrap();
+    assert!(matches!(
+        logical::Session::prepare_commit(target.session.as_ref()),
+        Err(LimboError::Busy)
+    ));
+    assert!(matches!(
+        done(logical::Session::commit(target.session.as_ref(), false)),
+        Err(LimboError::Busy)
+    ));
+    assert!(matches!(
+        done(target.session.read_cookie(Cookie::SchemaVersion)),
+        Err(LimboError::Busy)
+    ));
+    assert!(matches!(
+        logical::Session::savepoint(target.session.as_ref()),
+        Err(LimboError::Busy)
+    ));
+    assert!(matches!(
+        done(target.session.begin_import(&metadata)),
+        Err(LimboError::Busy)
+    ));
+    copy_batches(import.as_mut(), &metadata, &mut source);
+    drop(import);
+    target.execute("COMMIT").unwrap();
+    assert_eq!(scalar(&target, "SELECT count(*) FROM t"), 2);
+    assert_eq!(
+        scalar(&target, "SELECT length(b) FROM t WHERE rowid=-7"),
+        10000
+    );
+    assert_eq!(scalar(&target, "SELECT v FROM wr"), 42);
+    assert_eq!(scalar(&target, "PRAGMA schema_version"), 100);
+}
+
+#[test]
+fn resumed_import_cancel_drop_and_record_errors_preserve_outer_writes() {
+    for mode in ["cancel", "drop", "short", "kind"] {
+        let (_, _, source, target) = setup();
+        let (mut source, mut metadata) = Source::new(source, 100);
+        metadata.page_size = 512;
+        metadata.allocated_pages = None; // Recompute allocation for the changed geometry.
+        target
+            .execute("BEGIN IMMEDIATE; INSERT INTO old VALUES(7)")
+            .unwrap();
+        let mut import = done(target.session.begin_import(&metadata)).unwrap();
+        let root = metadata.trees[0].root;
+        let mut record = source.next_record(root).unwrap().unwrap();
+        done(import.push(root, &record)).unwrap();
+        match mode {
+            "cancel" => import.cancel().unwrap(),
+            "drop" => (),
+            "short" => assert!(done(import.finish_tree(root)).is_err()),
+            _ => {
+                record.rowid = None;
+                assert!(done(import.push(root, &record)).is_err());
+            }
+        }
+        drop(import);
+        target.execute("COMMIT").unwrap();
+        assert_eq!(scalar(&target, "SELECT sum(x) FROM old"), 106, "{mode}");
+        assert_eq!(scalar(&target, "PRAGMA schema_version"), 99, "{mode}");
+        assert_eq!(scalar(&target, "PRAGMA user_version"), 7, "{mode}");
+        assert_eq!(scalar(&target, "PRAGMA page_size"), 4096, "{mode}");
+    }
+}
+
+#[test]
+fn resumed_import_stale_owner_cannot_cancel_a_later_import() {
+    let (_, _, source, target) = setup();
+    let (mut source, metadata) = Source::new(source, 100);
+    target.execute("BEGIN IMMEDIATE").unwrap();
+    let mut stale = done(target.session.begin_import(&metadata)).unwrap();
+    let root = metadata.trees[0].root;
+    let record = source.next_record(root).unwrap().unwrap();
+    done(stale.push(root, &record)).unwrap();
+    target
+        .execute("ROLLBACK; BEGIN IMMEDIATE; INSERT INTO old VALUES(7)")
+        .unwrap();
+    let mut current = done(target.session.begin_import(&metadata)).unwrap();
+    done(current.push(root, &record)).unwrap();
+    assert!(stale.cancel().is_err());
+    assert!(done(stale.push(root, &record)).is_err());
+    drop(stale);
+    assert!(matches!(
+        done(logical::Session::commit(target.session.as_ref(), false)),
+        Err(LimboError::Busy)
+    ));
+    current.cancel().unwrap();
+    target.execute("COMMIT").unwrap();
+    assert_eq!(scalar(&target, "SELECT sum(x) FROM old"), 106);
+}
+
+#[test]
+fn resumed_import_requires_write_admission_before_replacing_metadata() {
+    let (_, _, source, target) = setup();
+    let (_source, metadata) = Source::new(source, 100);
+    done(target.session.begin(false)).unwrap();
+    assert!(done(target.session.begin_import(&metadata)).is_err());
+    assert_eq!(
+        done(target.session.read_cookie(Cookie::SchemaVersion)).unwrap(),
+        99
+    );
+    logical::Session::rollback(target.session.as_ref(), false).unwrap();
+    assert_eq!(scalar(&target, "SELECT x FROM old"), 99);
+}
+
+#[test]
+fn snapshot_token_resumes_records_after_releasing_and_recapturing_the_source() {
+    let (_, _, source, _) = setup();
+    let (mut source, metadata) = Source::new(source, 100);
+    let original = done(source.connection.session.snapshot_identity()).unwrap();
+    let tree = metadata.trees[0];
+    let stream = source.streams.get_mut(&tree.root).unwrap();
+    done(stream.resume(original.as_ref())).unwrap();
+    assert!(done(stream.next_record()).unwrap().is_some());
+    logical::Session::rollback(source.connection.session.as_ref(), false).unwrap();
+    done(source.connection.session.begin(false)).unwrap();
+    let current = done(source.connection.session.snapshot_identity()).unwrap();
+    assert!(original.same(current.as_ref()));
+    // An ordinary read still refuses a changed transaction. Only explicit,
+    // validated resumption may keep its position in the same immutable image.
+    assert!(done(stream.next_record()).is_err());
+    done(stream.resume(current.as_ref())).unwrap();
+    let mut remaining = 0;
+    while done(stream.next_record()).unwrap().is_some() {
+        remaining += 1;
+    }
+    assert_eq!(remaining + 1, tree.records);
+}
+
+#[test]
+fn snapshot_token_rejects_same_size_source_updates_and_other_catalogs() {
+    let (_, _, source, target) = setup();
+    let writer = source.session.database.clone().connect().unwrap();
+    let (mut source, metadata) = Source::new(source, 100);
+    let original = done(source.connection.session.snapshot_identity()).unwrap();
+    let root = metadata.trees[0].root;
+    let stream = source.streams.get_mut(&root).unwrap();
+    done(stream.resume(original.as_ref())).unwrap();
+    assert!(done(stream.next_record()).unwrap().is_some());
+    logical::Session::rollback(source.connection.session.as_ref(), false).unwrap();
+    writer.execute("UPDATE t SET v='Y' WHERE rowid=-7").unwrap();
+    done(source.connection.session.begin(false)).unwrap();
+    let current = done(source.connection.session.snapshot_identity()).unwrap();
+    assert!(!original.same(current.as_ref()));
+    assert!(done(stream.resume(current.as_ref())).is_err());
+    done(target.session.begin(false)).unwrap();
+    let other = done(target.session.snapshot_identity()).unwrap();
+    assert!(!current.same(other.as_ref()));
+    assert!(done(stream.resume(other.as_ref())).is_err());
+    logical::Session::rollback(target.session.as_ref(), false).unwrap();
+}
+
+#[test]
+fn snapshot_token_refuses_private_writes_and_requires_binding_the_initial_stream() {
+    let (_, _, source, _) = setup();
+    let (mut source, metadata) = Source::new(source, 100);
+    let root = metadata.trees[0].root;
+    let original = done(source.connection.session.snapshot_identity()).unwrap();
+    logical::Session::rollback(source.connection.session.as_ref(), false).unwrap();
+    done(source.connection.session.begin(false)).unwrap();
+    // Binding for the first time cannot certify a stream from an older view.
+    assert!(done(
+        source
+            .streams
+            .get_mut(&root)
+            .unwrap()
+            .resume(original.as_ref())
+    )
+    .is_err());
+    done(source.connection.session.begin(true)).unwrap();
+    done(
+        source
+            .connection
+            .session
+            .write_cookie(Cookie::UserVersion, 999),
+    )
+    .unwrap();
+    assert!(done(source.connection.session.snapshot_identity()).is_err());
+}
+
 #[test]
 fn import_preserves_raw_schema_records_and_retained_readers() {
     let (_, destination, source, target) = setup();

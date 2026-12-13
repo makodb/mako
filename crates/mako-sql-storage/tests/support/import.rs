@@ -50,6 +50,15 @@ fn inputs(count: usize) -> (Vec<ImportTree>, BTreeMap<i64, Vec<Record>>) {
 }
 
 fn import(store: &mut Memory, database: Database, count: usize) -> Result<(), &'static str> {
+    import_with_allocation(store, database, count, None)
+}
+
+fn import_with_allocation(
+    store: &mut Memory,
+    database: Database,
+    count: usize,
+    allocated_pages: Option<u32>,
+) -> Result<(), &'static str> {
     let (roots, records) = inputs(count);
     let mut streams: BTreeMap<_, _> = records
         .into_iter()
@@ -61,6 +70,7 @@ fn import(store: &mut Memory, database: Database, count: usize) -> Result<(), &'
         ImportFormat {
             page_size: 512,
             auto_vacuum: AutoVacuum::Incremental,
+            allocated_pages,
         },
         &[(1, 101), (6, -7)],
         |id, _| Ok(streams.get_mut(&id).unwrap().next()),
@@ -126,15 +136,20 @@ fn import_replaces_all_roots_and_metadata_and_preserves_old_generations() {
 #[test]
 fn import_undoes_every_destination_write_failure() {
     let (base, database) = original();
-    let mut completed = base.clone();
-    import(&mut completed, database, 3).unwrap();
-    let writes = completed.writes.len();
-    for point in 1..=writes {
-        let mut failed = base.clone();
-        failed.failure = Some(point);
-        assert!(import(&mut failed, database, 3).is_err(), "write {point}");
-        assert_eq!(failed.rows, base.rows, "write {point}");
-        assert!(failed.marks.is_empty());
+    for allocated in [None, Some(100)] {
+        let mut completed = base.clone();
+        import_with_allocation(&mut completed, database, 3, allocated).unwrap();
+        let writes = completed.writes.len();
+        for point in 1..=writes {
+            let mut failed = base.clone();
+            failed.failure = Some(point);
+            assert!(
+                import_with_allocation(&mut failed, database, 3, allocated).is_err(),
+                "write {point}"
+            );
+            assert_eq!(failed.rows, base.rows, "write {point}");
+            assert!(failed.marks.is_empty());
+        }
     }
 }
 
@@ -145,6 +160,7 @@ fn import_undoes_short_long_and_failed_sources_and_capacity_errors() {
     let format = ImportFormat {
         page_size: 512,
         auto_vacuum: AutoVacuum::Full,
+        allocated_pages: None,
     };
     for fault in ["short", "long", "read"] {
         let mut failed = base.clone();
@@ -208,7 +224,8 @@ fn import_validates_root_identity_before_consuming_the_source() {
                 &roots,
                 ImportFormat {
                     page_size: 4096,
-                    auto_vacuum: AutoVacuum::None
+                    auto_vacuum: AutoVacuum::None,
+                    allocated_pages: None,
                 },
                 &[],
                 |_, _| panic!("invalid metadata must not consume source records")
@@ -273,6 +290,7 @@ fn catalog_writer_resumes_tables_and_indexes_without_comparisons() {
             ImportFormat {
                 page_size: 512,
                 auto_vacuum: AutoVacuum::Incremental,
+                allocated_pages: None,
             },
             &[(1, 101)],
         )
@@ -322,6 +340,7 @@ fn catalog_writer_cancel_and_protocol_errors_restore_completed_trees_and_metadat
                 ImportFormat {
                     page_size: 512,
                     auto_vacuum: AutoVacuum::Full,
+                    allocated_pages: None,
                 },
                 &[(1, 101)],
             )
@@ -346,5 +365,32 @@ fn catalog_writer_cancel_and_protocol_errors_restore_completed_trees_and_metadat
         assert_eq!(store.marks.len(), 1);
         writer.cancel(&mut store).unwrap();
         store.release(outer).unwrap();
+    }
+}
+
+#[test]
+fn import_preserves_free_allocation_and_rejects_invalid_or_excessive_capacity() {
+    let (base, database) = original();
+    let mut compact = base.clone();
+    import(&mut compact, database, 3).unwrap();
+    let used = database.page_usage(&mut compact).unwrap().allocated;
+    let mut retained = base.clone();
+    let mut copied = base.clone();
+    import_with_allocation(&mut copied, database, 3, Some(used + 7)).unwrap();
+    let usage = database.page_usage(&mut copied).unwrap();
+    assert_eq!(usage.allocated, used + 7);
+    assert_eq!(usage.free, 7);
+    assert_eq!(database.page_usage(&mut retained).unwrap().allocated, 49);
+    for (allocation, limit) in [(used - 1, None), (used + 7, Some(used + 6))] {
+        let mut failed = base.clone();
+        failed.maximum_pages = limit;
+        let error = import_with_allocation(&mut failed, database, 3, Some(allocation)).unwrap_err();
+        if limit.is_some() {
+            assert_eq!(error, Error::Full);
+        } else {
+            assert!(matches!(error, Error::Invalid(_)));
+        }
+        assert_eq!(failed.rows, base.rows);
+        assert!(failed.marks.is_empty());
     }
 }
