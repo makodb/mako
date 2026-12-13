@@ -35,7 +35,7 @@ snapshot copies, version checks, savepoints and injected failures or yields.
 `crates/mako-sql-storage/tests/trees.rs` supplies an in-memory implementation
 of the logical tree package's `Read` and `Write` contracts. These test different
 boundaries; neither alone tests their composition with the real Mako adapter.
-The container commands are `bash ci/sql.sh model`, `model-capi` and
+The container commands are `bash ci/sql.sh model`, `model-capi`, `model-corpus` and
 `storage`. The model command verifies the integrated patch
 series; work on an unintegrated draft uses focused Cargo tests in that draft.
 
@@ -47,8 +47,12 @@ Use the following cadence for subsequent development batches:
 - Share the logical model between test consumers. Patch 0124 extracts its
   implementation to `testing/logical-model/mod.rs`; all 226 existing model
   tests, three new C API tests and six allocation-failure cases pass. The
-  original integration target also compiles with the shared module. SQL
-  corpus integration and adapting the external C fixture runner remain open.
+  original integration target also compiles with the shared module. Patch 0125
+  adds `--backend model` to the SQL corpus runner. Seven adapter tests and five
+  SQL smoke cases pass. In a 344-case existing corpus slice, 327 pass and 17
+  report the model's disabled integrity hook. Implement that contract before
+  treating those cases as supported. Adapting the external C fixture runner
+  remains open.
   Run shared contract cases against model and production providers to detect
   divergence.
 - Run targeted native checks when a change affects storage contracts, schema
@@ -77,8 +81,8 @@ BLOB comparison ran 335 C cases in 36.83 seconds, with 116.08 seconds for the
 whole recorded workflow. These are different suites, so they establish the
 cost of each workflow rather than an equivalent-coverage speedup.
 
-Patch 0124 and the focused test commands are integrated. The maintained series
-now reconstructs `bfa534a2a0ba68e3bc295aadc2e8b3c7c1648f42`. See the
+Patches 0124 and 0125 and the focused test commands are integrated. The maintained
+series now reconstructs `2df7a2f1fcbb6c18cb26aa8a94046fa1ef907846`. See the
 [model development commands and evidence](../testing/turso-sql/model-development.md).
 
 ## Current work

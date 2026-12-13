@@ -182,6 +182,15 @@ case "${1:-core}" in
         run model-capi turso cargo test --locked -p turso_sqlite3 \
             --test logical_model_tests "${@:2}" -- --nocapture
         ;;
+    model-corpus)
+        run model-runner-build turso cargo build --locked -p sqltest-sqlite --bin sqltest
+        paths=("${@:2}")
+        if [[ ${#paths[@]} == 0 ]]; then
+            paths=(sqlite-sqltests/logical-model-runner.sqltest)
+        fi
+        run model-conformance conformance "$CARGO_TARGET_DIR/debug/sqltest" run \
+            "${paths[@]}" --backend model --jobs 1 --snapshot-mode no --snapshot-filter __never__
+        ;;
     mako-corpus)
         export MAKO_SQL_CORPUS_ROOT="${MAKO_SQL_CORPUS_ROOT:-$sql_build_dir/mako-corpus}"
         # Native Turso generates seed data only. SQL runs through mako_sqltest
@@ -234,6 +243,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|storage|core|model [test-filter]|model-capi [test-filter]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"
