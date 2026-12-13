@@ -442,3 +442,12 @@ The shared frontend model also propagates comparison errors without partially
 removing rows. Its 279 logical tests, nineteen C API/model tests and 307 corpus
 cases pass. The 133-patch series reconstructs
 `0dc28cba2a1c11994571e4acb4febcda734533ac`.
+
+Patch 0134 adds UTF-16 v2/v3 statement preparation through the existing SQL
+pipeline, preserving tail-pointer accounting, SQL length limits and automatic
+schema reprepare. Sixteen standalone and production-adapter mock comparisons
+match SQLite across 192 observations. Allocation failure, callback reentry,
+guard-page bounds and C/C++ declarations pass. The 134-patch series reconstructs
+`62b0e78f994d5d34a03f8c2725ef8ca7c0bbcea3`. UTF-16 database encoding, legacy
+preparation and lossless malformed SQL input remain open. See the
+[preparation evidence](../../docs/testing/turso-sql/prepare16.md).

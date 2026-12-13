@@ -132,3 +132,4 @@
 0131-retain-disabled-index-planning-state.patch
 0132-add-collation-creation-and-factory-callbacks.patch
 0133-core-require-registered-collations-and-support-custom-distinct.patch
+0134-capi-accept-utf16-input-in-saved-sql-preparation.patch

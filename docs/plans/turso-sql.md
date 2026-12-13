@@ -125,6 +125,15 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Patch 0134 adds the UTF-16 v2/v3 preparation APIs with SQLite tail-pointer,
+length-limit and schema-reprepare behavior. All sixteen standalone and
+production-adapter mock comparisons pass across 192 observations; the mock takes
+0.49 seconds. Conversion allocation failure, guard-page and C/C++ declaration
+checks pass. UTF-16 database encoding, legacy preparation and
+lossless malformed SQL input remain open. The encoding audit records the
+required metadata, record, scalar and collation changes before enabling that
+setting. See the [preparation and encoding evidence](../testing/turso-sql/prepare16.md).
+
 Patch 0133 makes Mako and the SQLite C API require registrations for locale
 names and adds custom collations to DISTINCT and distinct aggregates. It also
 uses registered comparators for compound ordering and preserves REINDEX name
