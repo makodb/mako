@@ -102,9 +102,20 @@ delivering buffered RETURNING rows while retaining the open-writer COMMIT guard.
 Its maintained fixture adapters pass all 320 checks against the isolated upstream
 SQLite release/debug builds. The prototype itself has not been compiled or
 qualified. Its queued 519-case comparison follows the retained-reader correction
-and keeps the pinned SQLite oracle unchanged. Mainline check 119 fetched
+and keeps the pinned SQLite oracle unchanged. The retained-reader C, allocation,
+corpus and native checks are now queued after that comparison. Their provider
+will use the reader correction only after its Rust regression gate passes.
+Mainline check 120 fetched
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
+
+Custom-collation comparisons expose another open C API gap. On a default UTF-8
+database, the candidate matches two of twelve encoding cases. It accepts invalid
+encoding flags and passes UTF-8 bytes to UTF-16 callbacks. Four of six replacement
+and deletion cases also differ in callback destruction or active-statement
+admission. SQLite release and debug builds agree on every reference observation.
+No collation correction is implemented yet. See the
+[collation investigation](../testing/turso-sql/collations.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

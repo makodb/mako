@@ -271,3 +271,23 @@ correction, then run the affected Rust suites. This follows the frozen BLOB
 qualification queues; all original failures remain required evidence. The
 live-writer prototype will receive the reader correction only after that Rust
 gate passes. Neither draft is integrated.
+
+The reader delivery queue now follows the reader Rust gate and the independent
+live-writer C comparison. It requires the reader gate to pass, then prepares a
+provider copy and runs 335 C cases with 2,823 observations, six allocation-failure
+cases, PostgreSQL compilation, core lint, the unchanged standalone corpus and
+338 native cases per engine. A live-writer prototype failure does not qualify or
+disqualify the separate reader source. No delivery result is available yet.
+
+Review of the waiting BLOB native launcher found that it omitted the C case
+identifiers and appended the manifest test inside the suite loop. The repair
+preserves the original launcher and verifies all 338 unique identifiers against
+the maintained Rust cases before that queued job starts. It changes no frozen
+candidate source or running test. The record is
+`sql-writer-blob-native-launcher-repair-01.json`.
+
+Disk maintenance replaced seven duplicate RocksDB archive caches with reflinks
+to byte-identical copies. Every archive path, byte hash, mode and timestamp stays
+available; the active archive was not replaced. No failure history or captured
+binary was removed. `sql-native-archive-cache-dedup-01.json` records the operation.
+Mainline check 120 found the remote branch already included.

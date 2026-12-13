@@ -108,3 +108,7 @@ f4733a26ef2fbf974b3a092fdb1eb27310bb8a313457103462ebbc4921c1ed63  /var/tmp/mako-
 53d35496ee4cedd9494a5cc7ff29437bf408f3263ada73996d239e8a78e889ad  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-diagnostics-audit-01.json
 7e836cd67d884218ff7af0db9acc9b704f4cfede789a66243c8742ac4a2bc5d3  /var/tmp/mako-turso-sql-build/logs/sql-writer-native-rocksdb-partial-audit-01.json
 fdc52bf03e449f60b15aa61dcd582c50ed5c43fbb3be5baad1f79ec155f5cb74  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-119.json
+8bda1f1911c7072861bbc4e0d624ae27e18e20b0148369e7c5d6113fdc076c20  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-native-launcher-repair-01.json
+f5be6705a63f16e4332f1bd0cd82f043685a5660bb7322c0bf723118f38deddb  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-delivery-preparation-01.json
+86567b22e1832262bdcef06522241af59a4c70d465fd2b8368898b3f13b760bf  /var/tmp/mako-turso-sql-build/logs/sql-native-archive-cache-dedup-01.json
+8e62af29d2f215f8219f78c1c08500eb233eeb07cd230ca23b1b70e52408966c  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-120.json

@@ -56,3 +56,8 @@ verifies the actual schema and captured results without rerunning them. Earlier
 synchronous and cursor inventories and tool controls also remain retained.
 Quoted TSV fields preserve empty final columns without trailing whitespace.
 Symbol presence is not a compatibility pass.
+
+The exported collation registration has known encoding and callback-lifetime
+differences. The [collation investigation](collations.md) records comparisons
+against both SQLite reference builds. Those failures remain open and do not
+change the symbol inventory above.
