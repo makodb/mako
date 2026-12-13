@@ -12,3 +12,17 @@ f634ef28d379fe41721888ce0ec565791a04b9d981156d279b48afeafa223d54  /var/tmp/mako-
 ce33939598e5df3285077308afe15dae8e9d5d08841d9b6df486a7b14ee41dcf  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-consumer-edit-01.json
 6e7641e35e7174307ff78a52d1fe178574dee0285fa265593cd6c12c2c3c37c8  /var/tmp/mako-turso-sql-build/logs/sql-collation-tcl-headers-02.json
 a201420ca56dcc3969b4ed495928dde5789ee3739a33557e2f0a45a3b8522b00  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-121.json
+bfd7d83eb7ca0ef7a1c97a87f388c58c91690f606e3454ad955ed2b5e8e9ef39  /var/tmp/mako-turso-sql-build/logs/sql-collation-encoding-preparation-01.json
+d1b5ef9d0abdaa933585f3239a1b83578de26cbecc06f4687d3979f97503f41b  /var/tmp/mako-turso-sql-build/logs/sql-fallible-compare-01.json
+0465f8bfe2f224ab3cea4e9006e6b0ba9e54eb16a6b10b2c1739492d03e94be1  /var/tmp/mako-turso-sql-build/logs/sql-sort-allocation-before-01.json
+c5171eced314d4c2144bb85054321dd931d5160e7c328e15315db7b5e0b15942  /var/tmp/mako-turso-sql-build/logs/sql-fallible-sorter-edit-01.json
+e30a7702506c7941dc46340ade02da5b63e82858e0d1564e0afb47cf8f698fc3  /var/tmp/mako-turso-sql-build/logs/sql-collation-source-metadata-01.json
+16009bd3df87f0dba5a50c341888fcf7cda1624474b7cfb1f4dd42ea85c37781  /var/tmp/mako-turso-sql-build/logs/sql-collation-index-lifetime-before-01.json
+305a78b15374b3053a47faa7b93d7f0a211cb029540394f78d6b70f5a504a772  /var/tmp/mako-turso-sql-build/logs/sql-collation-index-lifetime-before-02.json
+6180f1daea4cf91ba65501509f33de531eb0c81783f9831937630476a2b42b5f  /var/tmp/mako-turso-sql-build/logs/sql-collation-validation-edit-01.json
+557d61da65421a0c9b779c9360c8b3a593c80e520264710f32694c397de61a2b  /var/tmp/mako-turso-sql-build/logs/sql-collation-validation-edit-02.json
+5b8745987488ee29209cb296f02c79f62ec53c0e665b0adbba05ded287411336  /var/tmp/mako-turso-sql-build/logs/sql-collation-validation-edit-03.json
+1f13e263871a9e1c97e4fe7627acd5870e5da9ad7a9a7848c4388c43b866508f  /var/tmp/mako-turso-sql-build/logs/sql-sorter-allocation-before-01.json
+c9e48b76c64d948b42cee57d118ec20d70ec753ca6d403f5b19e6a0051fb26e7  /var/tmp/mako-turso-sql-build/logs/sql-sorter-allocation-before-02.json
+112f1152791c5ce06bc82411595fc355a83125f4a496e1292d1232cf47a4f401  /var/tmp/mako-turso-sql-build/logs/sql-fallible-sorter-preparation-audit-01.json
+15676765e41f8fb1be75d666a2155869196f640dc856b342894a0d0ee2ab3ebc  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-122.json

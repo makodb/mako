@@ -96,7 +96,7 @@ all 335 standalone C cases and 2,823 observations, including the three former
 timeouts. Six allocation-failure cases, 18 binding tests, PostgreSQL compilation
 and strict binding lint pass; core lint matches its 104 baseline findings.
 All 670 sanitizer-enabled C fixture runs pass, with database libraries still
-uninstrumented. Native validation is starting. A fresh diagnostic reproduces the reader
+uninstrumented. Native validation is running. A fresh diagnostic reproduces the reader
 failure and reports that its logical transaction has not begun. Three new model
 tests will check the proposed completion-flag correction before integration.
 No rollback patch is integrated yet.
@@ -111,7 +111,7 @@ qualified. Its queued 519-case comparison follows the retained-reader correction
 and keeps the pinned SQLite oracle unchanged. The retained-reader C, allocation,
 corpus and native checks are now queued after that comparison. Their provider
 will use the reader correction only after its Rust regression gate passes.
-Mainline check 121 fetched
+Mainline check 122 fetched
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
 
@@ -129,6 +129,18 @@ checks are queued after the reader delivery work. It is not integrated or
 runtime-qualified; UTF-16 conversion and the remaining collation APIs are still
 required. See the
 [collation investigation](../testing/turso-sql/collations.md).
+
+The next independent draft adds fallible sorting and heap helpers. Eight
+standalone tests pass, and three deliberate defects fail their controls. Direct
+tests of both original Turso sorting paths reproduce allocation-triggered aborts.
+The corrected paths still need frontend qualification. The draft also validates
+collation encoding flags before taking ownership. Its serialized gate follows
+the lifetime gate and includes the allocator regressions, affected Rust and C
+tests, quality checks and the unchanged standalone SQL selection. Further
+collation probes confirm that custom collations in schemas and indexes are
+currently rejected. Their setup failures remain separate from the two scan
+cases, which reach execution and expose delayed callback destruction. Full
+encoding, custom schema/index collation support and native checks remain open.
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

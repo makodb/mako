@@ -58,6 +58,7 @@ Quoted TSV fields preserve empty final columns without trailing whitespace.
 Symbol presence is not a compatibility pass.
 
 The exported collation registration has known encoding and callback-lifetime
-differences. The [collation investigation](collations.md) records comparisons
+differences. Custom schema and index collations are also rejected.
+The [collation investigation](collations.md) records comparisons
 against both SQLite reference builds. Those failures remain open and do not
 change the symbol inventory above.

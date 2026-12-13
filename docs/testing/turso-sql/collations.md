@@ -106,3 +106,75 @@ collation draft, then compare 21 C cases and 74 observations and run the 18 bind
 tests plus strict binding lint. The cases cover UTF-8 lifetime, destructor reentry
 and raw callback controls. Encoding selection, UTF-16 conversion, allocation
 failures, the missing APIs and native Mako coverage remain required work.
+
+## Schema and index coverage
+
+Fourteen further cases replace, delete and register a collation again while
+retaining an idle or previously executed statement. They cover table scans,
+secondary, unique, expression, partial and TEMP indexes, and WITHOUT ROWID
+tables. Each context stays allocated after its destructor but records any later
+callback use. This detects stale calls without relying on freed memory.
+
+Both SQLite reference builds agree on all 84 observations. The captured candidate
+rejects every initial table definition containing the custom collation. A second
+fixture removes that column declaration from the six rowid table forms and keeps
+explicit index collations. Its two scan cases reach execution and show delayed
+destruction during replacement and deletion. Neither observes a stale callback.
+The other twelve cases stop at unsupported custom schema or index collations.
+They provide no evidence about indexed callback lifetime.
+
+`sql-collation-index-lifetime-before-01.json` and
+`sql-collation-index-lifetime-before-02.json` preserve both comparisons and all
+setup failures. The second fixture is maintained in the independent draft.
+Custom schema collations need connection-specific name resolution and ownership
+through schema reload, index operations and registration changes. Removing the
+current rejection alone would not establish those contracts.
+
+## Comparison errors and sorting
+
+The independent `/build/turso-collation-encoding-draft` now contains sorting and
+heap operations with error-returning comparators. Sorting first orders an index
+vector, with original positions breaking ties, then moves records after all
+comparisons succeed. Heap operations determine their move path before changing
+values. An allocation or comparison error leaves the existing values in their
+original order. The index sort uses heapsort; its performance still needs review.
+
+Eight standalone Rust tests pass, including stability, ownership, every tested
+comparison failure, interleaved heap operations, comparator panic and allocation
+failure. Three deliberate defects fail the tests as required. The Sorter draft
+uses these helpers in its memory sort, chunk sort and merge heap. Its current
+record comparisons still return an infallible ordering. Fallible UTF-16
+conversion and propagation through the other comparison consumers remain open.
+
+Two maintained allocator tests also compile against the captured original core.
+Both original sorting paths abort when their next allocation fails. Each test
+starts with 8,192 records and will require the corrected implementation to return
+`OutOfMemory` while preserving every record and stable ties. The first fixture
+build failed because it matched an unboxed error. That failure remains retained;
+the corrected fixture reaches both expected aborts. These are component tests,
+not evidence that SQL transaction cleanup handles every allocation failure.
+
+The draft also rejects invalid collation encoding flags before taking callback
+ownership or replacing an existing registration. It follows SQLite's low-byte
+conversion. Valid UTF-16 callbacks still need their encoding implementation.
+
+`sql-fallible-compare-01.json` records the helper tests and negative controls.
+`sql-sort-allocation-before-01.json` records the initial standard-sort allocation
+probe. `sql-sorter-allocation-before-02.json` records both actual Sorter aborts;
+its predecessor retains the fixture compile failure.
+`sql-collation-validation-edit-03.json` identifies the current draft, and
+`sql-fallible-sorter-preparation-audit-01.json` verifies these records, source
+hashes and qualification scripts. The audit does not qualify frontend behavior.
+
+The new serialized queue requires the lifetime gate to pass before composing its
+reader correction. It then runs the corrected allocator tests, 548 integration
+cases, 1,901 core tests with nine existing ignores, 29 C cases with 104
+observations, 18 binding tests, strict binding lint, the PostgreSQL build, six
+journal allocation faults and the existing core lint comparison. The unchanged
+24,496-case standalone SQL selection follows. Native qualification, indexed
+collations, encoding conversion and the missing APIs remain required.
+
+`sql-collation-source-metadata-01.json` annotates two earlier edit records whose
+finish timestamps were inherited from their parent. Their hashes establish edit
+order; those timestamps cannot establish elapsed durations. The original records
+remain unchanged.
