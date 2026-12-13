@@ -1020,6 +1020,7 @@ impl Context {
                 }
             }
             let collection = tx.resolve_collection_name(database, &target)?;
+            let context = aggregation_context.for_count_query();
             let request = crate::count::Request::parse(command, &context)?;
             request
                 .execute(tx, database, collection.as_deref())
@@ -2706,3 +2707,7 @@ mod read_concern_tests;
 #[cfg(test)]
 #[path = "read_preference_tests.rs"]
 mod read_preference_tests;
+
+#[cfg(test)]
+#[path = "count_builtin_tests.rs"]
+mod count_builtin_tests;

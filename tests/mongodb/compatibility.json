@@ -74,7 +74,8 @@
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete.",
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
-        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending.",
+        "Native group preparation of unavailable builtin variables has 10 retained mismatches in the 1152-case context discovery matrix. This matrix remains outside registered coverage pending the group-specific audit."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -574,7 +575,12 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "tests/mongodb/count_builtin_clock_cases.py",
+        "tests/mongodb/count_builtin_plans_cases.py",
+        "crates/mako-mongodb/src/count_builtin_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/count_builtin_plans.tsv",
+        "tests/mongodb/count_builtin_clock_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -1081,7 +1087,12 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "tests/mongodb/count_builtin_clock_cases.py",
+        "tests/mongodb/count_builtin_plans_cases.py",
+        "crates/mako-mongodb/src/count_builtin_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/count_builtin_plans.tsv",
+        "tests/mongodb/count_builtin_clock_provenance.json"
       ]
     },
     "create": {
@@ -2357,7 +2368,12 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "tests/mongodb/count_builtin_clock_cases.py",
+        "tests/mongodb/count_builtin_plans_cases.py",
+        "crates/mako-mongodb/src/count_builtin_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/count_builtin_plans.tsv",
+        "tests/mongodb/count_builtin_clock_provenance.json"
       ]
     },
     "findAndModify": {
@@ -7789,7 +7805,8 @@
     "Automatic unsorted partial-index multikey alternatives and cache reuse pass 1136 new MongoDB 8.0.38 comparisons, 407 distinct native tests, 41662 targeted Python checks and 91 Node scenarios. The new native fixture contains 48 captured index choices. Broader planner, index and API support remain incomplete. The full registered expectation is 2011146 Python checks including 24 safety checks, not a full-suite pass. Evidence: tests/mongodb/index_partial_unsorted_trial_provenance.json.",
     "Automatic unsorted ordinary and sparse multikey alternatives and cache reuse pass 1832 new MongoDB 8.0.38 comparisons, 408 distinct native tests, 61394 targeted Python checks and 92 Node scenarios. A 32-row native fixture checks index selection and competing-plan counts. Completion and inventory audit remain false. The full registered expectation is 2012978 Python checks including 24 safety checks, not a full-suite pass. Evidence: tests/mongodb/index_secondary_unsorted_trial_provenance.json.",
     "Sorted ordinary and sparse index alternatives and cache reuse pass 1832 new MongoDB 8.0.38 comparisons, 410 distinct native tests, 75420 targeted Python checks and 93 Node scenarios. Native fixtures add 32 index choices and 24 candidate-work traces. Full compatibility and the inventory audit remain false. The full registered expectation is 2014810 Python checks including 24 safety checks. Evidence: tests/mongodb/index_secondary_sorted_trial_provenance.json.",
-    "Hashed indexes add 6055 registered Python comparisons: 5947 command cases, 96 restart cases and 12 TTL-cycle checks. The candidate passes 414 distinct native tests, 81475 targeted Python checks and 94 Node scenarios. Failed-build progress diagnostics and nonbinary collation remain explicit gaps. Full registered expectations are 2020865 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/index_hashed_provenance.json."
+    "Hashed indexes add 6055 registered Python comparisons: 5947 command cases, 96 restart cases and 12 TTL-cycle checks. The candidate passes 414 distinct native tests, 81475 targeted Python checks and 94 Node scenarios. Failed-build progress diagnostics and nonbinary collation remain explicit gaps. Full registered expectations are 2020865 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/index_hashed_provenance.json.",
+    "Count builtin repair adds 9624 registered Python comparisons, including controlled timestamp activation and deferred JS_SCOPE query errors. The candidate passes 415 distinct native tests, 67746 targeted Python comparisons, 14 protocol checks and 94 Node scenarios. Historical full-run count failures also reproduced on the hashed-index checkpoint after timestamp writes; fresh isolated passes did not establish a repair. Native group builtin preparation remains an explicit gap. Full registered expectations are 2030489 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/count_builtin_clock_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

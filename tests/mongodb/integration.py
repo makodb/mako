@@ -169,6 +169,8 @@ from view_query_cases import view_queries
 from view_find_options_cases import view_find_options
 from view_scope_cases import view_scopes
 from view_builtin_plan_cases import view_builtin_plans
+from count_builtin_clock_cases import count_builtin_clocks
+from count_builtin_plans_cases import count_builtin_plans
 from index_modify_visibility_cases import index_modify_visibility
 from index_modify_phase_cases import index_modify_phases
 from index_modify_selection_cases import index_modify_selections
@@ -1313,6 +1315,8 @@ def main():
                               + count_depth(addresses, client) + count_uuid_and_driver(addresses, client)
                               + count_trials(addresses, client) + count_trial_errors(addresses, client)
                               + count_exact_depth(addresses, client) + count_identifier_depth(addresses, client))
+                    count_builtin_checks = (count_builtin_clocks(addresses, client)
+                                            + count_builtin_plans(addresses, client))
                     conditionals = conditional_cases(addresses, client)
                     comparisons = comparison_cases(addresses, client)
                     query_expressions = query_expression_cases(addresses, client)
@@ -2021,6 +2025,7 @@ def main():
                               "python_secondary_depth_cases": secondary_depth,
                               "python_secondary_aggregate_cases": secondary_aggregates,
                               "python_count_cases": counts,
+                              "python_count_builtin_cases": count_builtin_checks,
                               "python_group_cases": groups,
                               "python_conditional_cases": conditionals,
                               "python_comparison_cases": comparisons,

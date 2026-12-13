@@ -7932,3 +7932,38 @@ safety checks, plus 94 Node scenarios. These are registered expectations, not a
 completed full-suite result. Exact source and executable hashes, raw captures,
 retained failures and validation records are recorded in
 `tests/mongodb/index_hashed_provenance.json`.
+
+
+## Count builtin variables after timestamp writes
+
+Collection `count` queries leave `$$NOW`, `$$USER_ROLES` and `$$CLUSTER_TIME`
+uninitialized. Evaluation raises MongoDB's unavailable-builtin error, while an
+empty scan or an optimized dead branch can avoid the reference. View count keeps
+its aggregation context. Timestamp-producing writes still initialize the clock
+used by ordinary find projections and aggregation.
+
+`$$JS_SCOPE` is recognized as an unavailable builtin. Its error is deferred to
+the appropriate planning or execution phase instead of rejecting the variable
+during parsing. The new registered query matrices cover 9,624 cases across
+missing, empty and populated collections, views, `_id`, ordinary, sparse and
+hashed hints, and controlled timestamp writes. A native fixture independently
+replays 6,600 count commands from fresh state.
+
+The candidate passes 415 distinct native tests, 67,746 targeted Python
+comparisons, 14 protocol checks and all 94 Node scenarios. One repeated native
+fixture test is excluded from the native total. Runtime regressions cover count,
+variable scopes, timestamp updates and views. The 5,040-case view/builtin matrix
+now passes after timestamp activation. Clippy also passes. Earlier checkpoint
+results remain attached to their own executable hashes.
+
+The old full-run count failures also reproduced on the hashed-index checkpoint
+after timestamp writes. Its isolated fresh-server pass did not establish a fix.
+The warmed baseline, failing native prototype and raw differential captures are
+retained in `tests/mongodb/count_builtin_clock_provenance.json`.
+
+A separate 1,152-case expression-context probe still has ten differences in
+native group builtin preparation. The entire probe remains discovery evidence,
+outside registered coverage, and is the next implementation target. Full API
+compatibility and the inventory audit remain incomplete. The full runner now
+expects 2,030,489 Python checks including 24 safety checks, plus 94 Node scenarios;
+these expectations are not a completed full-suite result.

@@ -20,6 +20,7 @@ pub(crate) struct Context {
     locals: HashMap<bson::FieldName, usize>,
     next_local: Arc<AtomicUsize>,
     binding: bool,
+    runtime_constants: bool,
     query: bool,
     validator: bool,
     foreign_pipeline: bool,
@@ -48,6 +49,7 @@ impl Default for Context {
             locals: HashMap::new(),
             next_local: Arc::new(AtomicUsize::new(0)),
             binding: false,
+            runtime_constants: true,
             query: false,
             validator: false,
             foreign_pipeline: false,
@@ -124,6 +126,15 @@ impl Context {
     pub fn for_query(&self) -> Self {
         let mut context = self.clone();
         context.query = true;
+        context
+    }
+
+    /// Collection count leaves runtime constants uninitialized. Keep the
+    /// references unresolved so an empty scan or a dead branch can avoid them.
+    /// View count uses the aggregation context instead.
+    pub(crate) fn for_count_query(&self) -> Self {
+        let mut context = self.for_query();
+        context.runtime_constants = false;
         context
     }
 
@@ -293,10 +304,10 @@ impl Context {
         match name {
             b"ROOT" | b"CURRENT" => Ok(Expression::Field(reference)),
             b"REMOVE" => Ok(bound(None, reference)),
-            b"NOW" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            b"CLUSTER_TIME" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            b"USER_ROLES" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
-            b"JS_SCOPE" if self.binding => Ok(Expression::UnavailableBuiltin(reference)),
+            b"NOW" | b"CLUSTER_TIME" | b"USER_ROLES" if self.binding || !self.runtime_constants => {
+                Ok(Expression::UnavailableBuiltin(reference))
+            }
+            b"JS_SCOPE" => Ok(Expression::UnavailableBuiltin(reference)),
             b"SEARCH_META" if self.binding => Ok(Expression::Remove),
             b"SEARCH_META" if self.query => Ok(Expression::MissingSearchMetadata(reference)),
             b"NOW" => Ok(bound(
