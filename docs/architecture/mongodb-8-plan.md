@@ -7997,3 +7997,41 @@ MongoDB 8.0 compatibility and the inventory audit remain incomplete. The full
 runner expects 2,038,409 Python checks including 24 safety checks, plus 94 Node
 scenarios; these are registered expectations, not a completed full-suite result.
 Secondary-index explain support remains the next planned feature.
+
+
+## Scalar secondary find explain
+
+Find explain now reports and executes single scalar ordinary, sparse, partial and
+hashed index scans. The plan retains BSON bounds and original-value predicates
+for hash collisions. Partial-filter guarantees remove redundant FETCH clauses
+when the leading index predicate is usable. A plan with no remaining filter skips entries before
+fetching documents. Query descriptions use canonical matcher order; bounded FETCH
+filters retain access-plan order.
+
+The reported index, fetch, skip, projection and limit stages execute their own
+work steps. Their counters come from index entries, actual document fetches and
+stage outcomes. Explain consumes those steps without registering a client cursor.
+The implementation distinguishes simple and computed projections and omits
+`multiKeyPaths` for hashed indexes, as observed in the reference.
+
+The 3,456-case matrix compares all three verbosity levels, empty and populated
+collections, projections, pagination, null/missing fields and hash collisions.
+Its BSON fixture passes natively and the live Python comparison passes against
+MongoDB 8.0.38. The new Node scenario checks 216 forward and six reverse explains,
+sessions and the absence of getMore commands. Seven deliberate changes to counts,
+filters, bounds, stage types and required metrics are rejected by the comparator.
+Timings, yields, server/build metadata, engine parameters and cache/shape hashes
+remain outside those comparisons; raw replies are retained.
+
+Validation passes 418 distinct native tests, 16,449 targeted Python comparisons,
+14 protocol checks, Clippy and all 95 Node scenarios. The one focused native replay
+is excluded from the distinct total. Failed prototype fixtures and the diagnostic
+executable remain bound to their own inputs. The final source and runtime evidence
+are recorded in `tests/mongodb/secondary_explain_provenance.json`.
+
+Covered and multikey plans, merge/trial explanations, secondary blocking sorts,
+broader endpoints and predicates, failure/resource/cancellation audits and other
+explain commands remain pending. The command inventory remains 40 partial and
+120 pending, with complete compatibility and the final audit still open. The full
+runner expects 2,041,865 Python checks including 24 safety checks and 95 Node
+scenarios; these are expectations, not a completed full-suite pass.

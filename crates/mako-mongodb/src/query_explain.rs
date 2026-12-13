@@ -35,29 +35,25 @@ impl Query {
         expression(&self.root.clone().normalize())
     }
 
+    pub fn explain_secondary_parsed(&self) -> Result<Document> {
+        let mut root = self.root.clone().normalize();
+        order_secondary_explain(&mut root, None);
+        expression(&root)
+    }
+
+    pub fn order_secondary_explain_filter(&mut self, indexed: Option<&[bson::FieldName]>) {
+        order_secondary_explain(&mut self.root, indexed);
+    }
+
+    pub fn explain_ordered_filter(&self) -> Result<Document> {
+        let mut document = expression(&self.root)?;
+        remove_rewrites(&mut document);
+        Ok(document)
+    }
+
     pub fn explain_filter(&self) -> Result<Document> {
         // Internal expression comparisons help index planning. A collection
         // scan evaluates the expression itself and drops those redundant terms.
-        fn remove_rewrites(document: &mut Document) {
-            for (_, value) in document.iter_mut() {
-                if let Bson::Array(children) = value {
-                    children.retain(|child| {
-                        !child.as_document().is_some_and(|child| {
-                            child.values().any(|value| {
-                                value.as_document().is_some_and(|value| {
-                                    value.keys().any(|name| name.starts_with("$_internalExpr"))
-                                })
-                            })
-                        })
-                    });
-                    for child in children {
-                        if let Bson::Document(child) = child {
-                            remove_rewrites(child);
-                        }
-                    }
-                }
-            }
-        }
         let mut document = self.explain_document()?;
         remove_rewrites(&mut document);
         Ok(document)
@@ -219,4 +215,113 @@ fn sorted_members(mut values: Vec<Bson>) -> Result<Vec<Bson>> {
     result.extend(left);
     result.extend(right);
     Ok(result)
+}
+
+fn remove_rewrites(document: &mut Document) {
+    for (_, value) in document.iter_mut() {
+        if let Bson::Array(children) = value {
+            children.retain(|child| {
+                !child.as_document().is_some_and(|child| {
+                    child.values().any(|value| {
+                        value.as_document().is_some_and(|value| {
+                            value.keys().any(|name| name.starts_with("$_internalExpr"))
+                        })
+                    })
+                })
+            });
+            for child in children {
+                if let Bson::Document(child) = child {
+                    remove_rewrites(child);
+                }
+            }
+        }
+    }
+}
+
+// Parsed queries retain matcher order. A bounded access plan places its
+// indexed predicates first and orders the remaining filters by field.
+fn order_secondary_explain(root: &mut Expression, indexed: Option<&[bson::FieldName]>) {
+    fn kind(value: &Expression) -> u8 {
+        match value {
+            Expression::And(_) => 0,
+            Expression::Or(_) => 1,
+            Expression::Nor(_) => 19,
+            Expression::Field(_, Condition::Not(_)) => 18,
+            Expression::Field(_, Condition::Never) | Expression::Always(false) => 24,
+            Expression::Field(_, condition) => condition.position_order(),
+            Expression::Computed(_) => 23,
+            Expression::Always(true) => 25,
+            Expression::Schema(_) => 26,
+        }
+    }
+    fn path(value: &Expression) -> Vec<u8> {
+        match value {
+            Expression::Field(_, Condition::Not(_) | Condition::Never) => Vec::new(),
+            Expression::Field(path, _) => path.join_names(".").as_bytes().to_vec(),
+            _ => Vec::new(),
+        }
+    }
+    fn index(value: &Expression, indexed: &[bson::FieldName]) -> usize {
+        match value {
+            Expression::Field(path, _) => indexed
+                .iter()
+                .position(|name| *name == path.join_names("."))
+                .unwrap_or(usize::MAX),
+            Expression::And(children) | Expression::Or(children) | Expression::Nor(children) => {
+                children
+                    .iter()
+                    .map(|child| index(child, indexed))
+                    .min()
+                    .unwrap_or(usize::MAX)
+            }
+            _ => usize::MAX,
+        }
+    }
+    fn compare(
+        left: &Expression,
+        right: &Expression,
+        indexed: Option<&[bson::FieldName]>,
+    ) -> Ordering {
+        let order = if let Some(indexed) = indexed {
+            index(left, indexed)
+                .cmp(&index(right, indexed))
+                .then_with(|| path(left).cmp(&path(right)))
+                .then_with(|| kind(left).cmp(&kind(right)))
+        } else {
+            kind(left)
+                .cmp(&kind(right))
+                .then_with(|| path(left).cmp(&path(right)))
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+        match (left, right) {
+            (Expression::And(left), Expression::And(right))
+            | (Expression::Or(left), Expression::Or(right))
+            | (Expression::Nor(left), Expression::Nor(right)) => {
+                for (left, right) in left.iter().zip(right) {
+                    let order = compare(left, right, indexed);
+                    if order != Ordering::Equal {
+                        return order;
+                    }
+                }
+                left.len().cmp(&right.len())
+            }
+            (
+                Expression::Field(left_path, Condition::Not(left)),
+                Expression::Field(right_path, Condition::Not(right)),
+            ) => compare(
+                &Expression::Field(left_path.clone(), *left.clone()),
+                &Expression::Field(right_path.clone(), *right.clone()),
+                indexed,
+            ),
+            _ => Ordering::Equal,
+        }
+    }
+    if let Expression::And(children) | Expression::Or(children) | Expression::Nor(children) = root {
+        for child in &mut *children {
+            order_secondary_explain(child, indexed);
+        }
+        children.sort_by(|left, right| compare(left, right, indexed));
+    }
 }

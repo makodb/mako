@@ -3,6 +3,44 @@
 use super::*;
 
 impl Query {
+    /// Remove FETCH clauses guaranteed by the selected partial index.
+    /// Callers keep the whole hinted fallback predicate when no leading
+    /// index predicate is usable.
+    pub fn without_partial_guarantees(&self, spec: &Document) -> Result<Self> {
+        let Ok(filter) = spec.get_document("partialFilterExpression") else {
+            return Ok(self.clone());
+        };
+        let filter = Self::parse_partial(filter)?
+            .root
+            .normalize()
+            .normalize_membership()?;
+        fn residual(value: &Expression, filter: &Expression) -> Result<Expression> {
+            if implies_expression(filter, value)? {
+                return Ok(Expression::Always(true));
+            }
+            Ok(match value {
+                Expression::And(children) => Expression::And(
+                    children
+                        .iter()
+                        .map(|child| residual(child, filter))
+                        .collect::<Result<_>>()?,
+                ),
+                Expression::Or(children) => Expression::Or(
+                    children
+                        .iter()
+                        .map(|child| residual(child, filter))
+                        .collect::<Result<_>>()?,
+                ),
+                _ => value.clone(),
+            })
+        }
+        Ok(Self {
+            root: residual(&self.root, &filter)?.normalize(),
+            literal_id: false,
+            classic_group: self.classic_group,
+        })
+    }
+
     pub fn permits_partial_index(&self, spec: &Document) -> Result<bool> {
         let Ok(filter) = spec.get_document("partialFilterExpression") else {
             return Ok(true);

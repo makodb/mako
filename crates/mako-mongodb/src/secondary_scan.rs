@@ -16,6 +16,9 @@ use crate::{
 use bson::Document;
 use bson::FieldPath;
 
+#[path = "secondary_explain.rs"]
+mod explain;
+
 pub(crate) struct Index {
     pub id: [u8; 12],
     pub spec: Document,

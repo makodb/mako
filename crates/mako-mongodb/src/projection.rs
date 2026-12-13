@@ -75,6 +75,15 @@ impl Projection {
         Ok(projection)
     }
 
+    pub fn explain_simple(&self) -> bool {
+        self.positional.is_none()
+            && self
+                .root
+                .children
+                .iter()
+                .all(|(_, node)| matches!(node.action, Some(Action::Include | Action::Exclude)))
+    }
+
     pub fn optimize(&mut self) -> Result<()> {
         self.root.optimize()
     }

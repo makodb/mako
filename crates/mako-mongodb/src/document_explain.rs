@@ -54,6 +54,17 @@ impl Cursor {
         tx: &mut DocumentTransaction<'_>,
         request: &Request,
     ) -> Result<Document> {
+        if self.generation.is_some() {
+            if let CursorSource::Secondary(source) = &mut self.source {
+                return source.explain(
+                    tx,
+                    request,
+                    &format!("{}.{}", self.database, self.collection),
+                    self.skip,
+                    self.remaining,
+                );
+            }
+        }
         let started = Instant::now();
         let mut blocking_sort = None;
         let mut projection_before_sort = false;
