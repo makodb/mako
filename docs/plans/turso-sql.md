@@ -131,6 +131,14 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+The [catalog-transfer prerequisite](../testing/turso-sql/catalog-transfer.md)
+exports stored root metadata without parsing SQL and replaces raw records inside
+the destination's admitted transaction. Seven focused production-adapter mock
+tests pass, including absent collations, source snapshot retention, rollback and
+uncertain completion. The stream regression binds its view at open, before its
+first record. Backup step ownership, progress, source updates and deserialization
+buffer/private-database semantics remain the next API work.
+
 Logical SQL `VACUUM` now rebuilds catalogs, tables and indexes through the
 original admitted Mako transaction. It applies deferred connection-wide format
 requests, advances the schema version, preserves retained readers and publishes

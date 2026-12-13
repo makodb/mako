@@ -1106,6 +1106,9 @@ mod record_chunks;
 #[path = "support/rebuild.rs"]
 mod rebuild;
 
+#[path = "support/import.rs"]
+mod import;
+
 #[test]
 fn sqlite_format_v5_reads_page_metadata_without_changing_catalog() {
     let (mut s, db, tree) = setup();

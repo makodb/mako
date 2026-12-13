@@ -7,6 +7,8 @@ pub(crate) use blob::BlobPin;
 mod catalogs;
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "import.rs"]
+mod import;
 #[path = "journal.rs"]
 mod journal;
 #[path = "page_size.rs"]
@@ -31,6 +33,10 @@ use turso_core::{ConnectOpts, LimboError, Result};
 #[cfg(all(test, feature = "test-hooks"))]
 #[path = "../tests/support/cursor_cache.rs"]
 pub(crate) mod cursor_tests;
+
+#[cfg(test)]
+#[path = "../tests/support/import_model.rs"]
+mod import_model_tests;
 
 /// Initialization can fail after starting a metadata transaction. Keep its
 /// original outcome identity available even on failure.
@@ -985,11 +991,12 @@ impl logical::Catalog for Session {
     fn open_record_stream(
         &self,
         tree: i64,
-        kind: Tree,
+        index: bool,
     ) -> IOResultOr<Box<dyn logical::RecordStream>> {
-        let table = matches!(kind, Tree::Table { .. });
+        let table = !index;
         let expected = if table { Kind::Table } else { Kind::Index };
-        if self.read(|s, catalog| catalog.tree(tree).kind(s))? != expected {
+        let (kind, stamp) = self.read_stamped(|s, catalog, _| catalog.tree(tree).kind(s))?;
+        if kind != expected {
             return Err(LimboError::Corrupt("SQL tree kind mismatch".into()).into());
         }
         Ok(IOResult::Done(Box::new(crate::cursor::RecordStream {
@@ -997,14 +1004,24 @@ impl logical::Catalog for Session {
             tree,
             table,
             stream: mako_sql_storage::RecordStream::default(),
-            stamp: None,
+            stamp: Some(stamp),
         })))
+    }
+    fn export_metadata(&self) -> IOResultOr<logical::ImportMetadata> {
+        Ok(IOResult::Done(self.export_catalog()?))
     }
     fn create_tree(&self, index: bool) -> IOResultOr<i64> {
         Ok(IOResult::Done(self.write(|s, db| {
             db.create_tree(s, if index { Kind::Index } else { Kind::Table })
                 .map(|t| t.id())
         })?))
+    }
+    fn replace_contents(
+        &self,
+        metadata: &logical::ImportMetadata,
+        source: &mut dyn logical::RecordImport,
+    ) -> IOResultOr<()> {
+        Ok(IOResult::Done(self.replace_catalog(metadata, source)?))
     }
     fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
         Ok(IOResult::Done(

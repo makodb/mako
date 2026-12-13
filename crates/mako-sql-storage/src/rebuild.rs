@@ -5,6 +5,46 @@ use crate::{atomic, Error, Id, Read, Record, Result, Tree, Write};
 use std::cmp::Ordering;
 
 impl Tree {
+    /// Replace this tree from records already in its storage order. The caller
+    /// must provide a stable source with exactly `count` records. No comparison
+    /// callbacks run, so this also imports indexes whose collations are absent
+    /// on the receiving connection. SQL owns validation of the source format.
+    /// Source, allocation and write failures undo the entire replacement.
+    pub fn replace_records<S: Write>(
+        &self,
+        store: &mut S,
+        count: u64,
+        mut source: impl FnMut(&mut S) -> Result<Option<Record>, S::Error>,
+    ) -> Result<(), S::Error> {
+        atomic(store, |store| {
+            let old = self.load(store)?;
+            let replacement = Root {
+                format: 3,
+                tree: *self,
+                kind: old.kind,
+                generation: fresh(store)?,
+                bytes: 0,
+            };
+            replacement.store_metadata(store)?;
+            let mut builder = Builder {
+                source: &mut source,
+                destination: &replacement,
+            };
+            builder.node(store, ROOT, count, height(count))?;
+            if (builder.source)(store)?.is_some() {
+                return Err(Error::Invalid("record source exceeds its declared count"));
+            }
+            self.retire(store, &old)?;
+            let size = self.database.page_size(store)?.unwrap_or(4096);
+            let current = self.load(store)?;
+            self.database.resize_allocation(
+                store,
+                crate::capacity::pages(old.bytes, size)?,
+                crate::capacity::pages(current.bytes, size)?,
+            )
+        })
+    }
+
     /// Repack records into a balanced, densely occupied tree with a new generation.
     /// Preserve keys, values, tree identity and kind. Retire the previous generation
     /// for ordinary transactional GC; never delete objects owned by older readers.
@@ -63,11 +103,11 @@ impl Tree {
         // incomplete. Payload writes update its byte count under this mark.
         replacement.store_metadata(store)?;
         let mut builder = Builder {
-            source,
+            source: |store: &mut S| source.next(store),
             destination: &replacement,
         };
         builder.node(store, ROOT, count, height(count))?;
-        if builder.source.next(store)?.is_some() {
+        if (builder.source)(store)?.is_some() {
             return Err(Error::Corrupt("rebuild source grew"));
         }
         self.retire(store, &old)?;
@@ -99,19 +139,22 @@ fn children(count: u64, height: usize, root: bool) -> u64 {
     (count / (maximum(height - 1) + 1) + 1).max(if root { 2 } else { DEGREE as u64 })
 }
 
-struct Builder<'a> {
-    source: Source<'a>,
+struct Builder<'a, F> {
+    source: F,
     destination: &'a Root,
 }
 
-impl Builder<'_> {
+impl<F> Builder<'_, F> {
     fn node<S: Write>(
         &mut self,
         store: &mut S,
         id: Id,
         count: u64,
         height: usize,
-    ) -> Result<(), S::Error> {
+    ) -> Result<(), S::Error>
+    where
+        F: FnMut(&mut S) -> Result<Option<Record>, S::Error>,
+    {
         let mut node = Node::default();
         node.entries
             .try_reserve_exact(MAX_ENTRIES)
@@ -139,11 +182,14 @@ impl Builder<'_> {
         self.destination.put_node(store, id, &node)
     }
 
-    fn record<S: Write>(&mut self, store: &mut S) -> Result<Entry, S::Error> {
-        let record = self
-            .source
-            .next(store)?
-            .ok_or(Error::Corrupt("rebuild source shrank"))?;
+    fn record<S: Write>(&mut self, store: &mut S) -> Result<Entry, S::Error>
+    where
+        F: FnMut(&mut S) -> Result<Option<Record>, S::Error>,
+    {
+        let record = (self.source)(store)?.ok_or(Error::Invalid(
+            "record source is shorter than its declared count",
+        ))?;
+        crate::codec::record_lengths(record.key.len(), record.value.len())?;
         let id = fresh(store)?;
         if record.key.len() > INLINE {
             self.destination.put_payload(store, 1, id, &record.key)?;

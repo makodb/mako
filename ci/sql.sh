@@ -177,7 +177,7 @@ case "${1:-core}" in
         run kv-model cargo test --locked --manifest-path crates/Cargo.toml \
             -p mako-kv --no-default-features --test memory_backend -- --test-threads=1
         run adapter-model cargo test --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql --no-default-features --test model "${@:2}" -- --test-threads=1
+            -p mako-sql --no-default-features --lib --test model "${@:2}" -- --test-threads=1
         ;;
     adapter-model-capi)
         if [[ ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" || ! -x "$sql_build_dir/sqlite-oracle/sqlite3" ]]; then
@@ -186,7 +186,7 @@ case "${1:-core}" in
         fi
         export MAKO_SQLITE_ORACLE="$sql_build_dir/sqlite-oracle/sqlite3"
         run adapter-model-capi cargo test --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql-capi --no-default-features --test model "${@:2}" -- --test-threads=1
+            -p mako-sql-capi --no-default-features --lib --test model "${@:2}" -- --test-threads=1
         ;;
     adapter-model-c-fixtures)
         run model-fixture-library cargo build --locked --manifest-path sql/Cargo.toml \

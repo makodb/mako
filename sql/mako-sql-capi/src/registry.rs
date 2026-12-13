@@ -200,9 +200,9 @@ mod tests {
             } else {
                 Ok(MetadataRead {
                     transaction: ID,
-                    // Format-4 WAL header, before any page-size materialization.
+                    // Format-5 WAL header, no auto-vacuum or materialized page size.
                     // SQL session admission below fails before data is exposed.
-                    value: Some(vec![4, 1, 0, 0, 0, 0]),
+                    value: Some(vec![5, 1, 0, 0, 0, 0, 0]),
                 })
             }
         }

@@ -140,3 +140,4 @@
 0139-core-honor-vacuum-destination-io-and-reject-short-writes.patch
 0140-core-propagate-cancellation-through-vacuum-index-builds.patch
 0141-core-serialize-logical-records-into-sqlite-images.patch
+0142-core-expose-transactional-catalog-transfer-contracts.patch

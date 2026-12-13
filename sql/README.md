@@ -34,7 +34,7 @@ This lets Cargo use one combined frontend feature configuration. After the
 export MAKO_SQLITE_ORACLE=/build/sqlite-oracle/sqlite3
 cargo test --locked --manifest-path sql/Cargo.toml \
     -p mako-sql -p mako-sql-capi --no-default-features \
-    --test model -- --test-threads=1
+    --lib --test model -- --test-threads=1
 ```
 
 Use `adapter-model-c-fixtures` for external C comparisons with pinned SQLite.

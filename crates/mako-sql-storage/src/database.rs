@@ -23,6 +23,18 @@ pub enum AutoVacuum {
     Incremental = 2,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportTree {
+    pub id: i64,
+    pub kind: Kind,
+    pub records: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ImportFormat {
+    pub page_size: u32,
+    pub auto_vacuum: AutoVacuum,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Database {
     namespace: [u8; 16],
 }
@@ -98,6 +110,149 @@ impl Database {
     }
     pub fn auto_vacuum<S: Read>(&self, s: &mut S) -> Result<AutoVacuum, S::Error> {
         Ok(self.header(s)?.auto_vacuum)
+    }
+
+    /// Replace every live tree, format field and SQL cookie in the caller's
+    /// transaction. Preserve destination journal policy and all retired reader
+    /// generations. Tree identities and record order come from the source;
+    /// comparisons and SQL callbacks are not invoked. The source must remain
+    /// stable for this entire call. No commit or source replay occurs here.
+    pub fn replace_contents<S: Write>(
+        &self,
+        store: &mut S,
+        trees: &[ImportTree],
+        format: ImportFormat,
+        cookies: &[(u32, i64)],
+        mut source: impl FnMut(i64, &mut S) -> Result<Option<crate::Record>, S::Error>,
+    ) -> Result<(), S::Error> {
+        if !valid_page_size(format.page_size) {
+            return Err(Error::Invalid("SQLite format page size"));
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for tree in trees {
+            if tree.id < 1 || tree.id == i64::MAX || !ids.insert(tree.id) {
+                return Err(Error::Invalid("import tree identity"));
+            }
+            if tree.id == 1 && tree.kind != Kind::Table {
+                return Err(Error::Invalid("import catalog kind"));
+            }
+        }
+        if !ids.contains(&1) {
+            return Err(Error::Invalid("import requires a catalog tree"));
+        }
+        atomic(store, |store| {
+            let mut header = self.header(store)?;
+            let next = self.next_id(store)?.max(*ids.last().expect("catalog") + 1);
+            let prefix = self.prefix(1);
+            let mut after = None;
+            loop {
+                let rows = store
+                    .scan_prefix_after(&prefix, after.as_deref(), 16)
+                    .map_err(Error::Backend)?;
+                if rows.len() > 16 {
+                    return Err(Error::Corrupt("import metadata scan limit"));
+                }
+                for (key, _) in &rows {
+                    if key.len() != prefix.len() + 8
+                        || !key.starts_with(&prefix)
+                        || after.as_ref().is_some_and(|old| key <= old)
+                    {
+                        return Err(Error::Corrupt("import metadata scan key"));
+                    }
+                    let tree = self.tree(integer(&key[prefix.len()..])?);
+                    let old = tree.load(store)?;
+                    tree.retire(store, &old)?;
+                    store.delete(key).map_err(Error::Backend)?;
+                    after = Some(key.clone());
+                }
+                if rows.len() < 16 {
+                    break;
+                }
+            }
+            // The old cookies belong to the replaced image, including cookies
+            // omitted by the source. Old snapshots retain their own values.
+            let prefix = self.control(2);
+            loop {
+                let rows = scan(store, &prefix, 16)?;
+                for (key, _) in &rows {
+                    if key.len() != prefix.len() + 4 {
+                        return Err(Error::Corrupt("import cookie key"));
+                    }
+                    store.delete(key).map_err(Error::Backend)?;
+                }
+                if rows.len() < 16 {
+                    break;
+                }
+            }
+            header.page_size = Some(format.page_size);
+            header.auto_vacuum = format.auto_vacuum;
+            self.put_header(store, &header)?;
+            self.store_allocation(store, crate::capacity::Allocation::default())?;
+            store
+                .put(&self.control(1), &next.to_be_bytes())
+                .map_err(Error::Backend)?;
+            for tree in trees {
+                self.tree(tree.id).create(store, tree.kind)?;
+                self.tree(tree.id)
+                    .replace_records(store, tree.records, |store| source(tree.id, store))?;
+            }
+            for &(cookie, value) in cookies {
+                self.write_cookie(store, cookie, value)?;
+            }
+            self.rebase_allocation(store, format.page_size, store.maximum_pages())
+        })
+    }
+
+    /// Enumerate live roots in the caller's stable read view, without parsing
+    /// SQL or comparing index keys. Counts include internal-node records.
+    /// Retired generations are excluded. No storage effects are staged.
+    pub fn export_trees<S: Read>(&self, store: &mut S) -> Result<Vec<ImportTree>, S::Error> {
+        self.header(store)?;
+        let next = self.next_id(store)?;
+        let prefix = self.prefix(1);
+        let mut after = None;
+        let mut trees = Vec::new();
+        loop {
+            let rows = store
+                .scan_prefix_after(&prefix, after.as_deref(), 16)
+                .map_err(Error::Backend)?;
+            if rows.len() > 16 {
+                return Err(Error::Corrupt("export metadata scan limit"));
+            }
+            trees
+                .try_reserve(rows.len())
+                .map_err(|_| Error::OutOfMemory)?;
+            for (key, _) in &rows {
+                if key.len() != prefix.len() + 8
+                    || !key.starts_with(&prefix)
+                    || after.as_ref().is_some_and(|old| key <= old)
+                {
+                    return Err(Error::Corrupt("export metadata scan key"));
+                }
+                let id = integer(&key[prefix.len()..])?;
+                if id < 1 || id >= next {
+                    return Err(Error::Corrupt("export tree identity"));
+                }
+                let tree = self.tree(id);
+                let kind = tree.kind(store)?;
+                if id == 1 && kind != Kind::Table {
+                    return Err(Error::Corrupt("export catalog kind"));
+                }
+                trees.push(ImportTree {
+                    id,
+                    kind,
+                    records: tree.count(store)?,
+                });
+                after = Some(key.clone());
+            }
+            if rows.len() < 16 {
+                break;
+            }
+        }
+        if trees.first().is_none_or(|tree| tree.id != 1) {
+            return Err(Error::Corrupt("export requires a catalog tree"));
+        }
+        Ok(trees)
     }
 
     /// Rebuild every live tree, apply format choices and discard free allocation
