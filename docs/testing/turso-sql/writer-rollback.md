@@ -97,3 +97,32 @@ python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml --package mak
 cargo clippy --locked --manifest-path sql/Cargo.toml -p mako-sql --features test-hooks --all-targets --no-deps -- -D warnings
 bash ci/sql.sh cli
 ```
+
+## Pager rollback follow-up
+
+After patch 0123, the standalone frontend still rejects an explicit ROLLBACK
+while a RETURNING writer remains open. Eight retained sibling modes reproduce
+128 observations: six modes match SQLite and two retain the earlier rollback
+mismatch. Every observation is identical to the captured text64 baseline.
+These standalone results are separate from the logical Mako qualification above.
+
+A new fixture covers INSERT, UPDATE and DELETE RETURNING on ordinary and TEMP
+tables, then drains, resets or finalizes the writer. Half the cases start a new
+transaction and attempt another write before closing the old statement. SQLite
+3.50.4 release and debug builds agree on all 36 observations. The integrated
+frontend differs in every case because it refuses the rollback.
+
+An isolated draft in `/build/turso-writer-rollback-draft` allows pager rollback
+and advances the existing writer invalidation counter. It retains the MVCC
+guard and updates the old WAL test that expected BUSY. Its first C comparison
+finishes all 44 cases and 164 observations. All 128 old sibling observations
+and the 18 cases without successor writes now match SQLite. The other 18 cases
+still reject the new write: the old statement remains in the active-writer
+count after its transaction has been undone. All processes exit normally.
+
+This draft is not integrated. Its compatibility gate remains false, and its
+updated Rust test has not run. The next correction must admit later writes
+without letting cleanup of an old statement alter the new transaction. It must
+also cover autocommit successors, BLOB writers, callback rollback and logical
+rollback before broader qualification. The original failures, first candidate,
+captured library and all mismatches are retained in the manifest.

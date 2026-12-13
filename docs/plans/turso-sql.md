@@ -72,6 +72,14 @@ runtime restart policies and strict owned lint. The terminal audit verifies all
 cases and captured source, binary and archive identities. See the
 [UTF-16 evidence](../testing/turso-sql/text16.md).
 
+The next isolated correction addresses explicit pager rollback with a suspended
+RETURNING writer. Its first draft matches all 128 retained sibling observations
+and 18 new lifecycle cases, but 18 successor-write cases still differ: the old
+writer blocks a later write after rollback. The draft remains unintegrated.
+The next step is writer admission and cleanup across transaction generations,
+followed by affected logical and native checks. See the
+[rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
+
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate
 callbacks during schema retry. A full model run also exposed a selected-table
