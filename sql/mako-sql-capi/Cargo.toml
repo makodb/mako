@@ -34,3 +34,9 @@ required-features = ["native"]
 name = "c_fixture_model"
 path = "tests/support/c_fixture_model.rs"
 crate-type = ["cdylib"]
+
+# Reusable native controller; each invocation owns one fresh cluster and case.
+[[example]]
+name = "c_fixture_native"
+path = "tests/support/c_fixture_native.rs"
+required-features = ["native"]

@@ -7,13 +7,30 @@ provides execution buffers and temporary processing; its database/WAL files do
 not store authoritative user data.
 
 Prepare the pinned frontend with `python3 scripts/sql/prepare_turso.py`. Build
-and test inside the Mako build container:
+and test inside the Mako build container. Start SQL development with the
+production adapter over the reusable in-memory KV provider:
 
 ```sh
-export CARGO_TARGET_DIR=/build/mako-target CARGO_BUILD_JOBS=8 SQL_BUILD_DIR=/build
-cargo build --locked --manifest-path sql/Cargo.toml -p mako-sql --features native
-bash ci/sql.sh adapter
+export CARGO_TARGET_DIR=/build/target CARGO_BUILD_JOBS=4 SQL_BUILD_DIR=/build
+bash ci/sql.sh adapter-model
+bash ci/sql.sh adapter-model-capi
+bash ci/sql.sh adapter-model-corpus
 ```
+
+These commands use the real SQL adapter and logical trees through
+`mako_kv::Backend`, with no Mako node, RocksDB, Masstree or RPC dependency.
+For an edit/test loop after setup, run a focused test directly:
+
+```sh
+cargo test --locked --manifest-path sql/Cargo.toml -p mako-sql \
+    --no-default-features --test model failed_statement_and_nested_savepoint
+```
+
+Use `adapter-model-c-fixtures` for external C comparisons with pinned SQLite.
+The [model development guide](../docs/testing/turso-sql/model-development.md)
+describes test selection and the provider's limits. It does not model networking,
+durability or recovery. Run `bash ci/sql.sh adapter` at integration checkpoints
+with the native build environment configured.
 
 `adapter` rebuilds and checks the pinned SQLite oracle, runs native SQL histories, sequential
 result/error/transaction-state comparisons, and the existing KV histories under this workspace's lockfile, then runs strict

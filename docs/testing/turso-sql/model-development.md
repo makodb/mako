@@ -293,3 +293,53 @@ The tests exposed schema-reset and planner-shortcut differences before broader
 component checks. These timings separate compilation from execution and do not
 claim equivalent coverage to native recovery tests. See the
 [disabled-index record](collations.md#disabled-index-planning-state).
+
+## Native integration from the same C fixtures
+
+The normal development loop remains `adapter-model`, `adapter-model-capi`,
+and focused SQLite comparisons through `adapter-model-c-fixtures`. Patch 0132's
+213 collation cases produce 1,331 matching observations in 7.41 seconds of
+model execution. Native qualification runs at integration checkpoints.
+
+`native-c-fixtures` compiles the production library and a reusable cluster
+controller once, captures their binaries, then executes the selected fixture
+manifest. Adding a C suite no longer requires adding Rust test names or
+rebuilding the controller. It shares the existing native test's cluster setup
+and exact observation comparison. Each case owns a fresh durable cluster.
+The runner stops on failure, enforces a 180-second case limit, and preserves
+logs and history paths in a new output directory. Captured binaries and
+shared libraries must retain their hashes throughout execution.
+
+Inside the build container with the native link environment configured:
+
+```sh
+bash ci/sql.sh native-c-fixtures \
+    --specs scripts/sql/capi_collation_cases.json --suite schema-collation-ddl
+SQL_STORAGE_ENGINE=masstree bash ci/sql.sh native-c-fixtures \
+    --specs scripts/sql/capi_collation_cases.json --suite schema-collation-ddl
+```
+
+For another selection from an existing captured build, call
+`scripts/sql/run_capi_fixtures.py` with `--controller`, `--manifest` and a new
+`--output` directory. Repeat `--suite` to select suites. With one suite,
+repeat `--mode` to select its cases. This reuses the compiled SQL library,
+controller, C consumers and SQLite expectations. Set `MAKO_KV_HISTORY_ENGINE`
+to the captured library's engine. Independent native runs need disjoint
+1,000-port ranges through `MAKO_KV_HISTORY_PORT_START`.
+
+The controller builds on both engines and passes strict owned-code Clippy
+with existing native test targets. Controls check model-manifest refusal,
+unknown selections, non-finite deadlines, successful completion, stop on first
+failure, and timeout cleanup of descendant processes. The shared C wrapper
+also passes the model catalog/unsupported-contract controls and all four
+native wrapper compile variants. Failed opens now print SQLite and retained
+Mako storage errors without retrying or changing the returned status.
+
+Native collation qualification is still incomplete. The first Masstree batch
+passed five cases, then failed at the first database open in
+`schema-collation/5`, before collation registration or SQL execution. Its
+frozen history has eleven CRC-valid journal entries and retains the metadata
+read's durable abort. Seven fresh diagnostic attempts passed; they do not
+explain or close the original failure. RocksDB execution and the unattempted
+Masstree suites continue from captured binaries. No failed history is reopened.
+See [the evidence hashes](native-c-fixture-runner-logs.sha256).

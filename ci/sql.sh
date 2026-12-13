@@ -144,6 +144,34 @@ case "${1:-core}" in
         run capi-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --features "$test_features" --all-targets --no-deps -- -D warnings
         ;;
+    native-c-fixtures)
+        fixture_features=native
+        if [[ "$MAKO_KV_HISTORY_ENGINE" == masstree ]]; then
+            fixture_features=masstree-engine
+        fi
+        run native-fixture-build cargo build --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --features "$fixture_features" --lib --example c_fixture_native
+        mkdir "$run_dir/native-fixture-binaries"
+        cp "$CARGO_TARGET_DIR/debug/libmako_sql_capi.so" \
+            "$CARGO_TARGET_DIR/debug/examples/c_fixture_native" "$run_dir/native-fixture-binaries/"
+        if [[ ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
+            run native-fixture-oracle python3 scripts/sql/build_sqlite_oracle.py \
+                --output "$sql_build_dir/sqlite-oracle" --build-shared
+        fi
+        fixture_options=("${@:2}")
+        if [[ ${#fixture_options[@]} == 0 ]]; then
+            fixture_options=(--specs scripts/sql/capi_collation_cases.json)
+        fi
+        run native-fixtures python3 scripts/sql/build_capi_fixtures.py \
+            --backend native --sqlite-directory "$sql_build_dir/sqlite-oracle" \
+            --frontend "$source_dir" \
+            --library "$run_dir/native-fixture-binaries/libmako_sql_capi.so" \
+            --output "$run_dir/native-fixtures" "${fixture_options[@]}"
+        run native-fixture-comparisons python3 scripts/sql/run_capi_fixtures.py \
+            --controller "$run_dir/native-fixture-binaries/c_fixture_native" \
+            --manifest "$run_dir/native-fixtures/manifest.json" \
+            --output "$run_dir/native-fixture-comparisons"
+        ;;
     adapter-model)
         run kv-model cargo test --locked --manifest-path crates/Cargo.toml \
             -p mako-kv --no-default-features --test memory_backend -- --test-threads=1
@@ -296,6 +324,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

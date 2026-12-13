@@ -134,8 +134,12 @@ standalone Turso. The frontend passes 1,910 core tests with nine existing
 ignores, twenty binding tests, 270 logical models, twelve frontend C API model
 tests, fourteen production adapter/C API model tests, strict binding lint and
 C/C++ header consumers. The maintained tree is `d2b8854018781afacb020ff769c8fbd55ed443ce`.
-Next batch focused collation integration on both Mako engines, preserving the
-frozen reader restart failure. UTF-16 database encoding and locale auto-loading
+The native collation batch now uses a reusable manifest-driven controller and
+captured binaries. The first Masstree selection stopped at a database-open
+failure before SQL execution; its history is frozen and the cause remains open.
+The remaining native comparisons run independently of frontend development.
+See the [native fixture workflow](../testing/turso-sql/model-development.md#native-integration-from-the-same-c-fixtures).
+Preserve the earlier frozen reader restart failure too. UTF-16 database encoding and locale auto-loading
 without a factory remain open compatibility work. See the
 [factory API evidence](../testing/turso-sql/collations.md#collation-registration-and-factory-apis).
 

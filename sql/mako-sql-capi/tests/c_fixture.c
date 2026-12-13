@@ -67,12 +67,35 @@ static const char *new_catalog(void) {
 
 /* Separate :memory: opens must remain separate databases. Only explicit open
  * calls are redirected. SQL TEMP and ATTACH ':memory:' keep their own semantics. */
+static int open_result(int rc, sqlite3 **out) {
+    if (rc != SQLITE_OK) {
+        sqlite3 *db = out ? *out : NULL;
+        fprintf(stderr, "SQLite open rc=%d extended=%d: %s\n", rc,
+                db ? sqlite3_extended_errcode(db) : rc,
+                db ? sqlite3_errmsg(db) : "no diagnostic handle");
+#ifndef FIXTURE_MODEL
+        mako_sql_error *error = NULL;
+        if (db && mako_sql_storage_error(db, &error) == SQLITE_OK) {
+            fprintf(stderr, "Open storage kind %d: %s\n",
+                    mako_sql_error_kind(error), mako_sql_error_message(error));
+            mako_sql_transaction_id id = {0};
+            if (mako_sql_error_transaction(error, &id) == SQLITE_OK) {
+                fprintf(stderr, "Open transaction %u:%u:%llu:%llu\n",
+                        id.coordinator, id.worker, (unsigned long long)id.incarnation,
+                        (unsigned long long)id.attempt);
+            }
+            mako_sql_error_free(error);
+        }
+#endif
+    }
+    return rc;
+}
 int mako_fixture_open(const char *name, sqlite3 **out) {
-    return sqlite3_open(!strcmp(name, ":memory:") ? new_catalog() : name, out);
+    return open_result(sqlite3_open(!strcmp(name, ":memory:") ? new_catalog() : name, out), out);
 }
 int mako_fixture_open_v2(const char *name, sqlite3 **out, int flags, const char *vfs) {
-    return sqlite3_open_v2(!strcmp(name, ":memory:") ? new_catalog() : name,
-                           out, flags, vfs);
+    return open_result(sqlite3_open_v2(!strcmp(name, ":memory:") ? new_catalog() : name,
+                                      out, flags, vfs), out);
 }
 #ifdef FIXTURE_VOID
 int fixture_main(void);
