@@ -396,3 +396,13 @@ paths, six journal failures and both UTF-16 callback buffers. Native collation
 qualification, the original reader restart RPC deadline, multiple collation
 encodings and custom schema/index collations remain open. See the
 [collation evidence](../../docs/testing/turso-sql/collations.md).
+
+Patch 0129 keeps collation registrations separate by text encoding, caches
+fallback selection during preparation and invalidates aliases when their source
+changes. An unchanged UTF-8 built-in retains its table/index behavior when an
+unused UTF-16 registration changes. The 129-patch series reconstructs
+`de2b4e9e3b348b2de20973fccf76192a1b689150`. It passes 148 focused C comparisons,
+270 logical/model tests, 12 frontend C API/model tests, 20 binding tests and
+1,900 core tests with nine existing ignores. Production adapter and C API mock
+tests pass, including the new built-in schema/index regression. Custom schema
+and index collations and native collation qualification remain open.

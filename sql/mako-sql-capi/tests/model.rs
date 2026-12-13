@@ -68,6 +68,53 @@ fn scalar(handle: *mut sqlite::sqlite3, sql: &CStr) -> i64 {
 }
 
 #[test]
+fn unused_utf16_builtin_registration_preserves_schema_indexes() {
+    unsafe extern "C" fn compare(
+        calls: *mut std::ffi::c_void,
+        _: i32,
+        _: *const std::ffi::c_void,
+        _: i32,
+        _: *const std::ffi::c_void,
+    ) -> i32 {
+        unsafe { *calls.cast::<usize>() += 1 };
+        -1
+    }
+    for name in [c"BINARY", c"NOCASE", c"RTRIM"] {
+        for encoding in [2, 3] {
+            for remove in [false, true] {
+                let (_, database) = database();
+                let _registration = register(c"model-capi-builtin", database).unwrap();
+                let handle = open(c"model-capi-builtin", sqlite::SQLITE_OPEN_READWRITE);
+                let mut calls = 0usize;
+                assert_eq!(
+                    unsafe {
+                        sqlite::sqlite3_create_collation_v2(
+                            handle,
+                            name.as_ptr(),
+                            encoding,
+                            (&mut calls as *mut usize).cast(),
+                            if remove { None } else { Some(compare) },
+                            None,
+                        )
+                    },
+                    sqlite::SQLITE_OK
+                );
+                execute(handle, &format!(
+                    "CREATE TABLE t(v TEXT COLLATE {}); CREATE INDEX idx ON t(v); INSERT INTO t VALUES('b'),('a')",
+                    name.to_str().unwrap()
+                ));
+                assert_eq!(
+                    scalar(handle, c"SELECT group_concat(v,'')='ab' FROM (SELECT v FROM t INDEXED BY idx ORDER BY v)"),
+                    1
+                );
+                assert_eq!(calls, 0);
+                assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
+            }
+        }
+    }
+}
+
+#[test]
 fn utf16_collation_orders_stored_text_through_the_kv_model() {
     struct State {
         encoding: i32,

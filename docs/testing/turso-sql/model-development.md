@@ -194,3 +194,23 @@ The unchanged 352-case production-adapter corpus slice passes in 5.29 seconds,
 and strict owned adapter/C API lint passes. The development checkout is retained
 at `/build/turso-model-support-draft` for subsequent frontend work; immutable
 qualification artifacts remain separate.
+
+Patch 0129 uses the same checkout and provider for collation encoding selection.
+The C API/mock suite now has six cases. Its new test changes or deletes an
+unused UTF-16 registration for each built-in collation, creates a table and an
+index, and checks indexed ordering. It fails on patch 0128 and passes all twelve
+combinations on patch 0129. All six cases run in 0.18 seconds after compilation.
+The eight adapter cases also pass.
+
+The before-fix run exposed a build-cache collision: these C binding targets
+write an unhashed `libturso_sqlite3.rlib` into a shared target directory, and a
+different frontend checkout had replaced the expected artifact. Rebuilding only
+the installed C binding reached the expected SQL failure without clearing the
+dependency cache. Keep standalone frontend and installed-adapter C binding
+builds sequential, and rebuild the binding when switching to an unchanged
+checkout whose artifact was replaced. The failed build remains recorded as
+`sql-collation-registry-adapter-before-01.json`.
+
+The installed 129-patch frontend also passes the unchanged 352-case adapter SQL
+slice in 6.09 seconds including process startup. Strict owned adapter and C API
+lint passes. These results require no Mako node or native storage engine.

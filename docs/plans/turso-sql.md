@@ -120,6 +120,18 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Patch 0129 adds separate C collation registrations for UTF-8, UTF-16LE and
+UTF-16BE, including cached fallback selection, alias invalidation and context
+ownership. Changing an unused encoding preserves built-in table/index behavior.
+All 148 focused C cases match 569 SQLite observations; 270 logical-model,
+12 frontend C API/model, 20 binding and 1,900 core tests pass, with nine existing
+core ignores. The production adapter passes eight mock cases and six C API mock
+cases, including a regression that fails on the previous frontend. The patch
+series reconstructs `de2b4e9e3b348b2de20973fccf76192a1b689150`.
+Custom schema/index collations, missing collation registration/needed APIs and
+native collation qualification remain open. See the
+[collation evidence](../testing/turso-sql/collations.md#separate-registrations-by-encoding).
+
 The last native C inventory has 134 exported functions on both engines.
 It still lacks 144 reference functions and three globals; seven backup and
 serialization entry points still abort. There are 41 declaration differences

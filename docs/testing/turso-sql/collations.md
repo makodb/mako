@@ -1,10 +1,9 @@
 # Custom collation compatibility
 
-The current draft passes the lifetime, error propagation and single-registration
-UTF-16 checks described in the qualification section below. Patch 0128 integrates
-this work; native Mako qualification remains open. Multiple registrations by encoding, custom schema
-and index collations, and missing registration and collation-needed APIs remain
-open.
+Patches 0128 and 0129 implement callback lifetime, comparison error propagation,
+UTF-16 conversion and separate registrations by encoding. The focused frontend
+checks below pass. Native Mako qualification, custom schema and index collations,
+and missing registration and collation-needed APIs remain open.
 
 The initial comparisons below use the immutable library from
 `sql-writer-callback-after-01.json`, plus pinned SQLite 3.50.4 release and debug
@@ -292,3 +291,49 @@ This work does not implement multiple registrations under one name, UTF-16
 database encodings, custom schema/index collations or the missing APIs. Native
 Mako, indexed callback lifetime and the remaining infallible comparison
 boundaries still need qualification or implementation.
+
+## Separate registrations by encoding
+
+Patch 0129 keeps UTF-8, UTF-16LE and UTF-16BE registrations for each name.
+Preparation selects the UTF-8 implementation or caches a fallback, preferring
+UTF-16BE to UTF-16LE. Adding an implementation preserves a cached choice.
+Replacing its source destroys the original application context and invalidates
+aliases and idle statements. Replacing only an alias preserves its source owner.
+Adding an unused encoding is allowed with an active statement; replacing an
+occupied slot returns BUSY. Null-comparator ownership follows SQLite's overwrite
+and close behavior. Application callbacks and destructors run outside the
+registry's locks.
+
+The first 57-case comparison found 36 differences from both SQLite reference
+builds. The corrected registry matches all 57. Twelve additional cases then
+exposed a regression: changing an unused UTF-16 registration made an unchanged
+built-in UTF-8 collation appear custom to schema validation. The preparation
+selector now returns the original built-in in that case. All twelve table/index
+controls pass. This preserves existing built-ins; it does not remove the guards
+on custom schema and index collations.
+
+The combined 148 C cases match 569 SQLite observations. All 20 binding unit
+cases and strict binding lint pass. The focused frontend model suites pass 270
+logical cases and 12 C API cases. Core tests pass 1,900 cases with nine existing
+ignores. These counts describe the actual commands and feature sets recorded in
+`sql-collation-registry-c-02.json`, `sql-collation-registry-model-01.json` and
+`sql-collation-registry-core-01.json`; they are not a new full SQL corpus result.
+The 129-patch series reconstructs
+`de2b4e9e3b348b2de20973fccf76192a1b689150` and matches every captured frontend
+source hash.
+
+The failed build using a private `TextCollation` module path is retained as
+`sql-collation-registry-build-02.json`. The corrected public re-export builds in
+`sql-collation-registry-build-03.json`. The production-adapter regression first
+encountered an overwritten shared C-library build artifact. Rebuilding only the
+C binding reached the expected old-frontend failure in
+`sql-collation-registry-adapter-before-02.json`: an unused UTF-16 BINARY
+registration rejects CREATE TABLE. Neither preparation failure is treated as a
+runtime compatibility result.
+
+The installed production adapter passes all eight model cases and all six C
+API/model cases, including every combination in the new table/index regression.
+Its unchanged 352-case SQL slice passes in 6.09 seconds including process
+startup, with 6.02 seconds reported by the runner. Strict owned-code lint passes.
+`sql-collation-registry-adapter-01.json` records this engine-free check. Native
+collation qualification remains separate.
