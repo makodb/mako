@@ -107,6 +107,45 @@ Mako operation has actually completed.
 5. Distributed and fault tests for replication, retry outcomes, sessions,
    transactions, change streams, process death, and network interruption.
 
+## Development loop and storage substitution
+
+Use `scripts/test_mongodb.sh focused FILTER` through the container wrapper for
+each edit. This runs matching library tests, including saved reference fixtures,
+without provisioning drivers or starting servers. Run `native` at a checkpoint
+and `full` at a compatibility milestone. The no-argument invocation retains the
+full suite for existing callers. Reuse Cargo's target directory and captured
+reference results; recapture only when the reference version or cases change.
+
+Keep one current full-suite run rather than starting overlapping runs for every
+increment. Focused tests do not establish a full-suite pass. Preserve failures
+and partial results, and identify the tested revision. Production storage,
+concurrency, crash/restart, and driver checks remain required at the relevant
+milestones.
+
+Prioritize missing command semantics, BSON correctness, query and mutation
+results, sessions/transactions, security, and driver interoperability. Track
+reference-specific planner choices, exact memory estimates, and sort ordering
+among equal keys separately from functional coverage. Do not silently normalize
+existing failures or report them as passing. Explain output must describe Mako's
+actual execution, and any intentional difference needs an explicit disposition
+in the compatibility inventory before the final audit.
+
+The repository has `LocalEngine`, `EngineDb`, and `EngineTransaction` contracts in
+`mako-engine-api`, plus an in-memory implementation in `mako-engine-sto`.
+The MongoDB adapter currently uses concrete `sto-rocksdb::Database`, `Worker`,
+`Transaction`, and `ReadSnapshot` types instead. The existing facade's value and
+transaction bounds also differ, so it is not a drop-in test backend. The
+`MemBlobs` fake used by cache tests does not replace this MongoDB storage path.
+
+The next storage task is a narrow adapter below document execution, with real
+STO/RocksDB and in-memory implementations. Cover point reads/writes, ordered
+range scans, read-your-writes, stable snapshots, atomic commit, rollback, and
+conflict behavior. Run the same storage contract tests on both implementations
+and replay command fixtures through both. Keep parsing, BSON, queries, updates,
+and command dispatch shared; canned command replies would test the fake instead
+of compatibility. Validate durability and distributed behavior with the real
+backend. Implement and measure this substitution before claiming a speedup.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

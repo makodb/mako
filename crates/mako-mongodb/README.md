@@ -29,8 +29,21 @@ Use the repository's build image with Rust 1.97.1, system RocksDB, Python 3.12,
 and pip. Tests run inside the container, as required by `CLAUDE.md`:
 
 ```sh
-scripts/mongodb_container.sh
+# While editing: select a test module or test name.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_tests
+
+# At a checkpoint: native tests, formatting, Clippy, and build.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
+
+# At a compatibility milestone: include live differential and driver suites.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh full
 ```
+
+The no-argument wrapper still runs the full suite. Focused mode rejects filters
+that match no tests. Captured reference fixtures execute the real command code
+in process against local STO/RocksDB. They need neither a Mako cluster nor a
+running MongoDB reference server, but they are not an in-memory storage mock.
+Reuse the same target directory to avoid rebuilding dependencies.
 
 The wrapper accepts `MAKO_CONTAINER_ENGINE`, `MAKO_DOCKER_IMAGE`,
 `MAKO_MONGODB_TARGET_DIR`, and `MAKO_MONGODB_CARGO_HOME` overrides. For an existing
@@ -47,7 +60,7 @@ a C compiler are required. The crate checks the PCRE2 version through
 `pkg-config`; use the wrapper for Cargo commands so they find the pinned build.
 The safe Rust `pcre2` wrapper handles compilation and matching. JIT is disabled.
 
-The suite checks formatting, Rust tests, Clippy, and Python/Node driver scenarios
+The full suite checks formatting, Rust tests, Clippy, and Python/Node driver scenarios
 against both Mako and MongoDB 8.0.38. Reference server and Node archives have
 pinned SHA-256 digests in `tests/mongodb/reference.json`. Python dependencies
 and Node dependencies are pinned separately. Downloads and generated data stay
