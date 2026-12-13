@@ -7,7 +7,7 @@ publish = false
 
 [lib]
 path = "lib.rs"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [features]
 test-hooks = []

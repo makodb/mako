@@ -470,6 +470,14 @@ comparison measured ownership-decision reuse alone, before that later cutover.
 The detailed invariant and regression obligations are in the
 [storage contract](../storage-interface.md#view-tagged-ownership-authorization).
 
+Note of 2026-12-12: `mako_sharding_read_view_id`, the other
+`mako_sharding_read_*` C entry points and the thread-local read cache behind
+them were removed with the sharding crate's C export layer. They had no caller
+in the Rust runtime. With migration enabled, `Store::protect_inner` in
+`crates/mako-runtime/src/storage.rs` calls `Node::admission_view`, except for
+recovered intents, and the `Protection` it returns holds that
+`Arc<AdmissionSnapshot>`.
+
 #### Cross-transaction prepared routing comparison (2026-10-22)
 
 The stronger cache retains fixed-coordinate routes, immutable table bindings
@@ -642,6 +650,14 @@ An already-admitted context does not poll service flags on each access:
 `mako_sharding_read_live` is removed, and protected native reads/view-ID retrieval
 do not repeat Node readiness checks. Storage, transport and cold resource
 acquisition remain fallible through their existing error paths.
+
+Note of 2026-12-12: `mako_sharding_read_begin` was removed with the sharding
+crate's C export layer. In the Rust runtime these availability checks run in
+`Node::admission_view` in `src/cluster/runtime.rs`. It checks liveness, the
+metadata gate and data readiness before and after it clones the published
+snapshot. When migration is enabled, `Store::protect_inner` in
+`crates/mako-runtime/src/storage.rs` calls it, except for recovered intents,
+and keeps the snapshot in `Protection`.
 
 Logical service stop and physical engine destruction are distinct. Admitted
 work may finish against its protected metadata while the engine remains alive;

@@ -20,7 +20,6 @@ impl Bytes {
 }
 pub type RowSink = unsafe extern "C" fn(*mut c_void, Bytes, Bytes, Bytes);
 pub type ReplySink = unsafe extern "C" fn(*mut c_void, u32, Bytes);
-pub type AdminRpc = unsafe extern "C" fn(*mut c_void, u32, Bytes, ReplySink, *mut c_void) -> u32;
 type Enter = unsafe extern "C" fn(*mut c_void,u32) -> u32;
 type Leave = unsafe extern "C" fn(*mut c_void);
 type Open = unsafe extern "C" fn(*mut c_void,u64,Bytes,u32,u32,u32,*mut usize) -> u32;
@@ -46,7 +45,7 @@ pub trait ManagerClient: Send + Sync + 'static {
     fn members(&self) -> Result<Vec<u32>,Status>;
     fn call(&self, operation: u32, payload: &[u8]) -> Result<Vec<u8>,Status>;
 }
-/// The application owner keeps context/DB alive until stop_node joins every
+/// The application owner keeps context/DB alive until `Runtime::stop` joins every
 /// borrower. Context is an address token, not dereferenced or owned by Rust.
 #[derive(Clone)]
 pub struct Host {
@@ -191,10 +190,4 @@ impl Opener {
             owner,u32::from(proxy),&mut handle) }))?;
         if handle == 0 { Err(Status::Invalid) } else { Ok(handle) }
     }
-}
-pub unsafe fn admin_call(context: *mut c_void, rpc: AdminRpc, operation: u32, payload: &[u8]) -> Result<Vec<u8>,Status> {
-    let mut reply = ReplyOutput::new();
-    checked(status(unsafe { rpc(context,operation,Bytes::from_slice(payload),reply_sink,
-        &mut reply as *mut ReplyOutput as *mut c_void) }))?;
-    reply.take()
 }
