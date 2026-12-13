@@ -1352,3 +1352,6 @@ mod large_records;
 
 #[path = "support/record_restart.rs"]
 mod record_restart;
+
+#[path = "support/auto_vacuum_native.rs"]
+mod auto_vacuum_native;

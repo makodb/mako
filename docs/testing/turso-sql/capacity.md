@@ -4,8 +4,9 @@ The storage layer records each tree's live encoded bytes and a transactional
 allocation ledger. Logical page units include node, external-key and value
 payloads. They exclude KV key prefixes, control records, old versions and retired
 generations. Counts describe the logical SQL image and can differ from SQLite
-file pages or physical Mako storage. The format is header version 4 and tree
-metadata version 2. Earlier development formats are rejected.
+file pages or physical Mako storage. This checkpoint used header version 4 and
+tree metadata version 2. The later [auto-vacuum change](auto-vacuum.md) uses
+header version 5. Earlier development headers are rejected.
 
 `page_count` and `freelist_count` read the certified catalog view. Deletion makes
 units reusable without reducing the allocation high-water count. Tree mutation

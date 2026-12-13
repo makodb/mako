@@ -13,6 +13,15 @@ pub enum JournalPolicy {
     Wal,
     Rollback,
 }
+/// Reclamation policy for logical allocation units, independent of KV compaction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AutoVacuum {
+    #[default]
+    None = 0,
+    Full = 1,
+    Incremental = 2,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Database {
     namespace: [u8; 16],
@@ -33,6 +42,7 @@ pub(crate) struct Root {
 struct Header {
     policy: JournalPolicy,
     page_size: Option<u32>,
+    auto_vacuum: AutoVacuum,
 }
 
 impl Database {
@@ -86,6 +96,22 @@ impl Database {
     pub fn page_size<S: Read>(&self, s: &mut S) -> Result<Option<u32>, S::Error> {
         Ok(self.header(s)?.page_size)
     }
+    pub fn auto_vacuum<S: Read>(&self, s: &mut S) -> Result<AutoVacuum, S::Error> {
+        Ok(self.header(s)?.auto_vacuum)
+    }
+    /// Update persistent policy inside the caller's admitted transaction.
+    /// SQL owns capability transitions, deferred VACUUM choices and prepare-time
+    /// caching. This operation does not reclaim pages or commit the transaction.
+    pub fn set_auto_vacuum<S: Write>(&self, s: &mut S, mode: AutoVacuum) -> Result<(), S::Error> {
+        atomic(s, |s| {
+            let mut header = self.header(s)?;
+            if header.auto_vacuum != mode {
+                header.auto_vacuum = mode;
+                self.put_header(s, &header)?;
+            }
+            Ok(())
+        })
+    }
     /// Choose the initial format in the caller's admitted SQL transaction.
     /// An existing choice wins. SQL owns the rule that first materialization
     /// survives rollback-to while a full rollback discards it.
@@ -116,15 +142,19 @@ impl Database {
     pub fn page_size_from_header<E>(bytes: Option<&[u8]>) -> Result<Option<u32>, E> {
         Ok(Self::decode_header(bytes)?.page_size)
     }
+    /// Decode policy from the same certified header observation as page size.
+    pub fn auto_vacuum_from_header<E>(bytes: Option<&[u8]>) -> Result<AutoVacuum, E> {
+        Ok(Self::decode_header(bytes)?.auto_vacuum)
+    }
     fn header<S: Read>(&self, s: &mut S) -> Result<Header, S::Error> {
         let bytes = s.get(&self.header_key()).map_err(Error::Backend)?;
         Self::decode_header(bytes.as_deref())
     }
     fn decode_header<E>(bytes: Option<&[u8]>) -> Result<Header, E> {
         let bytes = bytes.ok_or(Error::Corrupt("uninitialized SQL database"))?;
-        // Format 4 requires the allocation ledger and per-tree byte counts.
+        // Format 5 includes vacuum policy in the atomic format observation.
         // Reject older headers instead of inferring or upgrading their layout.
-        let [4, policy @ (0 | 1), a, b, c, d] = bytes else {
+        let [5, policy @ (0 | 1), mode @ (0..=2), a, b, c, d] = bytes else {
             return Err(Error::Corrupt("database format"));
         };
         let size = u32::from_be_bytes([*a, *b, *c, *d]);
@@ -138,13 +168,20 @@ impl Database {
                 JournalPolicy::Rollback
             },
             page_size: (size != 0).then_some(size),
+            auto_vacuum: match mode {
+                0 => AutoVacuum::None,
+                1 => AutoVacuum::Full,
+                2 => AutoVacuum::Incremental,
+                _ => unreachable!("validated vacuum mode"),
+            },
         })
     }
     fn put_header<S: Write>(&self, s: &mut S, header: &Header) -> Result<(), S::Error> {
-        let mut bytes = [0; 6];
-        bytes[0] = 4;
+        let mut bytes = [0; 7];
+        bytes[0] = 5;
         bytes[1] = u8::from(header.policy == JournalPolicy::Wal);
-        bytes[2..].copy_from_slice(&header.page_size.unwrap_or(0).to_be_bytes());
+        bytes[2] = header.auto_vacuum as u8;
+        bytes[3..].copy_from_slice(&header.page_size.unwrap_or(0).to_be_bytes());
         s.put(&self.control(0), &bytes).map_err(Error::Backend)
     }
     /// Stage the header in the same transaction as catalog and row effects.
@@ -207,6 +244,7 @@ impl Database {
                 &Header {
                     policy: policy.unwrap_or(JournalPolicy::Wal),
                     page_size: None,
+                    auto_vacuum: AutoVacuum::None,
                 },
             )?;
             self.store_allocation(s, crate::capacity::Allocation::default())?;

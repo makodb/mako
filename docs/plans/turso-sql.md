@@ -125,6 +125,16 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Logical auto-vacuum now persists NONE/FULL/INCREMENTAL policy, reclaims FULL-mode
+free units at commit, and implements bounded incremental steps with zero-column
+results and SQLite reset/rollback behavior. All 18 adapter model tests, 66 storage
+tests, 251 selected frontend logical tests and 1,900 core tests pass. Six fresh
+restart histories pass across RocksDB and Masstree. The 13 pragma cases pass
+against pinned SQLite and, with eight smoke cases, through Mako's mock provider.
+Continue with logical `VACUUM` and deferred mode transitions; this checkpoint
+does not close full compatibility. See the
+[auto-vacuum evidence](../testing/turso-sql/auto-vacuum.md).
+
 The production-adapter mock now uses the shared SQLite fixture importer. Each
 case gets an isolated KV store, while the native runner keeps its immutable
 readonly-template reuse. Eight runner tests pass, including WAL input, raw text,

@@ -2,6 +2,148 @@ use super::*;
 use mako_sql_storage::PageUsage;
 
 #[test]
+fn vacuum_modes_reclaim_only_free_units_and_preserve_old_views() {
+    use mako_sql_storage::AutoVacuum::{Full, Incremental, None};
+    for mode in [None, Full, Incremental] {
+        let (mut s, db, tree) = setup();
+        db.set_auto_vacuum(&mut s, mode).unwrap();
+        db.materialize_page_size(&mut s, 512).unwrap();
+        tree.put(&mut s, &rowid_key(1), &[7; 4096], compare)
+            .unwrap();
+        let mut old = s.clone();
+        let before = db.page_usage(&mut s).unwrap();
+        tree.clear(&mut s).unwrap();
+        let unused = db.page_usage(&mut s).unwrap();
+        assert!(unused.free > 2);
+        assert_eq!(unused.allocated, before.allocated);
+        assert_eq!(db.auto_vacuum(&mut s).unwrap(), mode);
+        let mark = s.savepoint().unwrap();
+        let reclaimed = db.finish_auto_vacuum(&mut s, mode).unwrap();
+        assert_eq!(reclaimed, if mode == Full { unused.free } else { 0 });
+        assert_eq!(db.finish_auto_vacuum(&mut s, mode).unwrap(), 0);
+        s.rollback_to(mark).unwrap();
+        s.release(mark).unwrap();
+        assert_eq!(db.page_usage(&mut s).unwrap(), unused);
+        let reclaimed = db.incremental_vacuum(&mut s, 2).unwrap();
+        assert_eq!(reclaimed, if mode != None { 2 } else { 0 });
+        let after = db.page_usage(&mut s).unwrap();
+        assert_eq!(after.free, unused.free - reclaimed);
+        assert_eq!(after.allocated, unused.allocated - reclaimed);
+        let rest = db.incremental_vacuum(&mut s, 0).unwrap();
+        assert_eq!(rest, if mode != None { after.free } else { 0 });
+        assert_eq!(db.page_usage(&mut old).unwrap(), before);
+        assert_eq!(tree.first(&mut old).unwrap().unwrap().value, vec![7; 4096]);
+        check(&mut s, db, tree);
+    }
+}
+
+#[test]
+fn full_vacuum_uses_effective_mode_without_rewriting_the_persistent_mode() {
+    use mako_sql_storage::AutoVacuum::{Full, Incremental, None};
+    for stored in [None, Full, Incremental] {
+        for effective in [None, Full, Incremental] {
+            let (mut s, db, tree) = setup();
+            db.set_auto_vacuum(&mut s, stored).unwrap();
+            db.materialize_page_size(&mut s, 512).unwrap();
+            tree.put(&mut s, &rowid_key(1), &[7; 4096], compare)
+                .unwrap();
+            tree.clear(&mut s).unwrap();
+            let before = db.page_usage(&mut s).unwrap();
+            let reclaimed = db.finish_auto_vacuum(&mut s, effective).unwrap();
+            assert_eq!(
+                reclaimed,
+                if stored != None && effective == Full {
+                    before.free
+                } else {
+                    0
+                }
+            );
+            assert_eq!(db.auto_vacuum(&mut s).unwrap(), stored);
+            assert_eq!(db.page_usage(&mut s).unwrap().free, before.free - reclaimed);
+        }
+    }
+}
+
+#[test]
+fn vacuum_policy_preserves_other_header_fields_and_survives_reopen() {
+    use mako_sql_storage::{AutoVacuum, JournalPolicy};
+    let (mut s, db, _) = setup();
+    for policy in [JournalPolicy::Wal, JournalPolicy::Rollback] {
+        db.set_journal_policy(&mut s, policy).unwrap();
+        for mode in [AutoVacuum::None, AutoVacuum::Full, AutoVacuum::Incremental] {
+            db.set_auto_vacuum(&mut s, mode).unwrap();
+            db.materialize_page_size(&mut s, 8192).unwrap();
+            let reopened = Database::new(db.namespace());
+            reopened.initialize(&mut s).unwrap();
+            assert_eq!(reopened.auto_vacuum(&mut s).unwrap(), mode);
+            assert_eq!(reopened.page_size(&mut s).unwrap(), Some(8192));
+            assert_eq!(reopened.journal_policy(&mut s).unwrap(), policy);
+            let bytes = &s.rows[&db.header_key()];
+            assert_eq!(
+                Database::auto_vacuum_from_header::<&str>(Some(bytes)).unwrap(),
+                mode
+            );
+            assert_eq!(
+                Database::page_size_from_header::<&str>(Some(bytes)).unwrap(),
+                Some(8192)
+            );
+        }
+    }
+    let before = s.rows.clone();
+    let mark = s.savepoint().unwrap();
+    db.set_auto_vacuum(&mut s, AutoVacuum::Full).unwrap();
+    s.rollback_to(mark).unwrap();
+    s.release(mark).unwrap();
+    assert_eq!(s.rows, before);
+}
+
+#[test]
+fn vacuum_errors_preserve_policy_allocation_and_rows() {
+    use mako_sql_storage::AutoVacuum;
+    let (mut s, db, tree) = setup();
+    db.materialize_page_size(&mut s, 512).unwrap();
+    tree.put(&mut s, &rowid_key(1), &[7; 4096], compare)
+        .unwrap();
+    tree.clear(&mut s).unwrap();
+    for mode in [AutoVacuum::Full, AutoVacuum::Incremental] {
+        let before = s.rows.clone();
+        s.failure = Some(1);
+        assert!(matches!(
+            db.set_auto_vacuum(&mut s, mode),
+            Err(Error::Backend(_))
+        ));
+        assert_eq!(s.rows, before);
+        assert!(s.marks.is_empty());
+        db.set_auto_vacuum(&mut s, mode).unwrap();
+        let before = s.rows.clone();
+        s.failure = Some(1);
+        let result = if mode == AutoVacuum::Full {
+            db.finish_auto_vacuum(&mut s, mode)
+        } else {
+            db.incremental_vacuum(&mut s, 1)
+        };
+        assert!(matches!(result, Err(Error::Backend(_))));
+        assert_eq!(s.rows, before);
+        assert!(s.marks.is_empty());
+        check(&mut s, db, tree);
+    }
+    for mode in [3, 255] {
+        let mut broken = s.clone();
+        broken.rows.get_mut(&db.header_key()).unwrap()[2] = mode;
+        let before = broken.rows.clone();
+        assert!(matches!(
+            db.auto_vacuum(&mut broken),
+            Err(Error::Corrupt(_))
+        ));
+        assert!(matches!(
+            db.finish_auto_vacuum(&mut broken, AutoVacuum::Full),
+            Err(Error::Corrupt(_))
+        ));
+        assert_eq!(broken.rows, before);
+    }
+}
+
+#[test]
 fn deleting_under_a_full_limit_does_not_charge_transient_rebalance_copies() {
     let (mut s, db, tree) = setup();
     for n in 0..300 {

@@ -181,7 +181,7 @@ impl Session {
         let result = (|| -> mako_sql_storage::Result<_, Failure> {
             let policy = self.database.catalog.journal_policy(writer)?;
             if refresh_format {
-                format.observe(self.database.catalog.page_size(writer)?);
+                format.observe_storage(self.database.catalog, writer)?;
             }
             let membership = if needs_membership && policy == JournalPolicy::Wal {
                 Some(Membership {

@@ -789,8 +789,8 @@ fn rollback_policy_header_preserves_catalog_and_cookie_access() {
     insert(&mut s, tree, 7);
     let mut header = db.scope_prefix();
     header.extend([0, 0]);
-    assert_eq!(s.rows[&header], vec![4, 1, 0, 0, 0, 0]);
-    s.rows.insert(header, vec![4, 0, 0, 0, 0, 0]);
+    assert_eq!(s.rows[&header], vec![5, 1, 0, 0, 0, 0, 0]);
+    s.rows.insert(header, vec![5, 0, 0, 0, 0, 0, 0]);
     assert_eq!(db.read_cookie(&mut s, 1).unwrap(), 42);
     assert_eq!(tree.count(&mut s).unwrap(), 1);
     db.initialize(&mut s).unwrap();
@@ -814,7 +814,7 @@ fn journal_policy_is_persistent_and_default_open_preserves_both_classes() {
         header.extend([0, 0]);
         assert_eq!(
             s.rows[&header],
-            vec![4, u8::from(policy == Wal), 0, 0, 0, 0]
+            vec![5, u8::from(policy == Wal), 0, 0, 0, 0, 0]
         );
         // Earlier decoders must not open a format whose materialization state
         // they cannot preserve.
@@ -891,11 +891,11 @@ fn journal_policy_decoder_rejects_unknown_and_malformed_headers_without_effects(
         vec![2, 2],
         vec![2, 0, 0],
         vec![4, 0],
-        vec![4, 2, 0, 0, 0, 0],
-        vec![4, 0, 0, 0, 1, 0],
-        vec![4, 1, 0, 0, 3, 0],
-        vec![4, 1, 0, 2, 0, 0],
-        vec![4, 1, 0, 0, 0, 0, 0],
+        vec![5, 2, 0, 0, 0, 0, 0],
+        vec![5, 0, 0, 0, 0, 1, 0],
+        vec![5, 1, 0, 0, 0, 3, 0],
+        vec![5, 1, 0, 0, 2, 0, 0],
+        vec![5, 1, 0, 0, 0, 0, 0, 0],
     ] {
         let mut s = base.clone();
         s.rows.insert(header.clone(), bytes);
@@ -911,7 +911,7 @@ fn journal_policy_decoder_rejects_unknown_and_malformed_headers_without_effects(
         assert_eq!(s.rows, before);
     }
     let mut s = base;
-    s.rows.insert(header, vec![4, 1, 0, 0, 16, 0]);
+    s.rows.insert(header, vec![5, 1, 0, 0, 0, 16, 0]);
     assert_eq!(db.journal_policy(&mut s).unwrap(), Wal);
 }
 
@@ -983,7 +983,10 @@ fn journal_policy_transition_shares_outer_undo_with_rows_and_cookies() {
         db.set_journal_policy(&mut s, after).unwrap();
         let mut header = db.scope_prefix();
         header.extend([0, 0]);
-        assert_eq!(s.rows[&header], vec![4, u8::from(after == Wal), 0, 0, 0, 0]);
+        assert_eq!(
+            s.rows[&header],
+            vec![5, u8::from(after == Wal), 0, 0, 0, 0, 0]
+        );
         let other = Database::new([9; 16]);
         other.initialize_with_policy(&mut s, before).unwrap();
         assert_eq!(other.journal_policy(&mut s).unwrap(), before);
@@ -1052,9 +1055,9 @@ fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encod
     }
     let mut s = base;
     for (bytes, policy) in [
-        (vec![4, 1, 0, 0, 0, 0], Wal),
-        (vec![4, 1, 0, 0, 32, 0], Wal),
-        (vec![4, 0, 0, 0, 2, 0], Rollback),
+        (vec![5, 1, 0, 0, 0, 0, 0], Wal),
+        (vec![5, 1, 0, 0, 0, 32, 0], Wal),
+        (vec![5, 0, 0, 0, 0, 2, 0], Rollback),
     ] {
         s.rows.insert(header.clone(), bytes);
         let original = s.rows.clone();
@@ -1073,13 +1076,13 @@ mod integrity;
 mod record_chunks;
 
 #[test]
-fn sqlite_format_v4_reads_page_metadata_without_changing_catalog() {
+fn sqlite_format_v5_reads_page_metadata_without_changing_catalog() {
     let (mut s, db, tree) = setup();
     insert(&mut s, tree, 7);
     db.write_cookie(&mut s, 1, 42).unwrap();
     let mut header = db.scope_prefix();
     header.extend([0, 0]);
-    s.rows.insert(header, vec![4, 0, 0, 0, 32, 0]);
+    s.rows.insert(header, vec![5, 0, 0, 0, 0, 32, 0]);
     let before = s.rows.clone();
     assert_eq!(
         db.journal_policy(&mut s).unwrap(),
@@ -1092,11 +1095,13 @@ fn sqlite_format_v4_reads_page_metadata_without_changing_catalog() {
 }
 
 #[test]
-fn sqlite_format_v4_rejects_ambiguous_legacy_headers_without_recreating_rows() {
+fn sqlite_format_v5_rejects_ambiguous_legacy_headers_without_recreating_rows() {
     let (base, db, _) = setup();
     let mut header = db.scope_prefix();
     header.extend([0, 0]);
     for bytes in [
+        vec![4, 0, 0, 0, 0, 0],
+        vec![4, 1, 0, 0, 16, 0],
         vec![1],
         vec![2, 0],
         vec![2, 1],
@@ -1191,8 +1196,8 @@ fn page_size_invalid_requests_and_damaged_formats_do_not_change_rows() {
     for bytes in [
         vec![1],
         vec![2, 1],
-        vec![4, 1, 0, 0, 3, 0],
-        vec![4, 1, 0, 2, 0, 0],
+        vec![5, 1, 0, 0, 0, 3, 0],
+        vec![5, 1, 0, 0, 2, 0, 0],
     ] {
         let mut s = base.clone();
         s.rows.insert(header.clone(), bytes);

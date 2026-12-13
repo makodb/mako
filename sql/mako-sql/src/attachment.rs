@@ -86,7 +86,7 @@ impl Session {
             let catalog = database.catalog;
             let policy = catalog.journal_policy(&mut writer)?;
             let mut format = FormatState::default();
-            format.observe(catalog.page_size(&mut writer)?);
+            format.observe_storage(catalog, &mut writer)?;
             let (cookie, records) = read_schema_records(&mut writer, catalog)?;
             let membership = if policy == JournalPolicy::Wal {
                 Some(Membership {

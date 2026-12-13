@@ -451,3 +451,12 @@ guard-page bounds and C/C++ declarations pass. The 134-patch series reconstructs
 `62b0e78f994d5d34a03f8c2725ef8ca7c0bbcea3`. UTF-16 database encoding, legacy
 preparation and lossless malformed SQL input remain open. See the
 [preparation evidence](../../docs/testing/turso-sql/prepare16.md).
+
+Patch 0135 routes auto-vacuum policy and incremental reclamation through the
+logical catalog. Incremental steps return zero-column rows, preserve completed
+work on reset, and participate in rollback. Mako supplies the persistent policy
+and allocation ledger. All 251 selected logical and 1,900 core tests pass; the
+production adapter passes 18 model tests and six two-engine restart histories.
+The 135-patch series reconstructs
+`6280aa571e7dae1ccf02fa23cf8fb7a4acb3d78a`. Logical `VACUUM` remains pending.
+See the [auto-vacuum evidence](../../docs/testing/turso-sql/auto-vacuum.md).

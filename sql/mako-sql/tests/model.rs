@@ -6,6 +6,9 @@ use mako_sql::{Connection, Database, Numeric, Value};
 use memory_backend::MemoryBackend;
 use std::sync::Arc;
 
+#[path = "support/auto_vacuum_model.rs"]
+mod auto_vacuum;
+
 fn database() -> (Arc<MemoryBackend>, Database) {
     let backend = Arc::new(MemoryBackend::new([1]));
     let database = Database::new(backend.clone(), 1, [7; 16]);

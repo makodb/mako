@@ -194,8 +194,7 @@ impl Database {
     fn connect_access(&self, readonly: bool) -> std::result::Result<Connection, OpenError> {
         // Turso loads the logical schema lazily. Capture format metadata now
         // so an idle connection keeps its opening value until real SQL access.
-        let mut format = FormatState::default();
-        format.observe(self.read_page_size().map_err(OpenError::from_storage)?);
+        let format = self.read_format().map_err(OpenError::from_storage)?;
         let session = Arc::new(Session {
             database: self.clone(),
             state: Arc::new(Mutex::new(State {
@@ -562,7 +561,7 @@ impl Session {
             };
             let mut format = state.catalog(self.catalog_id).format;
             if refresh_format {
-                format.observe(self.database.catalog.page_size(&mut writer)?);
+                format.observe_storage(self.database.catalog, &mut writer)?;
             }
             if write_format {
                 self.materialize_format(&mut writer, &mut format)?;
@@ -814,6 +813,27 @@ impl Session {
             return Ok(());
         }
         let publish = commit && !pending_reader;
+        if publish && matches!(state.source, Source::Active(_)) {
+            for catalog in self.registered_catalogs(&state) {
+                let cached = state.catalog(catalog.catalog_id);
+                if !cached.sql_write {
+                    continue;
+                }
+                let mode = cached.format.auto_vacuum;
+                catalog.select_catalog(&mut state)?;
+                let Source::Active(writer) = &mut state.source else {
+                    unreachable!("vacuum maintenance keeps the original writer");
+                };
+                catalog
+                    .database
+                    .catalog
+                    .finish_auto_vacuum(writer, mode)
+                    .map_err(|error| {
+                        state.storage_error(&error);
+                        sql_error(error)
+                    })?;
+            }
+        }
         let source = std::mem::take(&mut state.source);
         let result = match source {
             Source::Empty => Ok(()),
@@ -882,9 +902,20 @@ impl logical::Catalog for Session {
     fn page_size(&self, requested: Option<u32>) -> Result<u32> {
         self.cached_page_size(requested)
     }
+    fn auto_vacuum(
+        &self,
+        requested: Option<logical::AutoVacuumMode>,
+    ) -> Result<logical::AutoVacuumMode> {
+        self.cached_auto_vacuum(requested)
+    }
     fn page_count(&self) -> IOResultOr<u32> {
         Ok(IOResult::Done(
             self.read(|s, db| db.page_usage(s))?.allocated,
+        ))
+    }
+    fn incremental_vacuum(&self) -> IOResultOr<bool> {
+        Ok(IOResult::Done(
+            self.write(|s, db| db.incremental_vacuum(s, 1))? != 0,
         ))
     }
     fn max_page_count(&self, requested: u32) -> IOResultOr<u32> {
@@ -946,6 +977,17 @@ impl logical::Catalog for Session {
         ))
     }
     fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
+        if matches!(
+            cookie,
+            Cookie::LargestRootPageNumber | Cookie::IncrementalVacuum
+        ) {
+            let mode = self.read(|s, db| db.auto_vacuum(s))?;
+            let enabled = match cookie {
+                Cookie::LargestRootPageNumber => mode != mako_sql_storage::AutoVacuum::None,
+                _ => mode == mako_sql_storage::AutoVacuum::Incremental,
+            };
+            return Ok(IOResult::Done(i64::from(enabled)));
+        }
         if matches!(cookie, Cookie::FreePageCount) {
             return Ok(IOResult::Done(
                 self.read(|s, db| db.page_usage(s))?.free.into(),
@@ -956,6 +998,24 @@ impl logical::Catalog for Session {
         ))
     }
     fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()> {
+        if matches!(cookie, Cookie::IncrementalVacuum) {
+            let mode = match value {
+                0 => mako_sql_storage::AutoVacuum::Full,
+                1 => mako_sql_storage::AutoVacuum::Incremental,
+                _ => {
+                    return Err(LimboError::InternalError(
+                        "invalid incremental vacuum cookie".into(),
+                    )
+                    .into())
+                }
+            };
+            self.write(|s, db| db.set_auto_vacuum(s, mode))?;
+            self.lock_state()?
+                .catalog(self.catalog_id)
+                .format
+                .auto_vacuum = mode;
+            return Ok(IOResult::Done(()));
+        }
         Ok(IOResult::Done(
             self.write(|s, db| db.write_cookie(s, cookie as u32, value))?,
         ))

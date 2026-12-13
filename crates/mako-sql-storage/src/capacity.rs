@@ -4,7 +4,7 @@
 //! for their encoded nodes, external keys and record values. Retired generations
 //! belong to recovery/GC, like old versions outside the current database image.
 use crate::database::Root;
-use crate::{Database, Error, Id, Read, Result, Write};
+use crate::{atomic, AutoVacuum, Database, Error, Id, Read, Result, Write};
 
 pub const MAX_PAGE_COUNT: u32 = u32::MAX - 1;
 
@@ -80,6 +80,42 @@ impl Database {
             allocated: usage.allocated,
             free: usage.allocated - usage.used,
         })
+    }
+    /// Run immediately before publishing a SQL writer's commit. Reclaim only
+    /// this transaction's free logical units; retained versions and their GC
+    /// records remain owned by the storage provider. Repeated calls are safe.
+    /// SQLite's prepare-time cache can differ from the persistent incremental
+    /// flag; the caller supplies its effective mode without rewriting that flag.
+    pub fn finish_auto_vacuum<S: Write>(
+        &self,
+        s: &mut S,
+        effective: AutoVacuum,
+    ) -> Result<u32, S::Error> {
+        atomic(s, |s| {
+            if self.auto_vacuum(s)? == AutoVacuum::None || effective != AutoVacuum::Full {
+                return Ok(0);
+            }
+            self.reclaim_free_units(s, u32::MAX)
+        })
+    }
+    /// Stage bounded reclamation in either enabled auto-vacuum mode. Zero
+    /// means all free units. SQL owns result rows and statement rollback.
+    pub fn incremental_vacuum<S: Write>(&self, s: &mut S, limit: u32) -> Result<u32, S::Error> {
+        atomic(s, |s| {
+            if self.auto_vacuum(s)? == AutoVacuum::None {
+                return Ok(0);
+            }
+            self.reclaim_free_units(s, if limit == 0 { u32::MAX } else { limit })
+        })
+    }
+    fn reclaim_free_units<S: Write>(&self, s: &mut S, limit: u32) -> Result<u32, S::Error> {
+        let mut usage = self.allocation(s)?;
+        let reclaimed = (usage.allocated - usage.used).min(limit);
+        if reclaimed != 0 {
+            usage.allocated -= reclaimed;
+            self.store_allocation(s, usage)?;
+        }
+        Ok(reclaimed)
     }
     pub(crate) fn resize_allocation<S: Write>(
         &self,

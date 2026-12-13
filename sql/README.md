@@ -285,12 +285,21 @@ Dense packing, overflow and node layouts can therefore produce different counts
 from an equivalent SQLite file.
 
 `page_count` reports the allocation high-water count in the current certified
-view. `freelist_count` reports allocated units available for reuse. Deleting or
-clearing data releases units without shrinking that high-water count; a new tree
+view. `freelist_count` reports allocated units available for reuse. With
+auto-vacuum disabled, deleting or clearing data releases units without shrinking
+that high-water count; a new tree
 can reuse them. Initialization exposes zero until the SQL header materializes.
 Savepoints and full rollback restore the ledger with the corresponding data.
 Integrity checks recompute live payload bytes and compare the tree and database
 counters. Unsupported old headers and tree metadata are rejected.
+
+`auto_vacuum` supports NONE, FULL and INCREMENTAL over Mako. FULL reclaims free
+logical units at commit. `incremental_vacuum(N)` reclaims at most N units and
+yields one zero-column row per step. Reset keeps completed steps; transaction
+and savepoint rollback undo them. Retained readers keep their original data.
+Header version 5 stores the mode with page size and journal policy. Switching
+between disabled and enabled formats requires logical `VACUUM`, which remains
+pending. See the [tests and limits](../docs/testing/turso-sql/auto-vacuum.md).
 
 `max_page_count` is a per-connection, per-catalog setting. It survives rollback
 and resets to 4294967294 after reconnect. Zero and invalid arguments query it;
