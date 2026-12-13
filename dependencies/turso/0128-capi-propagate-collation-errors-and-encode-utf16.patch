@@ -1,0 +1,2913 @@
+diff --git a/benches/sql_functions/value.rs b/benches/sql_functions/value.rs
+index e662ca8037c690440962e014cfc8e6c60b5c7ce2..74f50efd26e9fc81249914bcaca8190c895b2883 100644
+--- a/benches/sql_functions/value.rs
++++ b/benches/sql_functions/value.rs
+@@ -1054,5 +1054,5 @@ fn exec_randomblob_large(bencher: Bencher) {
+ }
+ 
+ fn binary(a: &Value, b: &Value) -> turso_core::Result<std::cmp::Ordering> {
+-    Ok(CollationSeq::BINARY.compare(a.as_ref(), b.as_ref()))
++    CollationSeq::BINARY.compare(a.as_ref(), b.as_ref())
+ }
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 05a23563c93a8e2fefabf7a345e728aab1a93e0a..235f589f2f41f24ea7c66533c8844d24727b656b 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -60,6 +60,7 @@ typedef unsigned long long sqlite3_uint64;
+ #define SQLITE_UTF16LE 2
+ #define SQLITE_UTF16BE 3
+ #define SQLITE_UTF16 4
++#define SQLITE_UTF16_ALIGNED 8
+ #define SQLITE_DETERMINISTIC 0x000000800
+ 
+ #define SQLITE_INTEGER  1
+@@ -436,8 +437,8 @@ int sqlite3_create_collation_v2(sqlite3 *_db,
+                                 const char *_name,
+                                 int _enc,
+                                 void *_context,
+-                                int (*_cmp)(void),
+-                                void (*_destroy)(void));
++                                int (*_cmp)(void *, int, const void *, int, const void *),
++                                void (*_destroy)(void *));
+ 
+ int sqlite3_create_function_v2(sqlite3 *_db,
+                                const char *_name,
+diff --git a/bindings/c/src/collation_encoding.rs b/bindings/c/src/collation_encoding.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..24691144551213cc7907adc4f1f31c57481a3cdf
+--- /dev/null
++++ b/bindings/c/src/collation_encoding.rs
+@@ -0,0 +1,99 @@
++//! SQLite's UTF-8 to UTF-16 conversion for collation callback arguments.
++use std::collections::TryReserveError;
++
++/// The u16 allocation also satisfies SQLITE_UTF16_ALIGNED. Each input byte
++/// needs at most one output unit, including SQLite's malformed UTF-8 rules.
++pub(super) fn utf16(input: &[u8], little_endian: bool) -> Result<Vec<u16>, TryReserveError> {
++    let mut output = Vec::new();
++    output.try_reserve_exact(input.len())?;
++    let mut offset = 0;
++    while offset < input.len() {
++        let first = input[offset];
++        offset += 1;
++        let mut code = u32::from(first);
++        if first >= 0xc0 {
++            code &= match first {
++                0xc0..=0xdf => 0x1f,
++                0xe0..=0xef => 0x0f,
++                0xf0..=0xf7 => 0x07,
++                0xf8..=0xfb => 0x03,
++                0xfc..=0xfd => 0x01,
++                _ => 0,
++            };
++            // SQLite accepts extra continuation bytes and wraps its u32
++            // accumulator. Rust's lossy UTF-8 decoder has different rules.
++            while offset < input.len() && input[offset] & 0xc0 == 0x80 {
++                code = code
++                    .wrapping_shl(6)
++                    .wrapping_add(u32::from(input[offset] & 0x3f));
++                offset += 1;
++            }
++            if code < 0x80 || code & 0xffff_f800 == 0xd800 || code & 0xffff_fffe == 0xfffe {
++                code = 0xfffd;
++            }
++        }
++        let encode = |unit: u16| {
++            if little_endian {
++                unit.to_le()
++            } else {
++                unit.to_be()
++            }
++        };
++        if code <= 0xffff {
++            output.push(encode(code as u16));
++        } else {
++            // This also matches SQLite's truncation of out-of-range values.
++            output.push(encode(0xd800 | (((code - 0x10000) >> 10) & 0x3ff) as u16));
++            output.push(encode(0xdc00 | (code & 0x3ff) as u16));
++        }
++    }
++    Ok(output)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::utf16;
++
++    #[test]
++    fn unicode_nul_and_byte_order() {
++        let input = "a\0é中😀\u{10000}\u{10ffff}";
++        let units = [
++            0x0061_u16, 0, 0x00e9, 0x4e2d, 0xd83d, 0xde00, 0xd800, 0xdc00, 0xdbff, 0xdfff,
++        ];
++        for little_endian in [false, true] {
++            let expected: Vec<_> = units
++                .iter()
++                .map(|u| if little_endian { u.to_le() } else { u.to_be() })
++                .collect();
++            assert_eq!(utf16(input.as_bytes(), little_endian).unwrap(), expected);
++        }
++        assert!(utf16(b"", true).unwrap().is_empty());
++    }
++
++    #[test]
++    fn malformed_text_matches_sqlite_35004() {
++        // Expected units are captured from SQLite's public collation callback.
++        let cases: &[(&[u8], &[u16])] = &[
++            (b"\x80\xbf\xc0\x80a", &[0x80, 0xbf, 0xfffd, 0x61]),
++            (b"\xe0\x82\x80\xf0\x80\x82\x80", &[0x80, 0x80]),
++            (b"\xed\xa0\x80\xed\xbf\xbf", &[0xfffd, 0xfffd]),
++            (
++                b"\xef\xbf\xbe\xef\xbf\xbf\xef\xbb\xbf",
++                &[0xfffd, 0xfffd, 0xfeff],
++            ),
++            (b"\xc2a\xe2\x82", &[0xfffd, 0x61, 0x82]),
++            (
++                b"\xf4\x90\x80\x80\xff\xbf\xbf\xbf\xbf\xbf",
++                &[0xd800, 0xdc00, 0xdbbf, 0xdfff],
++            ),
++        ];
++        for (input, expected) in cases {
++            let result: Vec<_> = utf16(input, true)
++                .unwrap()
++                .into_iter()
++                .map(u16::from_le)
++                .collect();
++            assert_eq!(&result, expected, "{input:x?}");
++        }
++    }
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 037bb49c36d16ff15a0e5d71e9c2b7575fd1e3db..8b664e97fc249f900d622a2dda3a7fbbf50d7203 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -14,6 +14,7 @@ use turso_ext::Value as ExtValue;
+ 
+ mod aggregate;
+ mod api_lock;
++mod collation_encoding;
+ mod scalar;
+ mod text64;
+ pub use text64::{
+@@ -246,6 +247,7 @@ struct sqlite3Inner {
+     /// Registration ownership is separate from references in old compiled
+     /// programs, which may remain alive until their next step or finalize.
+     function_callbacks: std::collections::BTreeMap<(String, i32), Arc<FunctionCallback>>,
++    collation_callbacks: std::collections::BTreeMap<String, Arc<CollationBridge>>,
+     pub(crate) err_code: ffi::c_int,
+     pub(crate) err_mask: ffi::c_int,
+     pub(crate) malloc_failed: bool,
+@@ -286,6 +288,9 @@ impl Drop for sqlite3Inner {
+         for callback in self.function_callbacks.values() {
+             callback.retire();
+         }
++        for callback in self.collation_callbacks.values() {
++            callback.destroy_once();
++        }
+         if let Some(path) = &self.temp_path {
+             let base = path.to_string_lossy().into_owned();
+             for suffix in ["", "-wal", "-shm"] {
+@@ -311,6 +316,7 @@ impl sqlite3 {
+                 conn,
+             }),
+             function_callbacks: std::collections::BTreeMap::new(),
++            collation_callbacks: std::collections::BTreeMap::new(),
+             err_code: SQLITE_OK,
+             // Extended result codes are disabled by default, as in SQLite;
+             // sqlite3_extended_result_codes() widens the mask.
+@@ -346,6 +352,7 @@ impl sqlite3 {
+             inner: Mutex::new(sqlite3Inner {
+                 live: None,
+                 function_callbacks: std::collections::BTreeMap::new(),
++                collation_callbacks: std::collections::BTreeMap::new(),
+                 err_code: code,
+                 err_mask: 0xff,
+                 malloc_failed: code == SQLITE_NOMEM,
+@@ -4084,41 +4091,85 @@ pub unsafe extern "C" fn sqlite3_strnicmp(
+ pub unsafe extern "C" fn sqlite3_create_collation_v2(
+     db: *mut sqlite3,
+     name: *const ffi::c_char,
+-    _enc: ffi::c_int,
++    enc: ffi::c_int,
+     context: *mut ffi::c_void,
+-    cmp: Option<unsafe extern "C" fn() -> ffi::c_int>,
+-    destroy: Option<unsafe extern "C" fn()>,
++    cmp: Option<
++        unsafe extern "C" fn(
++            *mut ffi::c_void,
++            ffi::c_int,
++            *const ffi::c_void,
++            ffi::c_int,
++            *const ffi::c_void,
++        ) -> ffi::c_int,
++    >,
++    destroy: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+ ) -> ffi::c_int {
+     let _api = unsafe { enter_db(db) };
+     if db.is_null() || name.is_null() {
+         return SQLITE_MISUSE;
+     }
++    // SQLite narrows the argument to one byte before validating UTF8,
++    // UTF16LE, UTF16BE, native UTF16, or aligned native UTF16.
++    if !matches!(enc as u8, 1..=4 | 8) {
++        return SQLITE_MISUSE;
++    }
+     let name = match CStr::from_ptr(name).to_str() {
+         Ok(s) => s.to_owned(),
+         Err(_) => return SQLITE_MISUSE,
+     };
+-    let inner = (*db).inner.lock().unwrap();
+-    let Some(conn) = inner.connection() else {
+-        return SQLITE_MISUSE;
++    let conn = match (*db).inner.lock().unwrap().connection() {
++        Some(conn) => conn,
++        None => return SQLITE_MISUSE,
+     };
++    let key = name.to_ascii_lowercase();
++    let previous = (*db)
++        .inner
++        .lock()
++        .unwrap()
++        .collation_callbacks
++        .get(&key)
++        .cloned();
++    let replacing = previous.is_some() || matches!(key.as_str(), "binary" | "nocase" | "rtrim");
++    if replacing && conn.has_active_root_statement() {
++        let mut inner = (*db).inner.lock().unwrap();
++        return set_db_err_msg(
++            &mut inner,
++            SQLITE_BUSY,
++            "unable to delete/modify collation sequence due to active statements",
++        );
++    }
++    if let Some(previous) = previous {
++        // SQLite exposes the old callback during its destructor. The
++        // destructor may query the database or register another collation.
++        previous.destroy_once();
++    }
+     let Some(cmp) = cmp else {
+         conn.unregister_external_collation(&name);
+-        return SQLITE_OK;
++        let old = (*db).inner.lock().unwrap().collation_callbacks.remove(&key);
++        drop(old);
++        return set_db_err_code(&mut (*db).inner.lock().unwrap(), SQLITE_OK);
+     };
+-    let bridge = Box::new(CollationBridge {
+-        context,
+-        cmp: std::mem::transmute::<unsafe extern "C" fn() -> ffi::c_int, CollationCompareFn>(cmp),
+-        destroy: destroy.map(|f| {
+-            std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(*mut ffi::c_void)>(f)
+-        }),
++    let bridge = Arc::new(CollationBridge {
++        context: context as usize,
++        cmp,
++        encoding: enc as u8,
++        destroy,
++        destroyed: AtomicBool::new(false),
+     });
+-    conn.register_external_collation(
++    conn.register_fallible_collation(
+         name,
+-        Box::into_raw(bridge) as usize,
++        Arc::into_raw(bridge.clone()) as usize,
+         collation_bridge_compare,
+         Some(collation_bridge_destroy),
+     );
+-    SQLITE_OK
++    let old = (*db)
++        .inner
++        .lock()
++        .unwrap()
++        .collation_callbacks
++        .insert(key, bridge);
++    drop(old);
++    set_db_err_code(&mut (*db).inner.lock().unwrap(), SQLITE_OK)
+ }
+ 
+ type CollationCompareFn = unsafe extern "C" fn(
+@@ -4130,33 +4181,73 @@ type CollationCompareFn = unsafe extern "C" fn(
+ ) -> ffi::c_int;
+ 
+ struct CollationBridge {
+-    context: *mut ffi::c_void,
++    context: usize,
+     cmp: CollationCompareFn,
++    encoding: u8,
+     destroy: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++    destroyed: AtomicBool,
+ }
+ 
+-unsafe extern "C" fn collation_bridge_compare(
++impl CollationBridge {
++    fn destroy_once(&self) {
++        if !self.destroyed.swap(true, Ordering::AcqRel) {
++            if let Some(destroy) = self.destroy {
++                unsafe { destroy(self.context as *mut ffi::c_void) };
++            }
++        }
++    }
++}
++
++impl Drop for CollationBridge {
++    fn drop(&mut self) {
++        self.destroy_once();
++    }
++}
++
++unsafe fn collation_bridge_compare(
+     context: usize,
+-    left_ptr: *const u8,
+-    left_len: usize,
+-    right_ptr: *const u8,
+-    right_len: usize,
+-) -> i32 {
++    left: &[u8],
++    right: &[u8],
++) -> turso_core::Result<std::cmp::Ordering> {
+     let bridge = &*(context as *const CollationBridge);
+-    (bridge.cmp)(
+-        bridge.context,
+-        left_len as ffi::c_int,
+-        left_ptr as *const ffi::c_void,
+-        right_len as ffi::c_int,
+-        right_ptr as *const ffi::c_void,
+-    )
++    let result = if bridge.encoding == 1 {
++        (bridge.cmp)(
++            bridge.context as *mut ffi::c_void,
++            left.len().try_into().map_err(|_| LimboError::TooBig)?,
++            left.as_ptr().cast(),
++            right.len().try_into().map_err(|_| LimboError::TooBig)?,
++            right.as_ptr().cast(),
++        )
++    } else {
++        let little_endian = match bridge.encoding {
++            2 => true,
++            3 => false,
++            4 | 8 => cfg!(target_endian = "little"),
++            _ => unreachable!("collation encoding was validated at registration"),
++        };
++        // Allocate both arguments before invoking application code. An error
++        // follows the core's comparison-error path and aborts the statement.
++        let left =
++            collation_encoding::utf16(left, little_endian).map_err(|_| LimboError::OutOfMemory)?;
++        let right =
++            collation_encoding::utf16(right, little_endian).map_err(|_| LimboError::OutOfMemory)?;
++        (bridge.cmp)(
++            bridge.context as *mut ffi::c_void,
++            (left.len() * 2)
++                .try_into()
++                .map_err(|_| LimboError::TooBig)?,
++            left.as_ptr().cast(),
++            (right.len() * 2)
++                .try_into()
++                .map_err(|_| LimboError::TooBig)?,
++            right.as_ptr().cast(),
++        )
++    };
++    Ok(result.cmp(&0))
+ }
+ 
+ unsafe extern "C" fn collation_bridge_destroy(context: usize) {
+-    let bridge = Box::from_raw(context as *mut CollationBridge);
+-    if let Some(destroy) = bridge.destroy {
+-        destroy(bridge.context);
+-    }
++    drop(Arc::from_raw(context as *const CollationBridge));
+ }
+ 
+ #[no_mangle]
+diff --git a/bindings/c/tests/collation_encoding_allocation.rs b/bindings/c/tests/collation_encoding_allocation.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7bd1d92b150ec7977f07f9a7000bbe905c09bb5
+--- /dev/null
++++ b/bindings/c/tests/collation_encoding_allocation.rs
+@@ -0,0 +1,136 @@
++//! Reject each UTF-16 callback allocation through the public SQLite API.
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::ffi::{c_int, c_void};
++use std::ptr;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use turso_sqlite3::*;
++
++struct FailingAllocator;
++static FAIL_SIZE: AtomicUsize = AtomicUsize::new(0);
++static FAILURES: AtomicUsize = AtomicUsize::new(0);
++
++fn fail(size: usize) -> bool {
++    if size != 0
++        && FAIL_SIZE
++            .compare_exchange(size, 0, Ordering::SeqCst, Ordering::SeqCst)
++            .is_ok()
++    {
++        FAILURES.fetch_add(1, Ordering::SeqCst);
++        true
++    } else {
++        false
++    }
++}
++
++unsafe impl GlobalAlloc for FailingAllocator {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        if fail(layout.size()) {
++            ptr::null_mut()
++        } else {
++            unsafe { System.alloc(layout) }
++        }
++    }
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        if fail(layout.size()) {
++            ptr::null_mut()
++        } else {
++            unsafe { System.alloc_zeroed(layout) }
++        }
++    }
++    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        if fail(size) {
++            ptr::null_mut()
++        } else {
++            unsafe { System.realloc(pointer, layout, size) }
++        }
++    }
++    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(pointer, layout) }
++    }
++}
++
++#[global_allocator]
++static ALLOCATOR: FailingAllocator = FailingAllocator;
++
++unsafe extern "C" fn compare(
++    context: *mut c_void,
++    _: c_int,
++    _: *const c_void,
++    _: c_int,
++    _: *const c_void,
++) -> c_int {
++    unsafe { &*(context as *const AtomicUsize) }.fetch_add(1, Ordering::SeqCst);
++    -1
++}
++
++#[test]
++fn either_conversion_allocation_returns_nomem_before_callback() {
++    // The distinct sizes identify the left and right conversion buffers. Arm
++    // the allocator only after connection, preparation and bindings complete.
++    for length in [1073, 1151] {
++        unsafe {
++            let mut db = ptr::null_mut();
++            assert_eq!(sqlite3_open(c":memory:".as_ptr(), &mut db), SQLITE_OK);
++            let calls = AtomicUsize::new(0);
++            assert_eq!(
++                sqlite3_create_collation_v2(
++                    db,
++                    c"utf16".as_ptr(),
++                    2,
++                    (&calls as *const AtomicUsize).cast_mut().cast(),
++                    Some(compare),
++                    None
++                ),
++                SQLITE_OK
++            );
++            let mut stmt = ptr::null_mut();
++            assert_eq!(
++                sqlite3_prepare_v2(
++                    db,
++                    c"SELECT CAST(?1 AS TEXT) COLLATE utf16 < CAST(?2 AS TEXT)".as_ptr(),
++                    -1,
++                    &mut stmt,
++                    ptr::null_mut()
++                ),
++                SQLITE_OK
++            );
++            let left = vec![b'a'; 1073];
++            let right = vec![b'z'; 1151];
++            assert_eq!(
++                sqlite3_bind_blob(stmt, 1, left.as_ptr().cast(), left.len() as c_int, None),
++                SQLITE_OK
++            );
++            assert_eq!(
++                sqlite3_bind_blob(stmt, 2, right.as_ptr().cast(), right.len() as c_int, None),
++                SQLITE_OK
++            );
++            FAILURES.store(0, Ordering::SeqCst);
++            FAIL_SIZE.store(length * 2, Ordering::SeqCst);
++            let code = sqlite3_step(stmt);
++            FAIL_SIZE.store(0, Ordering::SeqCst);
++            assert_eq!(
++                FAILURES.load(Ordering::SeqCst),
++                1,
++                "conversion allocation was not reached for {length}"
++            );
++            assert_eq!(code, SQLITE_NOMEM);
++            assert_eq!(calls.load(Ordering::SeqCst), 0);
++            assert_eq!(sqlite3_finalize(stmt), SQLITE_NOMEM);
++            assert_eq!(
++                sqlite3_prepare_v2(
++                    db,
++                    c"SELECT 'a' COLLATE utf16 < 'z'".as_ptr(),
++                    -1,
++                    &mut stmt,
++                    ptr::null_mut()
++                ),
++                SQLITE_OK
++            );
++            assert_eq!(sqlite3_step(stmt), SQLITE_ROW);
++            assert_eq!(sqlite3_column_int(stmt, 0), 1);
++            assert_eq!(calls.load(Ordering::SeqCst), 1);
++            assert_eq!(sqlite3_finalize(stmt), SQLITE_OK);
++            assert_eq!(sqlite3_close(db), SQLITE_OK);
++        }
++    }
++}
+diff --git a/bindings/c/tests/sqlite3_collation_contract_tests.c b/bindings/c/tests/sqlite3_collation_contract_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..96465367d8add1b7cd423c83f72f7b91b216add7
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_contract_tests.c
+@@ -0,0 +1,128 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++struct owner {
++    int encoding, calls, valid_bytes, aligned, destroyed;
++};
++
++static void inspect(struct owner *owner, int length, const void *data) {
++    const unsigned char *bytes = data;
++    int encoding = owner->encoding & 255;
++    if (encoding == SQLITE_UTF16 || encoding == SQLITE_UTF16_ALIGNED) {
++        const uint16_t native = 1;
++        encoding = *(const unsigned char *)&native ? SQLITE_UTF16LE : SQLITE_UTF16BE;
++    }
++    assert(length >= 0);
++    if (encoding == SQLITE_UTF8) return;
++    if (encoding != SQLITE_UTF16LE && encoding != SQLITE_UTF16BE) {
++        owner->valid_bytes = 0;
++        return;
++    }
++    if (length % 2) owner->valid_bytes = 0;
++    for (int i = 0; i + 1 < length; i += 2) {
++        if (bytes[i + (encoding == SQLITE_UTF16LE ? 1 : 0)] != 0)
++            owner->valid_bytes = 0;
++    }
++    if ((owner->encoding & 255) == SQLITE_UTF16_ALIGNED && ((uintptr_t)data & 1))
++        owner->aligned = 0;
++}
++
++static int compare(void *context, int left_size, const void *left,
++                   int right_size, const void *right) {
++    struct owner *owner = context;
++    ++owner->calls;
++    inspect(owner, left_size, left);
++    inspect(owner, right_size, right);
++    int size = left_size < right_size ? left_size : right_size;
++    int order = size ? memcmp(left, right, (size_t)size) : 0;
++    return order ? order : (left_size > right_size) - (left_size < right_size);
++}
++
++static void destroy(void *context) {
++    struct owner *owner = context;
++    ++owner->destroyed;
++}
++
++static void encoding_case(int index, int database_encoding) {
++    static const int encodings[] = {-1, 0, 1, 2, 3, 4, 5, 8, 9, 12, 16, 257};
++    assert(index >= 0 && index < 12 && database_encoding >= 0 && database_encoding < 3);
++    sqlite3 *db = NULL;
++    sqlite3_stmt *statement = NULL;
++    struct owner owner = {encodings[index], 0, 1, 1, 0};
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(database_encoding == 0);
++    int rc = sqlite3_create_collation_v2(db, "MiXeD", owner.encoding, &owner, compare, destroy);
++    printf("{\"stage\":\"register\",\"rc\":%d,\"error\":%d,\"destroyed\":%d}\n", rc, sqlite3_errcode(db), owner.destroyed);
++    int prepare = -1, step = -1, first = -1, second = -1, final = -1;
++    if (rc == SQLITE_OK) {
++        prepare = sqlite3_prepare_v2(db,
++            "SELECT 'a' COLLATE mixed < 'b', ('a'||char(0)||'c') COLLATE MIXED < ('a'||char(0)||'d')",
++            -1, &statement, NULL);
++        if (prepare == SQLITE_OK) {
++            step = sqlite3_step(statement);
++            if (step == SQLITE_ROW) {
++                first = sqlite3_column_int(statement, 0);
++                second = sqlite3_column_int(statement, 1);
++            }
++        }
++        final = sqlite3_finalize(statement);
++    }
++    printf("{\"stage\":\"query\",\"prepare\":%d,\"step\":%d,\"first\":%d,\"second\":%d,\"used\":%d,\"valid_bytes\":%d,\"aligned\":%d,\"finalize\":%d}\n",
++           prepare, step, first, second, owner.calls != 0, owner.valid_bytes, owner.aligned, final);
++    int closed = sqlite3_close(db);
++    printf("{\"stage\":\"close\",\"rc\":%d,\"destroyed\":%d}\n", closed, owner.destroyed);
++}
++
++static void lifecycle_case(int state, int remove) {
++    assert(state >= 0 && state < 3 && remove >= 0 && remove < 2);
++    sqlite3 *db = NULL;
++    sqlite3_stmt *statement = NULL;
++    struct owner first = {SQLITE_UTF8, 0, 1, 1, 0};
++    struct owner second = {SQLITE_UTF8, 0, 1, 1, 0};
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_collation_v2(db, "MiXeD", SQLITE_UTF8, &first, compare, destroy) == SQLITE_OK);
++    if (state) {
++        assert(sqlite3_prepare_v2(db,
++            "SELECT 'a' COLLATE mixed < 'b' UNION ALL SELECT 'c' COLLATE mixed < 'd'",
++            -1, &statement, NULL) == SQLITE_OK);
++        if (state == 2) assert(sqlite3_step(statement) == SQLITE_ROW);
++    }
++    int rc = sqlite3_create_collation_v2(db, "MIXED", SQLITE_UTF8,
++                                       remove ? NULL : &second,
++                                       remove ? NULL : compare,
++                                       remove ? NULL : destroy);
++    printf("{\"stage\":\"modify\",\"rc\":%d,\"error\":%d,\"first_destroyed\":%d,\"second_destroyed\":%d}\n",
++           rc, sqlite3_errcode(db), first.destroyed, second.destroyed);
++    int step = -1, reset = -1, final = -1, rows = 0;
++    if (statement) {
++        while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
++            ++rows;
++            assert(rows < 4);
++        }
++        reset = sqlite3_reset(statement);
++        final = sqlite3_finalize(statement);
++    }
++    printf("{\"stage\":\"use\",\"step\":%d,\"rows\":%d,\"reset\":%d,\"finalize\":%d,\"first_used\":%d,\"second_used\":%d,\"first_destroyed\":%d,\"second_destroyed\":%d}\n",
++           step, rows, reset, final, first.calls != 0, second.calls != 0, first.destroyed, second.destroyed);
++    int closed = sqlite3_close(db);
++    printf("{\"stage\":\"close\",\"rc\":%d,\"first_destroyed\":%d,\"second_destroyed\":%d}\n",
++           closed, first.destroyed, second.destroyed);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    int first, second;
++    char extra;
++    if (sscanf(argv[1], "encoding-%d-%d%c", &first, &second, &extra) == 2)
++        encoding_case(first, second);
++    else {
++        assert(sscanf(argv[1], "lifecycle-%d-%d%c", &first, &second, &extra) == 2);
++        lifecycle_case(first, second);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_collation_index_lifetime_tests.c b/bindings/c/tests/sqlite3_collation_index_lifetime_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1c448cd99385fd2f737736bd945c17a089f7ae8
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_index_lifetime_tests.c
+@@ -0,0 +1,107 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* Keep poisoned contexts allocated so a stale callback is observable without
++ * relying on use-after-free behavior or a particular allocator. */
++struct owner { int alive, destroyed, calls, stale_calls; };
++
++static int compare(void *context, int left_size, const void *left,
++                   int right_size, const void *right) {
++    struct owner *owner = context;
++    ++owner->calls;
++    if (!owner->alive) ++owner->stale_calls;
++    int size = left_size < right_size ? left_size : right_size;
++    int result = size ? memcmp(left, right, (size_t)size) : 0;
++    return result ? result : (left_size > right_size) - (left_size < right_size);
++}
++
++static void destroy(void *context) {
++    struct owner *owner = context;
++    ++owner->destroyed;
++    owner->alive = 0;
++}
++
++static int register_owner(sqlite3 *db, struct owner *owner) {
++    return sqlite3_create_collation_v2(db, "OwNeR", SQLITE_UTF8, owner,
++                                       owner ? compare : NULL,
++                                       owner ? destroy : NULL);
++}
++
++static void exec_ok(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc != SQLITE_OK) fprintf(stderr, "SQL %s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++
++static void drain(sqlite3_stmt *statement, int *code, int *rows, int *sum) {
++    *rows = *sum = 0;
++    while ((*code = sqlite3_step(statement)) == SQLITE_ROW) {
++        const unsigned char *value = sqlite3_column_text(statement, 0);
++        assert(value != NULL && ++*rows < 10);
++        *sum += value[0];
++    }
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    int kind, used;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d%c", &kind, &used, &extra) == 2);
++    assert(kind >= 0 && kind < 7 && used >= 0 && used < 2);
++    sqlite3 *db = NULL;
++    sqlite3_stmt *statement = NULL;
++    struct owner first = {1, 0, 0, 0}, second = {1, 0, 0, 0}, third = {1, 0, 0, 0};
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(register_owner(db, &first) == SQLITE_OK);
++    if (kind == 5)
++        exec_ok(db, "CREATE TEMP TABLE t(id INTEGER PRIMARY KEY, v TEXT)");
++    else if (kind == 6)
++        exec_ok(db, "CREATE TABLE t(id INTEGER, v TEXT COLLATE owner PRIMARY KEY) WITHOUT ROWID");
++    else
++        exec_ok(db, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)");
++    if (kind == 1 || kind == 5) exec_ok(db, "CREATE INDEX ix ON t(v COLLATE owner)");
++    if (kind == 2) exec_ok(db, "CREATE UNIQUE INDEX ix ON t(v COLLATE owner)");
++    if (kind == 3) exec_ok(db, "CREATE INDEX ix ON t(lower(v) COLLATE owner)");
++    if (kind == 4) exec_ok(db, "CREATE INDEX ix ON t(v COLLATE owner) WHERE id>0");
++    exec_ok(db, "INSERT INTO t(id,v) VALUES(1,'alfa'),(2,'beta'),(3,'gamma')");
++    const char *query = kind == 3
++        ? "SELECT v FROM t WHERE lower(v) COLLATE owner >= 'beta' ORDER BY lower(v) COLLATE owner"
++        : "SELECT v FROM t WHERE id>0 AND v COLLATE owner >= 'beta' ORDER BY v COLLATE owner";
++    assert(sqlite3_prepare_v2(db, query, -1, &statement, NULL) == SQLITE_OK);
++    int step, rows, sum;
++    if (used) {
++        drain(statement, &step, &rows, &sum);
++        assert(step == SQLITE_DONE && rows == 2 && sum == 201);
++        assert(sqlite3_reset(statement) == SQLITE_OK);
++    }
++    first.calls = 0;
++    int rc = register_owner(db, &second);
++    printf("{\"stage\":\"replace\",\"rc\":%d,\"first_destroyed\":%d}\n", rc, first.destroyed);
++    drain(statement, &step, &rows, &sum);
++    int reset = sqlite3_reset(statement);
++    printf("{\"stage\":\"prepared_read\",\"step\":%d,\"rows\":%d,\"sum\":%d,\"reset\":%d,\"second_used\":%d,\"stale_calls\":%d}\n",
++           step, rows, sum, reset, second.calls != 0, first.stale_calls);
++    exec_ok(db, "INSERT INTO t(id,v) VALUES(4,'delta'); UPDATE t SET v='epsilon' WHERE id=1; DELETE FROM t WHERE v='gamma'");
++    drain(statement, &step, &rows, &sum);
++    reset = sqlite3_reset(statement);
++    printf("{\"stage\":\"write_and_read\",\"step\":%d,\"rows\":%d,\"sum\":%d,\"reset\":%d,\"stale_calls\":%d}\n",
++           step, rows, sum, reset, first.stale_calls);
++    rc = register_owner(db, NULL);
++    drain(statement, &step, &rows, &sum);
++    reset = sqlite3_reset(statement);
++    printf("{\"stage\":\"delete\",\"rc\":%d,\"second_destroyed\":%d,\"step\":%d,\"rows\":%d,\"reset\":%d,\"stale_calls\":%d}\n",
++           rc, second.destroyed, step, rows, reset, first.stale_calls + second.stale_calls);
++    rc = register_owner(db, &third);
++    drain(statement, &step, &rows, &sum);
++    int final = sqlite3_finalize(statement);
++    printf("{\"stage\":\"register_again\",\"rc\":%d,\"step\":%d,\"rows\":%d,\"sum\":%d,\"finalize\":%d,\"third_used\":%d,\"stale_calls\":%d}\n",
++           rc, step, rows, sum, final, third.calls != 0, first.stale_calls + second.stale_calls);
++    rc = sqlite3_close(db);
++    printf("{\"stage\":\"close\",\"rc\":%d,\"first_destroyed\":%d,\"second_destroyed\":%d,\"third_destroyed\":%d,\"stale_calls\":%d}\n",
++           rc, first.destroyed, second.destroyed, third.destroyed, first.stale_calls + second.stale_calls + third.stale_calls);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_collation_reentry_tests.c b/bindings/c/tests/sqlite3_collation_reentry_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4aee7d8474f9ca8d343abba444d0122cd39ad28b
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_reentry_tests.c
+@@ -0,0 +1,70 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++struct owner {
++    sqlite3 *db;
++    int action, calls, destroyed, nested_rc, nested_value;
++};
++
++static int compare(void *context, int an, const void *a, int bn, const void *b) {
++    struct owner *owner = context;
++    if (owner) ++owner->calls;
++    int common = an < bn ? an : bn;
++    int order = memcmp(a, b, (size_t)common);
++    return order ? order : (an > bn) - (an < bn);
++}
++
++static void destroy(void *context) {
++    struct owner *owner = context;
++    ++owner->destroyed;
++    assert(owner->destroyed == 1);
++    if (owner->action == 1) {
++        owner->nested_rc = sqlite3_errcode(owner->db);
++    } else if (owner->action == 2) {
++        sqlite3_stmt *statement = NULL;
++        int rc = sqlite3_prepare_v2(owner->db, "SELECT 'a' COLLATE mixed < 'b'", -1, &statement, NULL);
++        if (rc == SQLITE_OK) {
++            rc = sqlite3_step(statement);
++            if (rc == SQLITE_ROW) owner->nested_value = sqlite3_column_int(statement, 0);
++        }
++        owner->nested_rc = rc;
++        sqlite3_finalize(statement);
++    } else if (owner->action == 3) {
++        owner->nested_rc = sqlite3_create_collation_v2(owner->db, "another", SQLITE_UTF8, NULL, compare, NULL);
++    }
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    int state, action, remove;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d%c", &state, &action, &remove, &extra) == 3);
++    assert(state >= 0 && state <= 1 && action >= 1 && action <= 3 && remove >= 0 && remove <= 1);
++    sqlite3 *db = NULL;
++    sqlite3_stmt *statement = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    struct owner first = {db, action, 0, 0, -1, -1};
++    struct owner second = {db, 0, 0, 0, -1, -1};
++    assert(sqlite3_create_collation_v2(db, "mixed", SQLITE_UTF8, &first, compare, destroy) == SQLITE_OK);
++    if (state) assert(sqlite3_prepare_v2(db, "SELECT 'c' COLLATE mixed < 'd'", -1, &statement, NULL) == SQLITE_OK);
++    int rc = sqlite3_create_collation_v2(db, "MIXED", SQLITE_UTF8,
++        remove ? NULL : &second, remove ? NULL : compare, remove ? NULL : destroy);
++    printf("{\"stage\":\"modify\",\"rc\":%d,\"error\":%d,\"destroyed\":%d,\"nested_rc\":%d,\"nested_value\":%d}\n",
++        rc, sqlite3_errcode(db), first.destroyed, first.nested_rc, first.nested_value);
++    int step = -1, value = -1, final = -1;
++    if (statement) {
++        step = sqlite3_step(statement);
++        if (step == SQLITE_ROW) value = sqlite3_column_int(statement, 0);
++        final = sqlite3_finalize(statement);
++    }
++    printf("{\"stage\":\"use\",\"step\":%d,\"value\":%d,\"finalize\":%d,\"first_used\":%d,\"second_used\":%d,\"destroyed\":%d,\"nested_rc\":%d,\"nested_value\":%d}\n",
++        step, value, final, first.calls != 0, second.calls != 0, first.destroyed, first.nested_rc, first.nested_value);
++    first.action = 0;
++    rc = sqlite3_close(db);
++    printf("{\"stage\":\"close\",\"rc\":%d,\"first_destroyed\":%d,\"second_destroyed\":%d}\n",
++        rc, first.destroyed, second.destroyed);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_collation_unicode_tests.c b/bindings/c/tests/sqlite3_collation_unicode_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..46b7349f6f5c6a7612616da7e5e76373615343c1
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_unicode_tests.c
+@@ -0,0 +1,76 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++struct owner { int encoding, calls, destroyed; };
++
++static void hex(int size, const void *data) {
++    const unsigned char *bytes = data;
++    for (int i = 0; i < size; ++i) printf("%02x", bytes[i]);
++}
++
++static int compare(void *context, int left_size, const void *left,
++                   int right_size, const void *right) {
++    struct owner *owner = context;
++    ++owner->calls;
++    assert(left_size >= 0 && right_size >= 0);
++    printf("{\"stage\":\"compare\",\"left\":\"");
++    hex(left_size, left);
++    printf("\",\"right\":\"");
++    hex(right_size, right);
++    printf("\",\"alignment_valid\":%d}\n",
++           owner->encoding != SQLITE_UTF16_ALIGNED ||
++           !(((uintptr_t)left | (uintptr_t)right) & 1));
++    int size = left_size < right_size ? left_size : right_size;
++    int result = size ? memcmp(left, right, (size_t)size) : 0;
++    return result ? result : (left_size > right_size) - (left_size < right_size);
++}
++
++static void destroy(void *context) { ++((struct owner *)context)->destroyed; }
++
++int main(int argc, char **argv) {
++    /* Bound blobs are cast to TEXT to preserve every input byte, including NUL
++       and malformed UTF-8. Inspect the actual bytes delivered to the callback. */
++    static const unsigned char samples[][32] = {
++        {'a', 0xc3, 0xa9, 0xe4, 0xb8, 0xad, 0xf0, 0x9f, 0x98, 0x80},
++        {'a', 0, 0xc3, 0xa9, 0, 'z'},
++        {0},
++        {0x80, 0xbf, 0xc0, 0x80, 'a'},
++        {0xe0, 0x82, 0x80, 0xf0, 0x80, 0x82, 0x80},
++        {0xed, 0xa0, 0x80, 0xed, 0xbf, 0xbf},
++        {0xef, 0xbf, 0xbe, 0xef, 0xbf, 0xbf, 0xef, 0xbb, 0xbf},
++        {0xc2, 'a', 0xe2, 0x82},
++        {0xf4, 0x90, 0x80, 0x80, 0xff, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf},
++        {0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf}
++    };
++    static const int lengths[] = {10, 6, 0, 5, 7, 6, 9, 4, 10, 8};
++    assert(argc == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    int encoding = atoi(argv[1]), sample = atoi(argv[2]);
++    assert(sample >= 0 && sample < 10);
++    struct owner owner = {encoding, 0, 0};
++    sqlite3 *db = NULL;
++    sqlite3_stmt *statement = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    int registration = sqlite3_create_collation_v2(db, "unicode", encoding,
++                                                  &owner, compare, destroy);
++    assert(registration == SQLITE_OK);
++    int preparation = sqlite3_prepare_v2(db,
++        "SELECT CAST(?1 AS TEXT) COLLATE unicode < CAST(?2 AS TEXT)",
++        -1, &statement, NULL);
++    int step = -1, result = -1;
++    if (preparation == SQLITE_OK) {
++        assert(sqlite3_bind_blob(statement, 1, samples[sample], lengths[sample], SQLITE_STATIC) == SQLITE_OK);
++        assert(sqlite3_bind_blob(statement, 2, "z", 1, SQLITE_STATIC) == SQLITE_OK);
++        step = sqlite3_step(statement);
++        if (step == SQLITE_ROW) result = sqlite3_column_int(statement, 0);
++    }
++    int final = sqlite3_finalize(statement);
++    int close = sqlite3_close(db);
++    printf("{\"stage\":\"result\",\"prepare\":%d,\"step\":%d,\"value\":%d,\"calls\":%d,\"finalize\":%d,\"close\":%d,\"destroyed\":%d}\n",
++           preparation, step, result, owner.calls, final, close, owner.destroyed);
++    return 0;
++}
+diff --git a/bindings/tcl/turso_tcl.c b/bindings/tcl/turso_tcl.c
+index f9b773cfe919871e37540920b06a4b1c373bbe9e..4a132ebf7256d79c87927e8aac92de1a68cbe129 100644
+--- a/bindings/tcl/turso_tcl.c
++++ b/bindings/tcl/turso_tcl.c
+@@ -329,7 +329,7 @@ static void capture_stmt_status(TursoDb *tdb, sqlite3_stmt *stmt)
+ /* Tcl scalar function bridge                                           */
+ /* ------------------------------------------------------------------ */
+ 
+-static void tcl_scalar_bridge(void *ctx, int argc, void **argv)
++static void tcl_scalar_bridge(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+ {
+     TclFuncData *func = (TclFuncData *)sqlite3_user_data(ctx);
+     Tcl_Interp  *interp = func->interp;
+@@ -788,8 +788,7 @@ static int TursoDbCmd(ClientData cd, Tcl_Interp *interp,
+         Tcl_IncrRefCount(data->script);
+         int rc = sqlite3_create_collation_v2(
+             tdb->db, Tcl_GetString(objv[2]), 0, (void *)data,
+-            (int (*)(void))tcl_collate_bridge,
+-            (void (*)(void))tcl_collate_destroy);
++            tcl_collate_bridge, tcl_collate_destroy);
+         if (rc != SQLITE_OK) {
+             tcl_collate_destroy(data);
+             Tcl_SetResult(interp, (char *)sqlite3_errmsg(tdb->db), TCL_VOLATILE);
+@@ -1122,9 +1121,9 @@ static int TursoDbCmd(ClientData cd, Tcl_Interp *interp,
+             sql_n_args,
+             0, /* SQLITE_UTF8 */
+             (void *)func_data,
+-            (void (*)(void))tcl_scalar_bridge,
++            tcl_scalar_bridge,
+             NULL, NULL,
+-            (void (*)(void))tcl_func_destroy
++            tcl_func_destroy
+         );
+ 
+         if (rc != SQLITE_OK) {
+@@ -1379,7 +1378,7 @@ static int TursoBlobOpenCmd(ClientData cd, Tcl_Interp *interp,
+     if (Tcl_GetWideIntFromObj(interp, objv[5], &rowid) != TCL_OK) return TCL_ERROR;
+     if (Tcl_GetIntFromObj(interp, objv[6], &flags) != TCL_OK) return TCL_ERROR;
+ 
+-    void *blob = NULL;
++    sqlite3_blob *blob = NULL;
+     int rc = sqlite3_blob_open(tdb->db, Tcl_GetString(objv[2]),
+                                Tcl_GetString(objv[3]), Tcl_GetString(objv[4]),
+                                (int64_t)rowid, flags, &blob);
+@@ -2519,7 +2518,7 @@ static void rj_expand(const char *src, char *dest, RjPrng *p, int e_type,
+     if (j < RJ_STRSZ) dest[j] = 0;
+ }
+ 
+-static void rj_func(void *context, int argc, void **argv)
++static void rj_func(sqlite3_context *context, int argc, sqlite3_value **argv)
+ {
+     (void)argc;
+     int e_type = *(int *)sqlite3_user_data(context);
+@@ -2539,10 +2538,10 @@ static int rj_register(sqlite3 *db)
+     static int c_zero = 0;
+     static int c_one = 1;
+     int rc = sqlite3_create_function_v2(db, "random_json", 1, 0, &c_zero,
+-                                        (void (*)(void))rj_func, NULL, NULL, NULL);
++                                        rj_func, NULL, NULL, NULL);
+     if (rc == SQLITE_OK) {
+         rc = sqlite3_create_function_v2(db, "random_json5", 1, 0, &c_one,
+-                                        (void (*)(void))rj_func, NULL, NULL, NULL);
++                                        rj_func, NULL, NULL, NULL);
+     }
+     return rc;
+ }
+diff --git a/core/connection.rs b/core/connection.rs
+index f0f08f5e79dcb61ecd6d5f2ce9923366651c5ca7..32a33fc3a18bbc9008361ddec32bf39f0c4d3bac 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -5326,6 +5326,27 @@ impl Connection {
+         self.bump_prepare_context_generation();
+     }
+ 
++    /// Register a native collation whose argument conversion or comparison can fail.
++    pub fn register_fallible_collation(
++        &self,
++        name: String,
++        context: usize,
++        callback: crate::function::FallibleCollationFunction,
++        context_destructor: Option<crate::ContextDestructor>,
++    ) {
++        let normalized_name = crate::util::normalize_ident(&name);
++        self.syms.write().collations.insert(
++            normalized_name.clone(),
++            function::ExternalCollation::new_fallible(
++                normalized_name,
++                context,
++                callback,
++                context_destructor,
++            ),
++        );
++        self.bump_prepare_context_generation();
++    }
++
+     pub fn unregister_external_collation(&self, name: &str) {
+         if self
+             .syms
+diff --git a/core/fallible_compare.rs b/core/fallible_compare.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..290b497bb60c4cc02d047db12a0e1da284df90e6
+--- /dev/null
++++ b/core/fallible_compare.rs
+@@ -0,0 +1,359 @@
++//! Sorting and heap operations whose comparisons can fail.
++//!
++//! Finish comparisons before moving caller-owned values. A comparison error
++//! leaves a slice or heap unchanged, so statement cleanup keeps every owner.
++
++use std::cmp::Ordering;
++use std::collections::TryReserveError;
++
++/// Stable sort with an error-returning comparator. Allocation or comparison
++/// failure leaves the input in its original order. The index vector uses one
++/// machine word per element; the values themselves need not implement Clone.
++pub(crate) fn try_stable_sort_by<T, E>(
++    values: &mut [T],
++    mut compare: impl FnMut(&T, &T) -> Result<Ordering, E>,
++) -> Result<(), E>
++where
++    E: From<TryReserveError>,
++{
++    if values.len() < 2 {
++        return Ok(());
++    }
++    let mut order = Vec::new();
++    order.try_reserve_exact(values.len())?;
++    order.extend(0..values.len());
++    let mut indices = |left: &usize, right: &usize| -> Result<Ordering, E> {
++        let result = compare(&values[*left], &values[*right])?;
++        Ok(result.then_with(|| left.cmp(right)))
++    };
++    let len = order.len();
++    for root in (0..len / 2).rev() {
++        sift_down(&mut order, root, len, &mut indices)?;
++    }
++    for end in (1..len).rev() {
++        order.swap(0, end);
++        sift_down(&mut order, 0, end, &mut indices)?;
++    }
++
++    // order[destination] is the original source position. Move each cycle
++    // only after every fallible operation has succeeded.
++    for start in 0..len {
++        let mut destination = start;
++        while order[destination] != start {
++            let source = order[destination];
++            values.swap(destination, source);
++            order[destination] = destination;
++            destination = source;
++        }
++        order[destination] = destination;
++    }
++    Ok(())
++}
++
++fn sift_down<E>(
++    order: &mut [usize],
++    mut root: usize,
++    end: usize,
++    compare: &mut impl FnMut(&usize, &usize) -> Result<Ordering, E>,
++) -> Result<(), E> {
++    while root < end / 2 {
++        let mut child = root * 2 + 1;
++        if child + 1 < end && compare(&order[child], &order[child + 1])?.is_lt() {
++            child += 1;
++        }
++        if !compare(&order[root], &order[child])?.is_lt() {
++            break;
++        }
++        order.swap(root, child);
++        root = child;
++    }
++    Ok(())
++}
++
++/// Push onto a max heap. On error its values and their order stay unchanged
++/// and `value` is dropped. Reserving space can change the buffer capacity.
++/// The caller must use the same ordering for every operation on this heap.
++pub(crate) fn try_heap_push<T, E>(
++    heap: &mut Vec<T>,
++    value: T,
++    mut compare: impl FnMut(&T, &T) -> Result<Ordering, E>,
++) -> Result<(), E>
++where
++    E: From<TryReserveError>,
++{
++    heap.try_reserve(1)?;
++    let mut destination = heap.len();
++    while destination > 0 {
++        let parent = (destination - 1) / 2;
++        if !compare(&value, &heap[parent])?.is_gt() {
++            break;
++        }
++        destination = parent;
++    }
++    let mut child = heap.len();
++    heap.push(value);
++    while child > destination {
++        let parent = (child - 1) / 2;
++        heap.swap(child, parent);
++        child = parent;
++    }
++    Ok(())
++}
++
++/// Pop the greatest value. On comparison failure no value moves or is dropped.
++/// This operation does not allocate memory.
++pub(crate) fn try_heap_pop<T, E>(
++    heap: &mut Vec<T>,
++    mut compare: impl FnMut(&T, &T) -> Result<Ordering, E>,
++) -> Result<Option<T>, E> {
++    let Some(last) = heap.len().checked_sub(1) else {
++        return Ok(None);
++    };
++    if last == 0 {
++        return Ok(heap.pop());
++    }
++    // A binary heap cannot have more levels than the index's bit width.
++    let mut path = [0usize; usize::BITS as usize];
++    let mut depth = 0;
++    let mut root = 0;
++    while root < last / 2 {
++        let mut child = root * 2 + 1;
++        if child + 1 < last && compare(&heap[child], &heap[child + 1])?.is_lt() {
++            child += 1;
++        }
++        if !compare(&heap[last], &heap[child])?.is_lt() {
++            break;
++        }
++        path[depth] = child;
++        depth += 1;
++        root = child;
++    }
++    let value = heap.swap_remove(0);
++    root = 0;
++    for &child in &path[..depth] {
++        heap.swap(root, child);
++        root = child;
++    }
++    Ok(Some(value))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::cell::RefCell;
++    use std::rc::Rc;
++
++    #[derive(Debug, PartialEq, Eq)]
++    enum Failure {
++        Comparison,
++        Allocation,
++    }
++
++    impl From<TryReserveError> for Failure {
++        fn from(_: TryReserveError) -> Self {
++            Self::Allocation
++        }
++    }
++
++    #[test]
++    fn stable_sort_matches_reference_for_duplicate_keys() {
++        let mut random = 0x6123_4567u64;
++        for len in (0..80).chain([127, 128, 129, 511, 1024]) {
++            for direction in [false, true] {
++                let mut values: Vec<_> = (0..len)
++                    .map(|id| {
++                        random ^= random << 13;
++                        random ^= random >> 7;
++                        random ^= random << 17;
++                        ((random % 17) as i64 - 8, id)
++                    })
++                    .collect();
++                let mut expected = values.clone();
++                let compare = |a: &(i64, usize), b: &(i64, usize)| {
++                    let order = a.0.cmp(&b.0);
++                    if direction {
++                        order.reverse()
++                    } else {
++                        order
++                    }
++                };
++                expected.sort_by(compare);
++                try_stable_sort_by(&mut values, |a, b| Ok::<_, Failure>(compare(a, b))).unwrap();
++                assert_eq!(values, expected, "length {len}, reverse {direction}");
++            }
++        }
++    }
++
++    struct Owner {
++        key: i32,
++        id: usize,
++        drops: Rc<RefCell<Vec<usize>>>,
++    }
++
++    impl Drop for Owner {
++        fn drop(&mut self) {
++            self.drops.borrow_mut()[self.id] += 1;
++        }
++    }
++
++    fn owners(len: usize, drops: &Rc<RefCell<Vec<usize>>>) -> Vec<Owner> {
++        (0..len)
++            .map(|id| Owner {
++                key: ((id * 37) % 23) as i32,
++                id,
++                drops: drops.clone(),
++            })
++            .collect()
++    }
++
++    #[test]
++    fn sort_stops_at_each_comparison_failure_without_moving_owners() {
++        let drops = Rc::new(RefCell::new(vec![0; 41]));
++        let mut values = owners(41, &drops);
++        let mut comparisons = 0;
++        try_stable_sort_by(&mut values, |a, b| {
++            comparisons += 1;
++            Ok::<_, Failure>(a.key.cmp(&b.key))
++        })
++        .unwrap();
++        drop(values);
++        assert!(drops.borrow().iter().all(|&count| count == 1));
++        for fail_at in 0..comparisons {
++            let drops = Rc::new(RefCell::new(vec![0; 41]));
++            let mut values = owners(41, &drops);
++            let mut calls = 0;
++            let result = try_stable_sort_by(&mut values, |a, b| {
++                let fail = calls == fail_at;
++                calls += 1;
++                if fail {
++                    Err(Failure::Comparison)
++                } else {
++                    Ok(a.key.cmp(&b.key))
++                }
++            });
++            assert_eq!(result, Err(Failure::Comparison));
++            assert_eq!(calls, fail_at + 1);
++            assert_eq!(
++                values.iter().map(|v| v.id).collect::<Vec<_>>(),
++                (0..41).collect::<Vec<_>>()
++            );
++            assert!(drops.borrow().iter().all(|&count| count == 0));
++            drop(values);
++            assert!(drops.borrow().iter().all(|&count| count == 1));
++        }
++    }
++
++    #[test]
++    fn heap_matches_binary_heap_through_interleaved_operations() {
++        let mut heap = Vec::new();
++        let mut expected = std::collections::BinaryHeap::new();
++        let mut random = 0x1324_5678u64;
++        for step in 0..4096 {
++            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
++            if step % 3 == 0 {
++                let actual =
++                    try_heap_pop(&mut heap, |a: &i32, b| Ok::<_, Failure>(a.cmp(b))).unwrap();
++                assert_eq!(actual, expected.pop());
++            } else {
++                let value = (random % 101) as i32 - 50;
++                try_heap_push(&mut heap, value, |a, b| Ok::<_, Failure>(a.cmp(b))).unwrap();
++                expected.push(value);
++            }
++        }
++        while let Some(value) = expected.pop() {
++            assert_eq!(
++                try_heap_pop(&mut heap, |a, b| Ok::<_, Failure>(a.cmp(b))).unwrap(),
++                Some(value)
++            );
++        }
++        assert!(try_heap_pop(&mut heap, |a, b| Ok::<_, Failure>(a.cmp(b)))
++            .unwrap()
++            .is_none());
++    }
++
++    #[test]
++    fn heap_failures_preserve_existing_owners() {
++        let drops = Rc::new(RefCell::new(vec![0; 64]));
++        let mut heap = Vec::new();
++        for owner in owners(63, &drops) {
++            try_heap_push(&mut heap, owner, |a, b| Ok::<_, Failure>(a.key.cmp(&b.key))).unwrap();
++        }
++        let before: Vec<_> = heap.iter().map(|v| v.id).collect();
++        let incoming = Owner {
++            key: 100,
++            id: 63,
++            drops: drops.clone(),
++        };
++        let result = try_heap_push(&mut heap, incoming, |_, _| Err(Failure::Comparison));
++        assert_eq!(result, Err(Failure::Comparison));
++        assert_eq!(heap.iter().map(|v| v.id).collect::<Vec<_>>(), before);
++        assert_eq!(drops.borrow()[63], 1);
++        assert!(matches!(
++            try_heap_pop(&mut heap, |_, _| Err(Failure::Comparison)),
++            Err(Failure::Comparison)
++        ));
++        assert_eq!(heap.iter().map(|v| v.id).collect::<Vec<_>>(), before);
++        assert!(drops.borrow()[..63].iter().all(|&count| count == 0));
++        drop(heap);
++        assert!(drops.borrow().iter().all(|&count| count == 1));
++    }
++
++    #[test]
++    fn heap_errors_at_every_comparison_keep_the_heap_order() {
++        for len in [2, 3, 4, 7, 31, 64] {
++            let mut original = Vec::new();
++            for value in 0..len {
++                try_heap_push(&mut original, (value * 17) % 13, |a, b| {
++                    Ok::<_, Failure>(a.cmp(b))
++                })
++                .unwrap();
++            }
++            for push in [false, true] {
++                let mut heap = original.clone();
++                let mut total = 0;
++                let mut compare = |a: &i32, b: &i32| {
++                    total += 1;
++                    Ok::<_, Failure>(a.cmp(b))
++                };
++                if push {
++                    try_heap_push(&mut heap, 1000, &mut compare).unwrap();
++                } else {
++                    try_heap_pop(&mut heap, &mut compare).unwrap();
++                }
++                for fail_at in 0..total {
++                    let mut heap = original.clone();
++                    let mut calls = 0;
++                    let mut compare = |a: &i32, b: &i32| {
++                        let fail = calls == fail_at;
++                        calls += 1;
++                        if fail {
++                            Err(Failure::Comparison)
++                        } else {
++                            Ok(a.cmp(b))
++                        }
++                    };
++                    let result = if push {
++                        try_heap_push(&mut heap, 1000, &mut compare).map(|()| None)
++                    } else {
++                        try_heap_pop(&mut heap, &mut compare)
++                    };
++                    assert_eq!(result, Err(Failure::Comparison));
++                    assert_eq!(calls, fail_at + 1);
++                    assert_eq!(heap, original);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn sort_comparison_panic_keeps_the_original_values() {
++        let mut values = vec![5, 1, 3, 2, 4];
++        let before = values.clone();
++        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            let _: Result<(), Failure> =
++                try_stable_sort_by(&mut values, |_, _| panic!("comparison panic"));
++        }));
++        assert!(result.is_err());
++        assert_eq!(values, before);
++    }
++}
+diff --git a/core/function.rs b/core/function.rs
+index ad014c5287e4deeafc57fdd1df3d660902e3699c..b33b2f7dc5ced44f6f3194e6c95bfa9efb80e420 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -18,6 +18,15 @@ pub type ContextCollationFunction = unsafe extern "C" fn(
+     right_len: usize,
+ ) -> i32;
+ 
++/// A native comparison that can fail before it determines an ordering.
++pub type FallibleCollationFunction =
++    unsafe fn(context: usize, left: &[u8], right: &[u8]) -> crate::Result<std::cmp::Ordering>;
++
++pub enum CollationCallback {
++    External(ContextCollationFunction),
++    Fallible(FallibleCollationFunction),
++}
++
+ pub trait Deterministic: std::fmt::Display {
+     fn is_deterministic(&self) -> bool;
+ }
+@@ -43,7 +52,7 @@ pub struct ExternalCollation {
+     pub collation: TextCollation,
+     pub name: String,
+     pub context: usize,
+-    pub callback: ContextCollationFunction,
++    pub callback: CollationCallback,
+     pub context_destructor: Option<ContextDestructor>,
+ }
+ 
+@@ -58,22 +67,42 @@ impl ExternalCollation {
+             collation,
+             name,
+             context,
+-            callback,
++            callback: CollationCallback::External(callback),
+             context_destructor,
+         })
+     }
+ 
+-    pub fn compare(&self, left: &[u8], right: &[u8]) -> std::cmp::Ordering {
+-        let result = unsafe {
+-            (self.callback)(
+-                self.context,
+-                left.as_ptr(),
+-                left.len(),
+-                right.as_ptr(),
+-                right.len(),
+-            )
+-        };
+-        result.cmp(&0)
++    pub fn new_fallible(
++        name: String,
++        context: usize,
++        callback: FallibleCollationFunction,
++        context_destructor: Option<ContextDestructor>,
++    ) -> Arc<Self> {
++        TextCollation::new_custom(|collation| Self {
++            collation,
++            name,
++            context,
++            callback: CollationCallback::Fallible(callback),
++            context_destructor,
++        })
++    }
++
++    pub fn compare(&self, left: &[u8], right: &[u8]) -> crate::Result<std::cmp::Ordering> {
++        match self.callback {
++            CollationCallback::External(callback) => {
++                let result = unsafe {
++                    callback(
++                        self.context,
++                        left.as_ptr(),
++                        left.len(),
++                        right.as_ptr(),
++                        right.len(),
++                    )
++                };
++                Ok(result.cmp(&0))
++            }
++            CollationCallback::Fallible(callback) => unsafe { callback(self.context, left, right) },
++        }
+     }
+ }
+ 
+@@ -292,7 +321,11 @@ impl ExtFunc {
+                 value_destructor: *value_destructor,
+                 context_owner: context_owner.clone(),
+             },
+-            Self::NativeAggregate { function, deterministic, .. } => Self::NativeAggregate {
++            Self::NativeAggregate {
++                function,
++                deterministic,
++                ..
++            } => Self::NativeAggregate {
+                 argc: arg_count as i32,
+                 deterministic: *deterministic,
+                 function: function.clone(),
+@@ -2453,3 +2486,124 @@ pub struct FunctionListEntry {
+     pub narg: i32,               // -1 = variable
+     pub deterministic: bool,
+ }
++
++#[cfg(test)]
++mod fallible_collation_tests {
++    use super::ExternalCollation;
++    use crate::ast::SortOrder;
++    use crate::translate::collate::CollationSeq;
++    use crate::types::{cmp_in_column, compare_immutable, compare_immutable_iter, KeyInfo};
++    use crate::{LimboError, Value, ValueRef};
++    use std::cmp::Ordering;
++    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
++
++    #[test]
++    fn text_comparison_propagates_failure_without_comparing_other_types() {
++        let calls = AtomicUsize::new(0);
++        let callback = ExternalCollation::new_fallible(
++            "fallible_value".into(),
++            &calls as *const _ as usize,
++            fail,
++            None,
++        );
++        let collation = CollationSeq::Text(callback.collation);
++        let left = Value::build_text("a");
++        let right = Value::build_text("b");
++        assert!(matches!(
++            collation.compare(left.as_ref(), right.as_ref()),
++            Err(LimboError::OutOfMemory)
++        ));
++        assert!(matches!(
++            collation.compare_operands(left.as_ref(), right.as_ref()),
++            Err(LimboError::OutOfMemory)
++        ));
++        assert_eq!(calls.load(AtomicOrdering::Relaxed), 2);
++        assert_eq!(
++            collation
++                .compare(ValueRef::from_i64(1), ValueRef::from_i64(2))
++                .unwrap(),
++            Ordering::Less
++        );
++        assert_eq!(
++            collation.compare(ValueRef::Null, left.as_ref()).unwrap(),
++            Ordering::Less
++        );
++        assert_eq!(calls.load(AtomicOrdering::Relaxed), 2);
++    }
++
++    #[test]
++    fn record_comparisons_stop_at_a_failed_column() {
++        let calls = AtomicUsize::new(0);
++        let callback = ExternalCollation::new_fallible(
++            "fallible_record".into(),
++            &calls as *const _ as usize,
++            fail,
++            None,
++        );
++        let collation = CollationSeq::Text(callback.collation);
++        let keys = [
++            KeyInfo {
++                sort_order: SortOrder::Asc,
++                collation: CollationSeq::BINARY,
++                nulls_order: None,
++            },
++            KeyInfo {
++                sort_order: SortOrder::Desc,
++                collation,
++                nulls_order: None,
++            },
++        ];
++        let left = Value::build_text("left");
++        let right = Value::build_text("right");
++        let lhs = [ValueRef::from_i64(1), left.as_ref()];
++        let rhs = [ValueRef::from_i64(1), right.as_ref()];
++        assert!(matches!(
++            cmp_in_column(&lhs[1], &rhs[1], &keys[1]),
++            Err(LimboError::OutOfMemory)
++        ));
++        assert!(matches!(
++            compare_immutable(&lhs, &rhs, &keys),
++            Err(LimboError::OutOfMemory)
++        ));
++        assert!(matches!(
++            compare_immutable_iter(lhs.into_iter().map(Ok), rhs.into_iter().map(Ok), &keys),
++            Err(LimboError::OutOfMemory)
++        ));
++        assert_eq!(calls.load(AtomicOrdering::Relaxed), 3);
++        let earlier = [ValueRef::from_i64(0), left.as_ref()];
++        assert_eq!(
++            compare_immutable(&earlier, &rhs, &keys).unwrap(),
++            Ordering::Less
++        );
++        assert_eq!(calls.load(AtomicOrdering::Relaxed), 3);
++    }
++
++    #[test]
++    fn legacy_callback_keeps_signed_ordering() {
++        for (result, expected) in [
++            (i32::MIN, Ordering::Less),
++            (0, Ordering::Equal),
++            (i32::MAX, Ordering::Greater),
++        ] {
++            let callback =
++                ExternalCollation::new("legacy_order".into(), result as usize, legacy, None);
++            assert_eq!(callback.compare(b"a", b"b").unwrap(), expected);
++        }
++    }
++
++    unsafe fn fail(context: usize, _left: &[u8], _right: &[u8]) -> crate::Result<Ordering> {
++        let calls = unsafe { &*(context as *const AtomicUsize) };
++        calls.fetch_add(1, AtomicOrdering::Relaxed);
++        Err(LimboError::OutOfMemory)
++    }
++
++    unsafe extern "C" fn legacy(
++        context: usize,
++        _left: *const u8,
++        _left_len: usize,
++        _right: *const u8,
++        _right_len: usize,
++    ) -> i32 {
++        context as i32
++    }
++}
+diff --git a/core/functions/builtin.rs b/core/functions/builtin.rs
+index 3c12370ce35b770cbcb2542a3da23a54e7aeb440..0489c52aa28cf71395f1c393b4dfd1a079fc9815 100644
+--- a/core/functions/builtin.rs
++++ b/core/functions/builtin.rs
+@@ -770,13 +770,13 @@ pub fn call_builtin_scalar(
+         ScalarFunc::Min => {
+             let collation = context.collation;
+             Value::exec_min(args.iter().map(|v| v.get_value()), |a, b| {
+-                Ok(collation.compare(a.as_value_ref(), b.as_value_ref()))
++                collation.compare(a.as_value_ref(), b.as_value_ref())
+             })
+         }
+         ScalarFunc::Max => {
+             let collation = context.collation;
+             Value::exec_max(args.iter().map(|v| v.get_value()), |a, b| {
+-                Ok(collation.compare(a.as_value_ref(), b.as_value_ref()))
++                collation.compare(a.as_value_ref(), b.as_value_ref())
+             })
+         }
+         ScalarFunc::Nullif => {
+@@ -784,7 +784,7 @@ pub fn call_builtin_scalar(
+             args[0]
+                 .get_value()
+                 .exec_nullif(args[1].get_value(), |a, b| {
+-                    Ok(collation.compare(a.as_value_ref(), b.as_value_ref()))
++                    collation.compare(a.as_value_ref(), b.as_value_ref())
+                 })
+         }
+         ScalarFunc::Substr | ScalarFunc::Substring => {
+diff --git a/core/lib.rs b/core/lib.rs
+index 319c013f0100ed2fbeec580a790d5af0b277d599..d72ac46e426d1072e51d262ba3c921d5e5cb63f3 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -62,6 +62,7 @@ pub mod dialect;
+ mod error;
+ mod ext;
+ mod fast_lock;
++mod fallible_compare;
+ pub mod function;
+ #[cfg(not(any(feature = "fuzz", feature = "bench")))]
+ mod functions;
+diff --git a/core/mvcc/cursor.rs b/core/mvcc/cursor.rs
+index 6ba58b08d4b0ce87267bfdb1ede017932997f50d..aaa9e1312ce6c1a8897508f0123a3ed88156ed12 100644
+--- a/core/mvcc/cursor.rs
++++ b/core/mvcc/cursor.rs
+@@ -187,7 +187,7 @@ fn current_pos_is_only_row_of_seek_key(
+                     target_values.iter(),
+                     current.key.get_values_inline()?.iter(),
+                     &index_info.key_info[..target.column_count()],
+-                )
++                )?
+                 .is_eq()
+         }
+         _ => false,
+@@ -1979,7 +1979,7 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> CursorTrait
+                                         index_key.get_values_inline()?.iter(),
+                                         found_key.key.get_values_inline()?.iter(),
+                                         &index_info.key_info[..key_len],
+-                                    );
++                                    )?;
+                                     cmp.is_eq()
+                                 }
+                             };
+diff --git a/core/mvcc/database/mod.rs b/core/mvcc/database/mod.rs
+index e59355d9a01fe504c9064fa8bbd9f1a67a17c6b9..0d2ddaf65663f42799aaf9b6ab1801654a0352b6 100644
+--- a/core/mvcc/database/mod.rs
++++ b/core/mvcc/database/mod.rs
+@@ -328,7 +328,7 @@ impl SortableIndexKey {
+             let lhs_value = lhs.next().expect("we already checked length")?;
+             let rhs_value = rhs.next().expect("we already checked length")?;
+ 
+-            let cmp = cmp_in_column(&lhs_value, &rhs_value, &self.metadata.key_info[i]);
++            let cmp = cmp_in_column(&lhs_value, &rhs_value, &self.metadata.key_info[i])?;
+ 
+             if cmp != std::cmp::Ordering::Equal {
+                 return Ok(cmp);
+@@ -374,7 +374,7 @@ impl SortableIndexKey {
+                 std::iter::once(&lhs_value),
+                 std::iter::once(&rhs_value),
+                 &self.metadata.key_info[i..i + 1],
+-            );
++            )?;
+ 
+             if cmp != std::cmp::Ordering::Equal {
+                 return Ok(false);
+diff --git a/core/mvcc/database/tests.rs b/core/mvcc/database/tests.rs
+index e3513fb33bb0abe07a0c336371e1f6b34bad95a2..56dc2c7f82520666c3c201029e1c77626b20f494 100644
+--- a/core/mvcc/database/tests.rs
++++ b/core/mvcc/database/tests.rs
+@@ -338,6 +338,7 @@ fn index_key_order_matches_compare_immutable() {
+             &rhs_values[..num_cols],
+             &lhs.metadata.key_info[..num_cols],
+         )
++        .unwrap()
+     };
+ 
+     for (first_order, second_order, collation) in [
+diff --git a/core/translate/collate.rs b/core/translate/collate.rs
+index b1aef3b0ae5cd10a663b23eb193ffe109a04c4cc..4a7879c7e3bde4e1d0dc770abd3b057997956cf0 100644
+--- a/core/translate/collate.rs
++++ b/core/translate/collate.rs
+@@ -170,13 +170,13 @@ impl CollationSeq {
+     /// Otherwise values of different kinds order as NULL, numbers, text,
+     /// blobs, and two texts compare with the text collation.
+     #[inline(always)]
+-    pub fn compare(self, lhs: ValueRef, rhs: ValueRef) -> Ordering {
++    pub fn compare(self, lhs: ValueRef, rhs: ValueRef) -> Result<Ordering> {
+         match (self, lhs, rhs) {
+-            (Self::Type(ordering), _, _) => ordering.compare(lhs, rhs),
++            (Self::Type(ordering), _, _) => Ok(ordering.compare(lhs, rhs)),
+             (Self::Text(collation), ValueRef::Text(lhs), ValueRef::Text(rhs)) => {
+                 collation.compare_bytes(lhs.as_bytes(), rhs.as_bytes())
+             }
+-            (Self::Text(_), _, _) => lhs.cmp(&rhs),
++            (Self::Text(_), _, _) => Ok(lhs.cmp(&rhs)),
+         }
+     }
+ 
+@@ -186,7 +186,7 @@ impl CollationSeq {
+     pub fn compare_operands(self, lhs: ValueRef, rhs: ValueRef) -> Result<Ordering> {
+         match self {
+             Self::Type(ordering) => ordering.compare_operands(lhs, rhs),
+-            Self::Text(_) => Ok(self.compare(lhs, rhs)),
++            Self::Text(_) => self.compare(lhs, rhs),
+         }
+     }
+ 
+@@ -312,16 +312,16 @@ impl TextCollation {
+ 
+     #[inline(always)]
+     #[cfg(test)]
+-    fn compare_strings(self, lhs: &str, rhs: &str) -> Ordering {
++    fn compare_strings(self, lhs: &str, rhs: &str) -> Result<Ordering> {
+         self.compare_bytes(lhs.as_bytes(), rhs.as_bytes())
+     }
+ 
+-    fn compare_bytes(self, lhs: &[u8], rhs: &[u8]) -> Ordering {
++    fn compare_bytes(self, lhs: &[u8], rhs: &[u8]) -> Result<Ordering> {
+         match self {
+-            Self::Binary => binary_cmp(lhs, rhs),
+-            Self::NoCase => nocase_cmp(lhs, rhs),
+-            Self::Rtrim => rtrim_cmp(lhs, rhs),
+-            Self::Locale(id) => LocaleCollationRegistry::global().compare(id, lhs, rhs),
++            Self::Binary => Ok(binary_cmp(lhs, rhs)),
++            Self::NoCase => Ok(nocase_cmp(lhs, rhs)),
++            Self::Rtrim => Ok(rtrim_cmp(lhs, rhs)),
++            Self::Locale(id) => Ok(LocaleCollationRegistry::global().compare(id, lhs, rhs)),
+             Self::Custom(number) => custom_collation(number).compare(lhs, rhs),
+         }
+     }
+@@ -1528,15 +1528,23 @@ mod tests {
+     fn test_locale_collation_compare() {
+         let traditional_spanish = TextCollation::new("es-u-co-trad").unwrap();
+         assert_eq!(
+-            traditional_spanish.compare_strings("pollo", "polvo"),
++            traditional_spanish
++                .compare_strings("pollo", "polvo")
++                .unwrap(),
+             Ordering::Greater
+         );
+ 
+         let upper_first = TextCollation::new("en-u-kf-upper").unwrap();
+-        assert_eq!(upper_first.compare_strings("A", "a"), Ordering::Less);
++        assert_eq!(
++            upper_first.compare_strings("A", "a").unwrap(),
++            Ordering::Less
++        );
+ 
+         let upper_first_us = TextCollation::new("en-US-u-kf-upper").unwrap();
+-        assert_eq!(upper_first_us.compare_strings("A", "a"), Ordering::Less);
++        assert_eq!(
++            upper_first_us.compare_strings("A", "a").unwrap(),
++            Ordering::Less
++        );
+     }
+ 
+     #[test]
+diff --git a/core/types.rs b/core/types.rs
+index e162bef47103c2f1bef61f8a53b44b4270159200..33a174c03a2e53eab29edfa18978a24a5df488e1 100644
+--- a/core/types.rs
++++ b/core/types.rs
+@@ -3076,7 +3076,7 @@ pub fn compare_immutable<V1, V2, E1, E2, I1, I2>(
+     l: I1,
+     r: I2,
+     column_info: &[KeyInfo],
+-) -> std::cmp::Ordering
++) -> Result<std::cmp::Ordering>
+ where
+     V1: AsValueRef,
+     V2: AsValueRef,
+@@ -3100,12 +3100,12 @@ where
+     );
+     let (l, r) = (l.take(column_info.len()), r.take(column_info.len()));
+     for (i, (l, r)) in l.zip(r).enumerate() {
+-        let cmp = cmp_in_column(&l.as_value_ref(), &r.as_value_ref(), &column_info[i]);
++        let cmp = cmp_in_column(&l.as_value_ref(), &r.as_value_ref(), &column_info[i])?;
+         if !cmp.is_eq() {
+-            return cmp;
++            return Ok(cmp);
+         }
+     }
+-    std::cmp::Ordering::Equal
++    Ok(std::cmp::Ordering::Equal)
+ }
+ 
+ pub fn compare_immutable_iter<V, E1, E2>(
+@@ -3127,7 +3127,7 @@ where
+             Some(v) => v,
+             None => break,
+         };
+-        let cmp = cmp_in_column(&l?.as_value_ref(), &r?.as_value_ref(), col_info);
++        let cmp = cmp_in_column(&l?.as_value_ref(), &r?.as_value_ref(), col_info)?;
+         if !cmp.is_eq() {
+             return Ok(cmp);
+         }
+@@ -3135,8 +3135,8 @@ where
+     Ok(std::cmp::Ordering::Equal)
+ }
+ 
+-pub fn cmp_in_column(a: &ValueRef, b: &ValueRef, key: &KeyInfo) -> Ordering {
+-    cmp_with_sort(key.collation.compare(*a, *b), a, b, key)
++pub fn cmp_in_column(a: &ValueRef, b: &ValueRef, key: &KeyInfo) -> Result<Ordering> {
++    Ok(cmp_with_sort(key.collation.compare(*a, *b)?, a, b, key))
+ }
+ 
+ /// Outputs a modified [Ordering] that takes into account the sort order and the NULLS order.
+@@ -3445,7 +3445,7 @@ where
+     };
+ 
+     let collation = index_info.key_info[0].collation;
+-    let comparison = collation.compare(ValueRef::Text(lhs_text), ValueRef::Text(rhs_text));
++    let comparison = collation.compare(ValueRef::Text(lhs_text), ValueRef::Text(rhs_text))?;
+ 
+     let final_comparison = match index_info.key_info[0].sort_order {
+         SortOrder::Asc => comparison,
+@@ -3574,7 +3574,7 @@ where
+         };
+ 
+         let key_info = &index_info.key_info[field_idx];
+-        let comparison = key_info.collation.compare(lhs_value, *rhs_value);
++        let comparison = key_info.collation.compare(lhs_value, *rhs_value)?;
+ 
+         let final_comparison = cmp_with_sort(comparison, &lhs_value, rhs_value, key_info);
+ 
+@@ -4610,7 +4610,7 @@ mod tests {
+             let column_order = index_key_info[i].sort_order;
+             let collation = index_key_info[i].collation;
+ 
+-            let cmp = collation.compare(l[i], r[i]);
++            let cmp = collation.compare(l[i], r[i]).unwrap();
+ 
+             if cmp != std::cmp::Ordering::Equal {
+                 return match column_order {
+@@ -5523,7 +5523,7 @@ mod tests {
+         // The single-value compare, now CollationSeq::compare, is where the unwrap panic originally surfaced.
+         for a in &values {
+             for b in &values {
+-                let _ = CollationSeq::BINARY.compare(*a, *b);
++                let _ = CollationSeq::BINARY.compare(*a, *b).unwrap();
+             }
+         }
+ 
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index dc799b61e5edf6752acc281cd7f356f28d7f71fc..9ae11bbbef4114778cff9c5c92b9d0730c4d4ca3 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5,6 +5,7 @@ use crate::alloc::{
+ use crate::cdc::TURSO_CDC_VERSION_TABLE_NAME;
+ use crate::dialect::{DependentObject, ScalarFuncContext, StatementTimes};
+ use crate::error::SQLITE_CONSTRAINT_UNIQUE;
++use crate::fallible_compare::try_stable_sort_by;
+ use crate::function::{AccumulatorFunc, AlterTableFunc, WindowFunc};
+ use crate::io::TempFile;
+ use crate::mvcc::cursor::{MvccCursorType, NextRowidResult};
+@@ -926,7 +927,7 @@ pub fn op_compare(
+             (start_reg_a..start_reg_a + count + 1).map(|idx| state.registers[idx].get_value());
+         let b_range =
+             (start_reg_b..start_reg_b + count + 1).map(|idx| state.registers[idx].get_value());
+-        let cmp = compare_immutable(a_range, b_range, key_info);
++        let cmp = compare_immutable(a_range, b_range, key_info)?;
+ 
+         state.last_compare = Some(cmp);
+         state.pc += 1;
+@@ -1190,7 +1191,8 @@ fn op_comparison_slow(
+                 // expression translation only uses it with Eq/Ne, RANGE
+                 // boundary tests use it with relational operators so that
+                 // NULL peer groups compare consistently.
+-                let order = collation.compare(lhs_value.as_value_ref(), rhs_value.as_value_ref());
++                let order =
++                    collation.compare(lhs_value.as_value_ref(), rhs_value.as_value_ref())?;
+                 comparison_matches_order(op, order)
+             } else {
+                 jump_if_null
+@@ -9198,7 +9200,7 @@ fn finalize_agg_payload(func: &AggFunc, payload: &mut [Value], take_first: bool)
+             if count == 0 || 2 + count > payload.len() {
+                 Value::Null
+             } else {
+-                ordered_set_mode(&payload[2..2 + count], collation)
++                ordered_set_mode(&payload[2..2 + count], collation)?
+             }
+         }
+         AggFunc::PercentileCont | AggFunc::PercentileDisc => {
+@@ -9221,7 +9223,7 @@ fn finalize_agg_payload(func: &AggFunc, payload: &mut [Value], take_first: bool)
+             } else {
+                 let values = &payload[3..3 + count];
+                 if matches!(func, AggFunc::PercentileDisc) {
+-                    ordered_set_percentile_disc(values, fraction, collation)
++                    ordered_set_percentile_disc(values, fraction, collation)?
+                 } else {
+                     ordered_set_percentile_cont(values, fraction)
+                 }
+@@ -9281,17 +9283,19 @@ fn first_payload_value(payload: &mut [Value], take: bool) -> Value {
+ /// Most frequent value of an ordered set (`mode() WITHIN GROUP (ORDER BY x)`).
+ /// Ties are broken by the smallest value, matching PostgreSQL (the first value the
+ /// ascending ordering would return).
+-fn ordered_set_mode(values: &[Value], collation: CollationSeq) -> Value {
++fn ordered_set_mode(values: &[Value], collation: CollationSeq) -> Result<Value> {
+     // NULLs were already dropped at step time.
+-    let mut sorted: Vec<Value> = values.to_vec();
+-    sorted.sort_by(|a, b| collation.compare(a.as_value_ref(), b.as_value_ref()));
++    let mut sorted: Vec<&Value> = values.iter().try_collect()?;
++    try_stable_sort_by(&mut sorted, |a, b| {
++        collation.compare(a.as_value_ref(), b.as_value_ref())
++    })?;
+     let mut best_idx = 0usize;
+     let mut best_count = 0usize;
+     let mut i = 0;
+     while i < sorted.len() {
+         let mut j = i + 1;
+         while j < sorted.len()
+-            && collation.compare(sorted[j].as_value_ref(), sorted[i].as_value_ref())
++            && collation.compare(sorted[j].as_value_ref(), sorted[i].as_value_ref())?
+                 == std::cmp::Ordering::Equal
+         {
+             j += 1;
+@@ -9303,7 +9307,7 @@ fn ordered_set_mode(values: &[Value], collation: CollationSeq) -> Value {
+         }
+         i = j;
+     }
+-    sorted[best_idx].clone()
++    Ok(sorted[best_idx].try_clone()?)
+ }
+ 
+ /// Continuous (interpolated) percentile of an ordered set.
+@@ -9339,16 +9343,22 @@ fn ordered_set_percentile_cont(values: &[Value], fraction: f64) -> Value {
+ /// Discrete percentile of an ordered set: returns the actual element (in its original
+ /// type) at the position PostgreSQL would select — the smallest value whose cumulative
+ /// distribution (`row / n`) is at least `fraction`.
+-fn ordered_set_percentile_disc(values: &[Value], fraction: f64, collation: CollationSeq) -> Value {
+-    let mut sorted: Vec<Value> = values.to_vec();
+-    sorted.sort_by(|a, b| collation.compare(a.as_value_ref(), b.as_value_ref()));
++fn ordered_set_percentile_disc(
++    values: &[Value],
++    fraction: f64,
++    collation: CollationSeq,
++) -> Result<Value> {
++    let mut sorted: Vec<&Value> = values.iter().try_collect()?;
++    try_stable_sort_by(&mut sorted, |a, b| {
++        collation.compare(a.as_value_ref(), b.as_value_ref())
++    })?;
+     let n = sorted.len();
+     let index = if fraction <= 0.0 {
+         0
+     } else {
+         ((fraction * n as f64).ceil() as usize).saturating_sub(1)
+     };
+-    sorted[index.min(n - 1)].clone()
++    Ok(sorted[index.min(n - 1)].try_clone()?)
+ }
+ 
+ /// Per-row step for pure window functions (those carried in
+@@ -10515,7 +10525,7 @@ fn step_min_max(
+         return Ok(!matches!(best, Value::Null));
+     }
+     let better = matches!(best, Value::Null) || {
+-        let order = collation.compare(arg.as_ref(), best.as_ref());
++        let order = collation.compare(arg.as_ref(), best.as_ref())?;
+         if is_max {
+             order.is_gt()
+         } else {
+@@ -11085,7 +11095,7 @@ pub fn op_sorter_compare(
+             // The remaining sorter fields locate the row and do not
+             // participate in the UNIQUE constraint comparison.
+             &cursor.index_key_info[..*num_regs],
+-        )
++        )?
+         .is_eq();
+     if is_equal {
+         state.pc += 1;
+@@ -13914,7 +13924,7 @@ pub fn op_idx_insert(
+                 }
+ 
+                 let conflict =
+-                    compare_immutable(existing_key, inserted_key_vals, &index_info.key_info)
++                    compare_immutable(existing_key, inserted_key_vals, &index_info.key_info)?
+                         == std::cmp::Ordering::Equal;
+                 if conflict {
+                     if flags.has(IdxInsertFlags::NO_OP_DUPLICATE) {
+diff --git a/core/vdbe/hash_table.rs b/core/vdbe/hash_table.rs
+index 085e522b83ad58fcdff63717588d09720d4942ee..1a22d8db6956072b2140ee6f09cc98e2d6681b40 100644
+--- a/core/vdbe/hash_table.rs
++++ b/core/vdbe/hash_table.rs
+@@ -78,39 +78,63 @@ fn has_null_key_ref(key_values: &[ValueRef]) -> bool {
+ 
+ /// Check if two key value arrays are equal, taking collation into account.
+ /// The second keys can be `Value`s or `ValueRef`s, as in [hash_join_key].
+-fn keys_equal<V: AsValueRef>(key1: &[Value], key2: &[V], collations: &[CollationSeq]) -> bool {
++fn keys_equal<V: AsValueRef>(
++    key1: &[Value],
++    key2: &[V],
++    collations: &[CollationSeq],
++) -> Result<bool> {
+     if key1.len() != key2.len() {
+-        return false;
++        return Ok(false);
+     }
+     turso_assert_eq!(key1.len(), collations.len());
+     for ((v1, v2), collation) in key1.iter().zip(key2.iter()).zip(collations) {
+-        if !values_equal(v1.as_ref(), v2.as_value_ref(), *collation) {
+-            return false;
++        if !values_equal(v1.as_ref(), v2.as_value_ref(), *collation)? {
++            return Ok(false);
+         }
+     }
+-    true
++    Ok(true)
+ }
+ 
+ /// Check if two values are equal, using the specified collation for text comparison.
+ /// NOTE: In SQL, NULL = NULL evaluates to NULL (falsy), so this returns false for NULL comparisons.
+-fn values_equal(v1: ValueRef, v2: ValueRef, collation: CollationSeq) -> bool {
++fn values_equal(v1: ValueRef, v2: ValueRef, collation: CollationSeq) -> Result<bool> {
+     match (v1, v2) {
+         // NULL = NULL is false in SQL (actually NULL, which is falsy)
+-        (ValueRef::Null, _) | (_, ValueRef::Null) => false,
+-        _ => collation.compare(v1, v2).is_eq(),
++        (ValueRef::Null, _) | (_, ValueRef::Null) => Ok(false),
++        _ => Ok(collation.compare(v1, v2)?.is_eq()),
+     }
+ }
+ 
+ /// DISTINCT equality: NULLs compare equal to NULL.
+-fn keys_equal_distinct(key1: &[Value], key2: &[ValueRef], collations: &[CollationSeq]) -> bool {
++fn keys_equal_distinct(
++    key1: &[Value],
++    key2: &[ValueRef],
++    collations: &[CollationSeq],
++) -> Result<bool> {
+     if key1.len() != key2.len() {
+-        return false;
++        return Ok(false);
+     }
+     turso_assert_eq!(key1.len(), collations.len());
+-    key1.iter()
+-        .zip(key2.iter())
+-        .zip(collations)
+-        .all(|((v1, v2), collation)| collation.compare(v1.as_ref(), *v2).is_eq())
++    for ((v1, v2), collation) in key1.iter().zip(key2.iter()).zip(collations) {
++        if !collation.compare(v1.as_ref(), *v2)?.is_eq() {
++            return Ok(false);
++        }
++    }
++    Ok(true)
++}
++
++fn contains_distinct_key(
++    entries: &[HashEntry],
++    hash: u64,
++    key_refs: &[ValueRef],
++    collations: &[CollationSeq],
++) -> Result<bool> {
++    for entry in entries {
++        if entry.hash == hash && keys_equal_distinct(&entry.key_values, key_refs, collations)? {
++            return Ok(true);
++        }
++    }
++    Ok(false)
+ }
+ 
+ /// State machine states for hash table operations.
+@@ -1219,10 +1243,7 @@ impl HashTable {
+             let has_buffer_dup = {
+                 let spill_state = self.spill_state.as_ref().expect("spill state exists");
+                 let buffer = &spill_state.partition_buffers[partition_idx];
+-                buffer.entries.iter().any(|entry| {
+-                    entry.hash == hash
+-                        && keys_equal_distinct(&entry.key_values, key_refs, &self.collations)
+-                })
++                contains_distinct_key(&buffer.entries, hash, key_refs, &self.collations)?
+             };
+             if has_buffer_dup {
+                 return Ok(IOResult::Done(false));
+@@ -1291,7 +1312,7 @@ impl HashTable {
+         let bucket = &self.buckets[bucket_idx];
+         for entry in &bucket.entries {
+             if entry.hash == hash
+-                && keys_equal_distinct(&entry.key_values, key_refs, &self.collations)
++                && keys_equal_distinct(&entry.key_values, key_refs, &self.collations)?
+             {
+                 return Ok(IOResult::Done(false));
+             }
+@@ -1393,7 +1414,7 @@ impl HashTable {
+             &entry.key_values,
+             key_refs,
+             &self.collations,
+-        )))
++        )?))
+     }
+ 
+     fn spilled_partition_has_key(
+@@ -1414,9 +1435,12 @@ impl HashTable {
+             return Ok(IOResult::Done(false));
+         }
+         let bucket = &partition.buckets[(hash as usize) % partition.buckets.len()];
+-        Ok(IOResult::Done(bucket.entries.iter().any(|entry| {
+-            entry.hash == hash && keys_equal_distinct(&entry.key_values, key_refs, &self.collations)
+-        })))
++        Ok(IOResult::Done(contains_distinct_key(
++            &bucket.entries,
++            hash,
++            key_refs,
++            &self.collations,
++        )?))
+     }
+ 
+     fn record_distinct_key_places(&mut self) -> Result<()> {
+@@ -2011,7 +2035,7 @@ impl HashTable {
+                 let mut found = None;
+                 for (idx, entry) in bucket.entries.iter().enumerate() {
+                     if entry.hash == hash
+-                        && keys_equal(&entry.key_values, probe_keys, &self.collations)
++                        && keys_equal(&entry.key_values, probe_keys, &self.collations)?
+                     {
+                         found = Some(idx);
+                         break;
+@@ -2044,7 +2068,7 @@ impl HashTable {
+                 let mut found = None;
+                 for (idx, entry) in bucket.entries.iter().enumerate() {
+                     if entry.hash == hash
+-                        && keys_equal(&entry.key_values, probe_keys, &self.collations)
++                        && keys_equal(&entry.key_values, probe_keys, &self.collations)?
+                     {
+                         found = Some(idx);
+                         break;
+@@ -2097,7 +2121,8 @@ impl HashTable {
+             // Continue from where we left off
+             for idx in self.probe_entry_idx..bucket.entries.len() {
+                 let entry = &bucket.entries[idx];
+-                if entry.hash == hash && keys_equal(&entry.key_values, probe_keys, &self.collations)
++                if entry.hash == hash
++                    && keys_equal(&entry.key_values, probe_keys, &self.collations)?
+                 {
+                     self.probe_entry_idx = idx + 1;
+                     return Ok(Some(entry));
+@@ -2109,7 +2134,8 @@ impl HashTable {
+             let bucket = &self.buckets[self.probe_bucket_idx];
+             for idx in self.probe_entry_idx..bucket.entries.len() {
+                 let entry = &bucket.entries[idx];
+-                if entry.hash == hash && keys_equal(&entry.key_values, probe_keys, &self.collations)
++                if entry.hash == hash
++                    && keys_equal(&entry.key_values, probe_keys, &self.collations)?
+                 {
+                     // update probe entry index for next call
+                     self.probe_entry_idx = idx + 1;
+@@ -2679,7 +2705,7 @@ impl HashTable {
+         self.current_spill_partition_idx = partition_idx;
+ 
+         for (idx, entry) in bucket.entries.iter().enumerate() {
+-            if entry.hash == hash && keys_equal(&entry.key_values, probe_keys, &self.collations) {
++            if entry.hash == hash && keys_equal(&entry.key_values, probe_keys, &self.collations)? {
+                 self.probe_entry_idx = idx + 1;
+                 return Ok(Some(entry));
+             }
+@@ -3475,8 +3501,8 @@ mod hashtests {
+         ];
+ 
+         let collations = vec![CollationSeq::BINARY, CollationSeq::BINARY];
+-        assert!(keys_equal(&key1, &key2, &collations));
+-        assert!(!keys_equal(&key1, &key3, &collations));
++        assert!(keys_equal(&key1, &key2, &collations).unwrap());
++        assert!(!keys_equal(&key1, &key3, &collations).unwrap());
+     }
+ 
+     /// The keys of `hash_join_key` and the second keys of `keys_equal` can be
+@@ -3504,8 +3530,8 @@ mod hashtests {
+                 hash_join_key(&values, &collations),
+                 hash_join_key(&refs, &collations)
+             );
+-            assert!(keys_equal(&values, &values, &collations));
+-            assert!(keys_equal(&values, &refs, &collations));
++            assert!(keys_equal(&values, &values, &collations).unwrap());
++            assert!(keys_equal(&values, &refs, &collations).unwrap());
+         }
+     }
+ 
+@@ -4020,13 +4046,13 @@ mod hashtests {
+         let keys2 = vec![ValueRef::Text(TextRef::new("a\0y", TextSubtype::Text))];
+         let keys3 = vec![ValueRef::Text(TextRef::new("a\0yz", TextSubtype::Text))];
+ 
+-        assert!(values_equal(keys1[0], keys2[0], CollationSeq::NOCASE));
++        assert!(values_equal(keys1[0], keys2[0], CollationSeq::NOCASE).unwrap());
+         assert_eq!(
+             hash_join_key(&keys1, &nocase_coll),
+             hash_join_key(&keys2, &nocase_coll)
+         );
+ 
+-        assert!(!values_equal(keys1[0], keys3[0], CollationSeq::NOCASE));
++        assert!(!values_equal(keys1[0], keys3[0], CollationSeq::NOCASE).unwrap());
+         assert_ne!(
+             hash_join_key(&keys1, &nocase_coll),
+             hash_join_key(&keys3, &nocase_coll)
+@@ -4041,14 +4067,14 @@ mod hashtests {
+         let h2 = ValueRef::Text(TextRef::new("hello", TextSubtype::Text));
+ 
+         // Binary: case / trailing spaces matter
+-        assert!(!values_equal(h1, h2, CollationSeq::BINARY));
++        assert!(!values_equal(h1, h2, CollationSeq::BINARY).unwrap());
+ 
+         // NOCASE: case-insensitive but trailing spaces still matter -> likely false
+-        assert!(!values_equal(h1, h2, CollationSeq::NOCASE));
++        assert!(!values_equal(h1, h2, CollationSeq::NOCASE).unwrap());
+ 
+         // RTRIM: ignore trailing spaces, but case is still significant
+         let h3 = ValueRef::Text(TextRef::new("Hello", TextSubtype::Text));
+-        assert!(values_equal(h1, h3, CollationSeq::RTRIM));
++        assert!(values_equal(h1, h3, CollationSeq::RTRIM).unwrap());
+     }
+ 
+     #[test]
+@@ -4059,10 +4085,10 @@ mod hashtests {
+         let key2 = vec![ValueRef::Text(TextRef::new("hello", TextSubtype::Text))];
+ 
+         // Binary: not equal
+-        assert!(!keys_equal(&key1, &key2, &[CollationSeq::BINARY]));
++        assert!(!keys_equal(&key1, &key2, &[CollationSeq::BINARY]).unwrap());
+ 
+         // NOCASE: equal
+-        assert!(keys_equal(&key1, &key2, &[CollationSeq::NOCASE]));
++        assert!(keys_equal(&key1, &key2, &[CollationSeq::NOCASE]).unwrap());
+     }
+ 
+     #[test]
+diff --git a/core/vdbe/sorter.rs b/core/vdbe/sorter.rs
+index cbdf75aa842c073c22718542b5cedf367f4fb041..7406f449ac22545bb9b2b6e19d031cd634d89625 100644
+--- a/core/vdbe/sorter.rs
++++ b/core/vdbe/sorter.rs
+@@ -1,4 +1,5 @@
+ use crate::ast::SortOrder;
++use crate::fallible_compare::{try_heap_pop, try_heap_push, try_stable_sort_by};
+ use crate::types::IOResultOr;
+ use crate::{turso_assert, turso_assert_eq};
+ use branches::mark_unlikely;
+@@ -6,7 +7,7 @@ use branches::mark_unlikely;
+ use crate::sync::RwLock;
+ use crate::sync::{atomic, Arc};
+ use bumpalo::Bump;
+-use std::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd, Reverse};
++use std::cmp::Ordering;
+ use std::ptr::NonNull;
+ use std::rc::Rc;
+ 
+@@ -147,6 +148,8 @@ enum InitChunkHeapState {
+     PushChunk { chunk_idx: usize },
+ }
+ 
++type ChunkHeapEntry = (Box<BoxedSortableRecord>, usize);
++
+ pub struct Sorter {
+     /// Arena allocator for records - provides fast bump allocation and bulk deallocation.
+     /// All record data (payload bytes, key_values) is stored here for in-memory sorting.
+@@ -164,7 +167,7 @@ pub struct Sorter {
+     /// Sorted chunks stored on disk.
+     chunks: Vec<SortedChunk>,
+     /// The heap of records consumed from the chunks and their corresponding chunk index.
+-    chunk_heap: BinaryHeap<(Reverse<Box<BoxedSortableRecord>>, usize)>,
++    chunk_heap: std::vec::Vec<ChunkHeapEntry>,
+     /// The maximum size of the in-memory buffer in bytes before the records are flushed to a chunk file.
+     max_buffer_size: usize,
+     /// The current size of the in-memory buffer in bytes.
+@@ -221,7 +224,7 @@ impl Sorter {
+             key_len: order.len(),
+             index_key_info: Rc::new(index_key_info),
+             chunks: vec![],
+-            chunk_heap: TursoAllocExt::new(),
++            chunk_heap: std::vec::Vec::new(),
+             max_buffer_size: max_buffer_size_bytes,
+             current_buffer_size: 0,
+             min_chunk_read_buffer_size: min_chunk_read_buffer_size_bytes,
+@@ -256,8 +259,9 @@ impl Sorter {
+                         // NOTE: We can't just sort descending because stable sort preserves insertion
+                         // order for equal elements, and descending sort doesn't reverse equal elements.
+                         // SAFETY: All pointers in records are valid (arena hasn't been reset).
+-                        self.records
+-                            .sort_by(|a, b| unsafe { a.as_ref().cmp(b.as_ref()) });
++                        try_stable_sort_by(&mut self.records, |a, b| unsafe {
++                            a.as_ref().try_cmp(b.as_ref())
++                        })?;
+                         self.records.reverse();
+                         self.sort_state = SortState::Next;
+                     } else {
+@@ -475,11 +479,13 @@ impl Sorter {
+         }
+ 
+         // No pending IO - safe to pop from heap
+-        if let Some((next_record, chunk_idx)) = self.chunk_heap.pop() {
++        if let Some((next_record, chunk_idx)) =
++            try_heap_pop(&mut self.chunk_heap, compare_chunk_entries)?
++        {
+             if let Some(c) = self.push_to_chunk_heap(chunk_idx)? {
+                 self.pending_completion = Some((c, chunk_idx));
+             }
+-            return Ok(IOResult::Done(Some(next_record.0)));
++            return Ok(IOResult::Done(Some(next_record)));
+         }
+ 
+         // Heap empty and no pending IO - sorter exhausted
+@@ -493,14 +499,18 @@ impl Sorter {
+ 
+         match chunk.next()? {
+             ChunkNextResult::Done(Some(record)) => {
+-                self.chunk_heap.try_push((
+-                    Reverse(Box::new(BoxedSortableRecord::new(
+-                        record,
+-                        self.key_len,
+-                        self.index_key_info.clone(),
+-                    )?)),
+-                    chunk_idx,
+-                ))?;
++                try_heap_push(
++                    &mut self.chunk_heap,
++                    (
++                        Box::new(BoxedSortableRecord::new(
++                            record,
++                            self.key_len,
++                            self.index_key_info.clone(),
++                        )?),
++                        chunk_idx,
++                    ),
++                    compare_chunk_entries,
++                )?;
+                 Ok(None)
+             }
+             ChunkNextResult::Done(None) => Ok(None),
+@@ -515,8 +525,9 @@ impl Sorter {
+         }
+ 
+         // SAFETY: All pointers are valid (arena not reset).
+-        self.records
+-            .sort_by(|a, b| unsafe { a.as_ref().cmp(b.as_ref()) });
++        try_stable_sort_by(&mut self.records, |a, b| unsafe {
++            a.as_ref().try_cmp(b.as_ref())
++        })?;
+ 
+         let chunk_file = match &self.temp_file {
+             Some(temp_file) => temp_file.file.clone(),
+@@ -941,7 +952,7 @@ impl ArenaSortableRecord {
+ 
+ impl ArenaSortableRecord {
+     /// Full key comparison; only reached when the normalized keys tie.
+-    fn full_cmp(&self, other: &Self) -> Ordering {
++    fn full_cmp(&self, other: &Self) -> Result<Ordering> {
+         let self_values = self.key_values();
+         let other_values = other.key_values();
+         // SAFETY: index_key_info points to Sorter-owned data that outlives all records.
+@@ -952,41 +963,27 @@ impl ArenaSortableRecord {
+             .zip(other_values.iter())
+             .zip(index_key_info.iter())
+         {
+-            let cmp = cmp_in_column(&self_val, &other_val, key_info);
++            let cmp = cmp_in_column(&self_val, &other_val, key_info)?;
+             if cmp != Ordering::Equal {
+-                return cmp;
++                return Ok(cmp);
+             }
+         }
+ 
+-        Ordering::Equal
++        Ok(Ordering::Equal)
+     }
+ }
+ 
+-impl Ord for ArenaSortableRecord {
++impl ArenaSortableRecord {
+     #[inline]
+-    fn cmp(&self, other: &Self) -> Ordering {
++    fn try_cmp(&self, other: &Self) -> Result<Ordering> {
+         match self.norm_key.cmp(&other.norm_key) {
+-            Ordering::Equal if self.norm_decisive && other.norm_decisive => Ordering::Equal,
++            Ordering::Equal if self.norm_decisive && other.norm_decisive => Ok(Ordering::Equal),
+             Ordering::Equal => self.full_cmp(other),
+-            ord => ord,
++            order => Ok(order),
+         }
+     }
+ }
+ 
+-impl PartialOrd for ArenaSortableRecord {
+-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+-        Some(self.cmp(other))
+-    }
+-}
+-
+-impl PartialEq for ArenaSortableRecord {
+-    fn eq(&self, other: &Self) -> bool {
+-        self.cmp(other) == Ordering::Equal
+-    }
+-}
+-
+-impl Eq for ArenaSortableRecord {}
+-
+ /// Heap-allocated record for external merge sort. Used when records are read
+ /// back from chunk files. Normal Drop semantics apply.
+ struct BoxedSortableRecord {
+@@ -1048,50 +1045,46 @@ impl BoxedSortableRecord {
+ 
+ impl BoxedSortableRecord {
+     /// Full key comparison; only reached when the normalized keys tie.
+-    fn full_cmp(&self, other: &Self) -> Ordering {
++    fn full_cmp(&self, other: &Self) -> Result<Ordering> {
+         for ((&self_val, &other_val), key_info) in self
+             .key_values
+             .iter()
+             .zip(other.key_values.iter())
+             .zip(self.index_key_info.iter())
+         {
+-            let cmp = cmp_in_column(&self_val, &other_val, key_info);
++            let cmp = cmp_in_column(&self_val, &other_val, key_info)?;
+             if cmp != Ordering::Equal {
+-                return cmp;
++                return Ok(cmp);
+             }
+         }
+-        Ordering::Equal
++        Ok(Ordering::Equal)
+     }
+ }
+ 
+-impl Ord for BoxedSortableRecord {
++impl BoxedSortableRecord {
+     #[inline]
+-    fn cmp(&self, other: &Self) -> Ordering {
+-        if self.deserialization_error.is_some() || other.deserialization_error.is_some() {
+-            return Ordering::Equal;
++    fn try_cmp(&self, other: &Self) -> Result<Ordering> {
++        if let Some(error) = self
++            .deserialization_error
++            .as_ref()
++            .or(other.deserialization_error.as_ref())
++        {
++            return Err(error.clone());
+         }
+         match self.norm_key.cmp(&other.norm_key) {
+-            Ordering::Equal if self.norm_decisive && other.norm_decisive => Ordering::Equal,
++            Ordering::Equal if self.norm_decisive && other.norm_decisive => Ok(Ordering::Equal),
+             Ordering::Equal => self.full_cmp(other),
+-            ord => ord,
++            order => Ok(order),
+         }
+     }
+ }
+ 
+-impl PartialOrd for BoxedSortableRecord {
+-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+-        Some(self.cmp(other))
+-    }
++fn compare_chunk_entries(left: &ChunkHeapEntry, right: &ChunkHeapEntry) -> Result<Ordering> {
++    // A max heap serves the smallest record. Preserve the previous Reverse
++    // comparison's argument order and the chunk-index tie break.
++    Ok(right.0.try_cmp(&left.0)?.then_with(|| left.1.cmp(&right.1)))
+ }
+ 
+-impl PartialEq for BoxedSortableRecord {
+-    fn eq(&self, other: &Self) -> bool {
+-        self.cmp(other) == Ordering::Equal
+-    }
+-}
+-
+-impl Eq for BoxedSortableRecord {}
+-
+ #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+ enum SortedChunkIOState {
+     WaitingForRead,
+@@ -1205,7 +1198,7 @@ mod tests {
+             let a = &ra[0];
+             let b = &rb[0];
+             let key = &keys[0];
+-            let reference = cmp_in_column(a, b, key);
++            let reference = cmp_in_column(a, b, key).unwrap();
+ 
+             if ncols > 1 {
+                 assert!(
+diff --git a/core/vdbe/value.rs b/core/vdbe/value.rs
+index cbd5e87aff4c8f788b73ffd6d1146980092b852b..7d13d822ef38b935fbcff76f628fe5e4b705e24f 100644
+--- a/core/vdbe/value.rs
++++ b/core/vdbe/value.rs
+@@ -2187,7 +2187,7 @@ mod tests {
+     }
+ 
+     fn binary(lhs: &Value, rhs: &Value) -> crate::Result<std::cmp::Ordering> {
+-        Ok(crate::translate::collate::CollationSeq::BINARY.compare(lhs.as_ref(), rhs.as_ref()))
++        crate::translate::collate::CollationSeq::BINARY.compare(lhs.as_ref(), rhs.as_ref())
+     }
+ 
+     fn allocated(result: std::result::Result<Value, crate::alloc::TryReserveError>) -> Value {
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index ab9eac810ed19baab65f88ed9b3b769c9e2be54c..b24603dbb060271067b23a7ee8db4dfb98c30404 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -212,6 +212,32 @@ SELECT 'abc ' = 'abc' COLLATE RTRIM;           -- 1 (trailing space ignored)
+ SELECT name FROM users ORDER BY name COLLATE NOCASE;
+ ```
+ 
++A custom UTF-8 collation registered through the C API can be replaced or removed
++when no statement is active. The old registration's destructor runs during that
++API call, even when an idle prepared statement still refers to the old program.
++The statement checks the new registration when it next executes. A replacement
++attempt while a statement is active returns `SQLITE_BUSY` and leaves ownership
++of the new callback context with the caller. Destructors can inspect the
++connection or run a nested query using the old registration before they return.
++
++An invalid collation encoding flag returns `SQLITE_MISUSE`. It leaves the
++existing registration and the supplied callback context with their current
++owners. The API validates the low byte of the flag, as SQLite does.
++
++On a UTF-8 database, a collation registered with `SQLITE_UTF16LE`,
++`SQLITE_UTF16BE`, `SQLITE_UTF16`, or `SQLITE_UTF16_ALIGNED` receives UTF-16
++arguments in the requested byte order. Native and aligned UTF-16 use the host's
++byte order. Lengths are byte counts and include embedded NULs. Conversion follows
++SQLite's handling of malformed UTF-8; aligned registrations receive aligned
++buffers. Multiple encodings registered under one name and custom collations in
++schemas or indexes remain unsupported.
++
++A comparison error stops the statement. If the statement has a statement journal,
++an out-of-memory comparison error rolls back that statement and can preserve
++earlier writes in an explicit transaction. Otherwise the out-of-memory error
++aborts the transaction. Failure to allocate UTF-16 callback arguments returns
++`SQLITE_NOMEM` before the application callback runs.
++
+ ## Pattern Matching
+ 
+ ### LIKE Operator
+diff --git a/tests/Cargo.toml b/tests/Cargo.toml
+index f690594ec9df40a3ce76b37d295c8770c9ef0354..6210f996686b3567a29993b0ed3bdc74a5afbb73 100644
+--- a/tests/Cargo.toml
++++ b/tests/Cargo.toml
+@@ -43,6 +43,11 @@ name = "logical_mark_allocation_tests"
+ path = "integration/logical_mark_allocation.rs"
+ required-features = ["allocation_metric"]
+ 
++# Keep fail-next-allocation tests in their own process.
++[[test]]
++name = "sorter_allocation_tests"
++path = "integration/sorter_allocation.rs"
++
+ [dependencies]
+ turso_sqlite = { workspace = true }
+ anyhow.workspace = true
+diff --git a/tests/integration/collation_failures.rs b/tests/integration/collation_failures.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e0ce052a4dc00617a4acf34c70a9b16edd8dc4a
+--- /dev/null
++++ b/tests/integration/collation_failures.rs
+@@ -0,0 +1,115 @@
++use super::limbo_exec_rows;
++use rusqlite::types::Value as SqliteValue;
++use std::cmp::Ordering;
++use std::sync::{
++    atomic::{AtomicUsize, Ordering as AtomicOrdering},
++    Arc,
++};
++use turso_core::{Connection, LimboError};
++
++pub(crate) fn assert_fallible_collation_writes(conn: &Arc<Connection>) {
++    conn.execute("CREATE TABLE source(id INTEGER PRIMARY KEY,v TEXT); CREATE TABLE target(id INTEGER PRIMARY KEY,v TEXT); INSERT INTO source VALUES(1,'alpha'),(2,'beta'),(3,'gamma'),(4,'delta')").unwrap();
++    let fault = register_collation_fault(conn);
++    let expected = limbo_exec_rows(conn, "SELECT id,v FROM source ORDER BY id");
++    for explicit in [false, true] {
++        // The pinned SQLite oracle preserves the outer transaction for this
++        // INSERT, whose primary-key check requires a statement journal. These
++        // UPDATE and DELETE shapes have no journal and roll back the whole tx.
++        for (sql, preserves_explicit_transaction) in [
++            (
++                "INSERT INTO target SELECT id,v FROM source WHERE v COLLATE failure < 'z'",
++                true,
++            ),
++            (
++                "UPDATE source SET v=v||'!' WHERE v COLLATE failure < 'z'",
++                false,
++            ),
++            ("DELETE FROM source WHERE v COLLATE failure < 'z'", false),
++        ] {
++            fault.arm(0);
++            if explicit {
++                conn.execute("BEGIN; INSERT INTO target VALUES(99,'uncommitted')")
++                    .unwrap();
++            }
++            fault.arm(3);
++            let result = conn.execute(sql);
++            assert!(
++                matches!(result, Err(LimboError::OutOfMemory)),
++                "explicit={explicit}, {sql}: {result:?}"
++            );
++            assert_eq!(fault.calls.load(AtomicOrdering::Relaxed), 3);
++            let keeps_prior_write = explicit && preserves_explicit_transaction;
++            assert_eq!(
++                conn.get_auto_commit(),
++                !keeps_prior_write,
++                "comparison OOM transaction state: explicit={explicit}, {sql}"
++            );
++            fault.arm(0);
++            assert_eq!(
++                limbo_exec_rows(conn, "SELECT id,v FROM source ORDER BY id"),
++                expected
++            );
++            assert_eq!(
++                limbo_exec_rows(conn, "SELECT id,v FROM target ORDER BY id"),
++                if keeps_prior_write {
++                    vec![vec![
++                        SqliteValue::Integer(99),
++                        SqliteValue::Text("uncommitted".into()),
++                    ]]
++                } else {
++                    vec![]
++                },
++                "comparison OOM prior effects: explicit={explicit}, {sql}"
++            );
++            if keeps_prior_write {
++                conn.execute("ROLLBACK").unwrap();
++            }
++            conn.execute("INSERT INTO target VALUES(88,'after'); DELETE FROM target WHERE id=88")
++                .unwrap();
++        }
++    }
++}
++
++pub(crate) struct CollationFault {
++    pub(crate) calls: AtomicUsize,
++    fail_at: AtomicUsize,
++}
++
++impl CollationFault {
++    pub(crate) fn arm(&self, at: usize) {
++        self.calls.store(0, AtomicOrdering::Relaxed);
++        self.fail_at.store(at, AtomicOrdering::Relaxed);
++    }
++}
++
++pub(crate) fn register_collation_fault(conn: &Arc<Connection>) -> Arc<CollationFault> {
++    let fault = Arc::new(CollationFault {
++        calls: AtomicUsize::new(0),
++        fail_at: AtomicUsize::new(0),
++    });
++    conn.register_fallible_collation(
++        "failure".into(),
++        Arc::into_raw(fault.clone()) as usize,
++        compare_with_fault,
++        Some(drop_collation_fault),
++    );
++    fault
++}
++
++unsafe fn compare_with_fault(
++    context: usize,
++    left: &[u8],
++    right: &[u8],
++) -> turso_core::Result<Ordering> {
++    let fault = unsafe { &*(context as *const CollationFault) };
++    let call = fault.calls.fetch_add(1, AtomicOrdering::Relaxed) + 1;
++    if call == fault.fail_at.load(AtomicOrdering::Relaxed) {
++        Err(LimboError::OutOfMemory)
++    } else {
++        Ok(left.cmp(right))
++    }
++}
++
++unsafe extern "C" fn drop_collation_fault(context: usize) {
++    drop(unsafe { Arc::from_raw(context as *const CollationFault) });
++}
+diff --git a/tests/integration/common.rs b/tests/integration/common.rs
+index 6d9b036641ca3ef727b70059610f0555a011907a..07b124728bc5ccf6e4cdb33ae57f9791394820af 100644
+--- a/tests/integration/common.rs
++++ b/tests/integration/common.rs
+@@ -2412,3 +2412,6 @@ mod tests {
+         Ok(())
+     }
+ }
++
++#[path = "collation_failures.rs"]
++pub(crate) mod collation_failures;
+diff --git a/tests/integration/external_apis.rs b/tests/integration/external_apis.rs
+index 5f178442d958ad917b10e80ec7b7a96f5a6efad5..17393eec111fc1b50194bc21895ae8a6cdbd60be 100644
+--- a/tests/integration/external_apis.rs
++++ b/tests/integration/external_apis.rs
+@@ -1,4 +1,7 @@
+ use crate::assertions::{AssertColumn, AssertQueryPlan, Cell};
++use crate::common::collation_failures::{
++    assert_fallible_collation_writes, register_collation_fault,
++};
+ use crate::common::{limbo_exec_rows, ExecRows, TempDatabase};
+ use asserting::prelude::*;
+ use rusqlite::types::Value as SqliteValue;
+@@ -2114,3 +2117,66 @@ fn window_scalar_sharing_scalar_window_output_alias(tmp_db: TempDatabase) -> any
+         3,
+     )
+ }
++
++#[test]
++fn fallible_collations_abort_read_comparisons() {
++    for mvcc in [false, true] {
++        let db = if mvcc {
++            TempDatabase::new_with_mvcc("fallible_reads")
++        } else {
++            TempDatabase::new("fallible_reads")
++        };
++        let conn = db.connect_limbo();
++        conn.execute("CREATE TABLE source(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO source VALUES(1,'delta'),(2,'alpha'),(3,'gamma'),(4,'beta')").unwrap();
++        let fault = register_collation_fault(&conn);
++        for sql in [
++            "SELECT 'a' COLLATE failure < 'b'",
++            "SELECT 'a' COLLATE failure = 'b'",
++            "SELECT 'a' COLLATE failure BETWEEN 'b' AND 'z'",
++            "SELECT CASE 'a' COLLATE failure WHEN 'b' THEN 1 ELSE 2 END",
++            "SELECT min('a' COLLATE failure,'b')",
++            "SELECT max('a' COLLATE failure,'b')",
++            "SELECT nullif('a' COLLATE failure,'b')",
++            "SELECT min(v COLLATE failure) FROM source",
++            "SELECT max(v COLLATE failure) FROM source",
++            "SELECT v FROM source ORDER BY v COLLATE failure",
++            "SELECT v COLLATE failure,count(*) FROM source GROUP BY v COLLATE failure",
++            "SELECT v FROM source WHERE v COLLATE failure < 'z'",
++            "SELECT a.v FROM source a JOIN source b ON a.v COLLATE failure=b.v",
++            "SELECT v FROM source WHERE v COLLATE failure IN (SELECT v FROM source)",
++        ] {
++            fault.arm(0);
++            conn.execute(sql).unwrap();
++            let comparisons = fault.calls.load(AtomicOrdering::Relaxed);
++            assert!(comparisons > 0, "comparison not reached: {sql}");
++            for at in [1, comparisons] {
++                fault.arm(at);
++                let result = conn.execute(sql);
++                assert!(
++                    matches!(result, Err(LimboError::OutOfMemory)),
++                    "mvcc={mvcc}, at={at}, {sql}: {result:?}"
++                );
++                assert_eq!(fault.calls.load(AtomicOrdering::Relaxed), at);
++                assert!(conn.get_auto_commit());
++                fault.arm(0);
++                assert_eq!(
++                    limbo_exec_rows(&conn, "SELECT count(*) FROM source"),
++                    vec![vec![SqliteValue::Integer(4)]]
++                );
++                conn.execute(sql).unwrap();
++            }
++        }
++    }
++}
++
++#[test]
++fn fallible_collations_abort_write_comparisons() {
++    for mvcc in [false, true] {
++        let db = if mvcc {
++            TempDatabase::new_with_mvcc("fallible_writes")
++        } else {
++            TempDatabase::new("fallible_writes")
++        };
++        assert_fallible_collation_writes(&db.connect_limbo());
++    }
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index c1f5ea7a738d7b248173d0763635e26a155617f3..bc7bb968ce9d7fce41a4fb481573aba05be12368 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9333,3 +9333,9 @@ fn logical_rolled_back_writer_finish_keeps_successor_reader(finish: u8) {
+         }
+     }
+ }
++
++#[test]
++fn logical_fallible_collation_aborts_partial_writes() {
++    let model = Model::new();
++    super::common::collation_failures::assert_fallible_collation_writes(&model.open());
++}
+diff --git a/tests/integration/sorter_allocation.rs b/tests/integration/sorter_allocation.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..04f5b52cdba50785728673e9a0f39cc18a920da9
+--- /dev/null
++++ b/tests/integration/sorter_allocation.rs
+@@ -0,0 +1,114 @@
++//! Isolate the allocator fault from other integration tests.
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::cell::Cell;
++use std::sync::Arc;
++use turso_core::ast::SortOrder;
++use turso_core::types::ImmutableRecord;
++use turso_core::vdbe::{sorter::Sorter, CollationSeq};
++use turso_core::{IOResult, LimboError, MemoryIO, TempStore, Value, ValueRef};
++
++thread_local! {
++    static FAIL_NEXT: Cell<bool> = const { Cell::new(false) };
++}
++
++struct Allocator;
++
++unsafe impl GlobalAlloc for Allocator {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        if reject() {
++            std::ptr::null_mut()
++        } else {
++            unsafe { System.alloc(layout) }
++        }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        if reject() {
++            std::ptr::null_mut()
++        } else {
++            unsafe { System.alloc_zeroed(layout) }
++        }
++    }
++
++    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        if reject() {
++            std::ptr::null_mut()
++        } else {
++            unsafe { System.realloc(pointer, layout, size) }
++        }
++    }
++
++    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(pointer, layout) }
++    }
++}
++
++fn reject() -> bool {
++    FAIL_NEXT
++        .try_with(|flag| flag.replace(false))
++        .unwrap_or(false)
++}
++
++#[global_allocator]
++static ALLOCATOR: Allocator = Allocator;
++
++#[test]
++fn memory_sort_allocation_failure_preserves_records() {
++    allocation_failure(false);
++}
++
++#[test]
++fn chunk_sort_allocation_failure_preserves_records() {
++    allocation_failure(true);
++}
++
++fn allocation_failure(flush: bool) {
++    let mut expected = Vec::new();
++    let mut records = Vec::new();
++    for id in 0..8192_i64 {
++        let key = ((id * 4051) % 8192) % 97;
++        expected.push((key, id));
++        let values = [Value::from_i64(key), Value::from_i64(id)];
++        records.push(ImmutableRecord::from_values(&values, values.len()).unwrap());
++    }
++    expected.sort_by_key(|row| row.0);
++    let payload_bytes = records.iter().map(|r| r.get_payload().len()).sum();
++    let mut sorter = Sorter::new(
++        &[SortOrder::Asc],
++        turso_core::alloc::try_vec![CollationSeq::BINARY].unwrap(),
++        turso_core::alloc::try_vec![None].unwrap(),
++        if flush { payload_bytes } else { usize::MAX },
++        4096,
++        Arc::new(MemoryIO::new()),
++        TempStore::Memory,
++    )
++    .unwrap();
++    for record in &records {
++        assert!(matches!(sorter.insert(record).unwrap(), IOResult::Done(())));
++    }
++    let pending = ImmutableRecord::from_values(&[Value::from_i64(999)], 1).unwrap();
++    eprintln!("arming sorter allocation failure: flush={flush}");
++    FAIL_NEXT.set(true);
++    let result = if flush {
++        sorter.insert(&pending)
++    } else {
++        sorter.sort()
++    };
++    let not_injected = FAIL_NEXT.replace(false);
++    assert!(!not_injected, "sort did not reach an allocation");
++    assert!(
++        matches!(&result, Err(error) if matches!(error.as_ref(), LimboError::OutOfMemory)),
++        "{result:?}"
++    );
++
++    // Inspect every pre-existing record after the failure. This tests buffer
++    // ownership; it does not promise that SQL statements can resume after OOM.
++    assert!(matches!(sorter.sort().unwrap(), IOResult::Done(())));
++    for (key, id) in expected {
++        let values = sorter.record().unwrap().get_values().unwrap();
++        assert_eq!(values[0], ValueRef::from_i64(key));
++        assert_eq!(values[1], ValueRef::from_i64(id));
++        assert!(matches!(sorter.next().unwrap(), IOResult::Done(())));
++    }
++    assert!(!sorter.has_more());
++}

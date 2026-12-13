@@ -383,3 +383,16 @@ reconstructs `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. The frontend passes
 Mako engines pass 36 native cases, 13,988 C observations and six selected corpus
 cases each, with strict owned lint. The [zero-BLOB qualification](../../docs/testing/turso-sql/zero-blobs.md)
 retains the earlier failures and records the allocation and compatibility gaps.
+
+Patches 0127 and 0128 integrate the retained-reader rollback correction and
+fallible collation comparisons, callback lifetime and single-registration UTF-16
+conversion. They preserve the shared frontend model from patches 0124 through
+0126. The 128-patch series reconstructs
+`f1ee91800d2c3714856ed06f7ef59ddbd80bc62f`. The frontend passes 551 selected
+integration cases, 1,904 core tests, 79 C comparisons with 204 observations,
+20 binding tests and 24,496 SQL cases with 874 existing skips. Composition passes
+270 logical/model and 12 C API/model cases. Allocation checks cover both Sorter
+paths, six journal failures and both UTF-16 callback buffers. Native collation
+qualification, the original reader restart RPC deadline, multiple collation
+encodings and custom schema/index collations remain open. See the
+[collation evidence](../../docs/testing/turso-sql/collations.md).

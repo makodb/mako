@@ -68,6 +68,87 @@ fn scalar(handle: *mut sqlite::sqlite3, sql: &CStr) -> i64 {
 }
 
 #[test]
+fn utf16_collation_orders_stored_text_through_the_kv_model() {
+    struct State {
+        encoding: i32,
+        calls: usize,
+        valid: bool,
+    }
+    unsafe extern "C" fn compare(
+        context: *mut std::ffi::c_void,
+        left_size: i32,
+        left: *const std::ffi::c_void,
+        right_size: i32,
+        right: *const std::ffi::c_void,
+    ) -> i32 {
+        let state = unsafe { &mut *context.cast::<State>() };
+        state.calls += 1;
+        if left_size < 0 || right_size < 0 || left_size % 2 != 0 || right_size % 2 != 0 {
+            state.valid = false;
+            return 0;
+        }
+        if state.encoding == 8 && (left as usize | right as usize) & 1 != 0 {
+            state.valid = false;
+            return 0;
+        }
+        let little_endian = match state.encoding {
+            2 => true,
+            3 => false,
+            _ => cfg!(target_endian = "little"),
+        };
+        let decode = |pointer: *const std::ffi::c_void, size: i32| {
+            unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), size as usize) }
+                .chunks_exact(2)
+                .map(|pair| {
+                    let bytes = [pair[0], pair[1]];
+                    if little_endian {
+                        u16::from_le_bytes(bytes)
+                    } else {
+                        u16::from_be_bytes(bytes)
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        decode(left, left_size).cmp(&decode(right, right_size)) as i32
+    }
+    for encoding in [2, 3, 4, 8] {
+        let (_, database) = database();
+        let _registration = register(c"model-capi-collation", database).unwrap();
+        let handle = open(c"model-capi-collation", sqlite::SQLITE_OPEN_READWRITE);
+        let mut state = State {
+            encoding,
+            calls: 0,
+            valid: true,
+        };
+        unsafe {
+            assert_eq!(
+                sqlite::sqlite3_create_collation_v2(
+                    handle,
+                    c"text16".as_ptr(),
+                    encoding,
+                    (&mut state as *mut State).cast(),
+                    Some(compare),
+                    None,
+                ),
+                sqlite::SQLITE_OK
+            );
+        }
+        execute(handle, "CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT); INSERT INTO t VALUES(1,'😀'),(2,'é'),(3,'a'||char(0)||'z'),(4,'a'),(5,'中')");
+        let stmt = prepare(handle, c"SELECT id FROM t ORDER BY v COLLATE text16");
+        unsafe {
+            for expected in [4, 3, 2, 5, 1] {
+                assert_eq!(sqlite::sqlite3_step(stmt), sqlite::SQLITE_ROW);
+                assert_eq!(sqlite::sqlite3_column_int(stmt, 0), expected);
+            }
+            assert_eq!(sqlite::sqlite3_step(stmt), sqlite::SQLITE_DONE);
+            assert_eq!(sqlite::sqlite3_finalize(stmt), sqlite::SQLITE_OK);
+            assert_eq!(sqlite::sqlite3_close(handle), sqlite::SQLITE_OK);
+        }
+        assert!(state.calls > 0 && state.valid, "encoding={encoding}");
+    }
+}
+
+#[test]
 fn prepared_statement_keeps_model_alive_after_unregister_and_close_v2() {
     let (backend, database) = database();
     let weak = Arc::downgrade(&backend);

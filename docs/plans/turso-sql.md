@@ -120,10 +120,11 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
-The latest integrated C inventory has 134 exported functions on both engines.
+The last native C inventory has 134 exported functions on both engines.
 It still lacks 144 reference functions and three globals; seven backup and
 serialization entry points still abort. There are 41 declaration differences
-to review. These gaps remain required work. See the
+to review in that inventory. The collation declaration correction needs the next
+native inventory check. These gaps remain required work. See the
 [current C inventory](../testing/turso-sql/c-api-symbols.md).
 
 Header-only patch 0120 declares the already exported `sqlite3_busy_handler`.
@@ -199,8 +200,10 @@ failure and reports that its logical transaction has not begun. The model now
 reproduces that failure before the completion-flag fix and passes afterward.
 The reader correction passes 548 affected integration cases, 1,895 core tests,
 18 binding tests, strict binding lint and all 335 C cases with 2,823 observations.
-Its remaining quality, corpus and native checks are running or queued.
-No rollback patch is integrated yet.
+Its frontend quality and standalone SQL corpus checks also pass.
+Patch 0127 now integrates the reader and preceding rollback corrections.
+The reader candidate passes all 335 C cases and the fixture-manifest check on
+each native engine. The original restart RPC deadline remains unresolved.
 See the
 [rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
 
@@ -209,48 +212,39 @@ delivering buffered RETURNING rows while retaining the open-writer COMMIT guard.
 Its maintained fixture adapters pass all 320 checks against the isolated upstream
 SQLite release/debug builds. The prototype now includes the qualified reader
 correction and passes all 519 C cases with 3,127 observations. Its broader
-core, corpus and native qualification remains open. The separate retained-reader
-C, allocation, corpus and native checks are running after that comparison.
+core, corpus and native qualification remains open. The retained-reader
+qualification is recorded below.
 The pinned SQLite oracle is unchanged. The latest mainline fetch found
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
 
-Custom-collation comparisons expose another open C API gap. On a default UTF-8
-database, the candidate matches two of twelve encoding cases. It accepts invalid
-encoding flags and passes UTF-8 bytes to UTF-16 callbacks. Four of six replacement
-and deletion cases also differ in callback destruction or active-statement
-admission. SQLite release and debug builds agree on every reference observation.
-An isolated lifetime correction now separates registration ownership from old
-compiled programs and invokes destructors outside internal locks. Twelve further
-reference cases expose six destructor-reentry timeouts and six timing differences
-in the original candidate. The draft's C/C++ declarations and corrected Tcl
-consumer pass strict syntax checks. Its 21-case runtime comparison and binding
-checks are queued after the reader frontend checks, independently of native
-execution. It is not integrated or
-runtime-qualified; UTF-16 conversion and the remaining collation APIs are still
-required. See the
-[collation investigation](../testing/turso-sql/collations.md).
-
-The next independent draft adds fallible sorting and heap helpers. Eight
-standalone tests pass, and three deliberate defects fail their controls. Direct
-tests of both original Turso sorting paths reproduce allocation-triggered aborts.
-The corrected paths still need frontend qualification. The draft also validates
-collation encoding flags before taking ownership. Its serialized gate follows
-the lifetime gate and includes the allocator regressions, affected Rust and C
-tests, quality checks and the unchanged standalone SQL selection. Further
-collation probes confirm that custom collations in schemas and indexes are
-currently rejected. Their setup failures remain separate from the two scan
-cases, which reach execution and expose delayed callback destruction. Full
-encoding, custom schema/index collation support and native checks remain open.
-
-The following draft propagates native collation errors through values, records,
+The collation draft now propagates comparison errors through values, records,
 expressions, aggregates, sorting, hash equality and fallible cursor operations.
-It adds three core tests and native/logical tests of comparison errors after
-partial writes. Its serialized build and test gate follows the Sorter gate;
-the new source has only passed preparation and syntax checks. Native MVCC index
-ordering and the logical test model still have infallible comparison boundaries.
-UTF-16 conversion is not installed, and custom schema/index collations remain
-unsupported.
+It passes 551 affected integration cases, 1,904 core tests with nine existing
+ignores, both Sorter allocation regressions and six journal allocation faults.
+PostgreSQL and SQL-function benchmark compilation pass. The core lint results
+match the 104 existing diagnostics. A write-failure test initially expected every
+comparison OOM to abort an explicit transaction. A pinned SQLite fault-injection
+comparison shows that statement journaling can preserve prior writes; the test
+now checks the matching statement-specific behavior.
+
+The C binding now converts a single UTF-16 collation registration's arguments
+using SQLite's byte-order, alignment and malformed UTF-8 rules. All 50 Unicode
+and malformed-text cases match both SQLite reference builds, compared with ten
+matches before the change. The combined C selection passes 79 cases and 204
+observations, plus 20 binding tests and strict binding lint. A public C API
+allocation test fails on the old implementation and passes after the change,
+checking both conversion buffers and subsequent connection use.
+
+Patches 0127 and 0128 now integrate the reader correction and collation work
+while preserving the shared model. The maintained 128-patch series reconstructs
+`f1ee91800d2c3714856ed06f7ef59ddbd80bc62f`. All 270 composed logical/model tests,
+12 C API/model tests and 24,496 standalone SQL cases pass, with 874 existing
+SQL skips. The production adapter passes eight SQL tests, five C API/model tests,
+the 352-case SQL slice and strict owned lint against the KV model. Multiple
+registrations by encoding, UTF-16 database encoding, custom schema/index collations, missing registration and collation-needed APIs, native
+MVCC infallible ordering and native Mako qualification remain open. See the
+[collation evidence](../testing/turso-sql/collations.md).
 
 RocksDB has completed the BLOB correction campaign: 336 of 338 cases pass,
 including both restart policies. Strict owned lint passes. The two known

@@ -129,3 +129,5 @@ d1172a2944245c5cea5e4ed365306d8a48f97fb6d688f26490896975bbafa97e  logs/sql-write
 a8ab1366afb0fce84ee16ff23ae4d9767b0bea82f69898c8079fabf86addfeaf  logs/sql-live-writer-after-01.json
 37676af5d12f754bfc367c9094a97290b7eaaee239b448266eaec4fccffac362  logs/sql-live-writer-edit-02.json
 3855952a9c3e67226f1e4979cf6b47cb1b6945091c42bb63c9a76c022428e513  logs/sql-writer-reader-after-01.json
+1cedc30e3240809952c87244ddbb5ad2c118ebae2127457e0c72b421a541c7e6  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-c-native-01.json
+a1a61b906ad3cc10361fc943414ba50e3efbda5c0de33202f014b5db6d5a4384  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-c-completion-audit-01.json

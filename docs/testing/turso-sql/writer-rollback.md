@@ -319,8 +319,8 @@ baseline findings. All 670 C fixture executions pass ASan, UBSan and leak checks
 matching 2,823 observations per library. The database libraries remain
 uninstrumented. Native validation is running. Reader and live-writer validation
 follow those jobs.
-No rollback, BLOB or reader correction is integrated. Mainline check 123 again
-found the remote branch already included.
+At that checkpoint, no rollback, BLOB or reader correction was integrated.
+Mainline check 123 found the remote branch already included.
 
 RocksDB has now finished all 338 cases of that native campaign. It passes 336,
 including both full participant restart policies, and strict owned lint passes.
@@ -338,3 +338,24 @@ uses the same snapshot and captures and rechecks the closed RocksDB histories.
 Masstree is still running. A separate read-only failure audit is queued for the
 terminal two-engine campaign; it does not require the compatibility checks to
 pass and does not rerun SQL.
+
+## Integrated reader correction
+
+Patch 0127 now composes the corrected reader and preceding rollback/BLOB changes
+with the extracted frontend model. Patch 0128 adds the separately qualified
+collation work. The 128-patch series reconstructs
+`f1ee91800d2c3714856ed06f7ef59ddbd80bc62f`; 270 composed logical/model cases,
+12 C API/model cases and the 24,496-case standalone SQL selection pass.
+
+The corrected reader's broad native C campaign now passes all 335 C cases and
+the fixture-manifest case on each engine. A read-only completion audit verifies
+all 674 command logs, the case inventory and four reused focused cases. This
+campaign uses the reader candidate before the collation composition. Its original
+restart gate passed RocksDB WAL and both Masstree policies but hit an RPC
+deadline after the RocksDB rollback-policy restart. The failed transaction is
+`0:0:1342924863345933885:1`. A read-only inspection verifies six journal entries
+and a durable abort on both participants, with no written rows. It does not
+establish why the RPC timed out. No SQL was replayed, and the failure remains
+open despite later successful restart tests. The preserved history and journal
+records are `sql-writer-reader-restart-history-copy-01.json` and
+`sql-writer-reader-restart-journal-inspection-01.json`.

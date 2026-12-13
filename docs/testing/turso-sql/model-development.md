@@ -180,3 +180,17 @@ paths resolve through symlinks, and each copied file passed a content-hash check
 `sql-artifact-relocation-path-audit-01.json` records the workspace alias needed
 inside a replacement build container. All 72 relocated paths also resolve on
 the host. This recovered local disk space while retaining the recorded binaries.
+
+Patches 0127 and 0128 preserve this development path while integrating the reader
+rollback and collation changes. The installed frontend reconstructs
+`f1ee91800d2c3714856ed06f7ef59ddbd80bc62f`. All 270 composed frontend model cases
+and 12 frontend C API/model cases pass. The production adapter's eight cases
+also pass. Its C API/model target now has five cases; the new case orders stored
+Unicode text through little-endian, big-endian, native and aligned UTF-16
+collation callbacks. All five pass in 0.08 seconds after compilation. This test
+uses the actual adapter and logical trees over `MemoryBackend`, with no Mako
+node or native storage engine.
+The unchanged 352-case production-adapter corpus slice passes in 5.29 seconds,
+and strict owned adapter/C API lint passes. The development checkout is retained
+at `/build/turso-model-support-draft` for subsequent frontend work; immutable
+qualification artifacts remain separate.

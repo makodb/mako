@@ -125,3 +125,5 @@
 0124-tests-share-logical-storage-model.patch
 0125-tests-run-sql-corpus-on-logical-model.patch
 0126-tests-validate-logical-model-integrity.patch
+0127-sql-preserve-readers-after-writer-rollback.patch
+0128-capi-propagate-collation-errors-and-encode-utf16.patch

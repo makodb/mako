@@ -1,10 +1,14 @@
 # Custom collation compatibility
 
-The captured callback candidate does not yet implement SQLite's collation
-registration contract. These comparisons use the immutable library from
+The current draft passes the lifetime, error propagation and single-registration
+UTF-16 checks described in the qualification section below. Patch 0128 integrates
+this work; native Mako qualification remains open. Multiple registrations by encoding, custom schema
+and index collations, and missing registration and collation-needed APIs remain
+open.
+
+The initial comparisons below use the immutable library from
 `sql-writer-callback-after-01.json`, plus pinned SQLite 3.50.4 release and debug
-libraries. No collation correction is integrated. An isolated lifetime draft
-is described below.
+libraries. Those failures remain recorded separately from the corrected draft.
 
 SQLite selects among collation implementations by text encoding. Registration
 also controls when the old callback's destructor runs. Failed registration does
@@ -78,7 +82,7 @@ and invokes the old destructor before changing registration, outside internal
 locks. The old callback stays visible to queries inside the destructor. An atomic
 flag prevents a later compiled-program drop from invoking that destructor again.
 The draft also clears the connection diagnostic on successful registration.
-Its runtime behavior remains unqualified.
+Its runtime behavior was unqualified at this preparation checkpoint.
 
 The public declaration now uses the actual comparator and destructor types.
 Both C and C++ reject the previous declaration and accept the corrected one.
@@ -191,8 +195,8 @@ error also propagates instead of supplying an equal ordering.
 
 Ordered-set mode and discrete percentile sort references to their buffered
 values and copy the selected result fallibly. The SQL-function benchmark's
-comparison helper uses the new return type. This is a source draft; none of
-these changes has passed a frontend build yet.
+comparison helper uses the new return type. This initial source draft had not
+passed a frontend build; the subsequent qualification is recorded below.
 
 Three new core tests check error propagation, comparison short-circuiting and
 the existing callback's signed ordering. Two native integration tests exercise
@@ -202,7 +206,7 @@ and include JOIN and IN. The write tests check autocommit and explicit
 transactions, unchanged rows after failure, and subsequent writes. A logical
 provider test checks the same partial-write rollback. The fault helper is shared
 through the common test module so the separate logical allocation-test binary
-can include it. These tests are not yet built or run.
+can include it. The initial preparation record did not build or run these tests.
 
 The queue follows successful Sorter qualification. It combines the reader tests
 and new logical test only after verifying both edits are appends to their common
@@ -220,7 +224,71 @@ are unchanged from the preceding validation draft.
 Native MVCC index ordering still has infallible `Ord` and `Eq` implementations,
 and the logical test model still sorts index entries with an infallible
 comparator. Those boundaries remain unresolved. Custom schema and index
-collations, callback ownership across schema reload, UTF-16 conversion and
-encoding selection still require implementation and qualification. Malformed
-UTF-8 conversion must be compared with SQLite before choosing its replacement
-rules. No UTF-16 callback has been connected to the new error path.
+collations, callback ownership across schema reload and multiple-encoding
+selection still require implementation and qualification. The subsequent UTF-16
+conversion work is described below.
+
+## Qualified comparison and encoding draft
+
+The error-returning comparison implementation passes 551 integration cases and
+1,904 core tests, with nine existing ignores. Both previously aborting Sorter
+allocation cases now return `OutOfMemory` and retain all 8,192 records. The
+29-case C lifetime/validation selection passes all 104 observations. Eighteen
+binding tests and strict binding lint pass. PostgreSQL and SQL-function benchmark
+compilation, six logical journal allocation failures, and the unchanged
+104-diagnostic core lint comparison also pass. The benchmark's first command
+omitted its required `bench` feature; the corrected command passes without a
+source change or repetition of the other successful checks.
+
+The first partial-write regression had an incorrect expectation: it required
+an explicit transaction to abort for every comparison OOM. The pinned SQLite
+amalgamation marks a real allocation failure during the third comparison.
+All six reference histories return `SQLITE_NOMEM` and restore the failed
+statement's effects. The explicit INSERT uses a statement journal and retains
+the earlier row and transaction; the tested UPDATE and DELETE abort their
+transactions. The corrected test checks the actual surviving row, transaction
+state, and unchanged source rows. No production rollback behavior was changed
+to satisfy the old assertion.
+
+A new C fixture captures the bytes delivered to callbacks for UTF-8, UTF-16LE,
+UTF-16BE, native UTF-16 and aligned native UTF-16 registrations on a UTF-8
+database. Its ten inputs include supplementary characters, embedded NULs, empty
+text, isolated continuation bytes, overlong and truncated encodings, surrogates,
+noncharacters and out-of-range code points. SQLite release and debug agree on
+all 50 cases. The previous draft matches only the ten UTF-8 cases.
+
+The corrected binding uses an aligned `u16` buffer and fallible reservation for
+each UTF-16 argument. Its decoder follows SQLite's malformed-byte behavior,
+which differs from Rust's lossy UTF-8 decoder. It reserves both buffers before
+calling application code and propagates allocation failure through the new
+comparison-error path. All 50 cases now match the reference. Together with the
+lifetime and validation controls, 79 C cases and 204 observations pass. All 20
+binding unit tests and strict binding lint pass.
+
+A Rust test exercises the public C API while failing the left or right buffer's
+allocation. It first fails on the original implementation because that
+conversion allocation never occurs. The corrected implementation returns
+`SQLITE_NOMEM`, never calls the application comparator, releases the statement,
+and successfully executes a subsequent comparison. The conversion helper also
+has independent Unicode and malformed-text unit tests with reference values
+captured from SQLite callbacks.
+
+The current source is `sql-collation-utf16-edit-01.json`. The immutable export
+contains 31 changed or added files relative to the qualified reader candidate.
+It applies to the 126-patch frontend plus its reader correction without modifying
+the shared model. All 270 composed logical/model tests and 12 C API/model tests
+pass. The full standalone SQL selection passes 24,496 cases with 874 existing
+skips. Patches 0127 and 0128 are installed; full series reconstruction produces
+`f1ee91800d2c3714856ed06f7ef59ddbd80bc62f`, and every captured source hash matches.
+The first integration preflight counted a series comment as a patch and stopped
+before changing source. The corrected preflight counts only patch entries.
+The installed production adapter passes eight SQL tests, five C API/model tests,
+the unchanged 352-case SQL slice and strict owned lint. The C API/model selection
+includes ordering stored Unicode text with all four UTF-16 registration flags.
+The corpus execution takes 5.29 seconds after compilation. These checks use the
+production adapter and logical trees over the KV `MemoryBackend`.
+
+This work does not implement multiple registrations under one name, UTF-16
+database encodings, custom schema/index collations or the missing APIs. Native
+Mako, indexed callback lifetime and the remaining infallible comparison
+boundaries still need qualification or implementation.
