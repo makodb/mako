@@ -120,9 +120,52 @@ and the 18 cases without successor writes now match SQLite. The other 18 cases
 still reject the new write: the old statement remains in the active-writer
 count after its transaction has been undone. All processes exit normally.
 
-This draft is not integrated. Its compatibility gate remains false, and its
-updated Rust test has not run. The next correction must admit later writes
-without letting cleanup of an old statement alter the new transaction. It must
-also cover autocommit successors, BLOB writers, callback rollback and logical
-rollback before broader qualification. The original failures, first candidate,
-captured library and all mismatches are retained in the manifest.
+This first draft remains preserved and unintegrated. Its compatibility gate
+is false. The original failures, source, captured library and all mismatches
+are retained in the manifest.
+
+The next draft tracks rolled-back SQL writers separately from writers that can
+still mutate data. Registration, rollback and cleanup share a counter lock.
+COMMIT still counts every open writer. Successor statements may share journal
+references retained by invalidated statements; cleanup of the old statement
+cannot release the successor's savepoint. An earlier version fixed admission
+but still returned BUSY at journal acquisition. Its complete source and library
+remain available.
+
+This admission draft passes 98 C cases with 218 observations and another
+18 cases with 144 observations across three rollback generations. Rust checks
+pass 1,895 core tests, 18 binding tests and strict binding lint. The integration
+selection passes 543 of 544 cases. The remaining native-extension test still
+expects ROLLBACK to return BUSY. The C regression selection passes 103 of 106
+cases, with 1,862 observations. Three BLOB-open contexts time out at the unchanged
+180-second limit. These are standalone pager tests; their successful native
+Mako counterparts do not close the standalone failures.
+
+A file-backed comparison exposed a persistence bug in that admission draft.
+After rollback, a successor autocommit INSERT returned success, but closing the
+old RETURNING statement left the new transaction unfinished. A second connection
+never saw the row, and reopening the database lost it. All three explicit
+transaction variants matched SQLite; all three autocommit variants differed.
+SQLite release and debug builds agreed on all 30 observations.
+
+The completion draft retires the old write mark, then completes any successor
+implicit transaction through normal Halt. Writer and logical-journal counts
+still decide when it can commit. Normal completion retains deferred foreign-key
+checks and commit error handling. Its first version also took this path when
+no transaction remained, which lost SQLite's change-counter publication in
+22 of 122 cases. That source, library and every mismatch are preserved.
+
+The corrected completion draft passes all 122 cases and 392 observations.
+Another 24 file-backed cases add 144 matching observations for live readers,
+deferred foreign-key failure and statement constraint errors, with one or three
+old writers. Each case checks another connection and a complete close/reopen.
+The tests compare immutable results from both SQLite builds. The maintained
+draft is `/build/turso-writer-completion-draft`; no new patch is integrated.
+Suspended native callback writes and broader Rust, logical and native
+qualification remain required.
+
+A separate commit-hook fixture produces matching SQLite release/debug results
+but cannot link against Turso. `sqlite3_commit_hook` and `sqlite3_rollback_hook`
+remain missing APIs. Its linker failure is retained; the transaction fixture
+above does not claim hook coverage. Mainline check 116 fetched `origin/mako-dev`
+at `5f36c3724663a60540a3df29ffc55f6249da082b`, already an ancestor of this branch.
