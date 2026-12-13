@@ -25,7 +25,8 @@ PUBLIC = re.compile(r'^\s*pub\s+(?:(?:unsafe|async|const|open|closed|spec|proof|
 TEST_FILES = {'tests.rs', 'test_support.rs', 'test_install.rs', 'durable_test_store.rs',
               'durable_test_engine.rs', 'durable_test_protocol.rs', 'capability_contracts.rs'}
 TEST_PATHS = {'crates/mako-storage-api/src/model.rs',
-              'crates/mako-storage-api/src/conformance.rs'}
+              'crates/mako-storage-api/src/conformance.rs',
+              'src/cluster/full_scan.rs'}
 PROOF_FILES = {'ghost_log.rs', 'directory_partition.rs', 'transfer_progress.rs',
                'migration_invariants.rs', 'rust_storage_bridge.rs', 'participant_intervals.rs',
                'source_causality.rs', 'source_control_history.rs', 'source_engine_history.rs',
