@@ -23,5 +23,10 @@ bash ci/native_rust.sh runtime
 
 The original OSDI'25 experiment notes and launch commands are historical.
 They remain available at `git show f7183cf72:src/mako/README.md` and do not
-apply to the native Rust application. The older transaction-engine retirement
+apply to the native Rust application. The experiment logs and extraction
+scripts those notes use were under `src/mako/results` and `src/mako/sosp`
+(a second copy of `src/mako/results/sosp`). They are no longer in the tree.
+The same revision holds them unchanged:
+`git archive f7183cf72 src/mako/results | tar -x -C <dir>` unpacks a copy
+without changing this checkout. The older transaction-engine retirement
 history is recorded in [RETIRED_SILO_ENGINE.md](RETIRED_SILO_ENGINE.md).
