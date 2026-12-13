@@ -161,10 +161,20 @@ into I/O errors. Its 24 injected failures preserve the source and permit a fresh
 export. All 40 adapter model tests, 257 frontend logical tests, 1,902 core tests
 and 15 export SQL cases pass, along with four fresh native export histories
 across RocksDB and Masstree. A deferred-completion control and an incomplete
-checkpoint control also pass. Continue with cancellation during target index
-construction, broader async failure interleavings and the remaining application
-API and compatibility gates. See the
+checkpoint control also pass. See the
 [destination I/O qualification](../testing/turso-sql/vacuum-destination-io.md).
+
+Cancellation during destination index construction now stops after the first
+comparison and preserves the interrupt error. Source interrupts, progress
+handlers and the original statement deadline reach destination helpers and
+sort comparisons. The shared regression passes over the KV model and in six
+fresh histories across RocksDB and Masstree. All 44 adapter model tests,
+257 frontend logical tests and 1,905 core tests pass, with nine existing core
+ignores. Next address the missing backup and serialization application APIs
+through the same mock-first workflow. Callback reentry and broader async failure
+interleavings remain qualification work; they do not block development of those
+APIs. See the
+[cancellation qualification](../testing/turso-sql/vacuum-cancellation.md).
 
 Logical auto-vacuum now persists NONE/FULL/INCREMENTAL policy, reclaims FULL-mode
 free units at commit, and implements bounded incremental steps with zero-column

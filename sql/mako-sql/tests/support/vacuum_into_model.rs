@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 #[path = "vacuum_into_io_model.rs"]
 mod io_faults;
 
+#[path = "vacuum_into_cancel_model.rs"]
+mod target_cancel;
+
 struct ExportDirectory {
     path: PathBuf,
     keep: bool,

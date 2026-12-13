@@ -1,6 +1,31 @@
 use super::*;
 use std::path::Path;
 
+#[path = "vacuum_target_cancellation.rs"]
+mod target_cancellation;
+
+fn check_target_cancellation(mode: target_cancellation::Mode) {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let db = Database::new(backend, 1, [112; 16]);
+    db.initialize().unwrap();
+    target_cancellation::check_export(&db.connect().unwrap(), &std::env::temp_dir(), mode);
+}
+
+#[test]
+fn native_export_interrupt_during_index_build() {
+    check_target_cancellation(target_cancellation::Mode::Interrupt);
+}
+
+#[test]
+fn native_export_progress_cancel_during_index_build() {
+    check_target_cancellation(target_cancellation::Mode::Progress);
+}
+
+#[test]
+fn native_export_progress_during_index_build_can_continue() {
+    check_target_cancellation(target_cancellation::Mode::Continue);
+}
+
 fn output(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(name);
     assert!(!path.exists(), "export history must be fresh");
