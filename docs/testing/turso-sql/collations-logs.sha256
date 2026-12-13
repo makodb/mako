@@ -26,3 +26,10 @@ e30a7702506c7941dc46340ade02da5b63e82858e0d1564e0afb47cf8f698fc3  /var/tmp/mako-
 c9e48b76c64d948b42cee57d118ec20d70ec753ca6d403f5b19e6a0051fb26e7  /var/tmp/mako-turso-sql-build/logs/sql-sorter-allocation-before-02.json
 112f1152791c5ce06bc82411595fc355a83125f4a496e1292d1232cf47a4f401  /var/tmp/mako-turso-sql-build/logs/sql-fallible-sorter-preparation-audit-01.json
 15676765e41f8fb1be75d666a2155869196f640dc856b342894a0d0ee2ab3ebc  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-122.json
+bdaf81e7219706ee51ecac1016b67e0237244abe5223c2b5f7bc5d65070d4530  /var/tmp/mako-turso-sql-build/logs/sql-collation-utf16-preparation-01.json
+090ab66584a800fd838c7fe635d98218e7ff81061ed947072d9ec42ee0cc30cf  /var/tmp/mako-turso-sql-build/logs/sql-collation-fallible-edit-01.json
+1d6be1ae4bc7958edcb2abbf0d17bad564729e17d0e7522bc5834a429df0ba15  /var/tmp/mako-turso-sql-build/logs/sql-collation-fallible-tests-01.json
+0b91447e44348fc062907157966ab13fb5ad912953d7a8a8eceef01c98643ce5  /var/tmp/mako-turso-sql-build/logs/sql-collation-fallible-tests-02.json
+b1fc20b4dfaf51d777f10cf1908f8922244bd7fddae1f81a0a8f1d45d3fa2f85  /var/tmp/mako-turso-sql-build/logs/sql-collation-fallible-tests-03.json
+8b7841734c4d76dce9410b7a895dae8e18abe343c4448e99b4d9530332d532ef  /var/tmp/mako-turso-sql-build/logs/sql-collation-fallible-preparation-audit-01.json
+35479288ee687ac20184d769d8858ba22dc886615e28c961d9e73d8a98de0019  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-123.json

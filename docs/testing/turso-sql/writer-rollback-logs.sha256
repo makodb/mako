@@ -121,3 +121,6 @@ a201420ca56dcc3969b4ed495928dde5789ee3739a33557e2f0a45a3b8522b00  /var/tmp/mako-
 527cf236e9c02030903ea1bba297a03b519018f9fedd5fe2eb98e9d09fc88494  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-queue-01.json
 78b32a0ac6981a0adc862d87ffd85008b707ff15e3fa7325910eccafdf2e309d  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-c-quality-01.json
 643f1b239e2aca1756a8c68a145e0688b3dfdc15ada7b220cdc67b946ded1403  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-c-quality-queue-01.json
+2d388a87887c99fcc425440d3cd1f0c51293bb0b9e42073b50ebd5993bf95d74  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-rocksdb-checkpoint-01.json
+7f5ca00ac1d023bc41e56964a3066c5369258450b943c15c7d8ebb108751e607  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-rocksdb-checkpoint-02.json
+35479288ee687ac20184d769d8858ba22dc886615e28c961d9e73d8a98de0019  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-123.json

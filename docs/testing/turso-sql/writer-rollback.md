@@ -308,7 +308,24 @@ and complete results. Six allocation-failure cases, 18 binding tests, PostgreSQL
 compilation and strict binding lint pass. Core lint retains exactly its 104
 baseline findings. All 670 C fixture executions pass ASan, UBSan and leak checks,
 matching 2,823 observations per library. The database libraries remain
-uninstrumented. Native validation is starting. Reader and live-writer validation
+uninstrumented. Native validation is running. Reader and live-writer validation
 follow those jobs.
-No rollback, BLOB or reader correction is integrated. Mainline check 121 again
+No rollback, BLOB or reader correction is integrated. Mainline check 123 again
 found the remote branch already included.
+
+RocksDB has now finished all 338 cases of that native campaign. It passes 336,
+including both full participant restart policies, and strict owned lint passes.
+The two failed cases are the known drain-then-reset retained-reader cases.
+All 335 C cases finish and capture their 2,823 observations; the BLOB context
+timeouts from the original campaign do not recur.
+
+`sql-writer-blob-schema-rocksdb-checkpoint-02.json` audits that completed engine
+against an immutable campaign snapshot. It verifies every case, captured C
+output, source/archive/binary identity and both retained failed histories. Its
+compatibility result is false. The first checkpoint audit incorrectly expected
+the live campaign to have populated its history hashes, which it only does after
+both engines finish. That failed audit remains retained. The corrected checkpoint
+uses the same snapshot and captures and rechecks the closed RocksDB histories.
+Masstree is still running. A separate read-only failure audit is queued for the
+terminal two-engine campaign; it does not require the compatibility checks to
+pass and does not rerun SQL.

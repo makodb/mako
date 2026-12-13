@@ -111,7 +111,7 @@ qualified. Its queued 519-case comparison follows the retained-reader correction
 and keeps the pinned SQLite oracle unchanged. The retained-reader C, allocation,
 corpus and native checks are now queued after that comparison. Their provider
 will use the reader correction only after its Rust regression gate passes.
-Mainline check 122 fetched
+Mainline check 123 fetched
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
 
@@ -141,6 +141,22 @@ collation probes confirm that custom collations in schemas and indexes are
 currently rejected. Their setup failures remain separate from the two scan
 cases, which reach execution and expose delayed callback destruction. Full
 encoding, custom schema/index collation support and native checks remain open.
+
+The following draft propagates native collation errors through values, records,
+expressions, aggregates, sorting, hash equality and fallible cursor operations.
+It adds three core tests and native/logical tests of comparison errors after
+partial writes. Its serialized build and test gate follows the Sorter gate;
+the new source has only passed preparation and syntax checks. Native MVCC index
+ordering and the logical test model still have infallible comparison boundaries.
+UTF-16 conversion is not installed, and custom schema/index collations remain
+unsupported.
+
+RocksDB has completed the BLOB correction campaign: 336 of 338 cases pass,
+including both restart policies. Strict owned lint passes. The two known
+retained-reader cases fail, and all 2,823 C observations are captured. The
+engine checkpoint verifies both failed histories and records compatibility
+failure. Masstree qualification is running; a separate audit will verify the
+whole campaign after it finishes.
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

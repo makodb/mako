@@ -178,3 +178,49 @@ collations, encoding conversion and the missing APIs remain required.
 finish timestamps were inherited from their parent. Their hashes establish edit
 order; those timestamps cannot establish elapsed durations. The original records
 remain unchanged.
+
+## Propagating comparison failures
+
+A further independent draft, `/build/turso-collation-utf16-draft`, adds a native
+collation callback that returns an error. Existing external C callbacks retain
+their registration path. Comparison results now pass through value and record
+comparisons, predicates, scalar and aggregate functions, Sorter memory and chunk
+comparisons, merge heaps, hash equality and the fallible MVCC callers. Sorter
+records no longer implement infallible ordering traits. A chunk record's decode
+error also propagates instead of supplying an equal ordering.
+
+Ordered-set mode and discrete percentile sort references to their buffered
+values and copy the selected result fallibly. The SQL-function benchmark's
+comparison helper uses the new return type. This is a source draft; none of
+these changes has passed a frontend build yet.
+
+Three new core tests check error propagation, comparison short-circuiting and
+the existing callback's signed ordering. Two native integration tests exercise
+fourteen read statements and partial INSERT, UPDATE and DELETE failures, using
+both pager and MVCC databases. The read tests fail the first and last comparison
+and include JOIN and IN. The write tests check autocommit and explicit
+transactions, unchanged rows after failure, and subsequent writes. A logical
+provider test checks the same partial-write rollback. The fault helper is shared
+through the common test module so the separate logical allocation-test binary
+can include it. These tests are not yet built or run.
+
+The queue follows successful Sorter qualification. It combines the reader tests
+and new logical test only after verifying both edits are appends to their common
+base. It then runs 551 unique integration tests, 1,904 core tests with nine
+existing ignores, the Sorter allocator tests, the 29-case C comparison, binding
+tests and lint, PostgreSQL and SQL-function benchmark compilation, six journal
+allocation faults, core lint and the unchanged standalone SQL selection.
+
+`sql-collation-fallible-tests-03.json` identifies the current source.
+`sql-collation-fallible-preparation-audit-01.json` verifies its hashes, parses
+the changed Rust files and checks the queued scripts. It does not establish
+type correctness or runtime behavior. The C binding and its encoding behavior
+are unchanged from the preceding validation draft.
+
+Native MVCC index ordering still has infallible `Ord` and `Eq` implementations,
+and the logical test model still sorts index entries with an infallible
+comparator. Those boundaries remain unresolved. Custom schema and index
+collations, callback ownership across schema reload, UTF-16 conversion and
+encoding selection still require implementation and qualification. Malformed
+UTF-8 conversion must be compared with SQLite before choosing its replacement
+rules. No UTF-16 callback has been connected to the new error path.
