@@ -283,3 +283,13 @@ this checkpoint ran from `/workspace/build_sql/turso`, the same canonical source
 path used by the adapter, to avoid duplicating builds solely because of a second
 checkout path. The editable retained checkout remains `/build/turso-model-support-draft`;
 its committed tree and the installed patch tree are identical.
+
+
+The disabled-index development batch used this loop without starting Mako.
+All 137 collation C comparisons, including 24 new cases, match SQLite in 5.11
+seconds of model execution. A core edit took 53.49 seconds to rebuild; the final warm library build took
+10.01 seconds.
+The tests exposed schema-reset and planner-shortcut differences before broader
+component checks. These timings separate compilation from execution and do not
+claim equivalent coverage to native recovery tests. See the
+[disabled-index record](collations.md#disabled-index-planning-state).

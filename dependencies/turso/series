@@ -129,3 +129,4 @@
 0128-capi-propagate-collation-errors-and-encode-utf16.patch
 0129-capi-select-collation-registrations-by-encoding.patch
 0130-bind-schema-collations-per-connection.patch
+0131-retain-disabled-index-planning-state.patch

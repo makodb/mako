@@ -418,3 +418,15 @@ index disabling after a missing collation. The final source passes 270 logical
 models, twelve frontend C API/model tests, 1,910 core tests with nine existing
 ignores, twenty binding tests and strict binding lint. Native collation
 qualification remains open. See the [schema-collation record](../../docs/testing/turso-sql/collations.md#connection-specific-schema-collations).
+
+
+Patch 0131 keeps disabled-index planning state per connection and loaded index
+object. Schema reload clears it; callback registration and unrelated local DDL
+do not. Compilation retries with remaining access paths and preserves SQLite's
+count and unique lookup exceptions. The 131-patch series reconstructs
+`d7f0960f4687c24591fffcde1d825513b621b63b`. All 137 C model comparisons match
+SQLite, including 24 new cases and the two failures retained at patch 0130.
+See the [disabled-index evidence](../../docs/testing/turso-sql/collations.md#disabled-index-planning-state).
+The final tree also passes core, binding, logical-model, production-adapter
+model and lint checks. All 24 new comparisons pass on standalone Turso. Native
+Mako collation qualification remains separate.

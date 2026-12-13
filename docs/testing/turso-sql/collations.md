@@ -409,3 +409,57 @@ fetched at this checkpoint; `5f36c3724663a60540a3df29ffc55f6249da082b` was alrea
 an ancestor, so no merge was required. The [evidence manifest](collations-logs.sha256)
 includes the unsuccessful builds and fixture setup, the before/after comparisons,
 component checks and exported source identities.
+
+
+## Disabled index planning state
+
+Patch 0131 matches SQLite's persistent planning failure after an index needs an
+unregistered collation. The state belongs to the connection and the loaded index
+object. It uses weak references, so it neither retains old schema objects nor
+changes the catalog shared with another connection. An unrelated local DDL can
+copy the schema container without clearing the index's state. Replacing the
+index object on reload or recreation clears it. A planning failure does not
+itself force a schema refresh. Registering a callback later leaves the index
+disabled for ordinary planning, but writes still maintain it.
+
+Preparation retries after disabling the affected index, within SQLite's
+25-retry limit. The optimizer retains SQLite's count and single-table unique
+lookup exceptions. A forced index prevents the unique lookup shortcut.
+`NOT INDEXED` still permits secondary indexes on WITHOUT ROWID tables.
+
+All 137 C cases match the pinned SQLite reference through the production SQL
+adapter over `MemoryBackend`, in 5.11 seconds of model execution. The 24 new
+cases cover ordinary and unique secondary indexes, WITHOUT ROWID primary keys
+with and without another index, each registration encoding, connection isolation,
+count, point and range queries, hints, writes, local and peer DDL, schema reads,
+and reopening. All 24 fail on the previous frontend. The two failures retained
+in patch 0130's connection fixture now pass.
+
+The first implementation cleared state on any schema-container replacement.
+Twelve new cases exposed its premature reset after DDL. Binding state to the
+index object and separating planning errors from schema lookup retries fixed
+those cases. Expanded tests then exposed the unique lookup and NOT INDEXED
+exceptions. These failed comparisons and a compile error remain in the evidence;
+no fixture expectations were changed to accept the implementation's output.
+
+The 131-patch series reconstructs
+`d7f0960f4687c24591fffcde1d825513b621b63b`. Native Mako collation qualification
+and attachment-specific checks remain open. The existing frozen reader restart
+failure is unchanged. Mainline `5f36c3724663a60540a3df29ffc55f6249da082b` was
+already an ancestor at this checkpoint, so no merge was needed.
+
+
+The first core check passed 1,909 behavioral tests but rejected the size of the
+new retry error. Its name now uses `Box<str>` without spare string capacity,
+keeping the existing 40-byte error bound. The corrected source passes all 1,910
+core tests and twenty binding tests, with the same nine existing core ignores.
+
+The corrected frontend also passes all 270 logical-model tests and twelve
+frontend C API/model tests. The logical tests took 26.19 seconds; the complete
+record includes compilation separately. The component census is unchanged.
+
+The final build passes all 137 production-adapter C comparisons, covering 977
+observations in 5.11 seconds, plus eight adapter and six C API/model Rust tests.
+All 24 new C cases also match SQLite on standalone Turso. Strict binding Clippy
+passes. `sql-disabled-index-integration-01.json` binds these checks to the final
+source tree. No native Mako service was started for this batch.
