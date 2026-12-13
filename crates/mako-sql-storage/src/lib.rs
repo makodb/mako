@@ -7,16 +7,20 @@
 #![forbid(unsafe_code)]
 
 mod capacity;
+mod catalog_writer;
 mod codec;
 mod database;
 mod integrity;
 mod payload;
 mod rebuild;
+mod record_writer;
 mod tree;
 
 pub use capacity::{PageUsage, MAX_PAGE_COUNT};
+pub use catalog_writer::CatalogWriter;
 pub use codec::MAX_RECORD_BYTES;
 pub use database::{AutoVacuum, Database, ImportFormat, ImportTree, JournalPolicy, Kind, Tree};
+pub use record_writer::RecordWriter;
 pub use tree::{Record, RecordStream, Seek};
 
 /// Globally unique within the database, even across failed or rolled-back work.

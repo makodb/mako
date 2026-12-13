@@ -40,3 +40,13 @@ dff486ce73251883b5f71d3a883af74ceae45b0fc9bd78604a678f3a7f951fa7  /workspace/bui
 bebb6901a00b62a74fbd07e1b927cbc6a7b8af243e53713a5bf51bd5d1ec141d  /workspace/build_sql/cold-artifacts/sql-import-stream-before-02/command.log
 f8a296c86973548222148ed376ce630da3cc88e00d76dbdcb246c5f002c66813  /workspace/build_sql/cold-artifacts/sql-import-stream-before-03/command.log
 58ecb0b54f7996c696e6a3f1a5b63faf3ac8e935eeca768579450e633be2060d  /workspace/build_sql/cold-artifacts/sql-import-stream-before-04/command.log
+9c236d982a8ed1e39f99bca18c85875a4fd4db44f9db47e72599a0002c8689f1  /build/logs/sql-record-writer-focused-01.json
+2d7a829cb309d4852372853c29cec16d03e3e9520528897c93e55ba6fb9183b1  /workspace/build_sql/cold-artifacts/sql-record-writer-focused-01/command.log
+c95bd173e780f8bd56d429173ef7b2eb941d41a71523fb4024a90e18d87a5b58  /build/logs/sql-record-writer-focused-02.json
+add85dbba83f1643ede00e54fa3aea8b358346e8f8f5feb9c88ee2877640273e  /workspace/build_sql/cold-artifacts/sql-record-writer-focused-02/command.log
+106a24ac5e35c3e6929fe9cbc5946be8f819b6c34b098aa00a9364a28c17061b  /build/logs/sql-catalog-writer-focused-01.json
+458e59d3e1f5628b66409ca430aae81789bfa473a152e0704be2747a25448ea4  /workspace/build_sql/cold-artifacts/sql-catalog-writer-focused-01/command.log
+e8341d5a996746e5f2fc332d4b5ad1dc768c74467cd2efddfeb89284ae0f9a29  /build/logs/sql-record-writer-components-01.json
+73f639620b579f6bb66bf54297fa6b23dea11b6e7686f079ef0786e1e498985e  /workspace/build_sql/cold-artifacts/sql-record-writer-components-01/command.log
+6e6e0a13339149f79339c58df47ebd8773d7f0470038260a58c869bd25e65839  /build/logs/sql-backup-api-components-01.json
+d6287a36a72e34b1e6a93c756249039a6feecd671669e3271143467f17a0db8c  /workspace/build_sql/cold-artifacts/sql-backup-api-components-01/command.log

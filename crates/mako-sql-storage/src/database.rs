@@ -125,6 +125,32 @@ impl Database {
         cookies: &[(u32, i64)],
         mut source: impl FnMut(i64, &mut S) -> Result<Option<crate::Record>, S::Error>,
     ) -> Result<(), S::Error> {
+        let mut writer = self.begin_replace_contents(store, trees, format, cookies)?;
+        let result = (|| {
+            for tree in trees {
+                for _ in 0..tree.records {
+                    let record = source(tree.id, store)?.ok_or(Error::Invalid(
+                        "record source is shorter than its declared count",
+                    ))?;
+                    writer.push(store, tree.id, record)?;
+                }
+                if source(tree.id, store)?.is_some() {
+                    return Err(Error::Invalid("record source exceeds its declared count"));
+                }
+                writer.finish_tree(store, tree.id)?;
+            }
+            writer.finish(store)
+        })();
+        result.map_err(|error| writer.fail(store, error))
+    }
+
+    pub(crate) fn prepare_replace_contents<S: Write>(
+        &self,
+        store: &mut S,
+        trees: &[ImportTree],
+        format: ImportFormat,
+        cookies: &[(u32, i64)],
+    ) -> Result<(), S::Error> {
         if !valid_page_size(format.page_size) {
             return Err(Error::Invalid("SQLite format page size"));
         }
@@ -193,8 +219,6 @@ impl Database {
                 .map_err(Error::Backend)?;
             for tree in trees {
                 self.tree(tree.id).create(store, tree.kind)?;
-                self.tree(tree.id)
-                    .replace_records(store, tree.records, |store| source(tree.id, store))?;
             }
             for &(cookie, value) in cookies {
                 self.write_cookie(store, cookie, value)?;

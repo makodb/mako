@@ -131,6 +131,15 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Resumable tree and catalog writers now stage records across calls under one undo
+mark. Cancellation or a later failure restores all earlier batches and metadata.
+The affected component run passes 172 tests and strict owned-code lint without
+starting Mako. Ten of those tests cover the unintegrated full-copy backup API
+draft. Next, expose the resumable writer through the frontend contract and wire
+bounded backup steps, with source-change detection and correct progress. Native
+qualification follows that consumer. The existing full-copy draft still rejects
+small positive step budgets.
+
 The [catalog-transfer prerequisite](../testing/turso-sql/catalog-transfer.md)
 exports stored root metadata without parsing SQL and replaces raw records inside
 the destination's admitted transaction. Seven focused production-adapter mock

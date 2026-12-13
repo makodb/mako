@@ -1109,6 +1109,9 @@ mod rebuild;
 #[path = "support/import.rs"]
 mod import;
 
+#[path = "support/record_writer.rs"]
+mod record_writer;
+
 #[test]
 fn sqlite_format_v5_reads_page_metadata_without_changing_catalog() {
     let (mut s, db, tree) = setup();

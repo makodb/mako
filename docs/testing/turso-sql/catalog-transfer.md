@@ -43,7 +43,29 @@ The default adapter mock commands now include library unit tests. This caught a
 stale C API fixture using the previous format-4 header; the fixture now supplies
 the current format-5 header. Production decoding remains unchanged.
 
-The next step is the backup lifecycle, including bounded steps, destination
+The storage importer now also exposes `Tree::begin_replace_records` and
+`Database::begin_replace_contents`. Their writers accept records across calls,
+retain the unfinished tree path and keep a private undo mark until completion.
+Each batch stages payloads and completed nodes. Cancellation, short or excess
+input, an unexpected tree or a destination failure restores the previous image,
+including trees completed in earlier batches. The caller must finish or cancel
+the writer, or roll back its transaction, before publishing or using the
+destination. Dropping the storage writer alone cannot undo its borrowed store.
+The existing whole-catalog importer uses this same implementation.
+
+Six new storage tests cover resumed construction across tree heights, retained
+readers, cancellation, tree order, record counts and failed cleanup. Existing
+failure injection covers every destination write through the new implementation.
+The first new test run supplied the wrong expected tree kind to integrity
+checking; the corrected fixture and all four tree-writer tests pass. Both catalog
+writer tests and the six existing import/export tests pass. The component run
+`sql-record-writer-components-01` passes 172 tests and strict owned SQL, C API and
+storage lint in 74.23 seconds. This includes the ten unintegrated backup API tests;
+it does not qualify that API as complete. The installed frontend still contains
+its backup draft over the maintained 142-patch series.
+
+The next step is to connect the resumable writer to the backup lifecycle,
+including bounded steps, destination
 ownership, source-change handling, cleanup and error propagation. A retained
 source view across all steps is insufficient: SQLite releases source locks
 between steps and distinguishes updates from the source connection from external
@@ -56,7 +78,7 @@ Allocation-failure coverage, incremental transfer, native integration and full
 SQLite compatibility remain open. This change does not introduce a pager as
 authoritative Mako storage or a second transaction manager.
 
-The final component run passes seven import/export unit tests, 45 SQL adapter
+The initial 142-patch component run passes seven import/export unit tests, 45 SQL adapter
 model tests, four C API unit tests, 15 C API model tests, 83 storage integration
 tests and two storage unit tests. Strict owned-code lint passes. The source
 guard stayed unchanged throughout the run. Patch 0142 contains the frontend

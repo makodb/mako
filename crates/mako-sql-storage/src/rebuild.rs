@@ -16,33 +16,20 @@ impl Tree {
         count: u64,
         mut source: impl FnMut(&mut S) -> Result<Option<Record>, S::Error>,
     ) -> Result<(), S::Error> {
-        atomic(store, |store| {
-            let old = self.load(store)?;
-            let replacement = Root {
-                format: 3,
-                tree: *self,
-                kind: old.kind,
-                generation: fresh(store)?,
-                bytes: 0,
-            };
-            replacement.store_metadata(store)?;
-            let mut builder = Builder {
-                source: &mut source,
-                destination: &replacement,
-            };
-            builder.node(store, ROOT, count, height(count))?;
-            if (builder.source)(store)?.is_some() {
+        let mut writer = self.begin_replace_records(store, count)?;
+        let result = (|| {
+            while writer.remaining() != 0 {
+                let record = source(store)?.ok_or(Error::Invalid(
+                    "record source is shorter than its declared count",
+                ))?;
+                writer.push(store, record)?;
+            }
+            if source(store)?.is_some() {
                 return Err(Error::Invalid("record source exceeds its declared count"));
             }
-            self.retire(store, &old)?;
-            let size = self.database.page_size(store)?.unwrap_or(4096);
-            let current = self.load(store)?;
-            self.database.resize_allocation(
-                store,
-                crate::capacity::pages(old.bytes, size)?,
-                crate::capacity::pages(current.bytes, size)?,
-            )
-        })
+            writer.finish(store)
+        })();
+        result.map_err(|error| writer.fail(store, error))
     }
 
     /// Repack records into a balanced, densely occupied tree with a new generation.
@@ -127,13 +114,13 @@ fn maximum(height: usize) -> u64 {
     count
 }
 
-fn height(count: u64) -> usize {
+pub(crate) fn height(count: u64) -> usize {
     (0..MAX_DEPTH)
         .find(|h| count <= maximum(*h))
         .expect("saturating capacity reaches u64::MAX")
 }
 
-fn children(count: u64, height: usize, root: bool) -> u64 {
+pub(crate) fn children(count: u64, height: usize, root: bool) -> u64 {
     // With c children, c-1 separators belong to this node. Choose the fewest
     // children that can hold the remaining records, respecting minimum arity.
     (count / (maximum(height - 1) + 1) + 1).max(if root { 2 } else { DEGREE as u64 })

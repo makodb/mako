@@ -260,3 +260,91 @@ fn export_rejects_missing_catalog_and_invalid_root_identity_without_writes() {
         assert!(store.writes.is_empty());
     }
 }
+
+#[test]
+fn catalog_writer_resumes_tables_and_indexes_without_comparisons() {
+    let (mut store, database) = original();
+    let mut retained = store.clone();
+    let (roots, records) = inputs(600);
+    let mut writer = database
+        .begin_replace_contents(
+            &mut store,
+            &roots,
+            ImportFormat {
+                page_size: 512,
+                auto_vacuum: AutoVacuum::Incremental,
+            },
+            &[(1, 101)],
+        )
+        .unwrap();
+    for tree in &roots {
+        for batch in records[&tree.id].chunks(13) {
+            for record in batch {
+                writer.push(&mut store, tree.id, record.clone()).unwrap();
+            }
+            assert_eq!(database.read_cookie(&mut retained, 1).unwrap(), 100);
+        }
+        writer.finish_tree(&mut store, tree.id).unwrap();
+    }
+    writer.finish(&mut store).unwrap();
+    assert!(store.marks.is_empty());
+    assert_eq!(database.export_trees(&mut store).unwrap(), roots);
+    for (id, expected) in records {
+        let mut stream = RecordStream::default();
+        let mut actual = Vec::new();
+        while let Some(record) = stream.next(&database.tree(id), &mut store).unwrap() {
+            actual.push(record);
+        }
+        assert_eq!(actual, expected);
+    }
+    let kinds: Vec<_> = roots.iter().map(|tree| (tree.id, tree.kind)).collect();
+    database
+        .integrity_check(
+            &mut store,
+            &kinds,
+            |id, a, b| Ok(if id == 17 { b.cmp(a) } else { a.cmp(b) }),
+            |_, _| Ok(()),
+        )
+        .unwrap();
+}
+
+#[test]
+fn catalog_writer_cancel_and_protocol_errors_restore_completed_trees_and_metadata() {
+    for mode in ["cancel", "short", "order", "unfinished"] {
+        let (mut store, database) = original();
+        let outer = store.savepoint().unwrap();
+        let before = store.rows.clone();
+        let (roots, mut records) = inputs(16);
+        let mut writer = database
+            .begin_replace_contents(
+                &mut store,
+                &roots,
+                ImportFormat {
+                    page_size: 512,
+                    auto_vacuum: AutoVacuum::Full,
+                },
+                &[(1, 101)],
+            )
+            .unwrap();
+        writer.finish_tree(&mut store, 1).unwrap();
+        writer
+            .push(&mut store, 17, records.get_mut(&17).unwrap().remove(0))
+            .unwrap();
+        match mode {
+            "cancel" => writer.cancel(&mut store).unwrap(),
+            "short" => assert!(matches!(
+                writer.finish_tree(&mut store, 17),
+                Err(Error::Invalid(_))
+            )),
+            "order" => assert!(matches!(
+                writer.push(&mut store, 42, records.get_mut(&42).unwrap().remove(0)),
+                Err(Error::Invalid(_))
+            )),
+            _ => assert!(matches!(writer.finish(&mut store), Err(Error::Invalid(_)))),
+        }
+        assert_eq!(store.rows, before, "{mode}");
+        assert_eq!(store.marks.len(), 1);
+        writer.cancel(&mut store).unwrap();
+        store.release(outer).unwrap();
+    }
+}
