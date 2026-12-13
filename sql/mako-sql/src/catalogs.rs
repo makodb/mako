@@ -111,6 +111,7 @@ impl Session {
                 ))
             }
         };
+        snapshot::inherit_images(state, &mut writer, &aliases);
         state.source = Source::Active(writer);
         for (id, alias) in aliases {
             state.catalog(id).alias = Some(alias);

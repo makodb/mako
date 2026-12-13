@@ -22,6 +22,112 @@ fn publication_receipt_matches_a_fresh_native_catalog_capture() {
 }
 
 #[test]
+fn retained_backup_source_preserves_progress_and_refreshes_after_cursor_close() {
+    retained_backup_source(mako_sql::JournalPolicy::Wal);
+}
+
+#[test]
+fn retained_rollback_backup_source_preserves_progress_across_local_completion() {
+    retained_backup_source(mako_sql::JournalPolicy::Rollback);
+}
+
+fn retained_backup_source(policy: mako_sql::JournalPolicy) {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let source_db = Database::new(backend.clone(), 1, [129; 16]);
+    let destination_db = Database::new(backend, 1, [130; 16]);
+    source_db.initialize_with_policy(policy).unwrap();
+    destination_db.initialize().unwrap();
+    let source = source_db.connect().unwrap();
+    let destination = destination_db.connect().unwrap();
+    source.execute("CREATE TABLE t(v INTEGER UNIQUE,b BLOB); INSERT INTO t VALUES(42,zeroblob(20000)),(9,x'00')").unwrap();
+    let pages = integers(&source, "PRAGMA page_count")[0][0] as u32;
+    for mode in [
+        "read-commit",
+        "read-rollback",
+        "local-commit",
+        "start-retained-write",
+        "successor",
+        "foreign-retained",
+        "foreign-close",
+    ] {
+        if policy == mako_sql::JournalPolicy::Rollback && mode.starts_with("foreign") {
+            continue;
+        }
+        source
+            .execute("UPDATE t SET v=42 WHERE rowid=1; BEGIN")
+            .unwrap();
+        if mode == "start-retained-write" {
+            source.execute("UPDATE t SET v=43 WHERE rowid=1").unwrap();
+        }
+        let mut reader = source.prepare("SELECT v FROM t ORDER BY rowid").unwrap();
+        assert!(matches!(
+            reader.step().unwrap(),
+            turso_core::StepResult::Row
+        ));
+        if mode == "start-retained-write" {
+            source.execute("COMMIT").unwrap();
+        }
+        let mut backup = Backup::new(
+            destination.frontend().clone(),
+            "main",
+            source.frontend().clone(),
+            "main",
+        )
+        .unwrap();
+        assert!(matches!(backup.step(2).unwrap(), BackupStep::More));
+        if mode == "read-rollback" {
+            source.execute("ROLLBACK").unwrap();
+        } else if mode != "start-retained-write" {
+            if mode == "local-commit" {
+                source.execute("UPDATE t SET v=43 WHERE rowid=1").unwrap();
+            }
+            source.execute("COMMIT").unwrap();
+        }
+        if mode == "successor" {
+            source.execute("UPDATE t SET v=43 WHERE rowid=1").unwrap();
+        }
+        if mode.starts_with("foreign") {
+            let other = source_db.connect().unwrap();
+            other.execute("UPDATE t SET v=43 WHERE rowid=1").unwrap();
+        }
+        assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+        assert_eq!(backup.remaining(), pages - 3, "{mode}");
+        let close_early = mode == "foreign-close" || mode == "start-retained-write";
+        let mut reader = Some(reader);
+        if close_early {
+            drop(reader.take());
+            assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+            assert_eq!(
+                backup.remaining(),
+                if mode == "foreign-close" {
+                    pages - 1
+                } else {
+                    pages - 4
+                },
+                "{mode}"
+            );
+        }
+        assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+        backup.finish().unwrap();
+        let expected = if matches!(mode, "read-commit" | "read-rollback" | "foreign-retained") {
+            51
+        } else {
+            52
+        };
+        assert_eq!(
+            integers(&destination, "SELECT sum(v) FROM t"),
+            [vec![expected]],
+            "{mode}"
+        );
+        assert_eq!(
+            query(&destination, "PRAGMA integrity_check"),
+            [vec![json!("ok")]]
+        );
+        drop(reader);
+    }
+}
+
+#[test]
 fn local_backup_updates_preserve_progress_but_foreign_interleaving_restarts() {
     let backend = Arc::new(support::Cluster::new_sql());
     let source_db = Database::new(backend.clone(), 1, [125; 16]);

@@ -171,8 +171,15 @@ The 28-case SQLite oracle, 26 backup model tests, 104 affected component tests,
 strict owned lint and four fresh native histories pass. The native cases cover
 both WAL and rollback-journal sources, local/external changes and reopen.
 
-Compatibility remains partial. Next implement retained-source provenance, then
-native/TEMP endpoints and deserialization.
+The adapter now preserves image identities when a source transaction finishes
+with an open cursor, including its committed overlay and later certified
+successors. Foreign writes remain invisible until the held source view ends;
+recapturing the changed source restarts the backup. The 16-case SQLite comparison,
+29 backup API model tests, 107 affected component tests and four fresh native
+histories pass. This change uses the existing 145-patch frontend.
+
+Compatibility remains partial. Next implement native/TEMP backup endpoints and
+deserialization.
 Large records are buffered and staged
 as complete records; copied-byte budgets do not bound all storage I/O yet.
 Provider allocation counts are not physical SQLite page counts. Async retries,

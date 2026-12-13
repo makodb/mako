@@ -506,6 +506,140 @@ fn backup_bounded_external_same_size_update_restarts_from_the_new_image() {
 }
 
 #[test]
+fn backup_retained_source_preserves_progress_across_transaction_completion() {
+    for mode in [
+        "read-commit",
+        "read-rollback",
+        "local-commit",
+        "start-retained",
+        "start-retained-write",
+        "foreign-retained",
+        "read-close",
+        "successor",
+    ] {
+        let pair = Pair::new(false);
+        let pages = scalar(pair.source, c"PRAGMA page_count");
+        execute(pair.source, "BEGIN");
+        if mode == "start-retained-write" {
+            execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7");
+        }
+        let reader = prepare(pair.source, c"SELECT v FROM t ORDER BY rowid");
+        assert_eq!(unsafe { sqlite::sqlite3_step(reader) }, sqlite::SQLITE_ROW);
+        if mode.starts_with("start-retained") {
+            execute(pair.source, "COMMIT");
+        }
+        let backup = BackupHandle::new(&pair);
+        assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+        if mode == "read-rollback" {
+            execute(pair.source, "ROLLBACK");
+        } else if !mode.starts_with("start-retained") {
+            if mode == "local-commit" {
+                execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7");
+            }
+            execute(pair.source, "COMMIT");
+        }
+        if mode == "successor" {
+            execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7");
+        }
+        if mode == "foreign-retained" {
+            let other = open(c"model-backup-source", sqlite::SQLITE_OPEN_READWRITE);
+            execute(other, "UPDATE t SET v=43 WHERE rowid=-7");
+            assert_eq!(unsafe { sqlite::sqlite3_close(other) }, sqlite::SQLITE_OK);
+        }
+        let close_early = mode == "read-close" || mode.starts_with("start-retained");
+        if close_early {
+            assert_eq!(
+                unsafe { sqlite::sqlite3_finalize(reader) },
+                sqlite::SQLITE_OK
+            );
+        }
+        assert_eq!(backup.step(1), sqlite::SQLITE_OK, "{mode}");
+        assert_eq!(backup.counters(), (pages - 3, pages), "{mode}");
+        // Completion is unnecessary here: source writes deliberately stale the
+        // model's destination attempt. Verify the held source image before
+        // cancellation, and leave native tests to qualify independent commits.
+        let expected = if matches!(mode, "local-commit" | "start-retained-write" | "successor") {
+            52
+        } else {
+            51
+        };
+        assert_eq!(
+            scalar(pair.source, c"SELECT sum(v) FROM t"),
+            expected,
+            "{mode}"
+        );
+        assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+        assert_eq!(scalar(pair.destination, c"SELECT x FROM old"), 99);
+        if !close_early {
+            assert_eq!(
+                unsafe { sqlite::sqlite3_finalize(reader) },
+                sqlite::SQLITE_OK
+            );
+        }
+    }
+}
+
+#[test]
+fn backup_retained_source_restarts_only_after_releasing_its_old_image() {
+    let pair = Pair::new(false);
+    let pages = scalar(pair.source, c"PRAGMA page_count");
+    execute(pair.source, "BEGIN");
+    let reader = prepare(pair.source, c"SELECT v FROM t ORDER BY rowid");
+    assert_eq!(unsafe { sqlite::sqlite3_step(reader) }, sqlite::SQLITE_ROW);
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    execute(pair.source, "COMMIT");
+    let other = open(c"model-backup-source", sqlite::SQLITE_OPEN_READWRITE);
+    execute(other, "UPDATE t SET v=43 WHERE rowid=-7");
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 3, pages));
+    assert_eq!(scalar(pair.source, c"SELECT sum(v) FROM t"), 51);
+    assert_eq!(
+        unsafe { sqlite::sqlite3_finalize(reader) },
+        sqlite::SQLITE_OK
+    );
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 1, pages));
+    backup.complete_after_model_conflict(pair.destination);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 52);
+    assert_eq!(unsafe { sqlite::sqlite3_close(other) }, sqlite::SQLITE_OK);
+}
+
+#[test]
+fn backup_retained_source_keeps_its_identity_when_another_catalog_is_attached() {
+    let mut pair = Pair::new(false);
+    let attached = Database::new(pair.backend.clone(), 1, [65; 16]);
+    attached.initialize().unwrap();
+    pair._source_registration
+        .configure_attachment("backup-aux", &attached)
+        .unwrap();
+    let old = std::mem::replace(&mut pair.source, std::ptr::null_mut());
+    assert_eq!(unsafe { sqlite::sqlite3_close(old) }, sqlite::SQLITE_OK);
+    pair.source = open(c"model-backup-source", sqlite::SQLITE_OPEN_READWRITE);
+    let pages = scalar(pair.source, c"PRAGMA page_count");
+    execute(pair.source, "BEGIN");
+    let reader = prepare(pair.source, c"SELECT v FROM t ORDER BY rowid");
+    assert_eq!(unsafe { sqlite::sqlite3_step(reader) }, sqlite::SQLITE_ROW);
+    execute(pair.source, "COMMIT");
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    execute(
+        pair.source,
+        "ATTACH 'backup-aux' AS aux; SELECT count(*) FROM aux.sqlite_schema",
+    );
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 3, pages));
+    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 51);
+    assert_eq!(
+        unsafe { sqlite::sqlite3_finalize(reader) },
+        sqlite::SQLITE_OK
+    );
+}
+
+#[test]
 fn backup_bounded_local_updates_preserve_progress_and_refresh_copied_records() {
     let pair = Pair::new(false);
     let pages = scalar(pair.source, c"PRAGMA page_count");

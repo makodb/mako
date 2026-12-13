@@ -240,3 +240,35 @@ The installed 145-patch frontend reconstructs commit
 ancestor at `5f36c3724663a60540a3df29ffc55f6249da082b`. Retained-source provenance,
 native/TEMP endpoints, bounded I/O, async/allocation failure and deserialization
 remain open; this checkpoint does not establish full SQLite compatibility.
+
+## Retained source identities
+
+The adapter now carries each catalog's immutable image identity through retained
+readers and certified successor transactions. Read-only commit or rollback keeps
+the original identity. A known write commit uses its physical publication receipt
+when available. Otherwise, the original view plus its committed overlay gets a
+local identity that transfers only through an exact alias successor. The model's
+successor case exercises this fallback because its receipt is unavailable for
+inherited aliases. Every snapshot request still checks read authority; identity
+does not grant access or keep a lease alive.
+
+The SQLite comparison covers eight cursor lifecycles under each journal policy.
+The original adapter failed the first case: completing a read transaction while
+its cursor remained open restarted at one copied unit instead of advancing from
+two to three. The corrected C API matrix preserves progress across commit,
+rollback, local updates, backup starting on an already retained view and cursor
+close. Separate cases cover adding another catalog and foreign writes. The latter
+keeps the old image while its cursor is open, then restarts after cursor close.
+
+All 29 backup model tests pass in 1.38 seconds after compilation. The affected
+component gate passes 107 SQL/C API tests and strict owned lint. Four fresh native
+RocksDB histories pass, covering both journal policies, committed overlays,
+source refresh, final backup contents and integrity, local/foreign publication
+tracking, and repeated schema successors. Native cases complete independent
+catalog writes without the model's conservative store-wide conflict. The source
+guards remained unchanged. No frontend or shared KV/runtime contract changed.
+
+Mainline was fetched and remains an ancestor at
+`5f36c3724663a60540a3df29ffc55f6249da082b`. The frontend remains at patch 0145.
+Native/TEMP endpoints, bounded large-record I/O, async/allocation failures and
+deserialization remain open.

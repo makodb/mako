@@ -14,7 +14,7 @@ mod journal;
 #[path = "page_size.rs"]
 mod page_size;
 #[path = "snapshot.rs"]
-mod snapshot;
+pub(crate) mod snapshot;
 #[path = "vacuum.rs"]
 mod vacuum;
 use crate::cursor::Cursor;
@@ -599,6 +599,7 @@ impl Session {
         // Publish connection state only after admission and all private marks
         // succeed. Refusal preserves an earlier reader and completed lease.
         let selected = writer.alias().clone();
+        snapshot::inherit_images(state, &mut writer, &aliases);
         state.source = Source::Active(writer);
         for (id, alias) in aliases {
             state.catalog(id).alias = Some(alias);
@@ -889,8 +890,11 @@ impl Session {
                     })?;
             }
         }
+        if keep {
+            snapshot::prepare_retention(&mut state)?;
+        }
         let publications = if publish {
-            snapshot::track_publications(&mut state)?
+            snapshot::track_publications(&mut state, keep)?
         } else {
             Vec::new()
         };
@@ -907,13 +911,18 @@ impl Session {
             }
             Source::Active(writer) if keep => {
                 let alias = writer.alias().clone();
+                let images = writer.images;
                 let completed = if publish {
                     writer.session.commit_retaining()
                 } else {
                     writer.session.rollback_retaining()
                 };
                 if let Some(session) = completed.reader {
-                    state.source = Source::Retained(Reader { session, alias });
+                    state.source = Source::Retained(Reader {
+                        session,
+                        alias,
+                        images,
+                    });
                 }
                 completed.result
             }
@@ -925,8 +934,13 @@ impl Session {
                 }
             }
         };
+        let generation = state.generation;
         for publication in publications {
-            publication.complete(publish && result.is_ok());
+            let reader = match &mut state.source {
+                Source::Retained(reader) => Some(reader),
+                _ => None,
+            };
+            publication.complete(publish && result.is_ok(), reader, generation);
         }
         if !publish || result.is_err() {
             for observer in rollback_observers {

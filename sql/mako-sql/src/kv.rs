@@ -20,6 +20,7 @@ impl std::error::Error for Failure {}
 
 pub(crate) struct Writer {
     pub session: StagedSession,
+    pub images: crate::session::snapshot::Images,
     pub table: u64,
     pub maximum_pages: u32,
     alias: Option<CatalogAlias>,
@@ -29,11 +30,13 @@ pub(crate) struct Writer {
 pub(crate) struct Reader {
     pub session: RetainedSession,
     pub alias: CatalogAlias,
+    pub images: crate::session::snapshot::Images,
 }
 impl Writer {
     pub fn new(session: StagedSession, table: u64) -> Self {
         Self {
             session,
+            images: Default::default(),
             table,
             maximum_pages: mako_sql_storage::MAX_PAGE_COUNT,
             alias: None,

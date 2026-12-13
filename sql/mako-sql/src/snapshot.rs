@@ -1,17 +1,62 @@
 //! Snapshot identity without retaining a source transaction between backup steps.
 use super::{ReadStamp, Session, Source, State, View};
-use crate::kv::{kv_error, Failure};
-use mako_kv::{CatalogPublication, CatalogSnapshot};
+use crate::kv::{kv_error, Failure, Reader, Writer};
+use mako_kv::{CatalogAlias, CatalogPublication};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use turso_core::storage::logical::{CatalogChange, CatalogChanges, SnapshotIdentity};
 
-#[derive(PartialEq, Eq)]
-enum Key {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Key {
     Captured(mako_kv::CatalogSnapshot),
     // A completed view may include its original writer's committed overlay.
-    // Its exact local identity remains useful while the caller holds that view;
-    // do not claim equivalence with a newly captured native base.
+    // Used when no physical publication receipt can certify the committed
+    // overlay. It can transfer only through an exact retained-alias successor.
     Retained(ReadStamp),
+}
+
+/// Immutable image identities, indexed by aliases of their sole owning
+/// transaction. Active writers store the base identity, excluding private edits.
+pub(crate) type Images = BTreeMap<u64, Key>;
+
+fn base_key(writer: &mut Writer, alias: &CatalogAlias) -> mako_kv::Result<Key> {
+    if let Some(key) = writer.images.get(&alias.serial()) {
+        return Ok(key.clone());
+    }
+    let key = Key::Captured(writer.session.catalog_snapshot(alias)?);
+    writer.images.insert(alias.serial(), key.clone());
+    Ok(key)
+}
+
+pub(super) fn prepare_retention(state: &mut State) -> turso_core::Result<()> {
+    let Source::Active(writer) = &mut state.source else {
+        return Ok(());
+    };
+    for alias in state
+        .catalogs
+        .values()
+        .filter_map(|catalog| catalog.alias.as_ref())
+    {
+        if let Err(error) = base_key(writer, alias) {
+            state.error(&error);
+            return Err(kv_error(error));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn inherit_images(state: &State, writer: &mut Writer, aliases: &[(u64, CatalogAlias)]) {
+    let Source::Retained(reader) = &state.source else {
+        return;
+    };
+    for (id, alias) in aliases {
+        let old = state.catalogs[id].alias.as_ref().expect("inherited alias");
+        let image = reader
+            .images
+            .get(&old.serial())
+            .expect("retained image identity");
+        writer.images.insert(alias.serial(), image.clone());
+    }
 }
 
 pub(crate) struct Snapshot {
@@ -46,14 +91,10 @@ impl Session {
                         "snapshot identity excludes private writes",
                     ));
                 }
-                Key::Captured(
-                    writer
-                        .session
-                        .catalog_snapshot(&stamp.alias)
-                        .map_err(|error| mako_sql_storage::Error::Backend(Failure::Kv(error)))?,
-                )
+                base_key(writer, &stamp.alias)
+                    .map_err(|error| mako_sql_storage::Error::Backend(Failure::Kv(error)))?
             }
-            View::Retained(_) => Key::Retained(stamp.clone()),
+            View::Retained(reader) => reader.images[&stamp.alias.serial()].clone(),
         };
         Ok(Snapshot {
             backend: self.database.backend.clone(),
@@ -69,7 +110,7 @@ pub(super) struct Changes {
 }
 #[derive(Default)]
 struct History {
-    chain: Option<(CatalogSnapshot, CatalogSnapshot)>,
+    chain: Option<(Key, Key)>,
     restart: bool,
 }
 impl Changes {
@@ -101,10 +142,7 @@ impl CatalogChanges for Tracker {
             if !Arc::ptr_eq(&snapshot.backend, &self.backend) {
                 return None;
             }
-            match &snapshot.key {
-                Key::Captured(key) => Some(key.clone()),
-                Key::Retained(_) => None,
-            }
+            Some(snapshot.key.clone())
         };
         match (history.chain, token(previous), token(current)) {
             (Some((before, after)), Some(previous), Some(current))
@@ -120,21 +158,40 @@ impl CatalogChanges for Tracker {
 pub(super) struct Publication {
     observers: Vec<Arc<Changes>>,
     receipt: Option<Arc<dyn CatalogPublication>>,
+    alias: CatalogAlias,
+    before: Option<Key>,
+    modified: bool,
 }
 impl Publication {
-    pub fn complete(self, committed: bool) {
+    pub fn complete(self, committed: bool, reader: Option<&mut Reader>, generation: u64) {
         if !committed {
             return;
         }
-        // A proof failure cannot change an already known commit outcome.
-        // It merely forces the backup to restart from its next certified view.
-        let link = self.receipt.as_ref().and_then(|receipt| {
-            receipt
-                .committed()
-                .ok()
-                .flatten()
-                .map(|after| (receipt.base().clone(), after))
-        });
+        // A proof failure cannot change an already known commit outcome. A
+        // retained reader still proves its original image plus its own writes;
+        // give that image a local identity if no physical receipt is available.
+        let mut after = self
+            .receipt
+            .as_ref()
+            .and_then(|receipt| receipt.committed().ok().flatten())
+            .map(Key::Captured);
+        if let Some(reader) = reader {
+            let key = if self.modified {
+                after.unwrap_or_else(|| {
+                    Key::Retained(ReadStamp {
+                        alias: self.alias.clone(),
+                        generation,
+                        staged_generation: reader.session.generation(),
+                        retained: true,
+                    })
+                })
+            } else {
+                reader.images[&self.alias.serial()].clone()
+            };
+            reader.images.insert(self.alias.serial(), key.clone());
+            after = Some(key);
+        }
+        let link = self.before.zip(after);
         for observer in self.observers {
             let mut history = observer.history.lock().expect("backup changes");
             if history.restart {
@@ -178,7 +235,10 @@ pub(super) fn rollback_observers(state: &State) -> Vec<Arc<Changes>> {
         .collect()
 }
 
-pub(super) fn track_publications(state: &mut State) -> turso_core::Result<Vec<Publication>> {
+pub(super) fn track_publications(
+    state: &mut State,
+    keep: bool,
+) -> turso_core::Result<Vec<Publication>> {
     let Source::Active(writer) = &mut state.source else {
         return Ok(Vec::new());
     };
@@ -196,7 +256,7 @@ pub(super) fn track_publications(state: &mut State) -> turso_core::Result<Vec<Pu
         catalog
             .observers
             .retain(|observer| observer.strong_count() != 0);
-        if observers.is_empty() {
+        if observers.is_empty() && !keep {
             continue;
         }
         let Some(alias) = &catalog.alias else {
@@ -209,7 +269,18 @@ pub(super) fn track_publications(state: &mut State) -> turso_core::Result<Vec<Pu
                 return Err(kv_error(error));
             }
         };
-        publications.push(Publication { observers, receipt });
+        let before = writer.images.get(&alias.serial()).cloned().or_else(|| {
+            receipt
+                .as_ref()
+                .map(|receipt| Key::Captured(receipt.base().clone()))
+        });
+        publications.push(Publication {
+            observers,
+            receipt,
+            before,
+            alias: alias.clone(),
+            modified: writer.is_modified(Some(alias)),
+        });
     }
     Ok(publications)
 }
