@@ -31,9 +31,16 @@ fn stage(value: Document) -> Document {
                     return None
                 }
                 "inputStage" => Bson::Document(stage(value.as_document().unwrap().clone())),
-                "filter" | "keyPattern" | "multiKeyPaths" | "indexBounds" | "transformBy" => {
-                    wrapped_hex(value)
-                }
+                "inputStages" => Bson::Array(
+                    value
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|child| Bson::Document(stage(child.as_document().unwrap().clone())))
+                        .collect(),
+                ),
+                "filter" | "keyPattern" | "multiKeyPaths" | "indexBounds" | "transformBy"
+                | "sortPattern" => wrapped_hex(value),
                 _ => metric(value),
             };
             Some((key, value))

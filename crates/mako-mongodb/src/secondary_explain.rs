@@ -1,21 +1,11 @@
-//! Execute a single secondary plan one work step at a time for explain.
+//! Execute secondary scans and merges one work step at a time for explain.
 //! The reported stages drive the scan, filters, projection and pagination.
 use super::*;
 use crate::explain::{Request, Verbosity};
+use crate::explain_work::Stats;
 use crate::storage::RecordRef;
 use bson::{doc, Bson};
-use std::time::{Duration, Instant};
-
-#[derive(Default)]
-struct Stats {
-    elapsed: Duration,
-    works: i64,
-    advanced: i64,
-    need_time: i64,
-    documents: i64,
-    eof: bool,
-    failed: bool,
-}
+use std::time::Instant;
 
 enum Row {
     Index(Vec<u8>, RecordRef),
@@ -24,6 +14,7 @@ enum Row {
 
 enum Kind {
     Index,
+    Merge,
     Fetch(Box<Query>),
     Skip(usize),
     Project,
@@ -36,6 +27,7 @@ struct Stage {
     specification: Document,
     child: Option<Box<Stage>>,
     stats: Stats,
+    branches: Vec<Document>,
 }
 
 impl Stage {
@@ -45,6 +37,7 @@ impl Stage {
             specification,
             child: child.map(Box::new),
             stats: Stats::default(),
+            branches: Vec::new(),
         }
     }
 
@@ -53,41 +46,47 @@ impl Stage {
     }
 
     fn work(&mut self, cursor: &mut Cursor, tx: &mut DocumentTransaction<'_>) -> Result<Step<Row>> {
-        self.stats.works += 1;
         let started = Instant::now();
         let result = self.step(cursor, tx);
-        self.stats.elapsed += started.elapsed();
-        match &result {
-            Ok(Step::Advanced(_)) => self.stats.advanced += 1,
-            Ok(Step::NeedTime) => self.stats.need_time += 1,
-            Ok(Step::Eof) => self.stats.eof = true,
-            Err(_) => self.stats.failed = true,
-        }
-        self.stats.eof |= match self.kind {
+        let eof = match self.kind {
             Kind::Index => cursor.scan.as_ref().is_some_and(Scan::exhausted),
+            Kind::Merge => cursor
+                .merge
+                .as_ref()
+                .is_some_and(crate::secondary_merge::Merge::exhausted),
             Kind::Limit(0) | Kind::Eof => true,
             _ => self.child.as_ref().is_some_and(|child| child.stats.eof),
         };
+        self.stats.record(&result, started.elapsed(), eof);
         result
     }
 
     fn step(&mut self, cursor: &mut Cursor, tx: &mut DocumentTransaction<'_>) -> Result<Step<Row>> {
-        if matches!(self.kind, Kind::Eof | Kind::Limit(0)) {
+        if self.stats.eof && matches!(self.kind, Kind::Fetch(_))
+            || matches!(self.kind, Kind::Eof | Kind::Limit(0))
+        {
             return Ok(Step::Eof);
         }
-        if matches!(self.kind, Kind::Index) {
+        if matches!(self.kind, Kind::Index | Kind::Merge) {
             let index = cursor.index.as_ref().expect("resolved explain index");
-            return Ok(
-                match cursor.scan.as_mut().expect("resolved explain scan").work(
+            let step = if matches!(self.kind, Kind::Merge) {
+                cursor
+                    .merge
+                    .as_mut()
+                    .expect("resolved explain merge")
+                    .work(tx, index)?
+            } else {
+                cursor.scan.as_mut().expect("resolved explain scan").work(
                     tx,
                     index,
                     &mut cursor.positions,
-                )? {
-                    Step::Advanced((key, record)) => Step::Advanced(Row::Index(key, record)),
-                    Step::NeedTime => Step::NeedTime,
-                    Step::Eof => Step::Eof,
-                },
-            );
+                )?
+            };
+            return Ok(match step {
+                Step::Advanced((key, record)) => Step::Advanced(Row::Index(key, record)),
+                Step::NeedTime => Step::NeedTime,
+                Step::Eof => Step::Eof,
+            });
         }
         let row = match self.child.as_mut().expect("stage input").work(cursor, tx)? {
             Step::Advanced(row) => row,
@@ -128,28 +127,14 @@ impl Stage {
                 *remaining -= 1;
                 Step::Advanced(row)
             }
-            Kind::Index | Kind::Eof => unreachable!("leaf stage handled above"),
+            Kind::Index | Kind::Merge | Kind::Eof => unreachable!("leaf stage handled above"),
         })
     }
 
     fn document(&self, cursor: &Cursor, execution: bool) -> Document {
         let mut result = self.specification.clone();
         if execution {
-            result.insert("nReturned", self.stats.advanced);
-            result.insert(
-                "executionTimeMillisEstimate",
-                self.stats.elapsed.as_millis() as i64,
-            );
-            result.insert("works", self.stats.works);
-            result.insert("advanced", self.stats.advanced);
-            result.insert("needTime", self.stats.need_time);
-            result.insert("needYield", 0i64);
-            result.insert("saveState", 0i64);
-            result.insert("restoreState", 0i64);
-            result.insert("isEOF", i32::from(self.stats.eof));
-            if self.stats.failed {
-                result.insert("failed", true);
-            }
+            self.stats.append(&mut result);
             match self.kind {
                 Kind::Index => {
                     let stats = &cursor.scan.as_ref().expect("explain scan").stats;
@@ -158,12 +143,41 @@ impl Stage {
                     result.insert("dupsTested", stats.duplicate_checks as i64);
                     result.insert("dupsDropped", stats.duplicates as i64);
                 }
+                Kind::Merge => {
+                    let (checks, dropped) = cursor
+                        .merge
+                        .as_ref()
+                        .expect("explain merge")
+                        .duplicate_counts();
+                    result.insert("dupsTested", checks);
+                    result.insert("dupsDropped", dropped);
+                }
                 Kind::Fetch(_) => {
                     result.insert("docsExamined", self.stats.documents);
                     result.insert("alreadyHasObj", 0i64);
                 }
                 _ => (),
             }
+        }
+        if matches!(self.kind, Kind::Merge) {
+            let merge = cursor.merge.as_ref().expect("explain merge");
+            let branches: Vec<Bson> = self
+                .branches
+                .iter()
+                .zip(merge.branches())
+                .map(|(specification, (scan, work))| {
+                    let mut branch = specification.clone();
+                    if execution {
+                        work.append(&mut branch);
+                        branch.insert("keysExamined", scan.stats.keys as i64);
+                        branch.insert("seeks", scan.stats.seeks as i64);
+                        branch.insert("dupsTested", scan.stats.duplicate_checks as i64);
+                        branch.insert("dupsDropped", scan.stats.duplicates as i64);
+                    }
+                    Bson::Document(branch)
+                })
+                .collect();
+            result.insert("inputStages", branches);
         }
         if let Some(child) = &self.child {
             result.insert("inputStage", child.document(cursor, execution));
@@ -173,20 +187,11 @@ impl Stage {
 }
 
 impl Cursor {
-    fn explain_plan(
+    fn explain_index_specification(
         &self,
-        skip: usize,
-        limit: Option<usize>,
-        projection: Option<&Document>,
-    ) -> Result<Stage> {
-        if self.plan_eof {
-            return Ok(Stage::new(Kind::Eof, doc! {"stage":"EOF"}, None));
-        }
-        if self.sort.is_some() || self.trial.is_some() || self.merge.is_some() {
-            return Err(Error::unsupported(
-                "explain for merge, trial or blocking-sort secondary plans is not implemented",
-            ));
-        }
+        bounds: &crate::secondary_bounds::Plan,
+        reverse: bool,
+    ) -> Result<Document> {
         let index = self.index.as_ref().expect("resolved explain index");
         let multikey_paths = index.paths.as_ref().ok_or_else(|| {
             Error::unsupported("explain requires recorded secondary multikey paths")
@@ -203,10 +208,10 @@ impl Cursor {
             "isSparse":index.spec.get_bool("sparse").unwrap_or(false),
             "isPartial":index.spec.contains_key("partialFilterExpression"),
             "indexVersion":index.spec.get_i32("v").unwrap_or(2),
-            "direction":if self.reverse {"backward"} else {"forward"},
-            "indexBounds":self.query.explain_secondary_bounds(&self.bounds, self.reverse)?,
+            "direction":if reverse {"backward"} else {"forward"},
+            "indexBounds":self.query.explain_secondary_bounds(bounds, reverse)?,
         };
-        if !self.bounds.components.iter().any(|field| field.hashed) {
+        if !bounds.components.iter().any(|field| field.hashed) {
             let paths: Document = key
                 .keys()
                 .zip(multikey_paths)
@@ -221,6 +226,24 @@ impl Cursor {
                 .collect();
             specification.insert("multiKeyPaths", paths);
         }
+        Ok(specification)
+    }
+
+    fn explain_plan(
+        &self,
+        skip: usize,
+        limit: Option<usize>,
+        projection: Option<&Document>,
+    ) -> Result<Stage> {
+        if self.plan_eof {
+            return Ok(Stage::new(Kind::Eof, doc! {"stage":"EOF"}, None));
+        }
+        if self.sort.is_some() || self.trial.is_some() {
+            return Err(Error::unsupported(
+                "explain for trial or blocking-sort secondary plans is not implemented",
+            ));
+        }
+        let index = self.index.as_ref().expect("resolved explain index");
         let bounded = self
             .query
             .secondary_index_bounds(index, 0)?
@@ -252,7 +275,24 @@ impl Cursor {
         residual.order_secondary_explain_filter(bounded.then_some(indexed.as_slice()));
         let filter = residual.explain_ordered_filter()?;
         let skip_before_fetch = residual.match_all();
-        let mut plan = Stage::new(Kind::Index, specification, None);
+        let mut plan = if let Some(merge) = &self.merge {
+            let mut stage = Stage::new(
+                Kind::Merge,
+                doc! {"stage":"SORT_MERGE", "sortPattern":merge.sort_pattern().clone()},
+                None,
+            );
+            stage.branches = merge
+                .branches()
+                .map(|(scan, _)| self.explain_index_specification(&scan.plan, merge.reverse()))
+                .collect::<Result<Vec<_>>>()?;
+            stage
+        } else {
+            Stage::new(
+                Kind::Index,
+                self.explain_index_specification(&self.bounds, self.reverse)?,
+                None,
+            )
+        };
         if skip != 0 && skip_before_fetch {
             plan = plan.wrap(
                 Kind::Skip(skip),
@@ -336,7 +376,7 @@ impl Cursor {
             let mut stats = doc! {
                 "executionSuccess":failure.is_none(), "nReturned":plan.stats.advanced,
                 "executionTimeMillis":started.elapsed().as_millis() as i64,
-                "totalKeysExamined":self.scan.as_ref().map_or(0, |scan| scan.stats.keys) as i64,
+                "totalKeysExamined":(self.scan.as_ref().map_or(0, |scan| scan.stats.keys) + self.merge.as_ref().map_or(0, |merge| merge.branches().map(|(scan, _)| scan.stats.keys).sum::<usize>())) as i64,
                 "totalDocsExamined":execution.counters().documents, "executionStages":stages,
             };
             if let Some(error) = failure {

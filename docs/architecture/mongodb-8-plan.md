@@ -8106,3 +8106,41 @@ commands. The command inventory remains 40 partial and 120 pending. Complete
 compatibility and the final inventory audit remain open. The full runner expects
 2,047,337 Python checks including 24 safety checks and 97 Node scenarios; these
 are expectations, not a completed full-suite pass.
+
+
+## Merged secondary index explanations
+
+Hinted sorted merges over point-prefix products now report `SORT_MERGE` with an
+`IXSCAN` child for each prefix. Reads and explain use the same work-step executor.
+It fills one missing head at a time, applies branch and merge duplicate checks,
+and selects the next head through the existing fallible heap helpers. Branches
+follow scan direction, with the first prefix field varying fastest. Retained keys
+and record references continue to use the byte-bounded spill store.
+
+The reference matrix has 1,944 cases across three compound index patterns,
+ordinary/sparse/partial options, empty/scalar/multikey data, residual filters,
+range bounds, computed projection, both sort directions, pagination and all three
+verbosity levels. Before the change, every explain returned unsupported and 342
+find replies differed in branch ties. Native replays now compare all explain
+plans and counters, plus the exact find replies. The live comparator retains
+branch order, BSON predicates, bounds, sort patterns, duplicate counts and work
+counts. All seventeen deliberate comparator mutations fail.
+
+The first candidate passed all 1,944 find fixtures but failed 684 explain fixtures.
+Its generic EOF shortcut skipped the final calls through projection, skip and
+limit stages. The corrected candidate short-circuits an exhausted FETCH while
+those wrappers still pull their child. The failed source and results are retained.
+
+Validation passes 423 distinct native tests, 26,937 targeted Python comparisons,
+14 protocol checks, Clippy and all 98 Node scenarios. The two focused native replays
+are excluded from the distinct count. The new SDK scenario checks 972 explains and
+324 finds with sessions and one-document batches. Existing merge checks exercise
+mutation, index invalidation, large keys, spilling and the prefix explosion limit.
+Source and runtime evidence are bound in `tests/mongodb/merge_explain_provenance.json`.
+
+Covered plans, trial explanations, blocking sorts, other explain commands and the
+broader error, resource, cancellation and concurrency audits remain open. The
+command inventory remains 40 partial and 120 pending. Complete compatibility and
+the final inventory audit remain open. The full runner expects 2,049,281 Python
+checks including 24 safety checks and 98 Node scenarios. These are expectations,
+not a completed full-suite pass.

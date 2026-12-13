@@ -13,7 +13,7 @@ use crate::{
 };
 use bson::FieldPath;
 
-use std::{cmp::Ordering, ops::Range};
+use std::{collections::VecDeque, ops::Range};
 
 struct Head {
     sort: Range<usize>,
@@ -21,12 +21,18 @@ struct Head {
 }
 
 struct Branch {
+    work: crate::explain_work::Stats,
     scan: Scan,
     head: Option<Head>,
 }
 
 pub(crate) struct Merge {
     branches: Vec<Branch>,
+    pending: VecDeque<usize>,
+    heap: Vec<usize>,
+    sort_pattern: bson::Document,
+    duplicate_checks: i64,
+    duplicates: i64,
     reverse: bool,
     prefix: usize,
     fields: usize,
@@ -71,22 +77,28 @@ impl Merge {
             }
             reverse = Some(backwards);
         }
+        let reverse = reverse.unwrap_or(false);
+        let dedup = paths.iter().any(|path| !path.is_empty());
         let mut prefixes = vec![Vec::new()];
         for field in &plan.components[..prefix] {
             let count = prefixes.len().checked_mul(field.logical.intervals.len())?;
             if count > 200 {
                 return None;
             }
-            prefixes = prefixes
-                .into_iter()
-                .flat_map(|prefix| {
-                    (0..field.logical.intervals.len()).map(move |i| {
-                        let mut next = prefix.clone();
-                        next.push(i);
-                        next
-                    })
-                })
-                .collect();
+            let mut next = Vec::with_capacity(count);
+            for ordinal in 0..field.logical.intervals.len() {
+                let point = if field.descending != reverse {
+                    field.logical.intervals.len() - 1 - ordinal
+                } else {
+                    ordinal
+                };
+                for previous in &prefixes {
+                    let mut prefix = previous.clone();
+                    prefix.push(point);
+                    next.push(prefix);
+                }
+            }
+            prefixes = next;
         }
         let variants: Vec<Vec<_>> = (0..prefix)
             .map(|field| {
@@ -96,11 +108,11 @@ impl Merge {
             })
             .collect();
         let mut scan_budget = 8 * 1024 * 1024;
-        let reverse = reverse.unwrap_or(false);
         let branches: Vec<_> = prefixes
             .into_iter()
             .enumerate()
             .map(|(slot, points)| Branch {
+                work: crate::explain_work::Stats::default(),
                 scan: Scan::new(
                     plan.point_prefix(
                         points
@@ -111,7 +123,7 @@ impl Merge {
                         &mut scan_budget,
                     ),
                     reverse,
-                    false,
+                    dedup,
                     slot,
                 ),
                 head: None,
@@ -119,6 +131,11 @@ impl Merge {
             .collect();
         Some(Self {
             slots: Slots::new(branches.len() * 2),
+            pending: (0..branches.len()).collect(),
+            heap: Vec::with_capacity(branches.len()),
+            sort_pattern: sort.explain_pattern(),
+            duplicate_checks: 0,
+            duplicates: 0,
             branches,
             reverse,
             prefix,
@@ -130,65 +147,115 @@ impl Merge {
         })
     }
 
+    pub fn reverse(&self) -> bool {
+        self.reverse
+    }
+
+    pub fn sort_pattern(&self) -> &bson::Document {
+        &self.sort_pattern
+    }
+
+    pub fn branches(&self) -> impl Iterator<Item = (&Scan, &crate::explain_work::Stats)> {
+        self.branches
+            .iter()
+            .map(|branch| (&branch.scan, &branch.work))
+    }
+
+    pub fn duplicate_counts(&self) -> (i64, i64) {
+        (self.duplicate_checks, self.duplicates)
+    }
+
+    pub fn exhausted(&self) -> bool {
+        self.pending.is_empty() && self.heap.is_empty()
+    }
+
+    fn arrange_heads(&mut self, pop: bool) -> Result<()> {
+        let slots = std::cell::RefCell::new(&mut self.slots);
+        let branches = &self.branches;
+        let reverse = self.reverse;
+        let compare = |a: &usize, b: &usize| {
+            let a_span = branches[*a].head.as_ref().expect("heap head").sort.clone();
+            let b_span = branches[*b].head.as_ref().expect("heap head").sort.clone();
+            let order = slots.borrow_mut().compare(*a, a_span, *b, b_span)?;
+            // The shared heap helpers put the greatest value first.
+            Ok(if reverse { order } else { order.reverse() })
+        };
+        if pop {
+            crate::selection_order::pop_heap(&mut self.heap, &compare)
+        } else {
+            let last = self.heap.len() - 1;
+            crate::selection_order::push_heap(&mut self.heap, last, &compare)
+        }
+    }
+
+    /// Fill one missing head, or return one ordered record. Reads and explain
+    /// use the same queue, duplicate checks and fallible heap comparisons.
+    pub fn work(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        index: &Index,
+    ) -> Result<Step<(Vec<u8>, RecordRef)>> {
+        if let Some(&i) = self.pending.front() {
+            let branch = &mut self.branches[i];
+            let started = std::time::Instant::now();
+            let step = branch.scan.work(tx, index, &mut self.slots);
+            branch
+                .work
+                .record(&step, started.elapsed(), branch.scan.exhausted());
+            match step? {
+                Step::Advanced((key, record)) => {
+                    if let Some(seen) = &mut self.seen {
+                        self.duplicate_checks += 1;
+                        if !seen.insert(key[key.len() - 12..].to_vec())? {
+                            self.duplicates += 1;
+                            return Ok(Step::NeedTime);
+                        }
+                    }
+                    let sort = branch.scan.plan.sort_span(&key, self.prefix, self.fields)?;
+                    let (key, generation) = record.into_parts();
+                    self.slots.set(self.branches.len() + i, key)?;
+                    self.branches[i].head = Some(Head { sort, generation });
+                    self.pending.pop_front();
+                    self.heap.push(i);
+                    self.arrange_heads(false)?;
+                }
+                Step::NeedTime => (),
+                Step::Eof => {
+                    self.pending.pop_front();
+                }
+            }
+            return Ok(Step::NeedTime);
+        }
+        if self.heap.is_empty() {
+            return Ok(Step::Eof);
+        }
+        self.arrange_heads(true)?;
+        let i = self.heap.pop().expect("nonempty merge heap");
+        self.pending.push_back(i);
+        let head = self.branches[i].head.take().expect("selected merge head");
+        let key = self.slots.get(i)?.expect("head continuation");
+        let record = self
+            .slots
+            .take(self.branches.len() + i)?
+            .expect("head record key");
+        Ok(Step::Advanced((
+            key,
+            RecordRef::from_parts(record, head.generation),
+        )))
+    }
+
     pub fn next(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         index: &Index,
     ) -> Result<Option<(Vec<u8>, RecordRef)>> {
-        let records = self.branches.len();
-        for (i, branch) in self.branches.iter_mut().enumerate() {
-            while branch.head.is_none() && !branch.scan.exhausted() {
-                let (key, record) = match branch.scan.work(tx, index, &mut self.slots)? {
-                    Step::Advanced(row) => row,
-                    Step::NeedTime => continue,
-                    Step::Eof => break,
-                };
-                let accepted = if let Some(seen) = &mut self.seen {
-                    seen.insert(key[key.len() - 12..].to_vec())?
-                } else {
-                    true
-                };
-                let sort_span = if accepted {
-                    Some(branch.scan.plan.sort_span(&key, self.prefix, self.fields)?)
-                } else {
-                    None
-                };
-                if let Some(sort) = sort_span {
-                    let (key, generation) = record.into_parts();
-                    self.slots.set(records + i, key)?;
-                    branch.head = Some(Head { sort, generation });
-                }
+        loop {
+            match self.work(tx, index)? {
+                Step::Advanced(row) => return Ok(Some(row)),
+                Step::NeedTime => (),
+                Step::Eof => return Ok(None),
             }
         }
-        let mut selected: Option<usize> = None;
-        for (i, branch) in self.branches.iter().enumerate() {
-            let Some(head) = &branch.head else { continue };
-            let replace = if let Some(previous) = selected {
-                let old = self.branches[previous]
-                    .head
-                    .as_ref()
-                    .expect("selected merge head");
-                let order = self
-                    .slots
-                    .compare(i, head.sort.clone(), previous, old.sort.clone())?;
-                order
-                    == if self.reverse {
-                        Ordering::Greater
-                    } else {
-                        Ordering::Less
-                    }
-            } else {
-                true
-            };
-            if replace {
-                selected = Some(i);
-            }
-        }
-        let Some(i) = selected else { return Ok(None) };
-        let head = self.branches[i].head.take().expect("selected merge head");
-        let key = self.slots.get(i)?.expect("head continuation");
-        let record = self.slots.take(records + i)?.expect("head record key");
-        Ok(Some((key, RecordRef::from_parts(record, head.generation))))
     }
 }
 
