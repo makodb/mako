@@ -187,5 +187,18 @@ Native qualification is prepared for
 247 fresh-process cases per engine, including 2,279 C observations and two full
 participant restart histories. Each restart history covers twelve combinations
 of cleanup method, writer generations and successor transaction type. Those
-native tests have not yet run. The unchanged 24,496-case standalone SQL selection
-is queued before them. Full SQLite compatibility remains incomplete.
+native tests are in progress. The unchanged standalone SQL selection passes
+24,496 cases with the same 874 skips. Its source hashes remain unchanged.
+
+All 146 focused C cases also pass with ASan, UBSan and leak checks on the
+fixtures, against both SQLite and the captured candidate. These 292 runs
+match 536 observations per implementation. The database libraries themselves
+remain uninstrumented.
+
+An additional fixture checks old and successor writes across main, TEMP and
+attached databases. It compares explicit and autocommit successors, all three
+cleanup methods, separate readers and complete file reopen. SQLite release,
+SQLite debug and the captured candidate agree on all 54 cases and 270
+observations per implementation. This fixture is still outside the maintained
+frontend and native selection. It needs native qualification on both engines
+before integration. Full SQLite compatibility remains incomplete.

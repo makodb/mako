@@ -81,8 +81,11 @@ change-counter regression and all earlier failures remain preserved.
 The callback correction also rejects virtual-table mutations from invalidated
 writers. It passes 545 selected integration cases, 1,895 core tests, 18 binding
 tests, strict binding lint and all 536 focused C observations. The draft remains
-unintegrated. The full standalone SQL selection and both-engine native checks
-are queued before integration. See the
+unintegrated. The full standalone SQL selection passes 24,496 cases with
+874 skips, and 292 sanitizer-enabled C fixture runs pass. The database libraries
+remain uninstrumented. Another 54 cross-database cases match 270 observations;
+their native coverage remains pending. Both-engine native checks are in progress
+before integration. See the
 [rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
