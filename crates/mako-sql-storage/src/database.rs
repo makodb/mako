@@ -23,6 +23,7 @@ pub struct Tree {
     pub(crate) id: i64,
 }
 pub(crate) struct Root {
+    pub format: u8,
     pub tree: Tree,
     pub kind: Kind,
     pub generation: Id,
@@ -292,6 +293,7 @@ impl Database {
                 Err(e) => return Err(e),
             }
             let old = Root {
+                format: 2, // Retired objects are reclaimed without decoding.
                 tree,
                 kind: Kind::Table,
                 generation,
@@ -334,7 +336,8 @@ impl Tree {
             .map_err(Error::Backend)?
             .ok_or(Error::MissingTree)?;
         let mut input = Input(&value);
-        if input.byte()? != 2 {
+        let format = input.byte()?;
+        if !matches!(format, 2 | 3) {
             return Err(Error::Corrupt("tree format"));
         }
         let kind = match input.byte()? {
@@ -349,6 +352,7 @@ impl Tree {
         let bytes = u64::from_be_bytes(input.take(8)?.try_into().expect("checked length"));
         input.end()?;
         Ok(Root {
+            format,
             tree: *self,
             kind,
             generation,
@@ -372,6 +376,7 @@ impl Tree {
         let generation = fresh(s)?;
         let empty = Node::default().encode()?;
         let root = Root {
+            format: 2,
             tree: *self,
             kind,
             generation,

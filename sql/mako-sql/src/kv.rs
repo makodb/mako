@@ -249,6 +249,7 @@ pub(crate) fn sql_error(error: mako_sql_storage::Error<Failure>) -> turso_core::
         E::Invalid(message) => L::InvalidArgument(message.into()),
         E::Limit(_) => L::TooBig,
         E::Full => L::DatabaseFull,
+        E::OutOfMemory => L::OutOfMemory,
         E::MissingTree => L::Corrupt("logical SQL tree missing in retained view".into()),
         E::Cleanup { operation, cleanup } => L::LogicalCleanupFailure {
             operation: Box::new(sql_error(*operation)),

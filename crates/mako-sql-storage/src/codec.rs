@@ -6,9 +6,37 @@ pub(crate) const MAX_ENTRIES: usize = 2 * DEGREE - 1;
 pub(crate) const INLINE: usize = 64;
 pub(crate) const ROOT: Id = [0; 32];
 pub(crate) const MAX_DEPTH: usize = 64;
-// Explicit first-format capacity. Large records need a chunked representation
-// before the frontend can raise this to SQLite's configured record limit.
-pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
+// Match the pinned SQL frontend's hard length limit. Physical values are
+// chunked; the caller's transaction and allocation budgets still apply.
+pub const MAX_RECORD_BYTES: usize = 1_000_000_000;
+
+pub(crate) fn record_lengths<E>(key: usize, value: usize) -> crate::Result<(), E> {
+    if key > MAX_RECORD_BYTES || value > MAX_RECORD_BYTES {
+        Err(Error::Limit("record bytes"))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::*;
+    #[test]
+    fn record_lengths_match_the_sql_frontend_without_allocating_gigabytes() {
+        assert_eq!(
+            record_lengths::<()>(MAX_RECORD_BYTES, MAX_RECORD_BYTES),
+            Ok(())
+        );
+        assert_eq!(
+            record_lengths::<()>(MAX_RECORD_BYTES + 1, 0),
+            Err(Error::Limit("record bytes"))
+        );
+        assert_eq!(
+            record_lengths::<()>(0, usize::MAX),
+            Err(Error::Limit("record bytes"))
+        );
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {

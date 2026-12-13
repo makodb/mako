@@ -243,11 +243,20 @@ histories pass on both engines. Physical export APIs remain part of application
 compatibility work.
 
 Logical page controls use a transactional allocation
-ledger and version-2 tree metadata with live encoded-byte counts. Each live tree
+ledger and version-2 or version-3 tree metadata with live encoded-byte counts. Each live tree
 uses `max(1, ceil(encoded_bytes / page_size))` units. Encoded bytes include tree
 nodes, external keys and record values. KV key prefixes, control metadata, old
 versions and retired generations pending collection are excluded. These units
 measure the logical SQL image, not SQLite file pages or Mako's physical disk use.
+
+External keys and record values larger than 64 KiB use bounded KV chunks.
+The first chunked write promotes that tree to version 3 in the same transaction;
+savepoint rollback restores its previous format and objects. Version-2 raw
+records remain readable. Older readers reject version-3 trees. The storage
+decoder permits the pinned frontend's one-billion-byte record limit, but SQL
+writes still obey Mako's 32 MiB transaction budget, including other effects and
+undo. Full SQLite size compatibility is therefore still open. See the
+[record format and qualification](../docs/testing/turso-sql/record-chunks.md).
 Dense packing, overflow and node layouts can therefore produce different counts
 from an equivalent SQLite file.
 

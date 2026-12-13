@@ -1,6 +1,6 @@
 use mako_sql_storage::{
     decode_rowid, rowid_key, Database, Error, Id, Kind, Read, Record, Result, Rows, Seek, Tree,
-    Write, MAX_RECORD_BYTES,
+    Write,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,7 +138,7 @@ fn validate(s: &Memory, tree: Tree, expected: &Image) -> usize {
     prefix.extend(tree.id().to_be_bytes());
     let metadata = &s.rows[&prefix];
     assert_eq!(metadata.len(), 42);
-    assert_eq!(metadata[0], 2);
+    assert!(matches!(metadata[0], 2 | 3));
     prefix[22] = 2;
     prefix.extend_from_slice(&metadata[2..34]);
     let charged = u64::from_be_bytes(metadata[34..].try_into().unwrap());
@@ -163,6 +163,40 @@ fn validate(s: &Memory, tree: Tree, expected: &Image) -> usize {
         objects: &'a mut BTreeSet<Vec<u8>>,
         records: &'a mut Image,
         leaf_depth: &'a mut Option<usize>,
+    }
+    fn payload(
+        s: &Memory,
+        prefix: &[u8],
+        tag: u8,
+        id: Id,
+        objects: &mut BTreeSet<Vec<u8>>,
+    ) -> Vec<u8> {
+        let mut key = prefix.to_vec();
+        key.push(tag);
+        key.extend(id);
+        if let Some(value) = s.rows.get(&key) {
+            assert!(objects.insert(key));
+            return value.clone();
+        }
+        key[prefix.len()] += 2;
+        assert!(objects.insert(key.clone()));
+        let descriptor = &s.rows[&key];
+        assert_eq!(descriptor.len(), 9);
+        assert_eq!(descriptor[0], 1);
+        let length = u64::from_be_bytes(descriptor[1..].try_into().unwrap()) as usize;
+        assert!(length > 65536 && length <= 1_000_000_000);
+        let mut value = Vec::new();
+        let mut index = 0u32;
+        while value.len() < length {
+            let mut chunk_key = key.clone();
+            chunk_key.extend(index.to_be_bytes());
+            assert!(objects.insert(chunk_key.clone()));
+            let part = &s.rows[&chunk_key];
+            assert_eq!(part.len(), (length - value.len()).min(65536));
+            value.extend_from_slice(part);
+            index += 1;
+        }
+        value
     }
     fn walk(
         c: &mut Check<'_>,
@@ -200,9 +234,7 @@ fn validate(s: &Memory, tree: Tree, expected: &Image) -> usize {
             let len = raw[at];
             at += 1;
             let key = if len == 255 {
-                let k = object(1, id);
-                assert!(c.objects.insert(k.clone()));
-                c.s.rows[&k].clone()
+                payload(c.s, c.prefix, 1, id, c.objects)
             } else {
                 assert!(len <= 64);
                 let k = raw[at..at + usize::from(len)].to_vec();
@@ -214,12 +246,8 @@ fn validate(s: &Memory, tree: Tree, expected: &Image) -> usize {
             if let Some(previous) = keys.last() {
                 assert!(previous < &key);
             }
-            let value_key = object(2, id);
-            assert!(c.objects.insert(value_key.clone()));
-            assert!(c
-                .records
-                .insert(key.clone(), c.s.rows[&value_key].clone())
-                .is_none());
+            let value = payload(c.s, c.prefix, 2, id, c.objects);
+            assert!(c.records.insert(key.clone(), value).is_none());
             keys.push(key);
         }
         if raw[1] == 1 {
@@ -375,12 +403,6 @@ fn signed_rowids_binary_keys_and_long_index_values_keep_physical_keys_short() {
     }
     validate(&s, tree, &expected);
     assert!(s.rows.keys().all(|key| key.len() <= 96));
-    let before = s.rows.clone();
-    assert!(matches!(
-        tree.put(&mut s, &vec![0; MAX_RECORD_BYTES + 1], &[], compare),
-        Err(Error::Limit(_))
-    ));
-    assert_eq!(s.rows, before);
 }
 
 #[test]
@@ -1043,10 +1065,12 @@ fn journal_policy_transition_rejects_bad_headers_and_preserves_same_policy_encod
     }
 }
 
-#[path = "support/integrity.rs"]
-mod integrity;
 #[path = "support/capacity.rs"]
 mod capacity;
+#[path = "support/integrity.rs"]
+mod integrity;
+#[path = "support/record_chunks.rs"]
+mod record_chunks;
 
 #[test]
 fn sqlite_format_v4_reads_page_metadata_without_changing_catalog() {

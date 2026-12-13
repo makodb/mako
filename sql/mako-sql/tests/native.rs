@@ -66,32 +66,32 @@ mod integrity;
 #[path = "support/constraint_codes.rs"]
 mod constraint_codes;
 
+#[path = "support/analyze.rs"]
+mod analyze;
+#[cfg(feature = "test-hooks")]
+#[path = "support/checkpoint.rs"]
+mod checkpoint;
 #[path = "support/journal_options.rs"]
 mod journal_options;
 #[path = "support/journal_policy.rs"]
 mod journal_policy;
-#[cfg(feature = "test-hooks")]
-#[path = "support/synchronous.rs"]
-mod synchronous;
-#[cfg(feature = "test-hooks")]
-#[path = "support/checkpoint.rs"]
-mod checkpoint;
 #[path = "support/journal_transitions.rs"]
 mod journal_transitions;
 #[path = "support/query_only.rs"]
 mod query_only;
 #[path = "support/readonly.rs"]
 mod readonly;
+#[path = "support/record_limits.rs"]
+mod record_limits;
 #[path = "support/rollback_policy.rs"]
 mod rollback_policy;
 #[path = "support/rollback_variants.rs"]
 mod rollback_variants;
-#[path = "support/record_limits.rs"]
-mod record_limits;
 #[path = "support/schema_cookie.rs"]
 mod schema_cookie;
-#[path = "support/analyze.rs"]
-mod analyze;
+#[cfg(feature = "test-hooks")]
+#[path = "support/synchronous.rs"]
+mod synchronous;
 // Share the established process ownership and failed-directory preservation.
 #[path = "support/recovery_local.rs"]
 mod recovery_local;
@@ -127,7 +127,10 @@ impl Backend for support::Cluster {
     ) -> mako_kv::Result<mako_kv::MetadataRead> {
         self.backend.read_sql_metadata(scope, key)
     }
-    fn checkpoint_sql(&self, scope: mako_kv::SqlScope) -> mako_kv::Result<Vec<mako_kv::Checkpoint>> {
+    fn checkpoint_sql(
+        &self,
+        scope: mako_kv::SqlScope,
+    ) -> mako_kv::Result<Vec<mako_kv::Checkpoint>> {
         self.backend.checkpoint_sql(scope)
     }
     fn resolve(&self, id: TransactionId) -> mako_kv::Result<Outcome> {
@@ -407,7 +410,9 @@ fn statement_rows(stmt: &mut turso_core::Statement) -> Vec<Vec<Value>> {
                     turso_core::Value::Numeric(turso_core::Numeric::Float(v)) => {
                         json!(f64::from(*v))
                     }
-                    turso_core::Value::Text(v) => json!(v.as_str().expect("JSON fixture projection requires UTF-8")),
+                    turso_core::Value::Text(v) => {
+                        json!(v.as_str().expect("JSON fixture projection requires UTF-8"))
+                    }
                     turso_core::Value::Blob(v) => json!(v.as_slice()),
                     turso_core::Value::ZeroBlob(length) => {
                         let mut materialized = turso_core::Value::ZeroBlob(*length);
@@ -1326,3 +1331,24 @@ mod blob;
 
 #[path = "support/raw_json.rs"]
 mod raw_json;
+
+fn record_database() -> Database {
+    database()
+}
+
+fn integers(conn: &Connection, sql: &str) -> Vec<Vec<i64>> {
+    query(conn, sql)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|value| value.as_i64().expect("integer result"))
+                .collect()
+        })
+        .collect()
+}
+
+#[path = "support/large_records.rs"]
+mod large_records;
+
+#[path = "support/record_restart.rs"]
+mod record_restart;

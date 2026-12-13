@@ -141,6 +141,9 @@ fn compare(steps: &[&str], length_limit: Option<usize>) {
     let db = Database::new(Arc::new(support::Cluster::new_sql()), 1, [7; 16]);
     db.initialize().unwrap();
     let conn = db.connect().unwrap();
+    if let Some(limit) = length_limit {
+        conn.set_limit(0, i32::try_from(limit).unwrap());
+    }
     let mut actual = File::create(evidence.0.join("mako.jsonl")).unwrap();
     for (step, (sql, expected)) in steps.iter().zip(expected).enumerate() {
         let result = execute(&conn, sql);
@@ -302,7 +305,7 @@ fn autoincrement_returning_and_change_counters_match_sqlite() {
 
 #[test]
 fn oversized_records_abort_only_the_statement_like_sqlite_at_the_same_length_limit() {
-    let limit = mako_sql_storage::MAX_RECORD_BYTES;
+    let limit = 1024 * 1024;
     let near = format!("INSERT INTO t VALUES(2,zeroblob({}))", limit - 64);
     let over = format!("INSERT INTO t VALUES(3,X'01'),(4,zeroblob({limit}))");
     compare(

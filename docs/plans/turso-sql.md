@@ -57,11 +57,14 @@ operations explicitly return unsupported errors.
 
 The same provider now supports `adapter-model-capi` and `adapter-model-corpus`.
 Four public C API cases and five corpus adapter checks pass. The corpus's
-default eight smoke cases pass; its 352-case slice reports 349 passes and three
-large-record failures in 4.79 seconds. The failed records of 1.72 or 2 million bytes
-exceed the production storage package's 1 MiB limit and pass the pinned SQLite
-oracle. Preserve these failures as the next storage compatibility work; do not
-raise a limit without checking KV value, transaction and memory budgets.
+default eight smoke cases pass. Its first 352-case slice reported 349 passes
+and three large-record failures in 4.79 seconds. Records of 1.72 or 2 million
+bytes exceeded the storage package's 1 MiB limit and passed the pinned SQLite
+oracle. The [chunked-record change](../testing/turso-sql/record-chunks.md)
+now passes all 352 cases through the production adapter in 5.39 seconds.
+It stores large keys and values in bounded KV chunks, with transactional format
+promotion, accounting and reclamation. Targeted native qualification passes on both engines;
+the 32 MiB Mako transaction budget and full SQLite size compatibility remain open.
 
 Compare shared contract histories with native Mako at an integration checkpoint.
 Extend reader/connection exclusion before using the model to qualify
@@ -402,7 +405,7 @@ finds `ad12db5ee` already included; no merge is required.
 
 The Mako continuation also exposes a record-limit cleanup defect. Reduced
 INSERT and UPDATE cases return clean errors in autocommit but panic inside
-BEGIN or SAVEPOINT after exceeding the current 1 MiB record limit. The
+BEGIN or SAVEPOINT after exceeding the then-current 1 MiB record limit. The
 provider advances its write-generation marker before rejecting the record,
 which the frontend interprets as a write without statement rollback coverage.
 `sql-record-limit-before-02.json` retains four reduced failures and two

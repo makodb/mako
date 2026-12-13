@@ -167,7 +167,7 @@ impl Database {
 
 impl Root {
     pub(crate) fn store_metadata<S: Write>(&self, s: &mut S) -> Result<(), S::Error> {
-        let mut metadata = vec![2, u8::from(self.kind == crate::Kind::Index)];
+        let mut metadata = vec![self.format, u8::from(self.kind == crate::Kind::Index)];
         metadata.extend(self.generation);
         metadata.extend(self.bytes.to_be_bytes());
         s.put(&self.tree.metadata(), &metadata)
@@ -208,10 +208,20 @@ impl Root {
         id: Id,
         value: &[u8],
     ) -> Result<(), S::Error> {
-        let key = self.object(kind, id);
-        let old = s.get(&key).map_err(Error::Backend)?;
+        self.put_bytes(s, &self.object(kind, id), value)
+    }
+    pub(crate) fn put_bytes<S: Write>(
+        &self,
+        s: &mut S,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<(), S::Error> {
+        let old = s.get(key).map_err(Error::Backend)?;
+        if old.as_deref() == Some(value) {
+            return Ok(());
+        }
         self.resize_bytes(s, old.as_ref().map_or(0, Vec::len), value.len())?;
-        s.put(&key, value).map_err(Error::Backend)
+        s.put(key, value).map_err(Error::Backend)
     }
     pub(crate) fn delete_object<S: Write>(
         &self,
@@ -219,9 +229,14 @@ impl Root {
         kind: u8,
         id: Id,
     ) -> Result<(), S::Error> {
-        let key = self.object(kind, id);
-        let old = s.get(&key).map_err(Error::Backend)?;
-        self.resize_bytes(s, old.as_ref().map_or(0, Vec::len), 0)?;
-        s.delete(&key).map_err(Error::Backend)
+        self.delete_bytes(s, &self.object(kind, id))
+    }
+    pub(crate) fn delete_bytes<S: Write>(&self, s: &mut S, key: &[u8]) -> Result<(), S::Error> {
+        let old = s.get(key).map_err(Error::Backend)?;
+        if let Some(old) = old {
+            self.resize_bytes(s, old.len(), 0)?;
+            s.delete(key).map_err(Error::Backend)?;
+        }
+        Ok(())
     }
 }

@@ -1,5 +1,4 @@
-//! Rollback at the current logical record limit, with real table/index trees.
-//! This checks rejection cleanup; larger SQLite records remain unsupported.
+//! Rollback at a configured SQL length limit, with real table/index trees.
 use super::*;
 
 macro_rules! record_rejection {
@@ -29,6 +28,8 @@ fn check_record_rejection(operation: &str, begin: &str, finish: &str) {
         let db = Database::new(backend.clone(), 1, namespace);
         db.initialize().unwrap();
         let conn = db.connect().unwrap();
+        let bytes = 1024 * 1024;
+        conn.set_limit(0, bytes);
         conn.execute(
             "CREATE TABLE t(id INTEGER PRIMARY KEY,v BLOB); INSERT INTO t VALUES(1,X'11')",
         )
@@ -40,8 +41,7 @@ fn check_record_rejection(operation: &str, begin: &str, finish: &str) {
             conn.execute(begin).unwrap();
         }
         conn.execute("INSERT INTO t VALUES(2,X'22')").unwrap();
-        // The record header makes this value exceed the provider's limit.
-        let bytes = mako_sql_storage::MAX_RECORD_BYTES;
+        // The record header makes this exceed the connection's SQL limit.
         let sql = match operation {
             "insert" => format!("INSERT INTO t VALUES(3,zeroblob({bytes}))"),
             "update" => format!("UPDATE t SET v=zeroblob({bytes}) WHERE id=1"),

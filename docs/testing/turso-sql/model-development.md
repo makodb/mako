@@ -147,11 +147,12 @@ includes upstream SQLite oracle tooling.
 
 The eight default smoke cases pass. The same 352-case slice used by the
 frontend-only model runs through the production adapter in 4.79 seconds and
-reports 349 passes and three failures. All three involve records of 1.72 or
-2 million bytes that exceed `mako-sql-storage::MAX_RECORD_BYTES`, currently
-1 MiB. They pass with integrity checks on the pinned SQLite oracle. These are
-open storage compatibility failures, not a passing corpus qualification.
-The new model makes them reproducible without starting Mako. The first corpus
+initially reported 349 passes and three failures. All three involve records of
+1.72 or 2 million bytes that exceeded the original 1 MiB storage limit. They
+pass with integrity checks on the pinned SQLite oracle. The
+[chunked-record change](record-chunks.md) now passes all 352 cases through this
+same adapter in 5.39 seconds. Its native qualification remains separate.
+The model made these failures reproducible without starting Mako. The first corpus
 build also retains two compile errors, a missing `Sync` bound on the log sink
 and a moved runner argument; both are corrected.
 

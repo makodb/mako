@@ -160,3 +160,10 @@ fn attached_catalogs_share_atomic_commit_and_rollback() {
     let reopened = other.connect().unwrap();
     assert_eq!(integers(&reopened, "SELECT n FROM t"), [vec![4]]);
 }
+
+fn record_database() -> Database {
+    database().1
+}
+
+#[path = "support/large_records.rs"]
+mod large_records;

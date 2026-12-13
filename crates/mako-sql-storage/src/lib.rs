@@ -6,10 +6,11 @@
 //! to the SQL frontend, including its collations and numeric ordering.
 #![forbid(unsafe_code)]
 
-mod codec;
 mod capacity;
+mod codec;
 mod database;
 mod integrity;
+mod payload;
 mod tree;
 
 pub use capacity::{PageUsage, MAX_PAGE_COUNT};
@@ -31,6 +32,7 @@ pub enum Error<E> {
     Invalid(&'static str),
     Limit(&'static str),
     Full,
+    OutOfMemory,
     MissingTree,
     Cleanup {
         operation: Box<Self>,
@@ -44,6 +46,7 @@ impl<E: std::fmt::Display> std::fmt::Display for Error<E> {
             Self::Corrupt(e) => write!(f, "corrupt SQL storage: {e}"),
             Self::Invalid(e) => write!(f, "invalid SQL storage operation: {e}"),
             Self::Limit(e) => write!(f, "SQL storage limit: {e}"),
+            Self::OutOfMemory => f.write_str("SQL storage allocation failed"),
             Self::Full => f.write_str("SQL database page limit reached"),
             Self::MissingTree => f.write_str("SQL tree does not exist"),
             Self::Cleanup { operation, cleanup } => {

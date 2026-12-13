@@ -91,12 +91,12 @@ impl Database {
                 },
                 Some(1) => check.consume(key),
                 Some(2) => {
-                    if suffix.len() != 74 || suffix[41] > 2 {
+                    if suffix.len() < 41 || !crate::payload::valid_object_key(&suffix[41..]) {
                         return Err(Error::Corrupt("tree object key"));
                     }
                     let owner = generation(&suffix[1..41])?;
                     if retired.contains(&owner) {
-                        if suffix[41] != 0 && suffix[42..] == ROOT {
+                        if suffix[41] != 0 && suffix[42..74] == ROOT {
                             return Err(Error::Corrupt("retired record identity"));
                         }
                         Ok(())
@@ -175,7 +175,7 @@ impl Database {
             let mut observed_bytes = 0u64;
             scan(store, &prefix, |key, value| {
                 let suffix = &key[prefix.len()..];
-                if suffix.len() != 33 || suffix[0] > 2 {
+                if !crate::payload::valid_object_key(suffix) {
                     return Err(Error::Corrupt("tree object key"));
                 }
                 observed_bytes = observed_bytes
@@ -247,11 +247,7 @@ impl Check {
                 break;
             };
             self.identity(entry.id)?;
-            if entry.inline.is_none() {
-                self.expect(root.object(1, entry.id))?;
-            }
-            self.expect(root.object(2, entry.id))?;
-            let record = root.record(store, entry)?;
+            let record = root.record_objects(store, entry, |key| self.expect(key))?;
             validate(root.tree.id(), &record)?;
             if let Some(prev) = previous {
                 if !compare(root.tree.id(), prev, &record.key)?.is_lt() {

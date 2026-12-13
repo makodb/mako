@@ -1,4 +1,4 @@
-use crate::codec::{Entry, Node, DEGREE, INLINE, MAX_DEPTH, MAX_ENTRIES, MAX_RECORD_BYTES, ROOT};
+use crate::codec::{Entry, Node, DEGREE, INLINE, MAX_DEPTH, MAX_ENTRIES, ROOT};
 use crate::database::{fresh, Root};
 use crate::{atomic, Error, Id, Read, Result, Tree, Write};
 use std::cmp::Ordering;
@@ -94,38 +94,31 @@ impl Tree {
         value: &[u8],
         mut compare: impl FnMut(&[u8], &[u8]) -> Result<Ordering, S::Error>,
     ) -> Result<bool, S::Error> {
-        if key.len() > MAX_RECORD_BYTES || value.len() > MAX_RECORD_BYTES {
-            return Err(Error::Limit("record bytes"));
-        }
+        crate::codec::record_lengths(key.len(), value.len())?;
         atomic(s, |s| {
             let root = self.load(s)?;
             if let Some((id, mut node, i)) = root.find(s, key, &mut compare)? {
                 let entry = &node.entries[i];
                 let old_key = root.key(s, entry)?;
                 let record_id = entry.id;
-                if old_key == key
-                    && s.get(&root.object(2, record_id))
-                        .map_err(Error::Backend)?
-                        .as_deref()
-                        == Some(value)
-                {
+                if old_key == key && root.payload(s, 2, record_id, |_| Ok(()))? == value {
                     return Ok(false);
                 }
                 if old_key != key {
                     root.write_key(s, record_id, key)?;
                     if old_key.len() > INLINE && key.len() <= INLINE {
-                        root.delete_object(s, 1, record_id)?;
+                        root.delete_payload(s, 1, record_id)?;
                     }
                     node.entries[i] = Entry::new(record_id, key);
                     root.put_node(s, id, &node)?;
                 }
-                root.put_object(s, 2, record_id, value)?;
+                root.put_payload(s, 2, record_id, value)?;
                 root.finish_allocation(s)?;
                 return Ok(false);
             }
             let entry = Entry::new(fresh(s)?, key);
             root.write_key(s, entry.id, key)?;
-            root.put_object(s, 2, entry.id, value)?;
+            root.put_payload(s, 2, entry.id, value)?;
             let mut node = root.node(s, ROOT)?;
             if node.entries.len() == MAX_ENTRIES {
                 let child = fresh(s)?;
@@ -169,9 +162,9 @@ impl Tree {
                 root.delete_object(s, 0, child)?;
             }
             if entry.inline.is_none() {
-                root.delete_object(s, 1, entry.id)?;
+                root.delete_payload(s, 1, entry.id)?;
             }
-            root.delete_object(s, 2, entry.id)?;
+            root.delete_payload(s, 2, entry.id)?;
             root.finish_allocation(s)?;
             Ok(true)
         })
@@ -183,29 +176,36 @@ impl Root {
         if let Some(key) = &entry.inline {
             return Ok(key.clone());
         }
-        let key = s
-            .get(&self.object(1, entry.id))
-            .map_err(Error::Backend)?
-            .ok_or(Error::Corrupt("missing ordering key"))?;
-        if key.len() <= INLINE || key.len() > MAX_RECORD_BYTES {
+        let key = self.payload(s, 1, entry.id, |_| Ok(()))?;
+        if key.len() <= INLINE {
             return Err(Error::Corrupt("ordering key length"));
         }
         Ok(key)
     }
     pub(crate) fn record<S: Read>(&self, s: &mut S, entry: &Entry) -> Result<Record, S::Error> {
-        let key = self.key(s, entry)?;
-        let value = s
-            .get(&self.object(2, entry.id))
-            .map_err(Error::Backend)?
-            .ok_or(Error::Corrupt("missing record value"))?;
-        if value.len() > MAX_RECORD_BYTES {
-            return Err(Error::Corrupt("record value length"));
-        }
+        self.record_objects(s, entry, |_| Ok(()))
+    }
+    pub(crate) fn record_objects<S: Read>(
+        &self,
+        s: &mut S,
+        entry: &Entry,
+        mut object: impl FnMut(Vec<u8>) -> Result<(), S::Error>,
+    ) -> Result<Record, S::Error> {
+        let key = if let Some(key) = &entry.inline {
+            key.clone()
+        } else {
+            let key = self.payload(s, 1, entry.id, &mut object)?;
+            if key.len() <= INLINE {
+                return Err(Error::Corrupt("ordering key length"));
+            }
+            key
+        };
+        let value = self.payload(s, 2, entry.id, object)?;
         Ok(Record { key, value })
     }
     fn write_key<S: Write>(&self, s: &mut S, id: Id, key: &[u8]) -> Result<(), S::Error> {
         if key.len() > INLINE {
-            self.put_object(s, 1, id, key)?;
+            self.put_payload(s, 1, id, key)?;
         }
         Ok(())
     }
