@@ -1358,3 +1358,6 @@ mod auto_vacuum_native;
 
 #[path = "support/vacuum_native.rs"]
 mod vacuum_native;
+
+#[path = "support/vacuum_into_native.rs"]
+mod vacuum_into;

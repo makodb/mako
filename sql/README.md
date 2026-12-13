@@ -298,8 +298,18 @@ logical units at commit. `incremental_vacuum(N)` reclaims at most N units and
 yields one zero-column row per step. Reset keeps completed steps; transaction
 and savepoint rollback undo them. Retained readers keep their original data.
 Header version 5 stores the mode with page size and journal policy. Switching
-between disabled and enabled formats requires logical `VACUUM`, which remains
-pending. See the [tests and limits](../docs/testing/turso-sql/auto-vacuum.md).
+between disabled and enabled formats requires logical `VACUUM`. Its rebuild
+preserves rows and indexes in one Mako transaction. See the
+[auto-vacuum tests and limits](../docs/testing/turso-sql/auto-vacuum.md).
+
+`VACUUM INTO 'backup.db'` exports a consistent Mako snapshot into a standalone
+SQLite file. It copies tables, indexes, views, triggers and sequences, including
+registered index collations. The source can be readonly. Pending page-size and
+auto-vacuum requests apply to the output without changing the source. The file
+must be absent or empty. Cancellation cleans up the source transaction; a failed
+export can leave an incomplete destination file. See the
+[export checks and remaining limits](../docs/testing/turso-sql/vacuum.md#sqlite-file-export).
+
 
 `max_page_count` is a per-connection, per-catalog setting. It survives rollback
 and resets to 4294967294 after reconnect. Zero and invalid arguments query it;

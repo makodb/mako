@@ -141,8 +141,19 @@ their cadence across I/O. Four further native histories pass across both
 engines: WAL consumes pending page-size requests after interrupted rebuilding
 or query-only rejection, while transaction and active-statement rejection
 preserve the request. Six pinned SQLite histories establish those controls
-and progress-callback state. Continue with `VACUUM INTO`. The integrity-reference
-and KV transaction budgets remain limits before full compatibility. See the
+and progress-callback state.
+
+Logical `VACUUM INTO` now exports one Mako snapshot into a standalone SQLite
+file. Metadata and rows share the original read transaction; the target retains
+registered collations and rebuilds pointer maps before commit. The 138-patch
+frontend includes this path. All 34 adapter model tests, 257 logical frontend
+tests and 1,900 core tests pass, along with 15 existing export SQL cases. Four
+native histories pass across RocksDB and Masstree, covering a concurrent writer,
+readonly export after restart and cancellation cleanup. SQLite opens and mutates
+the exported auto-vacuum files without integrity errors. Forty SQLite reference
+histories establish metadata and admission behavior. Continue with destination
+I/O failure qualification and the remaining application API and compatibility
+gates. Integrity-reference and KV transaction budgets remain limits. See the
 [vacuum checkpoint](../testing/turso-sql/vacuum.md).
 
 Logical auto-vacuum now persists NONE/FULL/INCREMENTAL policy, reclaims FULL-mode

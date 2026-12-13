@@ -1,0 +1,953 @@
+From d4ff8dfd22a887cdd1e6e15d90d2002074be9eef Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 16:46:32 +0000
+Subject: [PATCH] core: export logical snapshots with vacuum into
+
+Read catalog metadata and rows through the original logical transaction, retain registered collations, and build a standalone SQLite file. Rebuild pointer maps in the disposable target before commit, preserve interrupt errors and pending format requests, and clean up the original source attempt on cancellation or I/O reset.
+---
+ core/vdbe/execute.rs                     | 138 +++++++++-------
+ core/vdbe/vacuum.rs                      | 171 +++++++++++++++++---
+ core/vdbe/vacuum/ptrmap.rs               | 198 +++++++++++++++++++++++
+ docs/sql-reference/statements/vacuum.mdx |  14 +-
+ testing/logical-model/mod.rs             |   9 ++
+ tests/integration/logical_storage.rs     |  96 ++++++++++-
+ 6 files changed, 545 insertions(+), 81 deletions(-)
+ create mode 100644 core/vdbe/vacuum/ptrmap.rs
+
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 91f156cc9..6f993c7e5 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -70,7 +70,7 @@ use crate::vector::{
+ };
+ use crate::{
+     connection::Row,
+-    get_cursor, info, is_attached_db,
++    get_cursor, info,
+     storage::wal::CheckpointResult,
+     turso_assert,
+     types::{AggContext, Cursor, SeekKey, SeekOp, SumAggState, Value, ValueType},
+@@ -182,8 +182,8 @@ use crate::sync::RwLock;
+ use super::sorter::Sorter;
+ use crate::vdbe::vacuum::{
+     capture_custom_types, mirror_symbols, reject_unsupported_vacuum_auto_vacuum_mode,
+-    vacuum_target_build_step, vacuum_target_opts_from_source, VacuumDbHeaderMeta,
+-    VacuumTargetBuildConfig, VacuumTargetBuildContext,
++    vacuum_target_build_step, vacuum_target_opts_from_source, LogicalVacuumSource,
++    VacuumDbHeaderMeta, VacuumTargetBuildConfig, VacuumTargetBuildContext,
+ };
+ 
+ #[cfg(feature = "json")]
+@@ -21318,6 +21318,8 @@ pub(crate) enum VacuumIntoOpPhase {
+ #[derive(Default)]
+ pub(crate) struct VacuumIntoOpContext {
+     phase: VacuumIntoOpPhase,
++    source_transaction_started: bool,
++    logical_source: LogicalVacuumSource,
+     /// Database index for the source schema.
+     source_db_id: usize,
+     /// Escaped schema name for safe SQL interpolation.
+@@ -21354,7 +21356,6 @@ pub fn op_vacuum_into(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.require_native_storage("VACUUM INTO")?;
+     match op_vacuum_into_inner(connection, state, insn) {
+         Ok(InsnFunctionStepResult::Subprogram) => {
+             unreachable!("VACUUM does not invoke a subprogram")
+@@ -21412,19 +21413,25 @@ fn cleanup_op_vacuum_into(
+     state: &mut ProgramState,
+     mut vacuum_state: Box<VacuumIntoOpContext>,
+ ) -> Result<()> {
+-    if let Some(target_build_context) = vacuum_state.target_build_context.as_mut() {
+-        target_build_context.cleanup_after_error()?;
+-    }
+-
++    let target_cleanup = vacuum_state
++        .target_build_context
++        .as_mut()
++        .map_or(Ok(()), |target| target.cleanup_after_error());
+     vacuum_state.target_build_context = None;
+     vacuum_state._output_db = None;
+ 
+     if state.auto_txn_cleanup == TxnCleanup::RollbackTxn {
+         let pager = connection.pager.load();
+-        connection.rollback_manual_txn_cleanup(&pager, true);
++        if connection.logical_session.is_some() {
++            // Logical metadata can pin a view without taking a native pager lock.
++            // Always end that owned transaction, including attached-only exports.
++            connection.rollback_current_txn_state_with_read_view(&pager, true, false)?;
++        } else {
++            connection.rollback_manual_txn_cleanup(&pager, true);
++        }
+         state.auto_txn_cleanup = TxnCleanup::None;
+     }
+-    Ok(())
++    target_cleanup
+ }
+ 
+ fn op_vacuum_into_inner(
+@@ -21466,7 +21473,9 @@ fn op_vacuum_into_inner(
+             VacuumIntoOpPhase::Init => {
+                 // Check if we're in a transaction
+                 // as vacuum cannot be run inside a transaction
+-                if !connection.auto_commit.load(Ordering::SeqCst) {
++                if !vacuum_state.source_transaction_started
++                    && !connection.auto_commit.load(Ordering::SeqCst)
++                {
+                     return Err(LimboError::TxError(
+                         "cannot VACUUM INTO from within a transaction".to_string(),
+                     )
+@@ -21475,7 +21484,9 @@ fn op_vacuum_into_inner(
+                 // This VACUUM INTO statement itself is the one active root
+                 // statement. Any count other than 1 means some other
+                 // top-level statement on the same connection is still active.
+-                if connection.n_active_root_statements.load(Ordering::SeqCst) != 1 {
++                if !vacuum_state.source_transaction_started
++                    && connection.n_active_root_statements.load(Ordering::SeqCst) != 1
++                {
+                     return Err(LimboError::TxError(
+                         "cannot VACUUM - SQL statements in progress".to_string(),
+                     )
+@@ -21513,58 +21524,61 @@ fn op_vacuum_into_inner(
+                     }
+                 }
+ 
+-                // Pin source metadata before building the output database. The
+-                // BEGIN and pragma helpers here are blocking convenience wrappers;
+-                // async work starts with the schema scan in vacuum_target_build_step.
+-                // Spelled BEGIN DEFERRED so a non-SQLite dialect (postgres maps
+-                // plain BEGIN to BEGIN CONCURRENT) cannot reinterpret it.
+                 let source_db = connection.get_source_database(source_db_id);
+-                connection.execute("BEGIN DEFERRED")?;
+-                state.auto_txn_cleanup = TxnCleanup::RollbackTxn;
+-                let page_size: u32 = extract_pragma_int(
+-                    &connection.pragma_query(&format!("\"{escaped_schema_name}\".page_size"))?,
+-                    "page_size",
+-                )?;
+-                let source_pager = connection.get_pager_from_database_index(&source_db_id)?;
+-                let source_auto_vacuum_mode = source_pager.get_auto_vacuum_mode();
+-                reject_unsupported_vacuum_auto_vacuum_mode(source_auto_vacuum_mode)?;
+-                let header_meta = if let Some(mv_store) = connection.mv_store_for_db(source_db_id) {
+-                    let tx_id = connection.get_mv_tx_id_for_db(source_db_id);
+-                    mv_store.with_header(VacuumDbHeaderMeta::from_source_header, tx_id.as_ref())?
++                if !vacuum_state.source_transaction_started {
++                    connection.execute("BEGIN DEFERRED")?;
++                    state.auto_txn_cleanup = TxnCleanup::RollbackTxn;
++                    vacuum_state.source_transaction_started = true;
++                }
++                let logical = connection.logical_catalog(source_db_id).is_some();
++                let source_pager = if logical {
++                    None
+                 } else {
+-                    source_pager.io.block(|| {
+-                        source_pager.with_header(VacuumDbHeaderMeta::from_source_header)
+-                    })?
++                    Some(connection.get_pager_from_database_index(&source_db_id)?)
+                 };
+-
+-                let reserved_space: u8 = if !is_attached_db(source_db_id) {
+-                    // For main or temp db prefer cached value to avoid blocking I/O
+-                    match connection.get_reserved_bytes() {
+-                        Some(val) => val,
+-                        None => {
+-                            let pager = connection.pager.load();
+-                            pager
+-                                .io
+-                                .block(|| pager.with_header(|header| header.reserved_space))?
+-                        }
+-                    }
++                let (header_meta, page_size, source_auto_vacuum_mode, reserved_space) = if logical {
++                    let metadata = vacuum_state.logical_source.read(connection, source_db_id)?;
++                    let crate::IOResult::Done((header, size, mode)) = metadata else {
++                        let crate::IOResult::IO(io) = metadata else {
++                            unreachable!()
++                        };
++                        vacuum_state.phase = VacuumIntoOpPhase::Init;
++                        return Ok(state.suspend_on_io(io));
++                    };
++                    let mode = connection.next_logical_auto_vacuum.lock().unwrap_or(mode);
++                    (header, size, mode, 0)
+                 } else {
+-                    // For attached db read from its own pager
+-                    let pager = connection.get_pager_from_database_index(&source_db_id)?;
+-                    pager
+-                        .io
+-                        .block(|| pager.with_header(|header| header.reserved_space))?
++                    let pager = source_pager.as_ref().expect("native source pager");
++                    let size = extract_pragma_int(
++                        &connection
++                            .pragma_query(&format!("\"{escaped_schema_name}\".page_size"))?,
++                        "page_size",
++                    )?;
++                    let mode = pager.get_auto_vacuum_mode();
++                    reject_unsupported_vacuum_auto_vacuum_mode(mode)?;
++                    let header = if let Some(mv_store) = connection.mv_store_for_db(source_db_id) {
++                        let tx_id = connection.get_mv_tx_id_for_db(source_db_id);
++                        mv_store
++                            .with_header(VacuumDbHeaderMeta::from_source_header, tx_id.as_ref())?
++                    } else {
++                        pager
++                            .io
++                            .block(|| pager.with_header(VacuumDbHeaderMeta::from_source_header))?
++                    };
++                    let reserved = pager.io.block(|| pager.with_header(|h| h.reserved_space))?;
++                    (header, size, mode, reserved)
+                 };
+                 // Like SQLite, a valid size from the last PRAGMA page_size wins over the
+                 // source's, except when the source is in memory. A 512-byte page has too
+                 // little usable space for more than 32 reserved bytes, so SQLite uses 1024.
+                 let next_page_size = connection.next_page_size.load(Ordering::SeqCst);
+-                let page_size =
+-                    if PageSize::new(next_page_size).is_some() && !source_db.is_in_memory_db() {
+-                        next_page_size
+-                    } else {
+-                        page_size
+-                    };
++                let page_size = if PageSize::new(next_page_size).is_some()
++                    && (logical || !source_db.is_in_memory_db())
++                {
++                    next_page_size
++                } else {
++                    page_size
++                };
+                 let page_size = if reserved_space > 32 && page_size == 512 {
+                     1024
+                 } else {
+@@ -21573,7 +21587,8 @@ fn op_vacuum_into_inner(
+ 
+                 // Mirror source feature flags to the output so schema replay
+                 // can resolve custom types, generated columns, vtab modules, etc.
+-                let output_opts = vacuum_target_opts_from_source(&source_db);
++                let output_opts = vacuum_target_opts_from_source(&source_db)
++                    .with_autovacuum(logical || source_db.experimental_autovacuum_enabled());
+ 
+                 let (io, dest_path): (Arc<dyn crate::IO>, String) = if output_in_memory {
+                     (
+@@ -21588,7 +21603,9 @@ fn op_vacuum_into_inner(
+                 } else {
+                     (Arc::new(crate::io::PlatformIO::new()?), target.path)
+                 };
+-                let page_codec = source_pager.page_codec_external();
++                let page_codec = source_pager
++                    .as_ref()
++                    .and_then(|pager| pager.page_codec_external());
+                 let output_db = match &page_codec {
+                     Some(codec) => crate::Database::open(
+                         io,
+@@ -21612,6 +21629,11 @@ fn op_vacuum_into_inner(
+                         .connect(ConnectOpts::new(SessionRole::Superuser).with_page_codec(codec))?,
+                     None => output_db.connect(ConnectOpts::new(SessionRole::Superuser))?,
+                 };
++                // SQLite permits a readonly source, but query_only also forbids
++                // writing the destination. Opening it first preserves its empty-file behavior.
++                if logical && connection.get_query_only() {
++                    return Err(LimboError::ReadOnly.into());
++                }
+                 output_conn.reset_page_size(MAIN_DB_ID, page_size)?;
+                 // set reserved_space on output to match source
+                 // this is important for databases using encryption or checksums
+@@ -21627,7 +21649,7 @@ fn op_vacuum_into_inner(
+                     source_db_id,
+                     header_meta,
+                     source_custom_types,
+-                    target_mvcc_enabled: source_db.mvcc_enabled(),
++                    target_mvcc_enabled: !logical && source_db.mvcc_enabled(),
+                     target_auto_vacuum_mode: source_auto_vacuum_mode,
+                     copy_mvcc_metadata_table: false,
+                 };
+diff --git a/core/vdbe/vacuum.rs b/core/vdbe/vacuum.rs
+index 9be9d5428..a2221a5b1 100644
+--- a/core/vdbe/vacuum.rs
++++ b/core/vdbe/vacuum.rs
+@@ -1,3 +1,6 @@
++#[cfg(feature = "autovacuum")]
++mod ptrmap;
++
+ use crate::namespace::NamespaceId;
+ use crate::types::IOResultOr;
+ use std::sync::{atomic::Ordering, Arc};
+@@ -12,6 +15,7 @@ use crate::storage::sqlite3_ondisk::{
+ };
+ use crate::types::{IOCompletions, IOResult};
+ use crate::util::IOExt;
++use crate::vdbe::insn::Cookie;
+ use crate::vdbe::Row;
+ use crate::Result;
+ use crate::{
+@@ -265,6 +269,74 @@ impl VacuumDbHeaderMeta {
+     }
+ }
+ 
++/// Pin logical metadata in the same source transaction used to copy the rows.
++/// Each cookie keeps its position across I/O so a pending read is resumed.
++#[derive(Default)]
++pub(crate) struct LogicalVacuumSource {
++    begun: bool,
++    next_cookie: usize,
++    cookies: [i64; 7],
++}
++
++impl LogicalVacuumSource {
++    pub(crate) fn read(
++        &mut self,
++        connection: &Connection,
++        db: usize,
++    ) -> IOResultOr<(VacuumDbHeaderMeta, u32, AutoVacuumMode)> {
++        let catalog = connection.logical_catalog(db).expect("logical source");
++        if !self.begun {
++            crate::return_if_io!(connection.begin_logical_catalog(db, false));
++            connection.set_tx_state(crate::TransactionState::Read);
++            self.begun = true;
++        }
++        const COOKIES: [Cookie; 7] = [
++            Cookie::SchemaVersion,
++            Cookie::DefaultPageCacheSize,
++            Cookie::DatabaseTextEncoding,
++            Cookie::UserVersion,
++            Cookie::ApplicationId,
++            Cookie::LargestRootPageNumber,
++            Cookie::IncrementalVacuum,
++        ];
++        while self.next_cookie < COOKIES.len() {
++            self.cookies[self.next_cookie] =
++                crate::return_if_io!(catalog.read_cookie(COOKIES[self.next_cookie]));
++            self.next_cookie += 1;
++        }
++        let text_encoding = match self.cookies[2] {
++            0 => TextEncoding::Unset,
++            1 => TextEncoding::Utf8,
++            _ => {
++                return Err(LimboError::InvalidArgument(
++                    "VACUUM INTO requires UTF-8 logical storage".into(),
++                )
++                .into())
++            }
++        };
++        let header = VacuumDbHeaderMeta {
++            read_version: RawVersion(1),
++            write_version: RawVersion(1),
++            schema_cookie: (self.cookies[0] as u32).wrapping_add(1),
++            default_page_cache_size: CacheSize::new(self.cookies[1] as i32),
++            text_encoding,
++            user_version: self.cookies[3] as i32,
++            application_id: self.cookies[4] as i32,
++        };
++        Ok(IOResult::Done((
++            header,
++            catalog.page_size(None)?,
++            if self.cookies[5] == 0 {
++                AutoVacuumMode::None
++            } else if self.cookies[6] != 0 {
++                AutoVacuumMode::Incremental
++            } else {
++                AutoVacuumMode::Full
++            },
++        )))
++    }
++}
++
+ /// File-backed internal temp database used by in-place `VACUUM`.
+ ///
+ /// The temp directory is dropped after the connection and database handles so
+@@ -389,15 +461,22 @@ pub(crate) fn open_vacuum_temp_db(
+ fn finalize_vacuum_target_header(
+     target_conn: &Arc<Connection>,
+     header_meta: &VacuumDbHeaderMeta,
++    auto_vacuum: AutoVacuumMode,
+ ) -> crate::types::IOResultOr<()> {
++    let apply = |header: &mut DatabaseHeader| {
++        header_meta.apply_to(header);
++        if matches!(auto_vacuum, AutoVacuumMode::Incremental) {
++            // Build with FULL pointer maps, then select incremental reclamation
++            // in the exported file without replacing its computed largest root.
++            header.incremental_vacuum_enabled = 1.into();
++        }
++    };
+     if let Some(mv_store) = target_conn.mv_store_for_db(crate::MAIN_DB_ID) {
+         let tx_id = target_conn.get_mv_tx_id_for_db(crate::MAIN_DB_ID);
+-        mv_store.with_header_mut(|header| header_meta.apply_to(header), tx_id.as_ref())?;
++        mv_store.with_header_mut(apply, tx_id.as_ref())?;
+     } else {
+         let pager = target_conn.pager.load();
+-        if let crate::IOResult::IO(io) =
+-            pager.with_header_mut(|header| header_meta.apply_to(header))?
+-        {
++        if let crate::IOResult::IO(io) = pager.with_header_mut(apply)? {
+             return Ok(crate::IOResult::IO(io));
+         }
+     }
+@@ -428,10 +507,11 @@ pub(crate) fn finalize_vacuum_into_output(target: &VacuumTargetBuildContext) ->
+     Ok(())
+ }
+ 
+-/// Copy functions, vtab modules, and index methods from one connection to
++/// Copy functions, collations, vtab modules, and index methods from one connection to
+ /// another so that schema replay on the target sees the same symbols as
+ /// the source.
+ pub(crate) fn mirror_symbols(source: &Connection, target: &Connection) {
++    target.set_implicit_locale_collations(source.implicit_locale_collations.load(Ordering::SeqCst));
+     let source_syms = source.syms.read();
+     let mut target_syms = target.syms.write();
+     target_syms.functions.extend(
+@@ -452,6 +532,12 @@ pub(crate) fn mirror_symbols(source: &Connection, target: &Connection) {
+             .iter()
+             .map(|(k, v)| (k.clone(), v.clone())),
+     );
++    target_syms.collations.extend(
++        source_syms
++            .collations
++            .iter()
++            .map(|(k, v)| (k.clone(), v.clone())),
++    );
+ }
+ 
+ /// Capture non-builtin custom type definitions from the source schema.
+@@ -494,6 +580,8 @@ pub(crate) struct VacuumTargetBuildConfig {
+ /// intermediate state needed across async yields.
+ pub(crate) struct VacuumTargetBuildContext {
+     target_conn: Arc<Connection>,
++    #[cfg(feature = "autovacuum")]
++    pointer_maps: ptrmap::PointerMapBuild,
+     phase: VacuumTargetBuildPhase,
+     /// Typed schema entries collected from sqlite_schema, ordered by rowid.
+     schema_entries: Vec<SchemaEntry>,
+@@ -511,6 +599,8 @@ impl VacuumTargetBuildContext {
+     pub fn new(target_conn: Arc<Connection>) -> Self {
+         Self {
+             target_conn,
++            #[cfg(feature = "autovacuum")]
++            pointer_maps: ptrmap::PointerMapBuild::default(),
+             phase: VacuumTargetBuildPhase::Init,
+             schema_entries: Vec::new(),
+             tables_to_create: Vec::new(),
+@@ -633,6 +723,13 @@ pub(crate) fn vacuum_target_build_step(
+ 
+         match current_phase {
+             VacuumTargetBuildPhase::Init => {
++                #[cfg(not(feature = "autovacuum"))]
++                if !matches!(config.target_auto_vacuum_mode, AutoVacuumMode::None) {
++                    return Err(LimboError::InvalidArgument(
++                        "auto-vacuum export requires the autovacuum build feature".into(),
++                    )
++                    .into());
++                }
+                 // Mirror source custom type definitions into the target schema
+                 // so that STRICT tables with custom type columns can resolve
+                 // those types during CREATE TABLE replay.
+@@ -647,11 +744,12 @@ pub(crate) fn vacuum_target_build_step(
+                 // Auto-vacuum must be installed before MVCC bootstrap creates
+                 // internal tables, otherwise full auto-vacuum can reserve page
+                 // 2 as a ptrmap page after MVCC has already used it as a root.
+-                state
+-                    .target_conn
+-                    .pager
+-                    .load()
+-                    .persist_auto_vacuum_mode(config.target_auto_vacuum_mode)?;
++                state.target_conn.pager.load().persist_auto_vacuum_mode(
++                    match config.target_auto_vacuum_mode {
++                        AutoVacuumMode::Incremental => AutoVacuumMode::Full,
++                        mode => mode,
++                    },
++                )?;
+ 
+                 // Enable MVCC on targets that should persist as MVCC.
+                 if config.target_mvcc_enabled {
+@@ -757,7 +855,8 @@ pub(crate) fn vacuum_target_build_step(
+                         state.phase = VacuumTargetBuildPhase::CollectSchemaRows { schema_stmt };
+                         return Ok(crate::IOResult::IO(io));
+                     }
+-                    crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                    crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                    crate::StepResult::Busy => {
+                         return Err(LimboError::Busy.into());
+                     }
+                 }
+@@ -839,7 +938,8 @@ pub(crate) fn vacuum_target_build_step(
+                     };
+                     return Ok(crate::IOResult::IO(io));
+                 }
+-                crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                crate::StepResult::Busy => {
+                     return Err(LimboError::Busy.into());
+                 }
+             },
+@@ -924,7 +1024,8 @@ pub(crate) fn vacuum_target_build_step(
+                     };
+                     return Ok(crate::IOResult::IO(io));
+                 }
+-                crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                crate::StepResult::Busy => {
+                     return Err(LimboError::Busy.into());
+                 }
+             },
+@@ -1034,7 +1135,8 @@ pub(crate) fn vacuum_target_build_step(
+                     };
+                     return Ok(crate::IOResult::IO(io));
+                 }
+-                crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                crate::StepResult::Busy => {
+                     return Err(LimboError::Busy.into());
+                 }
+             },
+@@ -1069,7 +1171,8 @@ pub(crate) fn vacuum_target_build_step(
+                     };
+                     return Ok(crate::IOResult::IO(io));
+                 }
+-                crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                crate::StepResult::Busy => {
+                     return Err(LimboError::Busy.into());
+                 }
+             },
+@@ -1127,7 +1230,8 @@ pub(crate) fn vacuum_target_build_step(
+                     };
+                     return Ok(crate::IOResult::IO(io));
+                 }
+-                crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                crate::StepResult::Busy => {
+                     return Err(LimboError::Busy.into());
+                 }
+             },
+@@ -1173,13 +1277,36 @@ pub(crate) fn vacuum_target_build_step(
+                     };
+                     return Ok(crate::IOResult::IO(io));
+                 }
+-                crate::StepResult::Busy | crate::StepResult::Interrupt => {
++                crate::StepResult::Interrupt => return Err(LimboError::Interrupt.into()),
++                crate::StepResult::Busy => {
+                     return Err(LimboError::Busy.into());
+                 }
+             },
+ 
+             VacuumTargetBuildPhase::FinalizeTargetHeader => {
+-                match finalize_vacuum_target_header(&state.target_conn, &config.header_meta)? {
++                #[cfg(feature = "autovacuum")]
++                if !matches!(config.target_auto_vacuum_mode, AutoVacuumMode::None)
++                    && config
++                        .source_conn
++                        .logical_catalog(config.source_db_id)
++                        .is_some()
++                {
++                    match state
++                        .pointer_maps
++                        .step(&config.source_conn, &state.target_conn)?
++                    {
++                        IOResult::Done(()) => (),
++                        IOResult::IO(io) => {
++                            state.phase = VacuumTargetBuildPhase::FinalizeTargetHeader;
++                            return Ok(IOResult::IO(io));
++                        }
++                    }
++                }
++                match finalize_vacuum_target_header(
++                    &state.target_conn,
++                    &config.header_meta,
++                    config.target_auto_vacuum_mode,
++                )? {
+                     crate::IOResult::Done(()) => {}
+                     crate::IOResult::IO(io) => {
+                         state.phase = VacuumTargetBuildPhase::FinalizeTargetHeader;
+@@ -3046,7 +3173,9 @@ mod tests {
+             application_id: 29,
+         };
+         commit_write_tx(&temp.conn, |_| {
+-            match finalize_vacuum_target_header(&temp.conn, &header_meta).unwrap() {
++            match finalize_vacuum_target_header(&temp.conn, &header_meta, AutoVacuumMode::None)
++                .unwrap()
++            {
+                 crate::IOResult::Done(()) => {}
+                 crate::IOResult::IO(_) => panic!("fresh temp header should not need async I/O"),
+             }
+@@ -3134,7 +3263,9 @@ mod tests {
+         let header_meta = VacuumDbHeaderMeta::from_source_header(&source_header);
+ 
+         commit_write_tx(&temp.conn, |_| {
+-            match finalize_vacuum_target_header(&temp.conn, &header_meta).unwrap() {
++            match finalize_vacuum_target_header(&temp.conn, &header_meta, AutoVacuumMode::None)
++                .unwrap()
++            {
+                 crate::IOResult::Done(()) => {}
+                 crate::IOResult::IO(_) => panic!("fresh temp header should not need async I/O"),
+             }
+diff --git a/core/vdbe/vacuum/ptrmap.rs b/core/vdbe/vacuum/ptrmap.rs
+new file mode 100644
+index 000000000..322e69b67
+--- /dev/null
++++ b/core/vdbe/vacuum/ptrmap.rs
+@@ -0,0 +1,198 @@
++//! Build pointer maps for a completed VACUUM target before its commit.
++//!
++//! The native B-tree writer does not maintain every child and overflow entry
++//! while balancing. The disposable target has no concurrent writers, so walk
++//! its final trees once and publish their exact parent relationships.
++
++use std::collections::HashSet;
++
++use crate::schema::Table;
++use crate::storage::pager::ptrmap::{is_ptrmap_page, PtrmapType};
++use crate::storage::pager::PageRef;
++use crate::storage::sqlite3_ondisk::BTreeCell;
++use crate::types::{IOCompletions, IOResult, IOResultOr};
++use crate::{Connection, LimboError, Result};
++
++#[derive(Clone, Copy)]
++enum Kind {
++    Root,
++    Child,
++    FirstOverflow,
++    Overflow,
++    FreeTrunk,
++    FreeLeaf,
++}
++
++impl Kind {
++    fn entry(self) -> PtrmapType {
++        match self {
++            Self::Root => PtrmapType::RootPage,
++            Self::Child => PtrmapType::BTreeNode,
++            Self::FirstOverflow => PtrmapType::Overflow1,
++            Self::Overflow => PtrmapType::Overflow2,
++            Self::FreeTrunk | Self::FreeLeaf => PtrmapType::FreePage,
++        }
++    }
++}
++
++#[derive(Default)]
++pub(super) struct PointerMapBuild {
++    initialized: bool,
++    page_count: u32,
++    page_size: usize,
++    pending_byte_page: Option<u32>,
++    pending: Vec<(u32, Kind, u32)>,
++    seen: HashSet<u32>,
++    map_written: bool,
++    page: Option<PageRef>,
++    progress_steps: u64,
++}
++
++impl PointerMapBuild {
++    pub(super) fn step(&mut self, source: &Connection, target: &Connection) -> IOResultOr<()> {
++        let pager = target.pager.load();
++        if !self.initialized {
++            let (size, page_size, free) = crate::return_if_io!(pager.with_header(|h| (
++                h.database_size.get(),
++                h.page_size.get() as usize,
++                h.freelist_trunk_page.get(),
++            )));
++            self.page_count = size;
++            self.page_size = page_size;
++            self.pending_byte_page = pager.pending_byte_page_id();
++            // A WITHOUT ROWID primary index can name the same root as its table.
++            // Deduplicate roots, but reject multiple owners discovered below them.
++            let schema = target.schema.read();
++            self.push(1, Kind::Root, 0)?;
++            for root in schema
++                .all_tables()
++                .filter_map(|table| match table.as_ref() {
++                    Table::BTree(table) => Some(table.root_page),
++                    _ => None,
++                })
++                .chain(schema.all_indexes().map(|index| index.root_page))
++            {
++                if root > 0 {
++                    let root = u32::try_from(root).map_err(|_| {
++                        LimboError::Corrupt("VACUUM target root is out of range".into())
++                    })?;
++                    if !self.seen.contains(&root) {
++                        self.push(root, Kind::Root, 0)?;
++                    }
++                }
++            }
++            if free != 0 {
++                self.push(free, Kind::FreeTrunk, 0)?;
++            }
++            self.initialized = true;
++        }
++
++        while let Some(&(id, kind, parent)) = self.pending.last() {
++            let previous = self.progress_steps;
++            self.progress_steps = previous.wrapping_add(1);
++            if source.is_interrupted()
++                || source.should_interrupt_for_progress(previous, self.progress_steps)
++            {
++                return Err(LimboError::Interrupt.into());
++            }
++            if !self.map_written {
++                if id != 1 {
++                    crate::return_if_io!(pager.ptrmap_put(id, kind.entry(), parent));
++                }
++                self.map_written = true;
++            }
++            if matches!(kind, Kind::FreeLeaf) {
++                self.pending.pop();
++                self.map_written = false;
++                continue;
++            }
++            if self.page.is_none() {
++                let (page, completion) = crate::return_if_io!(pager.read_page(id.into()));
++                self.page = Some(page);
++                if let Some(completion) = completion {
++                    return Ok(IOResult::IO(IOCompletions(completion)));
++                }
++            }
++            let page = self.page.take().expect("loaded target page");
++            self.pending.pop();
++            self.map_written = false;
++            let contents = page.get_contents();
++            match kind {
++                Kind::Root | Kind::Child => {
++                    for i in 0..contents.cell_count() {
++                        let cell = contents.cell_get(i, pager.usable_space())?;
++                        if let Some(overflow) = cell.first_overflow_page() {
++                            self.push(overflow, Kind::FirstOverflow, id)?;
++                        }
++                        let child = match cell {
++                            BTreeCell::TableInteriorCell(cell) => Some(cell.left_child_page),
++                            BTreeCell::IndexInteriorCell(cell) => Some(cell.left_child_page),
++                            _ => None,
++                        };
++                        if let Some(child) = child {
++                            self.push(child, Kind::Child, id)?;
++                        }
++                    }
++                    if let Some(child) = contents.rightmost_pointer()? {
++                        self.push(child, Kind::Child, id)?;
++                    }
++                }
++                Kind::FirstOverflow | Kind::Overflow => {
++                    let next = contents.read_u32_no_offset(0);
++                    if next != 0 {
++                        self.push(next, Kind::Overflow, id)?;
++                    }
++                }
++                Kind::FreeTrunk => {
++                    let next = contents.read_u32_no_offset(0);
++                    if next != 0 {
++                        self.push(next, Kind::FreeTrunk, 0)?;
++                    }
++                    let count = contents.read_u32_no_offset(4) as usize;
++                    if count > pager.usable_space().saturating_sub(8) / 4 {
++                        return Err(LimboError::Corrupt(
++                            "VACUUM target freelist is invalid".into(),
++                        )
++                        .into());
++                    }
++                    for i in 0..count {
++                        self.push(contents.read_u32_no_offset(8 + 4 * i), Kind::FreeLeaf, 0)?;
++                    }
++                }
++                Kind::FreeLeaf => unreachable!(),
++            }
++        }
++        for id in 1..=self.page_count {
++            if Some(id) != self.pending_byte_page
++                && !is_ptrmap_page(id, self.page_size)
++                && !self.seen.contains(&id)
++            {
++                return Err(
++                    LimboError::Corrupt(format!("VACUUM target page {id} has no owner")).into(),
++                );
++            }
++        }
++        Ok(IOResult::Done(()))
++    }
++
++    fn push(&mut self, id: u32, kind: Kind, parent: u32) -> Result<()> {
++        if id == 0
++            || id > self.page_count
++            || Some(id) == self.pending_byte_page
++            || is_ptrmap_page(id, self.page_size)
++        {
++            return Err(LimboError::Corrupt(
++                "VACUUM target page is out of range".into(),
++            ));
++        }
++        self.pending.try_reserve(1)?;
++        self.seen.try_reserve(1)?;
++        if !self.seen.insert(id) {
++            return Err(LimboError::Corrupt(format!(
++                "VACUUM target page {id} has multiple owners"
++            )));
++        }
++        self.pending.push((id, kind, parent));
++        Ok(())
++    }
++}
+diff --git a/docs/sql-reference/statements/vacuum.mdx b/docs/sql-reference/statements/vacuum.mdx
+index c6cc30252..964569eba 100644
+--- a/docs/sql-reference/statements/vacuum.mdx
++++ b/docs/sql-reference/statements/vacuum.mdx
+@@ -47,8 +47,18 @@ WAL consumes a pending page-size request after source transaction admission,
+ even if rebuilding fails or query-only mode rejects the operation. Explicit
+ transactions and active statements reject VACUUM before consuming that request.
+ Backend transaction and integrity-validation limits still apply.
+-Logical `VACUUM INTO` is not implemented. The remaining sections describe the
+-native page-storage implementation.
++Logical `VACUUM INTO` copies one backend read snapshot into a standalone SQLite
++file. It reads catalog metadata and table rows through the logical interface,
++then rebuilds indexes, views and triggers in the destination. Readonly source
++connections are supported; query-only connections reject destination writes.
++Pending page-size and auto-vacuum requests apply to the exported file and remain
++pending on the source. NONE, FULL and INCREMENTAL output modes are supported.
++The destination rebuilds pointer maps for its final table, index and overflow
++pages before commit. Registered collations are retained while indexes are built.
++The destination must be absent or empty. A failed export may leave an incomplete
++file, and the source transaction is cleaned up without replaying SQL.
++
++The remaining sections describe the native page-storage implementation.
+ 
+ ## Common Requirements
+ 
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index 0235e9392..4fab2361b 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -54,6 +54,7 @@ pub(crate) struct Model {
+     pub(crate) readonly: bool,
+     pub(crate) store: Arc<Mutex<Store>>,
+     pub(crate) fail_cookie: Arc<AtomicBool>,
++    pub(crate) pause_cookie: Arc<Mutex<Option<(Cookie, Completion)>>>,
+     pub(crate) capacity_enabled: Arc<AtomicBool>,
+     pub(crate) full_insert: Arc<AtomicBool>,
+     pub(crate) record_failure: Arc<AtomicUsize>,
+@@ -96,6 +97,7 @@ impl Model {
+                 ..Store::default()
+             })),
+             fail_cookie: Arc::new(AtomicBool::new(false)),
++            pause_cookie: Arc::new(Mutex::new(None)),
+             capacity_enabled: Arc::new(AtomicBool::new(false)),
+             full_insert: Arc::new(AtomicBool::new(false)),
+             record_failure: Arc::new(AtomicUsize::new(0)),
+@@ -606,6 +608,13 @@ impl Catalog for ModelSession {
+         })?))
+     }
+     fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
++        {
++            let mut pause = self.model.pause_cookie.lock().unwrap();
++            if pause.as_ref().is_some_and(|(wanted, _)| *wanted as u8 == cookie as u8) {
++                let (_, completion) = pause.take().unwrap();
++                return Ok(IOResult::IO(IOCompletions(completion)));
++            }
++        }
+         if self.model.fail_cookie.load(AtomicOrdering::SeqCst) {
+             return Err(LimboError::IoBackendUnavailable(
+                 "injected logical metadata failure".into(),
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 87be5b42e..f6a1b4157 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -807,7 +807,6 @@ fn logical_unmapped_sql_storage_operations_are_rejected() {
+         "PRAGMA page_count",
+         "SELECT * FROM sqlite_dbpage",
+         "VACUUM",
+-        "VACUUM INTO ':memory:'",
+         "BEGIN IMMEDIATE",
+         "BEGIN EXCLUSIVE",
+     ] {
+@@ -9651,3 +9650,98 @@ fn logical_vacuum_progress_survives_io_and_restores_callback_connection_state()
+         0
+     );
+ }
++
++#[test]
++fn logical_vacuum_into_resumes_metadata_in_the_original_read_view() {
++    let model = Model::new();
++    model.capacity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7); PRAGMA user_version=17")
++        .unwrap();
++    let writer = model.open();
++    let directory = tempfile::tempdir().unwrap();
++    let path = directory.path().join("snapshot.db");
++    let sql = format!("VACUUM INTO '{}'", path.display());
++    let mut statement = conn.prepare(sql).unwrap();
++    let completion = Completion::new_wait();
++    *model.pause_cookie.lock().unwrap() = Some((
++        turso_core::vdbe::insn::Cookie::UserVersion,
++        completion.clone(),
++    ));
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::IO
++    ));
++    assert!(!conn.get_auto_commit());
++    writer
++        .execute("UPDATE t SET v=8; PRAGMA user_version=18")
++        .unwrap();
++    completion.complete(0);
++    statement.run_with_row_callback(|_| Ok(())).unwrap();
++    assert!(conn.get_auto_commit());
++    let exported = Database::open(
++        Arc::new(turso_core::io::PlatformIO::new().unwrap()),
++        path.to_str().unwrap(),
++        turso_core::OpenOptions::new(Arc::new(SqliteDialect)),
++    )
++    .unwrap();
++    let exported = exported
++        .connect(ConnectOpts::new(turso_core::SessionRole::Superuser))
++        .unwrap();
++    let mut rows = Vec::new();
++    exported
++        .prepare("SELECT v FROM t")
++        .unwrap()
++        .run_with_row_callback(|row| {
++            rows.push(row.get_value(0).as_int().unwrap());
++            Ok(())
++        })
++        .unwrap();
++    assert_eq!(rows, [7]);
++    rows.clear();
++    exported
++        .prepare("PRAGMA user_version")
++        .unwrap()
++        .run_with_row_callback(|row| {
++            rows.push(row.get_value(0).as_int().unwrap());
++            Ok(())
++        })
++        .unwrap();
++    assert_eq!(rows, [17]);
++}
++
++#[test]
++fn logical_vacuum_into_reset_or_drop_cleans_up_suspended_metadata() {
++    for reset in [false, true] {
++        let model = Model::new();
++        model.capacity_enabled.store(true, AtomicOrdering::SeqCst);
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7)")
++            .unwrap();
++        let directory = tempfile::tempdir().unwrap();
++        let path = directory.path().join("cancelled.db");
++        let mut statement = conn
++            .prepare(format!("VACUUM INTO '{}'", path.display()))
++            .unwrap();
++        let completion = Completion::new_wait();
++        *model.pause_cookie.lock().unwrap() = Some((
++            turso_core::vdbe::insn::Cookie::UserVersion,
++            completion.clone(),
++        ));
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::IO
++        ));
++        completion.complete(0);
++        if reset {
++            statement.reset().unwrap();
++        }
++        drop(statement);
++        assert!(conn.get_auto_commit());
++        assert!(!path.exists());
++        conn.execute("UPDATE t SET v=8").unwrap();
++        assert!(model.store.lock().unwrap().events.contains(&"rollback"));
++        conn.execute(format!("VACUUM INTO '{}'", path.display()))
++            .unwrap();
++    }
++}
+-- 
+2.43.0
+

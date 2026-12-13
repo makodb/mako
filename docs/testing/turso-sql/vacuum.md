@@ -157,9 +157,71 @@ All four histories verify unchanged rows and schema after failure, the next
 rollback-policy vacuum's page size, indexed reads and integrity. This scope
 does not resolve earlier frozen native recovery failures.
 
+## SQLite file export
+
+Patch 0138 reconstructs frontend tree
+`b99a43af9581c6f40cb417855b941139d5f76b40`. `VACUUM INTO` reads the selected logical
+catalog's metadata and rows in one Mako read transaction. It builds a standalone
+SQLite file with the existing target builder. Registered collations survive
+index construction. Views and triggers are created after copying data, and
+AUTOINCREMENT sequences preserve deleted high-water marks.
+
+Metadata reads keep their position across I/O. Reset and drop release the
+original read transaction, including before an output file has been opened.
+An uncertain source completion retains its original identity and fences that
+connection after external resolution. Readonly sources are supported; query-only
+connections reject destination writes. Pending page-size and auto-vacuum requests
+remain on the source and apply to repeated exports and attached catalogs.
+
+The first auto-vacuum export passed Turso's integrity check but failed SQLite's.
+Turso's B-tree writer had omitted child pointer-map entries after splitting the
+schema tree. Logical exports now rebuild maps for the destination's final roots,
+children, overflow chains and free pages before commit. The walk resumes page
+reads and map writes across I/O and rejects conflicting or missing ownership.
+INCREMENTAL output uses FULL-mode allocation during construction, then selects
+incremental reclamation in the final header. Export never maps authoritative
+Mako storage to a native pager.
+
+Nine adapter cases cover schema/data/format preservation, readonly sources,
+existing destinations, large records across pointer-map boundaries, concurrent
+source writers, cancellation, attachments, lost replies, registered collations,
+and admission errors. SQLite independently checks the files, inserts into them,
+and deletes rows with incremental reclamation. All 34 adapter model cases pass.
+The expanded cancellation test first returned Busy; the builder now preserves
+Interrupt and permits a fresh export after cleanup.
+
+Two frontend cases suspend metadata reads and verify snapshot retention and
+reset/drop cleanup. The complete selection passes 257 logical tests and 1,900
+core tests, with nine existing core ignores. An old negative test was updated
+because it still classified `VACUUM INTO` as unsupported. The first new model
+build used equality on an enum without PartialEq; it was corrected to compare
+cookie IDs. The first expanded adapter run also attempted unsupported mock
+reader exclusion and assumed incremental-vacuum output was a single JSON value.
+The final checks separate those concerns and retain the original failures.
+
+All 15 existing `vacuum_into.sqltest` cases pass through the production adapter
+and KV model. The pinned SQLite CLI passes its twelve applicable cases, with one
+existing DQS skip and two Rust-only cases excluded. Forty additional SQLite
+histories cover source journal policy, pending geometry, all auto-vacuum modes,
+readonly/query-only admission, explicit transactions and empty sources.
+
+Two fresh native histories pass on each engine. They export while another
+connection commits, reopen Mako and export through a readonly handle, and cancel
+an export before reusing its source connection. SQLite checks the resulting
+files. These four executions take 16.90 seconds, excluding compilation. Both
+mock and native adapter test targets pass strict owned-code Clippy. A core build
+with only the fs feature passes without autovacuum enabled; a separate no-fs
+attempt fails and is not qualified. Earlier frozen native recovery failures
+remain open.
+
+`sql-vacuum-into-qualified-01.json` binds these results to the source, binaries,
+SQLite oracle and patch tree. The evidence manifest retains failed exports and
+all preparation failures. Mainline remains at `5f36c3724`, already included.
+
 ## Remaining work
 
-Logical `VACUUM INTO` and full SQLite compatibility remain open. The existing
+Destination filesystem-failure injection, broader export limits and full SQLite
+compatibility remain open. The existing
 262,144-reference integrity budget and 32 MiB KV transaction budget remain
 limits. This checkpoint does not establish unbounded vacuum support or
 physical erasure of retained history.
