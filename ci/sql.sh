@@ -175,7 +175,12 @@ case "${1:-core}" in
         run core turso cargo test --locked -p turso_core --lib
         ;;
     model)
-        run model turso cargo test --locked -p core_tester --test integration_tests logical_storage -- --nocapture
+        run model turso cargo test --locked -p core_tester --features io_memory_yield \
+            --test logical_model_tests "${2:-logical_storage::}" -- --nocapture
+        ;;
+    model-capi)
+        run model-capi turso cargo test --locked -p turso_sqlite3 \
+            --test logical_model_tests "${@:2}" -- --nocapture
         ;;
     mako-corpus)
         export MAKO_SQL_CORPUS_ROOT="${MAKO_SQL_CORPUS_ROOT:-$sql_build_dir/mako-corpus}"
@@ -229,6 +234,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|storage|core|model|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|storage|core|model [test-filter]|model-capi [test-filter]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

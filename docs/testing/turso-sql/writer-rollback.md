@@ -263,21 +263,30 @@ observations now match SQLite, including all three remaining reader rows.
 the precise source difference, captured outputs and the original failed history.
 This control supports the cleanup diagnosis; it is not a production correction.
 
-The independent `/build/turso-writer-reader-draft` currently adds three regression
-tests without changing production. They cover drain/reset/drop, one or three
-rolled-back generations, and a successor commit that can yield. Its serialized
-driver must reproduce the drain-then-reset failure before applying the proposed
-correction, then run the affected Rust suites. This follows the frozen BLOB
-qualification queues; all original failures remain required evidence. The
-live-writer prototype will receive the reader correction only after that Rust
-gate passes. Neither draft is integrated.
+The independent `/build/turso-writer-reader-draft` now reproduces the
+drain-then-reset regression and fixes it by clearing the completion flag after
+Done. The three tests cover drain/reset/drop, one or three rolled-back
+generations, and a successor commit that can yield. The baseline fails exactly
+the drain/reset test; all three pass after the fix. The affected suites pass
+548 unique integration cases, 1,895 core tests with nine existing ignores,
+18 binding tests and strict binding lint. The live-writer prototype receives
+this correction and passes all 519 C cases with 3,127 observations. Its wider
+qualification remains open. Neither draft is integrated.
 
 The reader delivery queue now follows the reader Rust gate and the independent
 live-writer C comparison. It requires the reader gate to pass, then prepares a
 provider copy and runs 335 C cases with 2,823 observations, six allocation-failure
 cases, PostgreSQL compilation, core lint, the unchanged standalone corpus and
 338 native cases per engine. A live-writer prototype failure does not qualify or
-disqualify the separate reader source. No delivery result is available yet.
+disqualify the separate reader source. All 335 C cases pass with 2,823 matching
+observations. The remaining delivery checks are running or queued.
+
+The December 13 scheduling change preserves the old idle-waiter records and
+starts reader frontend checks during BLOB native execution. Their build
+directories are separate. Reader native execution still waits for the BLOB
+campaign to release the shared ports and native build directory. Collation
+qualification now follows reader frontend completion rather than the entire
+native campaign. Test drivers, failure expectations and bounds are unchanged.
 
 Review of the waiting BLOB native launcher found that it omitted the C case
 identifiers and appended the manifest test inside the suite loop. The repair

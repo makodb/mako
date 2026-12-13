@@ -20,6 +20,67 @@ The Turso revision is pinned in `dependencies/turso/pin.toml`; the unmodified
 core and SQL regression suites passed with Mako's toolchain. See the
 [baseline evidence](../testing/turso-sql/baseline.md).
 
+## Development loop and test scheduling
+
+The December 13 review found avoidable waiting between frontend development
+and native qualification. Keep the full compatibility goal, but distinguish
+implemented behavior, model-tested behavior, Mako integration and final
+compatibility. Broad qualification must not become a prerequisite for trying
+an unrelated frontend correction.
+
+Two engine-free test implementations already exist. Turso's
+`testing/logical-model/mod.rs` implements `Backend`, `Catalog`,
+`Session` and cursors with an in-memory transactional model. It supports
+snapshot copies, version checks, savepoints and injected failures or yields.
+`crates/mako-sql-storage/tests/trees.rs` supplies an in-memory implementation
+of the logical tree package's `Read` and `Write` contracts. These test different
+boundaries; neither alone tests their composition with the real Mako adapter.
+The container commands are `bash ci/sql.sh model`, `model-capi` and
+`storage`. The model command verifies the integrated patch
+series; work on an unintegrated draft uses focused Cargo tests in that draft.
+
+Use the following cadence for subsequent development batches:
+
+- Reproduce and fix frontend behavior with focused model, core or standalone
+  C API tests. Compare SQL results and errors with the pinned SQLite oracle.
+  Expand to the affected component suite after the focused test passes.
+- Share the logical model between test consumers. Patch 0124 extracts its
+  implementation to `testing/logical-model/mod.rs`; all 226 existing model
+  tests, three new C API tests and six allocation-failure cases pass. The
+  original integration target also compiles with the shared module. SQL
+  corpus integration and adapting the external C fixture runner remain open.
+  Run shared contract cases against model and production providers to detect
+  divergence.
+- Run targeted native checks when a change affects storage contracts, schema
+  persistence, transaction ownership or the Mako adapter. Batch the broad
+  RocksDB/Masstree, restart and distributed suites at coherent integration
+  checkpoints. Full qualification remains required before declaring support
+  complete.
+- Separate compilation ownership from native test execution. Reuse captured
+  binaries for native runs; future scheduling should block a frontend build
+  only for actual shared build or resource conflicts. The reader queue now
+  runs alongside BLOB native execution. Reader native tests still wait for
+  that campaign to release shared ports. Collation work now waits for the
+  reader frontend checks rather than its native campaign. Original idle
+  waiter records were preserved; test drivers and expectations are unchanged.
+- Keep one active frontend development checkout and reusable build cache;
+  capture immutable source and binaries for qualification checkpoints. Record
+  regressions once and consolidate status instead of creating a new broad
+  campaign for each small change. Continue periodic mainline merges.
+
+Representative retained measurements, not a full project time breakdown:
+`sql-capi-function-determinism-final-logical-model-03.log` reports 177 model
+tests in 2.63 seconds after a 0.39-second warm build. The completed RocksDB
+half of `sql-writer-blob-schema-native-01.json` contains 338 cases and totals
+2,935.6 seconds across cases, builds, fixture setup and lint. The standalone
+BLOB comparison ran 335 C cases in 36.83 seconds, with 116.08 seconds for the
+whole recorded workflow. These are different suites, so they establish the
+cost of each workflow rather than an equivalent-coverage speedup.
+
+Patch 0124 and the focused test commands are integrated. The maintained series
+now reconstructs `bfa534a2a0ba68e3bc295aadc2e8b3c7c1648f42`. See the
+[model development commands and evidence](../testing/turso-sql/model-development.md).
+
 ## Current work
 
 The latest integrated C inventory has 134 exported functions on both engines.
@@ -97,8 +158,11 @@ timeouts. Six allocation-failure cases, 18 binding tests, PostgreSQL compilation
 and strict binding lint pass; core lint matches its 104 baseline findings.
 All 670 sanitizer-enabled C fixture runs pass, with database libraries still
 uninstrumented. Native validation is running. A fresh diagnostic reproduces the reader
-failure and reports that its logical transaction has not begun. Three new model
-tests will check the proposed completion-flag correction before integration.
+failure and reports that its logical transaction has not begun. The model now
+reproduces that failure before the completion-flag fix and passes afterward.
+The reader correction passes 548 affected integration cases, 1,895 core tests,
+18 binding tests, strict binding lint and all 335 C cases with 2,823 observations.
+Its remaining quality, corpus and native checks are running or queued.
 No rollback patch is integrated yet.
 See the
 [rollback follow-up](../testing/turso-sql/writer-rollback.md#pager-rollback-follow-up).
@@ -106,12 +170,11 @@ See the
 An independent live-writer prototype releases statement-journal ownership before
 delivering buffered RETURNING rows while retaining the open-writer COMMIT guard.
 Its maintained fixture adapters pass all 320 checks against the isolated upstream
-SQLite release/debug builds. The prototype itself has not been compiled or
-qualified. Its queued 519-case comparison follows the retained-reader correction
-and keeps the pinned SQLite oracle unchanged. The retained-reader C, allocation,
-corpus and native checks are now queued after that comparison. Their provider
-will use the reader correction only after its Rust regression gate passes.
-Mainline check 123 fetched
+SQLite release/debug builds. The prototype now includes the qualified reader
+correction and passes all 519 C cases with 3,127 observations. Its broader
+core, corpus and native qualification remains open. The separate retained-reader
+C, allocation, corpus and native checks are running after that comparison.
+The pinned SQLite oracle is unchanged. The latest mainline fetch found
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
 
@@ -125,7 +188,8 @@ compiled programs and invokes destructors outside internal locks. Twelve further
 reference cases expose six destructor-reentry timeouts and six timing differences
 in the original candidate. The draft's C/C++ declarations and corrected Tcl
 consumer pass strict syntax checks. Its 21-case runtime comparison and binding
-checks are queued after the reader delivery work. It is not integrated or
+checks are queued after the reader frontend checks, independently of native
+execution. It is not integrated or
 runtime-qualified; UTF-16 conversion and the remaining collation APIs are still
 required. See the
 [collation investigation](../testing/turso-sql/collations.md).

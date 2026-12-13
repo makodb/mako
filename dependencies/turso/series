@@ -122,3 +122,4 @@
 0121-core-preserve-lazy-zero-blobs.patch
 0122-capi-add-64-bit-text-inputs.patch
 0123-capi-add-signed-utf16-inputs.patch
+0124-tests-share-logical-storage-model.patch

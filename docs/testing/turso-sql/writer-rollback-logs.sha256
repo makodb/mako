@@ -124,3 +124,8 @@ a201420ca56dcc3969b4ed495928dde5789ee3739a33557e2f0a45a3b8522b00  /var/tmp/mako-
 2d388a87887c99fcc425440d3cd1f0c51293bb0b9e42073b50ebd5993bf95d74  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-rocksdb-checkpoint-01.json
 7f5ca00ac1d023bc41e56964a3066c5369258450b943c15c7d8ebb108751e607  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-rocksdb-checkpoint-02.json
 35479288ee687ac20184d769d8858ba22dc886615e28c961d9e73d8a98de0019  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-123.json
+03b04c92e21ebd63f024ad393f6208b35e331ecbcdad92b414fc9c90f05c4796  logs/sql-writer-reader-rust-01.json
+d1172a2944245c5cea5e4ed365306d8a48f97fb6d688f26490896975bbafa97e  logs/sql-writer-reader-edit-01.json
+a8ab1366afb0fce84ee16ff23ae4d9767b0bea82f69898c8079fabf86addfeaf  logs/sql-live-writer-after-01.json
+37676af5d12f754bfc367c9094a97290b7eaaee239b448266eaec4fccffac362  logs/sql-live-writer-edit-02.json
+3855952a9c3e67226f1e4979cf6b47cb1b6945091c42bb63c9a76c022428e513  logs/sql-writer-reader-after-01.json

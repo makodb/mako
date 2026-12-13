@@ -1,0 +1,2745 @@
+diff --git a/bindings/c/Cargo.toml b/bindings/c/Cargo.toml
+index 26e866cda1000dba120e6911f4177149350d8822..480baebd638ed37969b8d0dd41d88f46df3001e8 100644
+--- a/bindings/c/Cargo.toml
++++ b/bindings/c/Cargo.toml
+@@ -52,6 +52,10 @@ path = "tests/compat/mod.rs"
+ name = "oracle"
+ path = "tests/oracle.rs"
+ 
++[[test]]
++name = "logical_model_tests"
++path = "tests/logical_model.rs"
++
+ [build-dependencies]
+ cc = "1"
+ vcpkg = "0.2.15"
+diff --git a/bindings/c/tests/logical_model.rs b/bindings/c/tests/logical_model.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..00976add28cbfb284644f5e49bd18de422c4b101
+--- /dev/null
++++ b/bindings/c/tests/logical_model.rs
+@@ -0,0 +1,126 @@
++//! Exercise the public C API against the same model as the SQL integration tests.
++#[allow(dead_code)]
++#[path = "../../../testing/logical-model/mod.rs"]
++mod model;
++
++use model::Model;
++use std::ffi::CString;
++use std::ptr;
++use std::sync::atomic::Ordering;
++use std::sync::Arc;
++use turso_sqlite3 as sqlite;
++
++struct Handle(*mut sqlite::sqlite3);
++
++impl Handle {
++    #[allow(clippy::arc_with_non_send_sync)]
++    fn open(model: &Model) -> Self {
++        let connection = model.open();
++        let handle = sqlite::sqlite3::new(
++            connection.db.io.clone(),
++            connection.db.clone(),
++            connection,
++            c"logical-model".to_owned(),
++        );
++        Self(Arc::into_raw(Arc::new(handle)).cast_mut())
++    }
++
++    fn execute(&self, sql: &str) -> i32 {
++        let sql = CString::new(sql).unwrap();
++        unsafe {
++            sqlite::sqlite3_exec(self.0, sql.as_ptr(), None, ptr::null_mut(), ptr::null_mut())
++        }
++    }
++
++    fn integers(&self, sql: &str) -> Vec<i64> {
++        let sql = CString::new(sql).unwrap();
++        let mut statement = ptr::null_mut();
++        unsafe {
++            assert_eq!(
++                sqlite::sqlite3_prepare_v2(
++                    self.0,
++                    sql.as_ptr(),
++                    -1,
++                    &mut statement,
++                    ptr::null_mut()
++                ),
++                sqlite::SQLITE_OK,
++            );
++            let mut values = Vec::new();
++            loop {
++                match sqlite::sqlite3_step(statement) {
++                    sqlite::SQLITE_ROW => values.push(sqlite::sqlite3_column_int64(statement, 0)),
++                    sqlite::SQLITE_DONE => break,
++                    code => panic!("query failed with {code}"),
++                }
++            }
++            assert_eq!(sqlite::sqlite3_finalize(statement), sqlite::SQLITE_OK);
++            values
++        }
++    }
++}
++
++impl Drop for Handle {
++    fn drop(&mut self) {
++        unsafe {
++            assert_eq!(sqlite::sqlite3_close(self.0), sqlite::SQLITE_OK);
++        }
++    }
++}
++
++#[test]
++fn c_api_schema_indexes_savepoints_and_reopen_use_the_model() {
++    let model = Model::new();
++    let handle = Handle::open(&model);
++    assert_eq!(
++        handle.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, n INT); CREATE UNIQUE INDEX ix ON t(n); INSERT INTO t VALUES(1,10),(2,20)"),
++        sqlite::SQLITE_OK,
++    );
++    assert_eq!(
++        handle.execute("BEGIN; SAVEPOINT s; UPDATE t SET n=30 WHERE id=1; ALTER TABLE t ADD COLUMN extra; ROLLBACK TO s; RELEASE s; COMMIT"),
++        sqlite::SQLITE_OK,
++    );
++    assert_eq!(
++        handle.integers("SELECT n FROM t INDEXED BY ix ORDER BY n"),
++        vec![10, 20]
++    );
++    assert_eq!(handle.execute("SELECT extra FROM t"), sqlite::SQLITE_ERROR);
++    drop(handle);
++    let reopened = Handle::open(&model);
++    assert_eq!(
++        reopened.integers("SELECT n FROM t ORDER BY n"),
++        vec![10, 20]
++    );
++}
++
++#[test]
++fn c_api_statement_failure_preserves_the_prior_transaction_write() {
++    let model = Model::new();
++    let handle = Handle::open(&model);
++    assert_eq!(
++        handle.execute("CREATE TABLE t(n INTEGER UNIQUE); BEGIN; INSERT INTO t VALUES(1)"),
++        sqlite::SQLITE_OK
++    );
++    assert_eq!(
++        handle.execute("INSERT INTO t VALUES(2),(1)"),
++        sqlite::SQLITE_CONSTRAINT
++    );
++    assert_eq!(handle.integers("SELECT n FROM t ORDER BY n"), vec![1]);
++    assert_eq!(handle.execute("COMMIT"), sqlite::SQLITE_OK);
++    assert_eq!(Handle::open(&model).integers("SELECT n FROM t"), vec![1]);
++}
++
++#[test]
++fn c_api_metadata_failure_does_not_replace_the_catalog() {
++    let model = Model::new();
++    let handle = Handle::open(&model);
++    assert_eq!(
++        handle.execute("CREATE TABLE t(n); INSERT INTO t VALUES(42)"),
++        sqlite::SQLITE_OK
++    );
++    model.fail_cookie.store(true, Ordering::SeqCst);
++    assert_ne!(handle.execute("SELECT n FROM t"), sqlite::SQLITE_OK);
++    model.fail_cookie.store(false, Ordering::SeqCst);
++    drop(handle);
++    assert_eq!(Handle::open(&model).integers("SELECT n FROM t"), vec![42]);
++}
+diff --git a/testing/logical-model/README.md b/testing/logical-model/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..52c15fe9e34bb537f382770ceb8054c5a767d725
+--- /dev/null
++++ b/testing/logical-model/README.md
+@@ -0,0 +1,35 @@
++# Logical storage model for frontend tests
++
++`mod.rs` implements the frontend's `Backend`, `Catalog`, `Session` and cursor
++contracts without Mako, a persistent pager, RPC or a commit log. It is shared
++by the logical SQL tests and the C API model tests. Include this module from a
++test target, then create `Model::new()` and open SQL connections with
++`model.open()`. Opening another connection on the same model retains its data.
++
++The model keeps whole-image snapshots, validates a store version on commit,
++and implements statement marks, savepoints and rollback. Its controls inject
++metadata errors, write failures, busy commits, lost commit replies and I/O
++yields. Existing tests inspect those controls and the model's event history.
++
++Run the focused targets from the frontend workspace:
++
++```sh
++cargo test --locked -p core_tester --features io_memory_yield --test logical_model_tests
++cargo test --locked -p turso_sqlite3 --test logical_model_tests
++```
++
++Add a Rust test-name filter before `--` for a single regression. The ordinary
++`integration_tests` target and the separate `logical_mark_allocation_tests`
++target continue using the same model and tests.
++
++The C API target creates handles over model connections, then calls the public
++SQLite entry points. It covers schema/index rollback, failed statements and
++catalog errors. It does not test filename registration or replace the existing
++native C fixture runner.
++
++This model tests SQL behavior and storage-contract use. It does not model
++Mako's sharding, durable recovery or fine-grained conflict detection. Its
++store-wide version can reject writes that Mako could commit concurrently.
++Index ordering uses the frontend's record comparator, so SQLite differential
++tests and independent storage tests remain necessary. SQL corpus integration
++is a separate follow-up; there is no `--backend model` corpus option yet.
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd61b8101a89961e0ef461185242977abf7ca19a
+--- /dev/null
++++ b/testing/logical-model/mod.rs
+@@ -0,0 +1,999 @@
++//! Shared logical backend for SQL tests. It has no Mako, disk or network dependency.
++//! Include this module in a test target to exercise the frontend storage contract.
++//! Whole-image snapshots favor deterministic failures over storage performance.
++use std::cmp::Ordering;
++use std::collections::BTreeMap;
++use std::sync::{
++    atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
++    Arc, Mutex,
++};
++use turso_core::storage::logical::*;
++use turso_core::types::{compare_record, IOCompletions};
++use turso_core::{
++    Completion, ConnectOpts, Connection, Database, LimboError, Register, Result, Value,
++};
++use turso_sqlite::SqliteDialect;
++
++#[derive(Clone)]
++pub(crate) struct Entry {
++    pub(crate) rowid: Option<i64>,
++    pub(crate) payload: Vec<u8>,
++}
++#[derive(Clone, Default)]
++pub(crate) struct Image {
++    pub(crate) trees: BTreeMap<i64, Vec<Entry>>,
++    pub(crate) cookies: BTreeMap<u8, i64>,
++    pub(crate) next_tree: i64,
++}
++#[derive(Default)]
++pub(crate) struct Store {
++    pub(crate) image: Image,
++    pub(crate) version: u64,
++    pub(crate) events: Vec<&'static str>,
++    pub(crate) tree_writes: Vec<(&'static str, i64)>,
++}
++pub(crate) enum StatementMarkFault {
++    Before,
++    After,
++    Observe,
++}
++
++#[derive(Clone)]
++pub(crate) struct Model {
++    pub(crate) readonly: bool,
++    pub(crate) store: Arc<Mutex<Store>>,
++    pub(crate) fail_cookie: Arc<AtomicBool>,
++    pub(crate) capacity_enabled: Arc<AtomicBool>,
++    pub(crate) full_insert: Arc<AtomicBool>,
++    pub(crate) record_failure: Arc<AtomicUsize>,
++    pub(crate) statement_mark_fault: Arc<Mutex<Option<StatementMarkFault>>>,
++    pub(crate) statement_mark_session: Arc<Mutex<Option<Arc<Mutex<Local>>>>>,
++    pub(crate) fail_capacity: Arc<AtomicBool>,
++    pub(crate) pause_capacity: Arc<Mutex<Option<Completion>>>,
++    pub(crate) fail_rollback: Arc<AtomicBool>,
++    pub(crate) yield_create: Arc<AtomicBool>,
++    pub(crate) yield_commit: Arc<AtomicBool>,
++    pub(crate) lose_commit: Arc<AtomicBool>,
++    pub(crate) busy_commit: Arc<AtomicBool>,
++    pub(crate) precommits: Arc<AtomicUsize>,
++    pub(crate) pause_begin: Arc<Mutex<Option<Completion>>>,
++    pub(crate) integrity_enabled: Arc<AtomicBool>,
++    pub(crate) integrity_error: Arc<Mutex<Option<String>>>,
++    pub(crate) pause_integrity: Arc<Mutex<Option<Completion>>>,
++    pub(crate) pause_insert: Arc<Mutex<Option<Completion>>>,
++    pub(crate) pause_commit: Arc<Mutex<Option<Completion>>>,
++    pub(crate) reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
++    pub(crate) journal_calls: Arc<Mutex<Option<Vec<Option<String>>>>>,
++    pub(crate) journal_transaction: Arc<AtomicUsize>,
++    pub(crate) checkpoint_calls: Arc<Mutex<Option<Vec<String>>>>,
++    pub(crate) checkpoint_failure: Arc<AtomicUsize>,
++}
++impl Model {
++    pub(crate) fn new() -> Self {
++        let mut image = Image {
++            next_tree: 2,
++            ..Image::default()
++        };
++        image.trees.insert(1, Vec::new());
++        image.cookies.insert(Cookie::DatabaseFormat as u8, 4);
++        image.cookies.insert(Cookie::DatabaseTextEncoding as u8, 1);
++        Self {
++            readonly: false,
++            store: Arc::new(Mutex::new(Store {
++                image,
++                ..Store::default()
++            })),
++            fail_cookie: Arc::new(AtomicBool::new(false)),
++            capacity_enabled: Arc::new(AtomicBool::new(false)),
++            full_insert: Arc::new(AtomicBool::new(false)),
++            record_failure: Arc::new(AtomicUsize::new(0)),
++            statement_mark_fault: Arc::new(Mutex::new(None)),
++            statement_mark_session: Arc::new(Mutex::new(None)),
++            fail_capacity: Arc::new(AtomicBool::new(false)),
++            pause_capacity: Arc::new(Mutex::new(None)),
++            fail_rollback: Arc::new(AtomicBool::new(false)),
++            yield_create: Arc::new(AtomicBool::new(false)),
++            yield_commit: Arc::new(AtomicBool::new(false)),
++            lose_commit: Arc::new(AtomicBool::new(false)),
++            busy_commit: Arc::new(AtomicBool::new(false)),
++            precommits: Arc::new(AtomicUsize::new(0)),
++            pause_begin: Arc::new(Mutex::new(None)),
++            integrity_enabled: Arc::new(AtomicBool::new(false)),
++            integrity_error: Arc::new(Mutex::new(None)),
++            pause_integrity: Arc::new(Mutex::new(None)),
++            pause_insert: Arc::new(Mutex::new(None)),
++            pause_commit: Arc::new(Mutex::new(None)),
++            reservation_calls: Arc::new(Mutex::new(None)),
++            journal_calls: Arc::new(Mutex::new(None)),
++            journal_transaction: Arc::new(AtomicUsize::new(0)),
++            checkpoint_calls: Arc::new(Mutex::new(None)),
++            checkpoint_failure: Arc::new(AtomicUsize::new(0)),
++        }
++    }
++    pub(crate) fn open(&self) -> Arc<Connection> {
++        Database::open_logical(Arc::new(self.clone()), Arc::new(SqliteDialect))
++            .unwrap()
++            .connect(ConnectOpts::new(turso_core::SessionRole::Superuser))
++            .unwrap()
++    }
++}
++impl Backend for Model {
++    fn is_readonly(&self) -> bool {
++        self.readonly
++    }
++    fn connect(&self) -> Result<Arc<dyn Session>> {
++        Ok(Arc::new(ModelSession {
++            model: self.clone(),
++            local: Arc::new(Mutex::new({
++                let persisted = self
++                    .store
++                    .lock()
++                    .unwrap()
++                    .image
++                    .cookies
++                    .get(&(Cookie::PageSize as u8))
++                    .copied();
++                Local {
++                    page_size: persisted.unwrap_or(4096) as u32,
++                    maximum_pages: u32::MAX - 1,
++                    page_size_fixed: persisted.is_some(),
++                    ..Local::default()
++                }
++            })),
++        }))
++    }
++}
++#[derive(Default)]
++pub(crate) struct Local {
++    pub(crate) maximum_pages: u32,
++    pub(crate) page_size: u32,
++    pub(crate) page_size_fixed: bool,
++    pub(crate) format_materialized: bool,
++    pub(crate) schema_probe: bool,
++    pub(crate) active: bool,
++    pub(crate) failed_cleanup: bool,
++    pub(crate) image: Option<Image>,
++    pub(crate) write_base: Option<Image>,
++    pub(crate) version: u64,
++    pub(crate) write: bool,
++    pub(crate) marks: Vec<(u64, Option<Image>)>,
++    pub(crate) next_mark: u64,
++    pub(crate) generation: u64,
++    pub(crate) pending_create: Option<i64>,
++    pub(crate) pending_begin: bool,
++    pub(crate) pending_commit: Option<bool>,
++}
++#[derive(Clone)]
++pub(crate) struct ModelSession {
++    pub(crate) model: Model,
++    pub(crate) local: Arc<Mutex<Local>>,
++}
++impl ModelSession {
++    pub(crate) fn capture(&self, local: &mut Local) -> Result<()> {
++        if local.failed_cleanup {
++            return Err(LimboError::IoBackendUnavailable(
++                "logical cleanup unresolved".into(),
++            ));
++        }
++        if !local.active {
++            return Err(LimboError::InternalError(
++                "logical transaction missing".into(),
++            ));
++        }
++        if local.image.is_none() {
++            let store = self.model.store.lock().unwrap();
++            if !local.schema_probe {
++                if let Some(size) = store.image.cookies.get(&(Cookie::PageSize as u8)) {
++                    local.page_size = *size as u32;
++                    local.page_size_fixed = true;
++                }
++            }
++            local.image = Some(store.image.clone());
++            local.version = store.version;
++            for (_, image) in &mut local.marks {
++                // Marks opened before the first read undo writes, not the read
++                // view established later. ROLLBACK TO never refreshes a view.
++                *image = Some(store.image.clone());
++            }
++        }
++        Ok(())
++    }
++    pub(crate) fn image<T>(&self, f: impl FnOnce(&mut Image) -> Result<T>) -> Result<T> {
++        let mut local = self.local.lock().unwrap();
++        self.capture(&mut local)?;
++        f(local
++            .image
++            .as_mut()
++            .ok_or_else(|| LimboError::InternalError("logical transaction missing".into()))?)
++    }
++    pub(crate) fn event(&self, event: &'static str) -> Result<()> {
++        if matches!(
++            event,
++            "insert" | "delete" | "create_tree" | "destroy_tree" | "clear_tree" | "write_cookie"
++        ) {
++            if self.model.readonly {
++                return Err(LimboError::ReadOnly);
++            }
++            self.local.lock().unwrap().generation += 1;
++        }
++        self.model.store.lock().unwrap().events.push(event);
++        Ok(())
++    }
++    pub(crate) fn integrity_check_roots(
++        &self,
++        roots: &[(i64, Tree)],
++        complete: bool,
++    ) -> IOResultOr<Option<String>> {
++        if !self.model.integrity_enabled.load(AtomicOrdering::SeqCst) {
++            return Err(
++                LimboError::InvalidArgument("model integrity check disabled".into()).into(),
++            );
++        }
++        if let Some(completion) = self.model.pause_integrity.lock().unwrap().take() {
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        self.event("integrity_check")?;
++        self.image(|image| {
++            if complete {
++                assert_eq!(image.trees.len(), roots.len());
++            }
++            for (id, kind) in roots {
++                for entry in image.trees.get(id).expect("catalog root descriptor") {
++                    assert_eq!(entry.rowid.is_some(), matches!(kind, Tree::Table { .. }));
++                }
++            }
++            Ok(())
++        })?;
++        Ok(IOResult::Done(
++            self.model.integrity_error.lock().unwrap().clone(),
++        ))
++    }
++}
++impl Catalog for ModelSession {
++    fn checkpoint(&self, mode: turso_core::CheckpointMode) -> Result<()> {
++        let local = self.local.lock().unwrap();
++        if local.failed_cleanup || local.pending_commit.is_some() {
++            return Err(LimboError::IoBackendUnavailable(
++                "model outcome unresolved".into(),
++            ));
++        }
++        let mut calls = self.model.checkpoint_calls.lock().unwrap();
++        let Some(calls) = calls.as_mut() else {
++            return Err(LimboError::InvalidArgument(
++                "model checkpoint disabled".into(),
++            ));
++        };
++        if local.image.is_some() || local.write {
++            return Err(LimboError::TableLocked);
++        }
++        use turso_core::CheckpointMode;
++        let name = match mode {
++            CheckpointMode::Passive {
++                upper_bound_inclusive: None,
++            } => "passive",
++            CheckpointMode::Full => "full",
++            CheckpointMode::Restart => "restart",
++            CheckpointMode::Truncate {
++                upper_bound_inclusive: None,
++            } => "truncate",
++            _ => {
++                return Err(LimboError::InvalidArgument(
++                    "logical storage has no WAL frames".into(),
++                ))
++            }
++        };
++        calls.push(name.to_owned());
++        match self
++            .model
++            .checkpoint_failure
++            .swap(0, AtomicOrdering::SeqCst)
++        {
++            0 => Ok(()),
++            1 => Err(LimboError::Busy),
++            2 => Err(LimboError::IoBackendUnavailable(
++                "injected checkpoint failure".into(),
++            )),
++            _ => unreachable!("model checkpoint failure selector"),
++        }
++    }
++    fn page_count(&self) -> IOResultOr<u32> {
++        if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
++        }
++        if self.model.fail_capacity.swap(false, AtomicOrdering::SeqCst) {
++            return Err(LimboError::Corrupt("injected allocation metadata failure".into()).into());
++        }
++        if let Some(completion) = self.model.pause_capacity.lock().unwrap().take() {
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        self.event("page_count")?;
++        Ok(IOResult::Done(self.image(|image| {
++            Ok(if image.cookies.contains_key(&(Cookie::PageSize as u8)) {
++                image.trees.len() as u32
++            } else {
++                0
++            })
++        })?))
++    }
++    fn max_page_count(&self, requested: u32) -> IOResultOr<u32> {
++        let count = match self.page_count()? {
++            IOResult::Done(count) => count,
++            IOResult::IO(io) => return Ok(IOResult::IO(io)),
++        };
++        let mut local = self.local.lock().unwrap();
++        if requested != 0 {
++            local.maximum_pages = requested.min(u32::MAX - 1);
++        }
++        local.maximum_pages = local.maximum_pages.max(count);
++        Ok(IOResult::Done(local.maximum_pages))
++    }
++    fn page_size(&self, requested: Option<u32>) -> Result<u32> {
++        let mut local = self.local.lock().unwrap();
++        if local.failed_cleanup {
++            return Err(LimboError::IoBackendUnavailable(
++                "logical cleanup unresolved".into(),
++            ));
++        }
++        if local.pending_commit.is_some() {
++            return Err(LimboError::Busy);
++        }
++        if !local.page_size_fixed {
++            if let Some(size) =
++                requested.filter(|size| size.is_power_of_two() && (512..=65536).contains(size))
++            {
++                local.page_size = size;
++            }
++        }
++        Ok(local.page_size)
++    }
++    fn begin_schema_probe(&self) -> IOResultOr<()> {
++        assert!(matches!(self.begin(false)?, IOResult::Done(())));
++        self.local.lock().unwrap().schema_probe = true;
++        Ok(IOResult::Done(()))
++    }
++    fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
++        self.integrity_check_roots(roots, true)
++    }
++    fn integrity_check_selected(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
++        self.integrity_check_roots(roots, false)
++    }
++    fn journal_mode(
++        &self,
++        requested: Option<&str>,
++        _context: JournalContext,
++    ) -> Result<JournalMode> {
++        let mut calls = self.model.journal_calls.lock().unwrap();
++        let Some(calls) = calls.as_mut() else {
++            return Err(LimboError::InvalidArgument(
++                "model journal policy disabled".into(),
++            ));
++        };
++        calls.push(requested.map(str::to_owned));
++        let transaction = if requested.is_some_and(|r| r.eq_ignore_ascii_case("wal")) {
++            self.model.journal_transaction.load(AtomicOrdering::SeqCst)
++        } else {
++            0
++        };
++        if transaction != 0 {
++            assert!(matches!(self.begin(transaction == 2)?, IOResult::Done(())));
++            if transaction == 2 {
++                assert!(matches!(
++                    self.write_cookie(Cookie::UserVersion, 91)?,
++                    IOResult::Done(())
++                ));
++            } else {
++                assert!(matches!(
++                    self.read_cookie(Cookie::UserVersion)?,
++                    IOResult::Done(_)
++                ));
++            }
++        }
++        Ok(JournalMode {
++            mode: "provider",
++            transaction: match transaction {
++                0 => JournalTransaction::Unchanged,
++                1 => JournalTransaction::Read,
++                2 => JournalTransaction::Write,
++                _ => unreachable!("model journal transaction"),
++            },
++        })
++    }
++    fn begin(&self, write: bool) -> IOResultOr<()> {
++        if write && self.model.readonly {
++            return Err(LimboError::ReadOnly.into());
++        }
++        let mut local = self.local.lock().unwrap();
++        if local.failed_cleanup {
++            return Err(
++                LimboError::IoBackendUnavailable("logical cleanup unresolved".into()).into(),
++            );
++        }
++        if local.pending_commit.is_some() {
++            return Err(LimboError::Busy.into());
++        }
++        if local.pending_begin {
++            assert!(write);
++            local.pending_begin = false;
++            return Ok(IOResult::Done(()));
++        }
++        if !local.active {
++            self.model.store.lock().unwrap().events.push("begin");
++            local.active = true;
++        }
++        if write {
++            self.capture(&mut local)?;
++            if !local.write {
++                local.write_base = local.image.clone();
++                if !local
++                    .image
++                    .as_ref()
++                    .unwrap()
++                    .cookies
++                    .contains_key(&(Cookie::PageSize as u8))
++                {
++                    let size = local.page_size;
++                    local
++                        .image
++                        .as_mut()
++                        .unwrap()
++                        .cookies
++                        .insert(Cookie::PageSize as u8, size.into());
++                    local.format_materialized = true;
++                }
++                local.page_size_fixed = true;
++            }
++        }
++        local.write |= write;
++        if write {
++            if let Some(completion) = self.model.pause_begin.lock().unwrap().take() {
++                local.pending_begin = true;
++                return Ok(IOResult::IO(IOCompletions(completion)));
++            }
++        }
++        Ok(IOResult::Done(()))
++    }
++    fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>> {
++        self.image(|image| {
++            if !image.trees.contains_key(&tree) {
++                return Err(LimboError::Corrupt("logical tree missing".into()));
++            }
++            Ok(())
++        })?;
++        let info = match kind {
++            Tree::Table { .. } => {
++                self.event("table_cursor")?;
++                None
++            }
++            Tree::Index { info } | Tree::WithoutRowid { info, .. } => {
++                self.event("index_cursor")?;
++                Some(info)
++            }
++        };
++        Ok(IOResult::Done(Box::new(ModelCursor {
++            session: self.clone(),
++            tree,
++            info,
++            key: None,
++            record: None,
++            valid: false,
++            null: false,
++            pending_insert: false,
++        })))
++    }
++    fn create_tree(&self, _index: bool) -> IOResultOr<i64> {
++        if let Some(tree) = self.local.lock().unwrap().pending_create.take() {
++            return Ok(IOResult::Done(tree));
++        }
++        self.event("create_tree")?;
++        let tree = self.image(|image| {
++            let tree = image.next_tree;
++            image.next_tree += 1;
++            image.trees.insert(tree, Vec::new());
++            Ok(tree)
++        })?;
++        if self.model.yield_create.swap(false, AtomicOrdering::SeqCst) {
++            self.local.lock().unwrap().pending_create = Some(tree);
++            return Ok(IOResult::IO(IOCompletions(Completion::new_yield())));
++        }
++        Ok(IOResult::Done(tree))
++    }
++    fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
++        self.event("destroy_tree")?;
++        self.image(|image| {
++            image.trees.remove(&tree);
++            Ok(())
++        })?;
++        Ok(IOResult::Done(()))
++    }
++    fn clear_tree(&self, tree: i64) -> IOResultOr<u64> {
++        self.event("clear_tree")?;
++        Ok(IOResult::Done(self.image(|image| {
++            let rows = image.trees.get_mut(&tree).unwrap();
++            let count = rows.len();
++            rows.clear();
++            Ok(count as u64)
++        })?))
++    }
++    fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
++        if self.model.fail_cookie.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::IoBackendUnavailable(
++                "injected logical metadata failure".into(),
++            )
++            .into());
++        }
++        self.event("read_cookie")?;
++        Ok(IOResult::Done(self.image(|image| {
++            Ok(*image.cookies.get(&(cookie as u8)).unwrap_or(&0))
++        })?))
++    }
++    fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()> {
++        self.event("write_cookie")?;
++        self.image(|image| {
++            image.cookies.insert(cookie as u8, value);
++            Ok(())
++        })?;
++        Ok(IOResult::Done(()))
++    }
++}
++
++impl Session for ModelSession {
++    fn reserve(&self, mode: ReservationMode) -> Result<()> {
++        {
++            let mut calls = self.model.reservation_calls.lock().unwrap();
++            let Some(calls) = calls.as_mut() else {
++                return Err(LimboError::InvalidArgument(
++                    "model reservations disabled".into(),
++                ));
++            };
++            calls.push(mode);
++        }
++        // This opt-in recorder checks frontend dispatch and lifecycle only.
++        // Distributed ownership and contention have separate native histories.
++        match self.begin(!self.model.readonly)? {
++            IOResult::Done(()) => self.capture(&mut self.local.lock().unwrap()),
++            IOResult::IO(_) => panic!("model begin is synchronous"),
++        }
++    }
++
++    fn write_generation(&self) -> u64 {
++        self.local.lock().unwrap().generation
++    }
++    fn savepoint(&self) -> Result<u64> {
++        let fault = self.model.statement_mark_fault.lock().unwrap().take();
++        if fault.is_some() {
++            *self.model.statement_mark_session.lock().unwrap() = Some(self.local.clone());
++        }
++        if matches!(fault, Some(StatementMarkFault::Before)) {
++            return Err(LimboError::OutOfMemory);
++        }
++        let mut local = self.local.lock().unwrap();
++        local.next_mark += 1;
++        let mark = local.next_mark;
++        let image = local.image.clone();
++        local.marks.push((mark, image));
++        drop(local);
++        match fault {
++            Some(StatementMarkFault::After) => return Err(LimboError::OutOfMemory),
++            Some(StatementMarkFault::Observe) => {}
++            Some(StatementMarkFault::Before) => unreachable!(),
++            None => {}
++        }
++        Ok(mark)
++    }
++    fn release(&self, mark: u64) -> Result<()> {
++        let mut local = self.local.lock().unwrap();
++        let i = local.marks.iter().position(|(id, _)| *id == mark).unwrap();
++        local.marks.truncate(i);
++        Ok(())
++    }
++    fn rollback_to(&self, mark: u64) -> Result<()> {
++        let mut local = self.local.lock().unwrap();
++        let i = local.marks.iter().position(|(id, _)| *id == mark).unwrap();
++        local.image = local.marks[i].1.clone();
++        if local.format_materialized {
++            let size = local.page_size;
++            local
++                .image
++                .as_mut()
++                .expect("a writer has an image")
++                .cookies
++                .insert(Cookie::PageSize as u8, size.into());
++        }
++        local.marks.truncate(i + 1);
++        local.pending_create = None;
++        Ok(())
++    }
++    fn prepare_commit(&self) -> Result<()> {
++        self.model.precommits.fetch_add(1, AtomicOrdering::SeqCst);
++        if self.local.lock().unwrap().write && self.model.busy_commit.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::Busy);
++        }
++        Ok(())
++    }
++    fn commit(&self, keep_read_view: bool) -> IOResultOr<()> {
++        let mut local = self.local.lock().unwrap();
++        if local.failed_cleanup {
++            return Err(
++                LimboError::IoBackendUnavailable("logical cleanup unresolved".into()).into(),
++            );
++        }
++        if let Some(keep) = local.pending_commit.take() {
++            assert_eq!(
++                keep, keep_read_view,
++                "commit retry changed its read-view flag"
++            );
++            return Ok(IOResult::Done(()));
++        }
++        if local.write && self.model.busy_commit.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::Busy.into());
++        }
++        let write = local.write;
++        if let Some(image) = local.image.as_ref() {
++            let mut store = self.model.store.lock().unwrap();
++            if local.write && store.version != local.version {
++                return Err(LimboError::Busy.into());
++            }
++            if local.write {
++                store.image = image.clone();
++                store.version += 1;
++                local.version = store.version;
++            }
++            store.events.push("commit");
++        }
++        if !keep_read_view {
++            local.image = None;
++            local.active = false;
++        }
++        local.write = false;
++        local.write_base = None;
++        local.format_materialized = false;
++        local.schema_probe = false;
++        local.marks.clear();
++        if write && self.model.lose_commit.swap(false, AtomicOrdering::SeqCst) {
++            local.pending_commit = Some(keep_read_view);
++            return Err(LimboError::IoBackendUnavailable(
++                "lost logical commit reply for attempt test-51".into(),
++            )
++            .into());
++        }
++        if let Some(completion) = self.model.pause_commit.lock().unwrap().take() {
++            local.pending_commit = Some(keep_read_view);
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        if write && self.model.yield_commit.swap(false, AtomicOrdering::SeqCst) {
++            local.pending_commit = Some(keep_read_view);
++            return Ok(IOResult::IO(IOCompletions(Completion::new_yield())));
++        }
++        Ok(IOResult::Done(()))
++    }
++    fn rollback(&self, keep_read_view: bool) -> Result<()> {
++        let mut local = self.local.lock().unwrap();
++        if local.pending_commit.is_some() {
++            return Err(LimboError::Busy);
++        }
++        if self.model.fail_rollback.load(AtomicOrdering::SeqCst) {
++            local.failed_cleanup = true;
++            return Err(LimboError::IoBackendUnavailable(
++                "injected logical rollback failure".into(),
++            ));
++        }
++        local.failed_cleanup = false;
++        self.model.store.lock().unwrap().events.push("rollback");
++        if keep_read_view {
++            if let Some(base) = local.write_base.take() {
++                local.image = Some(base);
++            }
++        } else {
++            local.image = None;
++            local.active = false;
++            local.write_base = None;
++        }
++        local.write = false;
++        local.format_materialized = false;
++        local.schema_probe = false;
++        local.marks.clear();
++        local.pending_create = None;
++        // Cancelling an accepted begin retires that operation with its owner.
++        // A later schema probe must not resume the abandoned write request.
++        local.pending_begin = false;
++        Ok(())
++    }
++}
++
++pub(crate) struct ModelCursor {
++    pub(crate) session: ModelSession,
++    pub(crate) tree: i64,
++    pub(crate) info: Option<Arc<IndexInfo>>,
++    pub(crate) key: Option<Entry>,
++    pub(crate) record: Option<ImmutableRecord>,
++    pub(crate) valid: bool,
++    pub(crate) null: bool,
++    pub(crate) pending_insert: bool,
++}
++impl ModelCursor {
++    pub(crate) fn rows(&self) -> Result<Vec<Entry>> {
++        let mut rows = self
++            .session
++            .image(|image| Ok(image.trees[&self.tree].clone()))?;
++        rows.sort_by(|left, right| self.compare(left, right));
++        Ok(rows)
++    }
++    pub(crate) fn compare(&self, left: &Entry, right: &Entry) -> Ordering {
++        match &self.info {
++            None => left.rowid.cmp(&right.rowid),
++            Some(info) => {
++                let record = ImmutableRecord::from_bin_record(right.payload.clone());
++                compare_record(
++                    &left.payload,
++                    record.get_values().unwrap().into_iter(),
++                    info,
++                    Ordering::Equal,
++                )
++                .unwrap()
++            }
++        }
++    }
++    pub(crate) fn position(&mut self, entry: Option<Entry>) {
++        self.valid = entry.is_some();
++        self.record = entry
++            .as_ref()
++            .map(|entry| ImmutableRecord::from_bin_record(entry.payload.clone()));
++        self.key = entry;
++    }
++    pub(crate) fn seek_matching(
++        &mut self,
++        op: SeekOp,
++        compare: impl Fn(&Entry) -> Result<Ordering>,
++    ) -> IOResultOr<SeekResult> {
++        let mut rows = self.rows()?;
++        if matches!(op, SeekOp::LE { .. } | SeekOp::LT) {
++            rows.reverse();
++        }
++        let mut found = None;
++        for row in rows {
++            let cmp = compare(&row)?;
++            let matches = match op {
++                SeekOp::GE { eq_only: true } | SeekOp::LE { eq_only: true } => cmp.is_eq(),
++                SeekOp::GE { eq_only: false } => !cmp.is_lt(),
++                SeekOp::GT => cmp.is_gt(),
++                SeekOp::LE { eq_only: false } => !cmp.is_gt(),
++                SeekOp::LT => cmp.is_lt(),
++            };
++            if matches {
++                found = Some(row);
++                break;
++            }
++        }
++        self.position(found);
++        Ok(IOResult::Done(if self.valid {
++            SeekResult::Found
++        } else {
++            SeekResult::NotFound
++        }))
++    }
++}
++impl CursorTrait for ModelCursor {
++    fn last(&mut self) -> IOResultOr<()> {
++        self.null = false;
++        let row = self.rows()?.pop();
++        self.position(row);
++        Ok(IOResult::Done(()))
++    }
++    fn rewind(&mut self) -> IOResultOr<()> {
++        self.null = false;
++        let row = self.rows()?.into_iter().next();
++        self.position(row);
++        Ok(IOResult::Done(()))
++    }
++    fn next(&mut self) -> IOResultOr<()> {
++        let row = match &self.key {
++            Some(key) => self
++                .rows()?
++                .into_iter()
++                .find(|row| self.compare(row, key).is_gt()),
++            None => None,
++        };
++        self.position(row);
++        Ok(IOResult::Done(()))
++    }
++    fn prev(&mut self) -> IOResultOr<()> {
++        let row = match &self.key {
++            Some(key) => self
++                .rows()?
++                .into_iter()
++                .rev()
++                .find(|row| self.compare(row, key).is_lt()),
++            None => None,
++        };
++        self.position(row);
++        Ok(IOResult::Done(()))
++    }
++    fn rowid(&mut self) -> IOResultOr<Option<i64>> {
++        if !self.valid || self.null {
++            return Ok(IOResult::Done(None));
++        }
++        let rowid = if self.info.as_ref().is_some_and(|info| !info.has_rowid) {
++            None
++        } else if self.info.is_some() {
++            self.record
++                .as_ref()
++                .unwrap()
++                .get_values()?
++                .last()
++                .and_then(|value| value.as_int())
++        } else {
++            self.key.as_ref().and_then(|key| key.rowid)
++        };
++        Ok(IOResult::Done(rowid))
++    }
++    fn record(&mut self) -> IOResultOr<Option<&ImmutableRecord>> {
++        Ok(IOResult::Done(if self.valid && !self.null {
++            self.record.as_ref()
++        } else {
++            None
++        }))
++    }
++    fn seek(&mut self, key: SeekKey<'_>, op: SeekOp) -> IOResultOr<SeekResult> {
++        self.null = false;
++        let info = self.info.clone();
++        self.seek_matching(op, |entry| match &key {
++            SeekKey::TableRowId(rowid) => Ok(entry.rowid.unwrap().cmp(rowid)),
++            SeekKey::IndexKey(record) => compare_record(
++                &entry.payload,
++                record.get_values()?.into_iter(),
++                info.as_ref().unwrap(),
++                Ordering::Equal,
++            ),
++        })
++    }
++    fn seek_unpacked(&mut self, registers: &[Register], op: SeekOp) -> IOResultOr<SeekResult> {
++        self.null = false;
++        let info = self.info.clone().unwrap();
++        self.seek_matching(op, |entry| {
++            compare_record(
++                &entry.payload,
++                registers.iter().map(Register::get_value),
++                &info,
++                Ordering::Equal,
++            )
++        })
++    }
++    fn insert(&mut self, key: &BTreeKey) -> IOResultOr<()> {
++        if self
++            .session
++            .model
++            .full_insert
++            .swap(false, AtomicOrdering::SeqCst)
++        {
++            return Err(LimboError::DatabaseFull.into());
++        }
++        if self.session.model.readonly {
++            return Err(LimboError::ReadOnly.into());
++        }
++        if self.pending_insert {
++            self.pending_insert = false;
++            return Ok(IOResult::Done(()));
++        }
++        let record_failure = self
++            .session
++            .model
++            .record_failure
++            .swap(0, AtomicOrdering::SeqCst);
++        if record_failure == 1 {
++            // Logical providers count attempted writes, even when validation
++            // rejects a record before changing its data.
++            self.session.event("insert")?;
++            return Err(LimboError::TooBig.into());
++        }
++        let entry = Entry {
++            rowid: key.maybe_rowid(),
++            payload: key.get_record().unwrap().get_payload().to_vec(),
++        };
++        self.session.image(|image| {
++            let rows = image.trees.get_mut(&self.tree).unwrap();
++            rows.retain(|row| !self.compare(row, &entry).is_eq());
++            rows.push(entry.clone());
++            Ok(())
++        })?;
++        self.position(Some(entry));
++        self.session.event("insert")?;
++        self.session
++            .model
++            .store
++            .lock()
++            .unwrap()
++            .tree_writes
++            .push(("insert", self.tree));
++        if record_failure == 2 {
++            // A KV operation may also fail after staging a partial effect.
++            return Err(LimboError::TooBig.into());
++        }
++        if let Some(completion) = self.session.model.pause_insert.lock().unwrap().take() {
++            self.pending_insert = true;
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        Ok(IOResult::Done(()))
++    }
++    fn delete(&mut self) -> IOResultOr<()> {
++        if self.session.model.readonly {
++            return Err(LimboError::ReadOnly.into());
++        }
++        let key = self.key.as_ref().unwrap();
++        self.session.image(|image| {
++            image
++                .trees
++                .get_mut(&self.tree)
++                .unwrap()
++                .retain(|row| !self.compare(row, key).is_eq());
++            Ok(())
++        })?;
++        self.valid = false;
++        self.record = None;
++        self.session.event("delete")?;
++        self.session
++            .model
++            .store
++            .lock()
++            .unwrap()
++            .tree_writes
++            .push(("delete", self.tree));
++        Ok(IOResult::Done(()))
++    }
++    fn exists(&mut self, key: &Value) -> IOResultOr<bool> {
++        let found = self.seek(
++            SeekKey::TableRowId(key.as_int().unwrap()),
++            SeekOp::GE { eq_only: true },
++        )?;
++        Ok(match found {
++            IOResult::Done(value) => IOResult::Done(matches!(value, SeekResult::Found)),
++            IOResult::IO(io) => IOResult::IO(io),
++        })
++    }
++    fn clear_btree(&mut self) -> IOResultOr<u64> {
++        self.position(None);
++        self.session.clear_tree(self.tree)
++    }
++    fn btree_destroy(&mut self) -> IOResultOr<Option<usize>> {
++        match self.session.destroy_tree(self.tree)? {
++            IOResult::Done(()) => Ok(IOResult::Done(None)),
++            IOResult::IO(io) => Ok(IOResult::IO(io)),
++        }
++    }
++    fn count(&mut self) -> IOResultOr<usize> {
++        Ok(IOResult::Done(self.rows()?.len()))
++    }
++    fn is_empty(&self) -> bool {
++        !self.valid
++    }
++    fn root_page(&self) -> i64 {
++        self.tree
++    }
++    fn has_record(&self) -> bool {
++        self.valid
++    }
++    fn set_has_record(&mut self, value: bool) {
++        self.valid = value;
++    }
++    fn index_info(&self) -> Option<&Arc<IndexInfo>> {
++        self.info.as_ref()
++    }
++    fn seek_end(&mut self) -> IOResultOr<()> {
++        self.last()
++    }
++    fn seek_to_last(&mut self) -> IOResultOr<()> {
++        self.last()
++    }
++    fn invalidate_record(&mut self) {}
++    fn has_rowid(&self) -> bool {
++        self.info.as_ref().is_none_or(|info| info.has_rowid)
++    }
++    fn get_skip_advance(&self) -> bool {
++        false
++    }
++    fn set_null_flag(&mut self, flag: bool) {
++        self.null = flag;
++    }
++    fn get_null_flag(&self) -> bool {
++        self.null
++    }
++}
+diff --git a/tests/Cargo.toml b/tests/Cargo.toml
+index 0da74e3eae615749c41d23ab3ab533fbf4e86538..f690594ec9df40a3ce76b37d295c8770c9ef0354 100644
+--- a/tests/Cargo.toml
++++ b/tests/Cargo.toml
+@@ -14,6 +14,10 @@ path = "lib.rs"
+ name = "integration_tests"
+ path = "integration/mod.rs"
+ 
++[[test]]
++name = "logical_model_tests"
++path = "integration/logical_model.rs"
++
+ [[test]]
+ name = "fuzz_tests"
+ path = "fuzz/mod.rs"
+diff --git a/tests/integration/logical_model.rs b/tests/integration/logical_model.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2912734b2403766db0e75fe29f200c4bbb8fd4b0
+--- /dev/null
++++ b/tests/integration/logical_model.rs
+@@ -0,0 +1,3 @@
++//! Focused SQL tests over the shared in-memory backend.
++mod common;
++mod logical_storage;
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index c0ceb4d4e9ee22effc32a089607e936f65a69ebf..b002817dd70e6b8de230b8085b7c248141b8baec 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1,16 +1,11 @@
+ // An instrumented logical store, independent of pages and native MVCC.
+ // Whole-image copies keep this oracle small; they are not a storage adapter.
+-use std::cmp::Ordering;
+-use std::collections::BTreeMap;
+ use std::sync::{
+     atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
+     Arc, Mutex,
+ };
+ use turso_core::storage::logical::*;
+-use turso_core::types::{compare_record, IOCompletions};
+-use turso_core::{
+-    Completion, ConnectOpts, Connection, Database, LimboError, Register, Result, Value,
+-};
++use turso_core::{Completion, ConnectOpts, Connection, Database, LimboError, Result, Value};
+ use turso_sqlite::SqliteDialect;
+ 
+ #[test]
+@@ -103,7 +98,14 @@ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+         unsafe {
+             let api = conn._build_turso_ext();
+             let result = (api.register_scalar_function)(
+-                api.ctx, c"f".as_ptr(), 1, deterministic, 0, scalar, None, None,
++                api.ctx,
++                c"f".as_ptr(),
++                1,
++                deterministic,
++                0,
++                scalar,
++                None,
++                None,
+             );
+             conn._free_extension_ctx(api);
+             assert_eq!(result, turso_ext::ResultCode::OK);
+@@ -128,9 +130,16 @@ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+             conn.execute("CREATE TABLE t(x); INSERT INTO t VALUES(1); CREATE VIEW v AS SELECT 42 AS answer; SELECT * FROM t").unwrap();
+             let peer = model.open();
+             register(&peer, true);
+-            peer.execute("CREATE TABLE u(x,y AS (f(x)) STORED)").unwrap();
++            peer.execute("CREATE TABLE u(x,y AS (f(x)) STORED)")
++                .unwrap();
+             let mut first = conn.prepare("SELECT * FROM t").unwrap();
+-            assert_eq!(first.step_with_structured_errors().unwrap_err().sqlite_result_code(), 11);
++            assert_eq!(
++                first
++                    .step_with_structured_errors()
++                    .unwrap_err()
++                    .sqlite_result_code(),
++                11
++            );
+             drop(first);
+             if sql == "SELECT 1" {
+                 logical_temp_execute_structured(&conn, sql).unwrap();
+@@ -171,7 +180,8 @@ fn private_attachment_reprepare_uses_its_own_catalog(path: &str) {
+         }
+         // A second handle to the private pager changes its cookie without
+         // changing the logical connection's prepare generation.
+-        peer.execute("ALTER TABLE t ADD COLUMN y DEFAULT 7").unwrap();
++        peer.execute("ALTER TABLE t ADD COLUMN y DEFAULT 7")
++            .unwrap();
+         assert_eq!(
+             old.run_collect_rows().unwrap(),
+             vec![vec![Value::from_i64(2), Value::from_i64(7)]],
+@@ -182,7 +192,10 @@ fn private_attachment_reprepare_uses_its_own_catalog(path: &str) {
+         if main_writer {
+             assert_eq!(
+                 super::common::limbo_exec_rows(&conn, "SELECT x FROM main.t ORDER BY x"),
+-                vec![vec![rusqlite::types::Value::Integer(1)], vec![rusqlite::types::Value::Integer(9)]]
++                vec![
++                    vec![rusqlite::types::Value::Integer(1)],
++                    vec![rusqlite::types::Value::Integer(9)]
++                ]
+             );
+             conn.execute("ROLLBACK").unwrap();
+         }
+@@ -214,12 +227,28 @@ fn logical_private_page_controls_use_the_attached_pager_without_main_writes() {
+         conn.execute(&setup).unwrap();
+         sqlite.execute_batch(&setup).unwrap();
+         let version = model.store.lock().unwrap().version;
+-        for sql in ["PRAGMA mem.page_count", "PRAGMA mem.max_page_count=1000", "PRAGMA mem.max_page_count", "PRAGMA mem.integrity_check", "PRAGMA mem.quick_check", "PRAGMA mem.wal_checkpoint"] {
+-            assert_eq!(super::common::limbo_exec_rows(&conn, sql), super::common::sqlite_exec_rows(&sqlite, sql), "{path}: {sql}");
++        for sql in [
++            "PRAGMA mem.page_count",
++            "PRAGMA mem.max_page_count=1000",
++            "PRAGMA mem.max_page_count",
++            "PRAGMA mem.integrity_check",
++            "PRAGMA mem.quick_check",
++            "PRAGMA mem.wal_checkpoint",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, sql),
++                super::common::sqlite_exec_rows(&sqlite, sql),
++                "{path}: {sql}"
++            );
+         }
+         assert_eq!(model.store.lock().unwrap().version, version);
+         conn.execute("BEGIN; SELECT * FROM mem.t").unwrap();
+-        assert_eq!(logical_temp_execute_structured(&conn, "PRAGMA mem.wal_checkpoint").unwrap_err().sqlite_result_code(), 6);
++        assert_eq!(
++            logical_temp_execute_structured(&conn, "PRAGMA mem.wal_checkpoint")
++                .unwrap_err()
++                .sqlite_result_code(),
++            6
++        );
+         conn.execute("ROLLBACK").unwrap();
+         assert_eq!(model.store.lock().unwrap().version, version);
+     }
+@@ -236,26 +265,53 @@ fn logical_private_cdc_waits_for_main_write_admission_and_cleans_up_cancellation
+         let completion = Completion::new_wait();
+         *model.pause_begin.lock().unwrap() = Some(completion.clone());
+         let version = model.store.lock().unwrap().version;
+-        assert!(matches!(statement.step().unwrap(), turso_core::StepResult::IO), "{finish}");
++        assert!(
++            matches!(statement.step().unwrap(), turso_core::StepResult::IO),
++            "{finish}"
++        );
+         assert_eq!(model.store.lock().unwrap().version, version);
+         if finish == "interrupt" {
+             conn.interrupt();
+-            assert!(matches!(statement.step().unwrap(), turso_core::StepResult::IO));
++            assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::IO
++            ));
+         }
+         completion.complete(0);
+         match finish {
+             "resume" => statement.run_ignore_rows().unwrap(),
+             "reset" => statement.reset().unwrap(),
+             "drop" => (),
+-            "interrupt" => assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Interrupt)),
++            "interrupt" => assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::Interrupt
++            )),
+             _ => unreachable!(),
+         }
+         drop(statement);
+         let expected = i64::from(finish == "resume");
+-        assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM aux.t"), vec![vec![Integer(expected)]], "{finish}");
+-        assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM turso_cdc WHERE table_name='t'"), vec![vec![Integer(expected)]], "{finish}");
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM aux.t"),
++            vec![vec![Integer(expected)]],
++            "{finish}"
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(
++                &model.open(),
++                "SELECT count(*) FROM turso_cdc WHERE table_name='t'"
++            ),
++            vec![vec![Integer(expected)]],
++            "{finish}"
++        );
+         conn.execute("INSERT INTO aux.t VALUES(8)").unwrap();
+-        assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM turso_cdc WHERE table_name='t'"), vec![vec![Integer(expected + 1)]], "{finish}");
++        assert_eq!(
++            super::common::limbo_exec_rows(
++                &model.open(),
++                "SELECT count(*) FROM turso_cdc WHERE table_name='t'"
++            ),
++            vec![vec![Integer(expected + 1)]],
++            "{finish}"
++        );
+     }
+ }
+ 
+@@ -352,980 +408,9 @@ fn logical_cdc_failed_commit_does_not_leave_a_commit_record() {
+     );
+ }
+ 
+-#[derive(Clone)]
+-struct Entry {
+-    rowid: Option<i64>,
+-    payload: Vec<u8>,
+-}
+-#[derive(Clone, Default)]
+-struct Image {
+-    trees: BTreeMap<i64, Vec<Entry>>,
+-    cookies: BTreeMap<u8, i64>,
+-    next_tree: i64,
+-}
+-#[derive(Default)]
+-struct Store {
+-    image: Image,
+-    version: u64,
+-    events: Vec<&'static str>,
+-    tree_writes: Vec<(&'static str, i64)>,
+-}
+-enum StatementMarkFault {
+-    Before,
+-    After,
+-    Observe,
+-}
+-
+-#[derive(Clone)]
+-struct Model {
+-    readonly: bool,
+-    store: Arc<Mutex<Store>>,
+-    fail_cookie: Arc<AtomicBool>,
+-    capacity_enabled: Arc<AtomicBool>,
+-    full_insert: Arc<AtomicBool>,
+-    record_failure: Arc<AtomicUsize>,
+-    statement_mark_fault: Arc<Mutex<Option<StatementMarkFault>>>,
+-    statement_mark_session: Arc<Mutex<Option<Arc<Mutex<Local>>>>>,
+-    fail_capacity: Arc<AtomicBool>,
+-    pause_capacity: Arc<Mutex<Option<Completion>>>,
+-    fail_rollback: Arc<AtomicBool>,
+-    yield_create: Arc<AtomicBool>,
+-    yield_commit: Arc<AtomicBool>,
+-    lose_commit: Arc<AtomicBool>,
+-    busy_commit: Arc<AtomicBool>,
+-    precommits: Arc<AtomicUsize>,
+-    pause_begin: Arc<Mutex<Option<Completion>>>,
+-    integrity_enabled: Arc<AtomicBool>,
+-    integrity_error: Arc<Mutex<Option<String>>>,
+-    pause_integrity: Arc<Mutex<Option<Completion>>>,
+-    pause_insert: Arc<Mutex<Option<Completion>>>,
+-    pause_commit: Arc<Mutex<Option<Completion>>>,
+-    reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
+-    journal_calls: Arc<Mutex<Option<Vec<Option<String>>>>>,
+-    journal_transaction: Arc<AtomicUsize>,
+-    checkpoint_calls: Arc<Mutex<Option<Vec<String>>>>,
+-    checkpoint_failure: Arc<AtomicUsize>,
+-}
+-impl Model {
+-    fn new() -> Self {
+-        let mut image = Image {
+-            next_tree: 2,
+-            ..Image::default()
+-        };
+-        image.trees.insert(1, Vec::new());
+-        image.cookies.insert(Cookie::DatabaseFormat as u8, 4);
+-        image.cookies.insert(Cookie::DatabaseTextEncoding as u8, 1);
+-        Self {
+-            readonly: false,
+-            store: Arc::new(Mutex::new(Store {
+-                image,
+-                ..Store::default()
+-            })),
+-            fail_cookie: Arc::new(AtomicBool::new(false)),
+-            capacity_enabled: Arc::new(AtomicBool::new(false)),
+-            full_insert: Arc::new(AtomicBool::new(false)),
+-            record_failure: Arc::new(AtomicUsize::new(0)),
+-            statement_mark_fault: Arc::new(Mutex::new(None)),
+-            statement_mark_session: Arc::new(Mutex::new(None)),
+-            fail_capacity: Arc::new(AtomicBool::new(false)),
+-            pause_capacity: Arc::new(Mutex::new(None)),
+-            fail_rollback: Arc::new(AtomicBool::new(false)),
+-            yield_create: Arc::new(AtomicBool::new(false)),
+-            yield_commit: Arc::new(AtomicBool::new(false)),
+-            lose_commit: Arc::new(AtomicBool::new(false)),
+-            busy_commit: Arc::new(AtomicBool::new(false)),
+-            precommits: Arc::new(AtomicUsize::new(0)),
+-            pause_begin: Arc::new(Mutex::new(None)),
+-            integrity_enabled: Arc::new(AtomicBool::new(false)),
+-            integrity_error: Arc::new(Mutex::new(None)),
+-            pause_integrity: Arc::new(Mutex::new(None)),
+-            pause_insert: Arc::new(Mutex::new(None)),
+-            pause_commit: Arc::new(Mutex::new(None)),
+-            reservation_calls: Arc::new(Mutex::new(None)),
+-            journal_calls: Arc::new(Mutex::new(None)),
+-            journal_transaction: Arc::new(AtomicUsize::new(0)),
+-            checkpoint_calls: Arc::new(Mutex::new(None)),
+-            checkpoint_failure: Arc::new(AtomicUsize::new(0)),
+-        }
+-    }
+-    fn open(&self) -> Arc<Connection> {
+-        Database::open_logical(Arc::new(self.clone()), Arc::new(SqliteDialect))
+-            .unwrap()
+-            .connect(ConnectOpts::new(turso_core::SessionRole::Superuser))
+-            .unwrap()
+-    }
+-}
+-impl Backend for Model {
+-    fn is_readonly(&self) -> bool {
+-        self.readonly
+-    }
+-    fn connect(&self) -> Result<Arc<dyn Session>> {
+-        Ok(Arc::new(ModelSession {
+-            model: self.clone(),
+-            local: Arc::new(Mutex::new({
+-                let persisted = self
+-                    .store
+-                    .lock()
+-                    .unwrap()
+-                    .image
+-                    .cookies
+-                    .get(&(Cookie::PageSize as u8))
+-                    .copied();
+-                Local {
+-                    page_size: persisted.unwrap_or(4096) as u32,
+-                    maximum_pages: u32::MAX - 1,
+-                    page_size_fixed: persisted.is_some(),
+-                    ..Local::default()
+-                }
+-            })),
+-        }))
+-    }
+-}
+-#[derive(Default)]
+-struct Local {
+-    maximum_pages: u32,
+-    page_size: u32,
+-    page_size_fixed: bool,
+-    format_materialized: bool,
+-    schema_probe: bool,
+-    active: bool,
+-    failed_cleanup: bool,
+-    image: Option<Image>,
+-    write_base: Option<Image>,
+-    version: u64,
+-    write: bool,
+-    marks: Vec<(u64, Option<Image>)>,
+-    next_mark: u64,
+-    generation: u64,
+-    pending_create: Option<i64>,
+-    pending_begin: bool,
+-    pending_commit: Option<bool>,
+-}
+-#[derive(Clone)]
+-struct ModelSession {
+-    model: Model,
+-    local: Arc<Mutex<Local>>,
+-}
+-impl ModelSession {
+-    fn capture(&self, local: &mut Local) -> Result<()> {
+-        if local.failed_cleanup {
+-            return Err(LimboError::IoBackendUnavailable(
+-                "logical cleanup unresolved".into(),
+-            ));
+-        }
+-        if !local.active {
+-            return Err(LimboError::InternalError(
+-                "logical transaction missing".into(),
+-            ));
+-        }
+-        if local.image.is_none() {
+-            let store = self.model.store.lock().unwrap();
+-            if !local.schema_probe {
+-                if let Some(size) = store.image.cookies.get(&(Cookie::PageSize as u8)) {
+-                    local.page_size = *size as u32;
+-                    local.page_size_fixed = true;
+-                }
+-            }
+-            local.image = Some(store.image.clone());
+-            local.version = store.version;
+-            for (_, image) in &mut local.marks {
+-                // Marks opened before the first read undo writes, not the read
+-                // view established later. ROLLBACK TO never refreshes a view.
+-                *image = Some(store.image.clone());
+-            }
+-        }
+-        Ok(())
+-    }
+-    fn image<T>(&self, f: impl FnOnce(&mut Image) -> Result<T>) -> Result<T> {
+-        let mut local = self.local.lock().unwrap();
+-        self.capture(&mut local)?;
+-        f(local
+-            .image
+-            .as_mut()
+-            .ok_or_else(|| LimboError::InternalError("logical transaction missing".into()))?)
+-    }
+-    fn event(&self, event: &'static str) -> Result<()> {
+-        if matches!(
+-            event,
+-            "insert" | "delete" | "create_tree" | "destroy_tree" | "clear_tree" | "write_cookie"
+-        ) {
+-            if self.model.readonly {
+-                return Err(LimboError::ReadOnly);
+-            }
+-            self.local.lock().unwrap().generation += 1;
+-        }
+-        self.model.store.lock().unwrap().events.push(event);
+-        Ok(())
+-    }
+-    fn integrity_check_roots(
+-        &self,
+-        roots: &[(i64, Tree)],
+-        complete: bool,
+-    ) -> IOResultOr<Option<String>> {
+-        if !self.model.integrity_enabled.load(AtomicOrdering::SeqCst) {
+-            return Err(
+-                LimboError::InvalidArgument("model integrity check disabled".into()).into(),
+-            );
+-        }
+-        if let Some(completion) = self.model.pause_integrity.lock().unwrap().take() {
+-            return Ok(IOResult::IO(IOCompletions(completion)));
+-        }
+-        self.event("integrity_check")?;
+-        self.image(|image| {
+-            if complete {
+-                assert_eq!(image.trees.len(), roots.len());
+-            }
+-            for (id, kind) in roots {
+-                for entry in image.trees.get(id).expect("catalog root descriptor") {
+-                    assert_eq!(entry.rowid.is_some(), matches!(kind, Tree::Table { .. }));
+-                }
+-            }
+-            Ok(())
+-        })?;
+-        Ok(IOResult::Done(
+-            self.model.integrity_error.lock().unwrap().clone(),
+-        ))
+-    }
+-}
+-impl Catalog for ModelSession {
+-    fn checkpoint(&self, mode: turso_core::CheckpointMode) -> Result<()> {
+-        let local = self.local.lock().unwrap();
+-        if local.failed_cleanup || local.pending_commit.is_some() {
+-            return Err(LimboError::IoBackendUnavailable(
+-                "model outcome unresolved".into(),
+-            ));
+-        }
+-        let mut calls = self.model.checkpoint_calls.lock().unwrap();
+-        let Some(calls) = calls.as_mut() else {
+-            return Err(LimboError::InvalidArgument(
+-                "model checkpoint disabled".into(),
+-            ));
+-        };
+-        if local.image.is_some() || local.write {
+-            return Err(LimboError::TableLocked);
+-        }
+-        use turso_core::CheckpointMode;
+-        let name = match mode {
+-            CheckpointMode::Passive {
+-                upper_bound_inclusive: None,
+-            } => "passive",
+-            CheckpointMode::Full => "full",
+-            CheckpointMode::Restart => "restart",
+-            CheckpointMode::Truncate {
+-                upper_bound_inclusive: None,
+-            } => "truncate",
+-            _ => {
+-                return Err(LimboError::InvalidArgument(
+-                    "logical storage has no WAL frames".into(),
+-                ))
+-            }
+-        };
+-        calls.push(name.to_owned());
+-        match self
+-            .model
+-            .checkpoint_failure
+-            .swap(0, AtomicOrdering::SeqCst)
+-        {
+-            0 => Ok(()),
+-            1 => Err(LimboError::Busy),
+-            2 => Err(LimboError::IoBackendUnavailable(
+-                "injected checkpoint failure".into(),
+-            )),
+-            _ => unreachable!("model checkpoint failure selector"),
+-        }
+-    }
+-    fn page_count(&self) -> IOResultOr<u32> {
+-        if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
+-            return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
+-        }
+-        if self.model.fail_capacity.swap(false, AtomicOrdering::SeqCst) {
+-            return Err(LimboError::Corrupt("injected allocation metadata failure".into()).into());
+-        }
+-        if let Some(completion) = self.model.pause_capacity.lock().unwrap().take() {
+-            return Ok(IOResult::IO(IOCompletions(completion)));
+-        }
+-        self.event("page_count")?;
+-        Ok(IOResult::Done(self.image(|image| Ok(
+-            if image.cookies.contains_key(&(Cookie::PageSize as u8)) {
+-                image.trees.len() as u32
+-            } else { 0 }
+-        ))?))
+-    }
+-    fn max_page_count(&self, requested: u32) -> IOResultOr<u32> {
+-        let count = match self.page_count()? {
+-            IOResult::Done(count) => count,
+-            IOResult::IO(io) => return Ok(IOResult::IO(io)),
+-        };
+-        let mut local = self.local.lock().unwrap();
+-        if requested != 0 { local.maximum_pages = requested.min(u32::MAX - 1); }
+-        local.maximum_pages = local.maximum_pages.max(count);
+-        Ok(IOResult::Done(local.maximum_pages))
+-    }
+-    fn page_size(&self, requested: Option<u32>) -> Result<u32> {
+-        let mut local = self.local.lock().unwrap();
+-        if local.failed_cleanup {
+-            return Err(LimboError::IoBackendUnavailable(
+-                "logical cleanup unresolved".into(),
+-            ));
+-        }
+-        if local.pending_commit.is_some() {
+-            return Err(LimboError::Busy);
+-        }
+-        if !local.page_size_fixed {
+-            if let Some(size) =
+-                requested.filter(|size| size.is_power_of_two() && (512..=65536).contains(size))
+-            {
+-                local.page_size = size;
+-            }
+-        }
+-        Ok(local.page_size)
+-    }
+-    fn begin_schema_probe(&self) -> IOResultOr<()> {
+-        assert!(matches!(self.begin(false)?, IOResult::Done(())));
+-        self.local.lock().unwrap().schema_probe = true;
+-        Ok(IOResult::Done(()))
+-    }
+-    fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
+-        self.integrity_check_roots(roots, true)
+-    }
+-    fn integrity_check_selected(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
+-        self.integrity_check_roots(roots, false)
+-    }
+-    fn journal_mode(
+-        &self,
+-        requested: Option<&str>,
+-        _context: JournalContext,
+-    ) -> Result<JournalMode> {
+-        let mut calls = self.model.journal_calls.lock().unwrap();
+-        let Some(calls) = calls.as_mut() else {
+-            return Err(LimboError::InvalidArgument(
+-                "model journal policy disabled".into(),
+-            ));
+-        };
+-        calls.push(requested.map(str::to_owned));
+-        let transaction = if requested.is_some_and(|r| r.eq_ignore_ascii_case("wal")) {
+-            self.model.journal_transaction.load(AtomicOrdering::SeqCst)
+-        } else {
+-            0
+-        };
+-        if transaction != 0 {
+-            assert!(matches!(self.begin(transaction == 2)?, IOResult::Done(())));
+-            if transaction == 2 {
+-                assert!(matches!(
+-                    self.write_cookie(Cookie::UserVersion, 91)?,
+-                    IOResult::Done(())
+-                ));
+-            } else {
+-                assert!(matches!(
+-                    self.read_cookie(Cookie::UserVersion)?,
+-                    IOResult::Done(_)
+-                ));
+-            }
+-        }
+-        Ok(JournalMode {
+-            mode: "provider",
+-            transaction: match transaction {
+-                0 => JournalTransaction::Unchanged,
+-                1 => JournalTransaction::Read,
+-                2 => JournalTransaction::Write,
+-                _ => unreachable!("model journal transaction"),
+-            },
+-        })
+-    }
+-    fn begin(&self, write: bool) -> IOResultOr<()> {
+-        if write && self.model.readonly {
+-            return Err(LimboError::ReadOnly.into());
+-        }
+-        let mut local = self.local.lock().unwrap();
+-        if local.failed_cleanup {
+-            return Err(
+-                LimboError::IoBackendUnavailable("logical cleanup unresolved".into()).into(),
+-            );
+-        }
+-        if local.pending_commit.is_some() {
+-            return Err(LimboError::Busy.into());
+-        }
+-        if local.pending_begin {
+-            assert!(write);
+-            local.pending_begin = false;
+-            return Ok(IOResult::Done(()));
+-        }
+-        if !local.active {
+-            self.model.store.lock().unwrap().events.push("begin");
+-            local.active = true;
+-        }
+-        if write {
+-            self.capture(&mut local)?;
+-            if !local.write {
+-                local.write_base = local.image.clone();
+-                if !local
+-                    .image
+-                    .as_ref()
+-                    .unwrap()
+-                    .cookies
+-                    .contains_key(&(Cookie::PageSize as u8))
+-                {
+-                    let size = local.page_size;
+-                    local
+-                        .image
+-                        .as_mut()
+-                        .unwrap()
+-                        .cookies
+-                        .insert(Cookie::PageSize as u8, size.into());
+-                    local.format_materialized = true;
+-                }
+-                local.page_size_fixed = true;
+-            }
+-        }
+-        local.write |= write;
+-        if write {
+-            if let Some(completion) = self.model.pause_begin.lock().unwrap().take() {
+-                local.pending_begin = true;
+-                return Ok(IOResult::IO(IOCompletions(completion)));
+-            }
+-        }
+-        Ok(IOResult::Done(()))
+-    }
+-    fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>> {
+-        self.image(|image| {
+-            if !image.trees.contains_key(&tree) {
+-                return Err(LimboError::Corrupt("logical tree missing".into()));
+-            }
+-            Ok(())
+-        })?;
+-        let info = match kind {
+-            Tree::Table { .. } => {
+-                self.event("table_cursor")?;
+-                None
+-            }
+-            Tree::Index { info } | Tree::WithoutRowid { info, .. } => {
+-                self.event("index_cursor")?;
+-                Some(info)
+-            }
+-        };
+-        Ok(IOResult::Done(Box::new(ModelCursor {
+-            session: self.clone(),
+-            tree,
+-            info,
+-            key: None,
+-            record: None,
+-            valid: false,
+-            null: false,
+-            pending_insert: false,
+-        })))
+-    }
+-    fn create_tree(&self, _index: bool) -> IOResultOr<i64> {
+-        if let Some(tree) = self.local.lock().unwrap().pending_create.take() {
+-            return Ok(IOResult::Done(tree));
+-        }
+-        self.event("create_tree")?;
+-        let tree = self.image(|image| {
+-            let tree = image.next_tree;
+-            image.next_tree += 1;
+-            image.trees.insert(tree, Vec::new());
+-            Ok(tree)
+-        })?;
+-        if self.model.yield_create.swap(false, AtomicOrdering::SeqCst) {
+-            self.local.lock().unwrap().pending_create = Some(tree);
+-            return Ok(IOResult::IO(IOCompletions(Completion::new_yield())));
+-        }
+-        Ok(IOResult::Done(tree))
+-    }
+-    fn destroy_tree(&self, tree: i64) -> IOResultOr<()> {
+-        self.event("destroy_tree")?;
+-        self.image(|image| {
+-            image.trees.remove(&tree);
+-            Ok(())
+-        })?;
+-        Ok(IOResult::Done(()))
+-    }
+-    fn clear_tree(&self, tree: i64) -> IOResultOr<u64> {
+-        self.event("clear_tree")?;
+-        Ok(IOResult::Done(self.image(|image| {
+-            let rows = image.trees.get_mut(&tree).unwrap();
+-            let count = rows.len();
+-            rows.clear();
+-            Ok(count as u64)
+-        })?))
+-    }
+-    fn read_cookie(&self, cookie: Cookie) -> IOResultOr<i64> {
+-        if self.model.fail_cookie.load(AtomicOrdering::SeqCst) {
+-            return Err(LimboError::IoBackendUnavailable(
+-                "injected logical metadata failure".into(),
+-            )
+-            .into());
+-        }
+-        self.event("read_cookie")?;
+-        Ok(IOResult::Done(self.image(|image| {
+-            Ok(*image.cookies.get(&(cookie as u8)).unwrap_or(&0))
+-        })?))
+-    }
+-    fn write_cookie(&self, cookie: Cookie, value: i64) -> IOResultOr<()> {
+-        self.event("write_cookie")?;
+-        self.image(|image| {
+-            image.cookies.insert(cookie as u8, value);
+-            Ok(())
+-        })?;
+-        Ok(IOResult::Done(()))
+-    }
+-}
+-
+-impl Session for ModelSession {
+-    fn reserve(&self, mode: ReservationMode) -> Result<()> {
+-        {
+-            let mut calls = self.model.reservation_calls.lock().unwrap();
+-            let Some(calls) = calls.as_mut() else {
+-                return Err(LimboError::InvalidArgument(
+-                    "model reservations disabled".into(),
+-                ));
+-            };
+-            calls.push(mode);
+-        }
+-        // This opt-in recorder checks frontend dispatch and lifecycle only.
+-        // Distributed ownership and contention have separate native histories.
+-        match self.begin(!self.model.readonly)? {
+-            IOResult::Done(()) => self.capture(&mut self.local.lock().unwrap()),
+-            IOResult::IO(_) => panic!("model begin is synchronous"),
+-        }
+-    }
+-
+-    fn write_generation(&self) -> u64 {
+-        self.local.lock().unwrap().generation
+-    }
+-    fn savepoint(&self) -> Result<u64> {
+-        let fault = self.model.statement_mark_fault.lock().unwrap().take();
+-        if fault.is_some() {
+-            *self.model.statement_mark_session.lock().unwrap() = Some(self.local.clone());
+-        }
+-        if matches!(fault, Some(StatementMarkFault::Before)) {
+-            return Err(LimboError::OutOfMemory);
+-        }
+-        let mut local = self.local.lock().unwrap();
+-        local.next_mark += 1;
+-        let mark = local.next_mark;
+-        let image = local.image.clone();
+-        local.marks.push((mark, image));
+-        drop(local);
+-        match fault {
+-            Some(StatementMarkFault::After) => return Err(LimboError::OutOfMemory),
+-            Some(StatementMarkFault::Observe) => {}
+-            Some(StatementMarkFault::Before) => unreachable!(),
+-            None => {}
+-        }
+-        Ok(mark)
+-    }
+-    fn release(&self, mark: u64) -> Result<()> {
+-        let mut local = self.local.lock().unwrap();
+-        let i = local.marks.iter().position(|(id, _)| *id == mark).unwrap();
+-        local.marks.truncate(i);
+-        Ok(())
+-    }
+-    fn rollback_to(&self, mark: u64) -> Result<()> {
+-        let mut local = self.local.lock().unwrap();
+-        let i = local.marks.iter().position(|(id, _)| *id == mark).unwrap();
+-        local.image = local.marks[i].1.clone();
+-        if local.format_materialized {
+-            let size = local.page_size;
+-            local
+-                .image
+-                .as_mut()
+-                .expect("a writer has an image")
+-                .cookies
+-                .insert(Cookie::PageSize as u8, size.into());
+-        }
+-        local.marks.truncate(i + 1);
+-        local.pending_create = None;
+-        Ok(())
+-    }
+-    fn prepare_commit(&self) -> Result<()> {
+-        self.model.precommits.fetch_add(1, AtomicOrdering::SeqCst);
+-        if self.local.lock().unwrap().write && self.model.busy_commit.load(AtomicOrdering::SeqCst) {
+-            return Err(LimboError::Busy);
+-        }
+-        Ok(())
+-    }
+-    fn commit(&self, keep_read_view: bool) -> IOResultOr<()> {
+-        let mut local = self.local.lock().unwrap();
+-        if local.failed_cleanup {
+-            return Err(
+-                LimboError::IoBackendUnavailable("logical cleanup unresolved".into()).into(),
+-            );
+-        }
+-        if let Some(keep) = local.pending_commit.take() {
+-            assert_eq!(
+-                keep, keep_read_view,
+-                "commit retry changed its read-view flag"
+-            );
+-            return Ok(IOResult::Done(()));
+-        }
+-        if local.write && self.model.busy_commit.load(AtomicOrdering::SeqCst) {
+-            return Err(LimboError::Busy.into());
+-        }
+-        let write = local.write;
+-        if let Some(image) = local.image.as_ref() {
+-            let mut store = self.model.store.lock().unwrap();
+-            if local.write && store.version != local.version {
+-                return Err(LimboError::Busy.into());
+-            }
+-            if local.write {
+-                store.image = image.clone();
+-                store.version += 1;
+-                local.version = store.version;
+-            }
+-            store.events.push("commit");
+-        }
+-        if !keep_read_view {
+-            local.image = None;
+-            local.active = false;
+-        }
+-        local.write = false;
+-        local.write_base = None;
+-        local.format_materialized = false;
+-        local.schema_probe = false;
+-        local.marks.clear();
+-        if write && self.model.lose_commit.swap(false, AtomicOrdering::SeqCst) {
+-            local.pending_commit = Some(keep_read_view);
+-            return Err(LimboError::IoBackendUnavailable(
+-                "lost logical commit reply for attempt test-51".into(),
+-            )
+-            .into());
+-        }
+-        if let Some(completion) = self.model.pause_commit.lock().unwrap().take() {
+-            local.pending_commit = Some(keep_read_view);
+-            return Ok(IOResult::IO(IOCompletions(completion)));
+-        }
+-        if write && self.model.yield_commit.swap(false, AtomicOrdering::SeqCst) {
+-            local.pending_commit = Some(keep_read_view);
+-            return Ok(IOResult::IO(IOCompletions(Completion::new_yield())));
+-        }
+-        Ok(IOResult::Done(()))
+-    }
+-    fn rollback(&self, keep_read_view: bool) -> Result<()> {
+-        let mut local = self.local.lock().unwrap();
+-        if local.pending_commit.is_some() {
+-            return Err(LimboError::Busy);
+-        }
+-        if self.model.fail_rollback.load(AtomicOrdering::SeqCst) {
+-            local.failed_cleanup = true;
+-            return Err(LimboError::IoBackendUnavailable(
+-                "injected logical rollback failure".into(),
+-            ));
+-        }
+-        local.failed_cleanup = false;
+-        self.model.store.lock().unwrap().events.push("rollback");
+-        if keep_read_view {
+-            if let Some(base) = local.write_base.take() {
+-                local.image = Some(base);
+-            }
+-        } else {
+-            local.image = None;
+-            local.active = false;
+-            local.write_base = None;
+-        }
+-        local.write = false;
+-        local.format_materialized = false;
+-        local.schema_probe = false;
+-        local.marks.clear();
+-        local.pending_create = None;
+-        // Cancelling an accepted begin retires that operation with its owner.
+-        // A later schema probe must not resume the abandoned write request.
+-        local.pending_begin = false;
+-        Ok(())
+-    }
+-}
+-
+-struct ModelCursor {
+-    session: ModelSession,
+-    tree: i64,
+-    info: Option<Arc<IndexInfo>>,
+-    key: Option<Entry>,
+-    record: Option<ImmutableRecord>,
+-    valid: bool,
+-    null: bool,
+-    pending_insert: bool,
+-}
+-impl ModelCursor {
+-    fn rows(&self) -> Result<Vec<Entry>> {
+-        let mut rows = self
+-            .session
+-            .image(|image| Ok(image.trees[&self.tree].clone()))?;
+-        rows.sort_by(|left, right| self.compare(left, right));
+-        Ok(rows)
+-    }
+-    fn compare(&self, left: &Entry, right: &Entry) -> Ordering {
+-        match &self.info {
+-            None => left.rowid.cmp(&right.rowid),
+-            Some(info) => {
+-                let record = ImmutableRecord::from_bin_record(right.payload.clone());
+-                compare_record(
+-                    &left.payload,
+-                    record.get_values().unwrap().into_iter(),
+-                    info,
+-                    Ordering::Equal,
+-                )
+-                .unwrap()
+-            }
+-        }
+-    }
+-    fn position(&mut self, entry: Option<Entry>) {
+-        self.valid = entry.is_some();
+-        self.record = entry
+-            .as_ref()
+-            .map(|entry| ImmutableRecord::from_bin_record(entry.payload.clone()));
+-        self.key = entry;
+-    }
+-    fn seek_matching(
+-        &mut self,
+-        op: SeekOp,
+-        compare: impl Fn(&Entry) -> Result<Ordering>,
+-    ) -> IOResultOr<SeekResult> {
+-        let mut rows = self.rows()?;
+-        if matches!(op, SeekOp::LE { .. } | SeekOp::LT) {
+-            rows.reverse();
+-        }
+-        let mut found = None;
+-        for row in rows {
+-            let cmp = compare(&row)?;
+-            let matches = match op {
+-                SeekOp::GE { eq_only: true } | SeekOp::LE { eq_only: true } => cmp.is_eq(),
+-                SeekOp::GE { eq_only: false } => !cmp.is_lt(),
+-                SeekOp::GT => cmp.is_gt(),
+-                SeekOp::LE { eq_only: false } => !cmp.is_gt(),
+-                SeekOp::LT => cmp.is_lt(),
+-            };
+-            if matches {
+-                found = Some(row);
+-                break;
+-            }
+-        }
+-        self.position(found);
+-        Ok(IOResult::Done(if self.valid {
+-            SeekResult::Found
+-        } else {
+-            SeekResult::NotFound
+-        }))
+-    }
+-}
+-impl CursorTrait for ModelCursor {
+-    fn last(&mut self) -> IOResultOr<()> {
+-        self.null = false;
+-        let row = self.rows()?.pop();
+-        self.position(row);
+-        Ok(IOResult::Done(()))
+-    }
+-    fn rewind(&mut self) -> IOResultOr<()> {
+-        self.null = false;
+-        let row = self.rows()?.into_iter().next();
+-        self.position(row);
+-        Ok(IOResult::Done(()))
+-    }
+-    fn next(&mut self) -> IOResultOr<()> {
+-        let row = match &self.key {
+-            Some(key) => self
+-                .rows()?
+-                .into_iter()
+-                .find(|row| self.compare(row, key).is_gt()),
+-            None => None,
+-        };
+-        self.position(row);
+-        Ok(IOResult::Done(()))
+-    }
+-    fn prev(&mut self) -> IOResultOr<()> {
+-        let row = match &self.key {
+-            Some(key) => self
+-                .rows()?
+-                .into_iter()
+-                .rev()
+-                .find(|row| self.compare(row, key).is_lt()),
+-            None => None,
+-        };
+-        self.position(row);
+-        Ok(IOResult::Done(()))
+-    }
+-    fn rowid(&mut self) -> IOResultOr<Option<i64>> {
+-        if !self.valid || self.null {
+-            return Ok(IOResult::Done(None));
+-        }
+-        let rowid = if self.info.as_ref().is_some_and(|info| !info.has_rowid) {
+-            None
+-        } else if self.info.is_some() {
+-            self.record
+-                .as_ref()
+-                .unwrap()
+-                .get_values()?
+-                .last()
+-                .and_then(|value| value.as_int())
+-        } else {
+-            self.key.as_ref().and_then(|key| key.rowid)
+-        };
+-        Ok(IOResult::Done(rowid))
+-    }
+-    fn record(&mut self) -> IOResultOr<Option<&ImmutableRecord>> {
+-        Ok(IOResult::Done(if self.valid && !self.null {
+-            self.record.as_ref()
+-        } else {
+-            None
+-        }))
+-    }
+-    fn seek(&mut self, key: SeekKey<'_>, op: SeekOp) -> IOResultOr<SeekResult> {
+-        self.null = false;
+-        let info = self.info.clone();
+-        self.seek_matching(op, |entry| match &key {
+-            SeekKey::TableRowId(rowid) => Ok(entry.rowid.unwrap().cmp(rowid)),
+-            SeekKey::IndexKey(record) => compare_record(
+-                &entry.payload,
+-                record.get_values()?.into_iter(),
+-                info.as_ref().unwrap(),
+-                Ordering::Equal,
+-            ),
+-        })
+-    }
+-    fn seek_unpacked(&mut self, registers: &[Register], op: SeekOp) -> IOResultOr<SeekResult> {
+-        self.null = false;
+-        let info = self.info.clone().unwrap();
+-        self.seek_matching(op, |entry| {
+-            compare_record(
+-                &entry.payload,
+-                registers.iter().map(Register::get_value),
+-                &info,
+-                Ordering::Equal,
+-            )
+-        })
+-    }
+-    fn insert(&mut self, key: &BTreeKey) -> IOResultOr<()> {
+-        if self.session.model.full_insert.swap(false, AtomicOrdering::SeqCst) {
+-            return Err(LimboError::DatabaseFull.into());
+-        }
+-        if self.session.model.readonly {
+-            return Err(LimboError::ReadOnly.into());
+-        }
+-        if self.pending_insert {
+-            self.pending_insert = false;
+-            return Ok(IOResult::Done(()));
+-        }
+-        let record_failure = self
+-            .session
+-            .model
+-            .record_failure
+-            .swap(0, AtomicOrdering::SeqCst);
+-        if record_failure == 1 {
+-            // Logical providers count attempted writes, even when validation
+-            // rejects a record before changing its data.
+-            self.session.event("insert")?;
+-            return Err(LimboError::TooBig.into());
+-        }
+-        let entry = Entry {
+-            rowid: key.maybe_rowid(),
+-            payload: key.get_record().unwrap().get_payload().to_vec(),
+-        };
+-        self.session.image(|image| {
+-            let rows = image.trees.get_mut(&self.tree).unwrap();
+-            rows.retain(|row| !self.compare(row, &entry).is_eq());
+-            rows.push(entry.clone());
+-            Ok(())
+-        })?;
+-        self.position(Some(entry));
+-        self.session.event("insert")?;
+-        self.session
+-            .model
+-            .store
+-            .lock()
+-            .unwrap()
+-            .tree_writes
+-            .push(("insert", self.tree));
+-        if record_failure == 2 {
+-            // A KV operation may also fail after staging a partial effect.
+-            return Err(LimboError::TooBig.into());
+-        }
+-        if let Some(completion) = self.session.model.pause_insert.lock().unwrap().take() {
+-            self.pending_insert = true;
+-            return Ok(IOResult::IO(IOCompletions(completion)));
+-        }
+-        Ok(IOResult::Done(()))
+-    }
+-    fn delete(&mut self) -> IOResultOr<()> {
+-        if self.session.model.readonly {
+-            return Err(LimboError::ReadOnly.into());
+-        }
+-        let key = self.key.as_ref().unwrap();
+-        self.session.image(|image| {
+-            image
+-                .trees
+-                .get_mut(&self.tree)
+-                .unwrap()
+-                .retain(|row| !self.compare(row, key).is_eq());
+-            Ok(())
+-        })?;
+-        self.valid = false;
+-        self.record = None;
+-        self.session.event("delete")?;
+-        self.session
+-            .model
+-            .store
+-            .lock()
+-            .unwrap()
+-            .tree_writes
+-            .push(("delete", self.tree));
+-        Ok(IOResult::Done(()))
+-    }
+-    fn exists(&mut self, key: &Value) -> IOResultOr<bool> {
+-        let found = self.seek(
+-            SeekKey::TableRowId(key.as_int().unwrap()),
+-            SeekOp::GE { eq_only: true },
+-        )?;
+-        Ok(match found {
+-            IOResult::Done(value) => IOResult::Done(matches!(value, SeekResult::Found)),
+-            IOResult::IO(io) => IOResult::IO(io),
+-        })
+-    }
+-    fn clear_btree(&mut self) -> IOResultOr<u64> {
+-        self.position(None);
+-        self.session.clear_tree(self.tree)
+-    }
+-    fn btree_destroy(&mut self) -> IOResultOr<Option<usize>> {
+-        match self.session.destroy_tree(self.tree)? {
+-            IOResult::Done(()) => Ok(IOResult::Done(None)),
+-            IOResult::IO(io) => Ok(IOResult::IO(io)),
+-        }
+-    }
+-    fn count(&mut self) -> IOResultOr<usize> {
+-        Ok(IOResult::Done(self.rows()?.len()))
+-    }
+-    fn is_empty(&self) -> bool {
+-        !self.valid
+-    }
+-    fn root_page(&self) -> i64 {
+-        self.tree
+-    }
+-    fn has_record(&self) -> bool {
+-        self.valid
+-    }
+-    fn set_has_record(&mut self, value: bool) {
+-        self.valid = value;
+-    }
+-    fn index_info(&self) -> Option<&Arc<IndexInfo>> {
+-        self.info.as_ref()
+-    }
+-    fn seek_end(&mut self) -> IOResultOr<()> {
+-        self.last()
+-    }
+-    fn seek_to_last(&mut self) -> IOResultOr<()> {
+-        self.last()
+-    }
+-    fn invalidate_record(&mut self) {}
+-    fn has_rowid(&self) -> bool {
+-        self.info.as_ref().is_none_or(|info| info.has_rowid)
+-    }
+-    fn get_skip_advance(&self) -> bool {
+-        false
+-    }
+-    fn set_null_flag(&mut self, flag: bool) {
+-        self.null = flag;
+-    }
+-    fn get_null_flag(&self) -> bool {
+-        self.null
+-    }
+-}
++#[path = "../../testing/logical-model/mod.rs"]
++mod model;
++use model::*;
+ 
+ #[test]
+ fn ordinary_sql_uses_logical_catalog_and_rows() {
+@@ -8433,7 +7518,10 @@ fn logical_page_size_prepare_needs_no_catalog_read_or_sql_view() {
+     assert!(cookie.step().is_err());
+     drop(cookie);
+     assert!(conn.get_auto_commit());
+-    assert_eq!(conn.get_tx_state(), turso_core::connection::TransactionState::None);
++    assert_eq!(
++        conn.get_tx_state(),
++        turso_core::connection::TransactionState::None
++    );
+ }
+ 
+ #[test]
+@@ -8616,17 +7704,26 @@ fn logical_private_attachments_finish_after_known_commit_on_resume_reset_drop_or
+         let mut statement = conn.prepare("COMMIT").unwrap();
+         let injector = Arc::new(PauseSecond(AtomicUsize::new(0)));
+         conn.set_yield_injector(Some(injector.clone()));
+-        assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Yield));
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::Yield
++        ));
+         assert_eq!(injector.0.load(AtomicOrdering::SeqCst), 2);
+         assert_eq!(model.store.lock().unwrap().version, baseline + 1);
+         match finish {
+             "resume" => {
+-                assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Done));
++                assert!(matches!(
++                    statement.step().unwrap(),
++                    turso_core::StepResult::Done
++                ));
+                 drop(statement);
+             }
+             "interrupt" => {
+                 statement.interrupt();
+-                assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Done));
++                assert!(matches!(
++                    statement.step().unwrap(),
++                    turso_core::StepResult::Done
++                ));
+                 drop(statement);
+             }
+             "reset" => {
+@@ -8638,17 +7735,28 @@ fn logical_private_attachments_finish_after_known_commit_on_resume_reset_drop_or
+         }
+         conn.set_yield_injector(None);
+         for (schema, value) in [("main", 7), ("mem", 8), ("scratch", 9)] {
+-            assert_eq!(super::common::limbo_exec_rows(&conn, &format!("SELECT v FROM {schema}.t")), vec![vec![rusqlite::types::Value::Integer(value)]], "{finish}: {schema}");
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, &format!("SELECT v FROM {schema}.t")),
++                vec![vec![rusqlite::types::Value::Integer(value)]],
++                "{finish}: {schema}"
++            );
+         }
+-        assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"), vec![vec![rusqlite::types::Value::Integer(7)]]);
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(7)]]
++        );
+         assert_eq!(model.store.lock().unwrap().version, baseline + 1);
+         conn.execute("BEGIN; INSERT INTO main.t VALUES(10); INSERT INTO mem.t VALUES(11); INSERT INTO scratch.t VALUES(12); ROLLBACK").unwrap();
+-        assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT v FROM mem.t"), vec![vec![rusqlite::types::Value::Integer(8)]]);
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT v FROM mem.t"),
++            vec![vec![rusqlite::types::Value::Integer(8)]]
++        );
+     }
+ }
+ 
+ #[test]
+-fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_known_main_commit() {
++fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_known_main_commit()
++{
+     use turso_core::mvcc::yield_hooks::YieldPointMarker;
+     use turso_core::mvcc::yield_points::{FailureInjector, YieldPoint};
+     #[derive(Debug)]
+@@ -8659,9 +7767,12 @@ fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_
+                 && point == turso_core::vdbe::LogicalTempYieldPoint::BeforeCompletion.point()
+                 && self.0.fetch_add(1, AtomicOrdering::SeqCst) == 1
+             {
+-                Some(LimboError::CompletionError(turso_core::CompletionError::IOError(
+-                    std::io::ErrorKind::Other, "injected second private completion failure",
+-                )))
++                Some(LimboError::CompletionError(
++                    turso_core::CompletionError::IOError(
++                        std::io::ErrorKind::Other,
++                        "injected second private completion failure",
++                    ),
++                ))
+             } else {
+                 None
+             }
+@@ -8677,19 +7788,38 @@ fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_
+     conn.set_failure_injector(Some(injector.clone()));
+     let error = statement.step().unwrap_err();
+     assert_eq!(error.sqlite_result_code(), 10);
+-    assert!(error.to_string().contains("injected second private completion failure"));
++    assert!(error
++        .to_string()
++        .contains("injected second private completion failure"));
+     assert_eq!(injector.0.load(AtomicOrdering::SeqCst), 2);
+     conn.set_failure_injector(None);
+     assert_eq!(model.store.lock().unwrap().version, baseline + 1);
+-    for sql in ["SELECT 1", "SELECT * FROM main.t", "SELECT * FROM mem.t", "SELECT * FROM scratch.t", "ROLLBACK"] {
++    for sql in [
++        "SELECT 1",
++        "SELECT * FROM main.t",
++        "SELECT * FROM mem.t",
++        "SELECT * FROM scratch.t",
++        "ROLLBACK",
++    ] {
+         assert!(conn.execute(sql).is_err(), "{sql}");
+     }
+     // These entry points compile directly. They must fail before returning a
+     // statement or applying a pragma during translation.
+-    for sql in ["SELECT 1", "SELECT * FROM mem.t", "PRAGMA query_only=ON", "PRAGMA defer_foreign_keys=ON"] {
+-        let query_error = conn.query(sql).err().expect("failed connection accepted query");
++    for sql in [
++        "SELECT 1",
++        "SELECT * FROM mem.t",
++        "PRAGMA query_only=ON",
++        "PRAGMA defer_foreign_keys=ON",
++    ] {
++        let query_error = conn
++            .query(sql)
++            .err()
++            .expect("failed connection accepted query");
+         assert_eq!(query_error.sqlite_result_code(), 10);
+-        let consume_error = conn.consume_stmt(sql).err().expect("failed connection accepted consume");
++        let consume_error = conn
++            .consume_stmt(sql)
++            .err()
++            .expect("failed connection accepted consume");
+         assert_eq!(consume_error.sqlite_result_code(), 10);
+         let execute_error = conn.execute(sql).unwrap_err();
+         assert_eq!(execute_error.sqlite_result_code(), 10);
+@@ -8703,7 +7833,10 @@ fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_
+     drop(reader);
+     drop(statement);
+     assert!(conn.execute("INSERT INTO main.t VALUES(10)").is_err());
+-    assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"), vec![vec![rusqlite::types::Value::Integer(7)]]);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(7)]]
++    );
+     assert_eq!(model.store.lock().unwrap().version, baseline + 1);
+     conn.close().unwrap();
+ }
+@@ -8730,29 +7863,62 @@ fn logical_capacity_full_rollback_scope_matches_sqlite() {
+             }
+             // The reference fails on allocation; the model injects the same
+             // error at table insertion without copying SQLite's page layout.
+-            sqlite.execute_batch(if trigger { "PRAGMA max_page_count=3" } else { "PRAGMA max_page_count=2" }).unwrap();
++            sqlite
++                .execute_batch(if trigger {
++                    "PRAGMA max_page_count=3"
++                } else {
++                    "PRAGMA max_page_count=2"
++                })
++                .unwrap();
+             let setup = "BEGIN; INSERT INTO t VALUES(1); INSERT INTO scratch VALUES(3); INSERT INTO mem.t VALUES(4); SAVEPOINT s";
+             conn.execute(setup).unwrap();
+             sqlite.execute_batch(setup).unwrap();
+             model.full_insert.store(true, AtomicOrdering::SeqCst);
+-            assert_eq!(conn.execute(insert).unwrap_err().sqlite_result_code(), 13, "{insert}");
+-            assert_eq!(sqlite.execute_batch(insert).unwrap_err().sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull));
+-            assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit(), "trigger={trigger}: {insert}");
++            assert_eq!(
++                conn.execute(insert).unwrap_err().sqlite_result_code(),
++                13,
++                "{insert}"
++            );
++            assert_eq!(
++                sqlite
++                    .execute_batch(insert)
++                    .unwrap_err()
++                    .sqlite_error_code(),
++                Some(rusqlite::ErrorCode::DiskFull)
++            );
++            assert_eq!(
++                conn.get_auto_commit(),
++                sqlite.is_autocommit(),
++                "trigger={trigger}: {insert}"
++            );
+             for table in ["main.t", "temp.scratch", "mem.t"] {
+                 let sql = format!("SELECT * FROM {table}");
+-                assert_eq!(super::common::limbo_exec_rows(&conn, &sql), super::common::sqlite_exec_rows(&sqlite, &sql), "trigger={trigger}: {insert}: {table}");
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, &sql),
++                    super::common::sqlite_exec_rows(&sqlite, &sql),
++                    "trigger={trigger}: {insert}: {table}"
++                );
+             }
+             if trigger {
+-                assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT * FROM audit"), super::common::sqlite_exec_rows(&sqlite, "SELECT * FROM audit"));
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT * FROM audit"),
++                    super::common::sqlite_exec_rows(&sqlite, "SELECT * FROM audit")
++                );
+             }
+-            assert_eq!(conn.execute("ROLLBACK TO s").is_ok(), sqlite.execute_batch("ROLLBACK TO s").is_ok());
++            assert_eq!(
++                conn.execute("ROLLBACK TO s").is_ok(),
++                sqlite.execute_batch("ROLLBACK TO s").is_ok()
++            );
+             conn.execute("INSERT INTO t VALUES(9)").unwrap();
+             sqlite.execute_batch("INSERT INTO t VALUES(9)").unwrap();
+             if !sqlite.is_autocommit() {
+                 conn.execute("COMMIT").unwrap();
+                 sqlite.execute_batch("COMMIT").unwrap();
+             }
+-            assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"), super::common::sqlite_exec_rows(&sqlite, "SELECT v FROM t"));
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"),
++                super::common::sqlite_exec_rows(&sqlite, "SELECT v FROM t")
++            );
+         }
+     }
+ }
+@@ -8763,16 +7929,66 @@ fn logical_capacity_arguments_and_connection_settings_match_sqlite() {
+     model.capacity_enabled.store(true, AtomicOrdering::SeqCst);
+     let conn = model.open();
+     let sqlite = rusqlite::Connection::open_in_memory().unwrap();
+-    for value in ["-1", "0", "1", "2147483648", "4294967294", "4294967295", "4294967296", "9223372036854775807", "9223372036854775808", "-9223372036854775809", "'nope'", "ON", "1.5", "2e3", "' 7'", "'7 '", "'+7'", "'-7'", "0x10", "0xffffffffffffffff", "-0x10", "'0x10'", "'07'", "'7abc'", "+7", "'0000000000000000000000000007'"] {
+-        for sql in ["PRAGMA max_page_count=5".to_owned(), format!("PRAGMA max_page_count={value}")] {
+-            assert_eq!(super::common::limbo_exec_rows(&conn, &sql), super::common::sqlite_exec_rows(&sqlite, &sql), "{sql}");
++    for value in [
++        "-1",
++        "0",
++        "1",
++        "2147483648",
++        "4294967294",
++        "4294967295",
++        "4294967296",
++        "9223372036854775807",
++        "9223372036854775808",
++        "-9223372036854775809",
++        "'nope'",
++        "ON",
++        "1.5",
++        "2e3",
++        "' 7'",
++        "'7 '",
++        "'+7'",
++        "'-7'",
++        "0x10",
++        "0xffffffffffffffff",
++        "-0x10",
++        "'0x10'",
++        "'07'",
++        "'7abc'",
++        "+7",
++        "'0000000000000000000000000007'",
++    ] {
++        for sql in [
++            "PRAGMA max_page_count=5".to_owned(),
++            format!("PRAGMA max_page_count={value}"),
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, &sql),
++                super::common::sqlite_exec_rows(&sqlite, &sql),
++                "{sql}"
++            );
+         }
+     }
+-    for sql in ["BEGIN", "PRAGMA max_page_count=20", "SAVEPOINT s", "PRAGMA max_page_count=30", "ROLLBACK TO s", "PRAGMA max_page_count", "ROLLBACK", "PRAGMA max_page_count"] {
+-        assert_eq!(super::common::limbo_exec_rows(&conn, sql), super::common::sqlite_exec_rows(&sqlite, sql), "{sql}");
++    for sql in [
++        "BEGIN",
++        "PRAGMA max_page_count=20",
++        "SAVEPOINT s",
++        "PRAGMA max_page_count=30",
++        "ROLLBACK TO s",
++        "PRAGMA max_page_count",
++        "ROLLBACK",
++        "PRAGMA max_page_count",
++    ] {
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, sql),
++            super::common::sqlite_exec_rows(&sqlite, sql),
++            "{sql}"
++        );
+         assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit(), "{sql}");
+     }
+-    assert_eq!(super::common::limbo_exec_rows(&model.open(), "PRAGMA max_page_count"), vec![vec![rusqlite::types::Value::Integer(4294967294)]]);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "PRAGMA max_page_count"),
++        vec![vec![rusqlite::types::Value::Integer(4294967294)]]
++    );
+     assert_eq!(model.store.lock().unwrap().version, 0);
+ }
+ 
+@@ -8788,15 +8004,27 @@ fn logical_capacity_queries_resume_the_provider_and_propagate_metadata_errors()
+             let mut statement = conn.prepare(sql).unwrap();
+             let completion = Completion::new_wait();
+             *model.pause_capacity.lock().unwrap() = Some(completion.clone());
+-            assert!(matches!(statement.step().unwrap(), turso_core::StepResult::IO));
++            assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::IO
++            ));
+             completion.complete(0);
+             match finish {
+                 "resume" => {
+-                    assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Row));
+-                    assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Done));
++                    assert!(matches!(
++                        statement.step().unwrap(),
++                        turso_core::StepResult::Row
++                    ));
++                    assert!(matches!(
++                        statement.step().unwrap(),
++                        turso_core::StepResult::Done
++                    ));
++                    drop(statement);
++                }
++                "reset" => {
++                    statement.reset().unwrap();
+                     drop(statement);
+                 }
+-                "reset" => { statement.reset().unwrap(); drop(statement); }
+                 "drop" => drop(statement),
+                 _ => unreachable!(),
+             }
+@@ -8967,7 +8195,6 @@ fn logical_callback_retained_writer_releases_only_its_statement_mark() {
+     }
+ }
+ 
+-
+ // The logical main database has no initialized native pager. ANALYZE must
+ // still read its statistics through logical cursors, including after reopen.
+ #[test]
+@@ -9881,7 +9108,10 @@ fn logical_checkpoint_refuses_own_reader_but_allows_constants() {
+     conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(1),(2)")
+         .unwrap();
+     let mut reader = conn.prepare("SELECT v FROM t ORDER BY v").unwrap();
+-    assert!(matches!(reader.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
+     assert_eq!(
+         logical_temp_execute_structured(&conn, "PRAGMA wal_checkpoint")
+             .unwrap_err()
+@@ -9889,13 +9119,25 @@ fn logical_checkpoint_refuses_own_reader_but_allows_constants() {
+         6
+     );
+     assert!(conn.get_auto_commit());
+-    assert!(matches!(reader.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
+     assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 2);
+-    assert!(matches!(reader.step().unwrap(), turso_core::StepResult::Done));
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
+     let mut constant = conn.prepare("SELECT 1 UNION ALL SELECT 2").unwrap();
+-    assert!(matches!(constant.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(
++        constant.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
+     conn.execute("PRAGMA wal_checkpoint").unwrap();
+-    assert!(matches!(constant.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(
++        constant.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
+     assert_eq!(constant.row().unwrap().get::<i64>(0).unwrap(), 2);
+     assert_eq!(
+         model.checkpoint_calls.lock().unwrap().as_ref().unwrap(),
