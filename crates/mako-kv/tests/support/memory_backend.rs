@@ -5,9 +5,9 @@
 //! network, persistence, authority changes or recovery. Reader/connection
 //! exclusion and checkpoints remain explicitly unsupported.
 use mako_kv::{
-    AliasCapture, Backend, Bound, CatalogAdmission, CatalogAlias, ConnectionLease, Error,
-    ErrorKind, MetadataRead, Outcome, ReadView, Result, Row, Session, SqlScope, SqlScopes,
-    TransactionId, WriteAdmission, WriteMode,
+    AliasCapture, Backend, Bound, CatalogAdmission, CatalogAlias, Checkpoint, ConnectionLease,
+    Error, ErrorKind, MetadataRead, Outcome, ReadView, ReaderExclusion, Result, Row, Session,
+    SqlScope, SqlScopes, SqlWriteModes, TransactionId, WriteAdmission, WriteMode,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -32,6 +32,7 @@ struct State {
     decisions: BTreeMap<TransactionId, Outcome>,
     claims: BTreeMap<(TransactionId, u64), Claim>,
     lose_commit_reply: bool,
+    unavailable: Vec<&'static str>,
 }
 #[derive(Clone, Default)]
 struct Snapshot {
@@ -53,6 +54,7 @@ impl MemoryBackend {
             decisions: BTreeMap::new(),
             claims: BTreeMap::new(),
             lose_commit_reply: false,
+            unavailable: Vec::new(),
         })))
     }
     #[allow(
@@ -61,6 +63,15 @@ impl MemoryBackend {
     )]
     pub fn lose_next_commit_reply(&self) {
         self.0.lock().unwrap().lose_commit_reply = true;
+    }
+    /// A fixture must not count an unavailable provider contract as a SQL error.
+    #[allow(dead_code, reason = "Used by the external C fixture consumer.")]
+    pub fn unavailable_contracts(&self) -> Vec<&'static str> {
+        self.0.lock().unwrap().unavailable.clone()
+    }
+    fn unsupported(&self, message: &'static str) -> Error {
+        self.0.lock().unwrap().unavailable.push(message);
+        Error::unsupported(message)
     }
     fn open(&self, scopes: Option<SqlScopes>) -> Result<Box<dyn Session>> {
         let mut state = self.0.lock().unwrap();
@@ -106,6 +117,9 @@ impl State {
     }
 }
 impl Backend for MemoryBackend {
+    fn checkpoint_sql(&self, _: SqlScope) -> Result<Vec<Checkpoint>> {
+        Err(self.unsupported("SQL recovery checkpoints are unsupported"))
+    }
     fn begin(&self) -> Result<Box<dyn Session>> {
         self.open(None)
     }
@@ -382,6 +396,45 @@ impl Drop for Attempt {
 }
 
 impl Session for Attempt {
+    fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {
+        Err(self.backend.unsupported("historical reads are unsupported"))
+    }
+    fn admit_catalog_writes(&mut self, modes: SqlWriteModes) -> Result<WriteAdmission> {
+        if let (Some(scopes), [(scope, mode)]) = (self.sql_scopes(), modes.as_slice()) {
+            if scopes.as_slice() == [scope.clone()] {
+                return self.admit_write_mode(*mode);
+            }
+        }
+        Err(self
+            .backend
+            .unsupported("catalog writer admission is unsupported"))
+    }
+    fn exclude_readers(&mut self) -> Result<ReaderExclusion> {
+        Err(self
+            .backend
+            .unsupported("scoped reader exclusion is unsupported"))
+    }
+    fn exclude_catalog_readers(&mut self, _: SqlScope) -> Result<ReaderExclusion> {
+        self.exclude_readers()
+    }
+    fn exclude_alias_readers(&mut self, _: &CatalogAlias) -> Result<ReaderExclusion> {
+        Err(self
+            .backend
+            .unsupported("catalog alias reader exclusion is unsupported"))
+    }
+    fn exclude_connections(&mut self) -> Result<ReaderExclusion> {
+        Err(self
+            .backend
+            .unsupported("connection exclusion is unsupported"))
+    }
+    fn exclude_catalog_connections(&mut self, _: SqlScope) -> Result<ReaderExclusion> {
+        self.exclude_connections()
+    }
+    fn exclude_alias_connections(&mut self, _: &CatalogAlias) -> Result<ReaderExclusion> {
+        Err(self
+            .backend
+            .unsupported("catalog alias connection exclusion is unsupported"))
+    }
     fn id(&self) -> TransactionId {
         self.id
     }
@@ -409,9 +462,11 @@ impl Session for Attempt {
         if let Some(scope) = self.sql_scope() {
             self.admit(0, scope, mode)
         } else if self.scopes.is_some() {
-            Err(Error::unsupported("legacy multi-catalog write admission"))
+            Err(self
+                .backend
+                .unsupported("legacy multi-catalog write admission"))
         } else if mode == WriteMode::Reserved {
-            Err(Error::unsupported("unscoped reservation"))
+            Err(self.backend.unsupported("unscoped reservation"))
         } else {
             self.read_view_is_current().map(|current| {
                 if current {
@@ -542,7 +597,7 @@ impl Session for Attempt {
         let scopes = self
             .scopes
             .clone()
-            .ok_or_else(|| Error::unsupported("unscoped model retained views"))?;
+            .ok_or_else(|| self.backend.unsupported("unscoped model retained views"))?;
         let snapshot = self.snapshot()?.clone();
         Ok(self
             .base_view
@@ -588,7 +643,7 @@ impl Session for Attempt {
         }
         let scope = self
             .sql_scope()
-            .ok_or_else(|| Error::unsupported("membership requires one scope"))?;
+            .ok_or_else(|| self.backend.unsupported("membership requires one scope"))?;
         Ok(self
             .base_connection
             .get_or_insert_with(|| {
@@ -681,6 +736,24 @@ struct View {
     successor: Mutex<Option<Snapshot>>,
 }
 impl ReadView for View {
+    fn begin_successor(&self) -> Result<Box<dyn Session>> {
+        Err(self
+            .backend
+            .unsupported("completed-reader write upgrades are unsupported"))
+    }
+    fn begin_successor_mode(&self, mode: WriteMode) -> Result<Box<dyn Session>> {
+        match mode {
+            WriteMode::Shared => self.begin_successor(),
+            WriteMode::Reserved => Err(self
+                .backend
+                .unsupported("reserved successors are unsupported")),
+        }
+    }
+    fn begin_successor_catalogs(&self, _: SqlWriteModes) -> Result<Box<dyn Session>> {
+        Err(self
+            .backend
+            .unsupported("catalog writer successors are unsupported"))
+    }
     fn check(&self) -> Result<()> {
         self.completion.lock().unwrap().clone().map(|_| ())
     }

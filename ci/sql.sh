@@ -154,6 +154,37 @@ case "${1:-core}" in
         run adapter-model-capi cargo test --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --no-default-features --test model "${@:2}" -- --test-threads=1
         ;;
+    adapter-model-c-fixtures)
+        run model-fixture-library cargo build --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --no-default-features --example c_fixture_model
+        mkdir "$run_dir/model-fixture-library"
+        cp "$CARGO_TARGET_DIR/debug/examples/libc_fixture_model.so" "$run_dir/model-fixture-library/"
+        run model-fixture-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --no-default-features -e normal,build,dev
+        if grep -Eq '(mako-runtime|librocksdb-sys|masstree|srpc)' "$run_dir/model-fixture-dependencies.log"; then
+            echo 'SQL C fixture model includes a native runtime dependency' >&2
+            exit 1
+        fi
+        # The fixture builder verifies the pinned source, header and library
+        # identity on every run. Compile the reference only when it is absent.
+        if [[ ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
+            run model-fixture-oracle python3 scripts/sql/build_sqlite_oracle.py \
+                --output "$sql_build_dir/sqlite-oracle" --build-shared
+        fi
+        fixture_options=("${@:2}")
+        if [[ ${#fixture_options[@]} == 0 ]]; then
+            fixture_options=(--suite bindings --suite owners --suite raw-callback)
+        fi
+        run model-c-fixtures python3 scripts/sql/build_capi_fixtures.py \
+            --backend model --sqlite-directory "$sql_build_dir/sqlite-oracle" \
+            --frontend "$source_dir" \
+            --library "$run_dir/model-fixture-library/libc_fixture_model.so" \
+            --output "$run_dir/model-c-fixtures" "${fixture_options[@]}"
+        run model-c-fixture-controls python3 scripts/sql/check_capi_model_controls.py \
+            --sqlite-directory "$sql_build_dir/sqlite-oracle" --frontend "$source_dir" \
+            --library "$run_dir/model-fixture-library/libc_fixture_model.so" \
+            --output "$run_dir/model-c-fixture-controls"
+        ;;
     adapter-model-corpus)
         run adapter-model-runner-build cargo build --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-corpus --no-default-features --features model --bin mako_sqltest
@@ -265,6 +296,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

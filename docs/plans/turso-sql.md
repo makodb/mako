@@ -68,9 +68,11 @@ the 32 MiB Mako transaction budget and full SQLite size compatibility remain ope
 
 Compare shared contract histories with native Mako at an integration checkpoint.
 Extend reader/connection exclusion before using the model to qualify
-rollback-journal locking. External C fixture executables still need a model
-registration mechanism. Do not replace unsupported operations with unconditional
-success or try to simulate networking, replication and crash recovery here.
+rollback-journal locking. `adapter-model-c-fixtures` now runs external C fixtures
+through the production registry and KV model. Unavailable model contracts fail
+the runner even when a fixture accepts their SQL error. Do not replace unsupported
+operations with unconditional success or try to simulate networking, replication
+and crash recovery here.
 
 Use the following cadence for subsequent development batches:
 
@@ -84,8 +86,8 @@ Use the following cadence for subsequent development batches:
   adds `--backend model` to the SQL corpus runner. Patch 0126 validates model
   structure and enables its integrity hook. The 344-case existing slice and
   eight SQL smoke cases now pass. Nine corruption/contract tests, the existing
-  logical and C API consumers, and six allocation-failure cases pass. Adapting
-  the external C fixture runner remains open.
+  logical and C API consumers, and six allocation-failure cases pass. External
+  C fixtures now use `adapter-model-c-fixtures` with the production adapter.
   Run shared contract cases against model and production providers to detect
   divergence.
 - Run targeted native checks when a change affects storage contracts, schema

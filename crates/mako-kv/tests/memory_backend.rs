@@ -22,6 +22,47 @@ fn alias(attempt: &mut dyn Session) -> CatalogAlias {
 }
 
 #[test]
+fn unavailable_contracts_remain_visible_after_errors_are_consumed() {
+    let backend = MemoryBackend::new([1]);
+    let mut transaction = attempt(&backend);
+    let catalog = alias(transaction.as_mut());
+    let view = transaction.export_catalog_alias(&catalog).unwrap();
+    assert_eq!(
+        backend.checkpoint_sql(scope()).unwrap_err().kind(),
+        ErrorKind::NotSupported
+    );
+    assert_eq!(
+        transaction
+            .exclude_alias_readers(&catalog)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotSupported
+    );
+    assert_eq!(
+        transaction
+            .exclude_alias_connections(&catalog)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotSupported
+    );
+    transaction.commit().unwrap();
+    assert_eq!(
+        view.begin_successor().err().unwrap().kind(),
+        ErrorKind::NotSupported
+    );
+    assert_eq!(
+        view.begin_successor_mode(WriteMode::Reserved)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::NotSupported
+    );
+    // Later successful work must not hide a missing contract from the fixture.
+    attempt(&backend).rollback().unwrap();
+    assert_eq!(backend.unavailable_contracts().len(), 5);
+}
+
+#[test]
 fn aliases_reject_other_attempts_and_scope_escapes() {
     let backend = MemoryBackend::new([1]);
     let mut first = attempt(&backend);

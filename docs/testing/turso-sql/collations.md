@@ -337,3 +337,12 @@ Its unchanged 352-case SQL slice passes in 6.09 seconds including process
 startup, with 6.02 seconds reported by the runner. Strict owned-code lint passes.
 `sql-collation-registry-adapter-01.json` records this engine-free check. Native
 collation qualification remains separate.
+
+The external C model runner now compares the registration and index-lifetime
+fixtures through the production adapter. All 69 registration cases and both
+table-scan lifetime controls pass. The twelve custom schema/index cases still
+fail at their unsupported definitions. The 83 cases take 2.65 seconds of model
+execution. `sql-capi-model-fixtures-collations-01.json` and its fixture manifest
+preserve every result; these failures are not filtered out of that run. See the
+[model runner](model-development.md#external-c-fixtures-over-the-production-adapter)
+for the supported registration-only command and the complete diagnostic suite.

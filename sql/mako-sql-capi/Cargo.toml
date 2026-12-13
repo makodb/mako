@@ -28,3 +28,9 @@ sto-core = { path = "../../crates/sto-core", features = ["protocol"] }
 [[test]]
 name = "native"
 required-features = ["native"]
+
+# Test-only C consumer support; the production library has no model provider.
+[[example]]
+name = "c_fixture_model"
+path = "tests/support/c_fixture_model.rs"
+crate-type = ["cdylib"]

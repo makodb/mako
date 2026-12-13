@@ -116,3 +116,17 @@ aeb28c66a1fc1a24ccf9a74a87d0027840b7417e77a054ceded094ff79c697a9  /build/artifac
 4ebfff37d41176cf59c37dcb1a7c40a40bfd3e154c17351d7f252701dffb0682  /build/runs/20261213T081523-7PhOos/source.log
 567f2e02b331deac1c8e18dbbb7b207e0775be8b36c965175d612ee3cb824be2  /build/runs/20261213T081523-7PhOos/adapter-model-runner-build.log
 45591de064bad4450b9580ef0f43ccd59efeacae842da657ea93a18574c1aed4  /build/runs/20261213T081523-7PhOos/adapter-model-conformance.log
+fc767b183730f614f886981ff5ab7c8f52c12b0be429d66eedec62d970c95736  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-build-01.json
+674bdd36a5e67f8d8f5a0444c7de25960a947913a74c17a0876f4e45244f13fb  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-ci-01.json
+d0c337929b5080d22b523c2cb764c8fc691ec3fb4f1ae98348ea081b088ba361  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-ci-02.json
+6913e74b0f7e6d61a10484a8c35b3ab039f833b9c27587b4812c0319fcba47c2  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-clippy-01.json
+188218c5373dc6498401c199ca635bbf2d1561c1639de7359e91abd14848b83d  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-collations-01.json
+9396af1802c753f309c200135931f7aee4b8bbb105583784aab85e4f58242475  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-consumers-01.json
+4b42ef373482053c6efd54a32ffb4a44e343a1f97acb553dd0909ad7b7a4929d  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-controls-02.json
+72ec75f0851ef026a10b31400f3200c30050b52cebe270076c49cbabe25732a7  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-kv-01.json
+eaa9e283553d2d83bc7af888e204e1b54702f76358f569bfef5a7a4480833647  /var/tmp/mako-turso-sql-build/logs/sql-capi-model-fixtures-mainline-01.json
+63dc8e928909b315af0489a262d460297cd24d3cb9ea9bda0e6ad5e87dd4798c  /var/tmp/mako-turso-sql-build/runs/20261213T101540-EjWWlO/model-c-fixtures/manifest.json
+6fb80056d2a3f97d71e31db2b4b0b3f66cb7cc095ba1a839816b6fb092b1726c  /var/tmp/mako-turso-sql-build/runs/20261213T101745-xPhKw1/model-c-fixtures/manifest.json
+a4a53d451e2e840f691a256e053c61cc0719e0b2b75cabcc077f394915ecd557  /var/tmp/mako-turso-sql-build/runs/20261213T101745-xPhKw1/model-c-fixture-controls/fixtures/manifest.json
+3510d32969f70eab6a5f1334c5cfc493175006a9b80609027592a27e8536381e  /home/users/shuai/mako-new-feature-20261128/build_sql/cold-artifacts/sql-capi-model-collation-fixtures-01/manifest.json
+1d7c5d2f4c899ef9172b7a2f6ee4268c3727b9de4b938cdd6d285168e2c7d36e  /home/users/shuai/mako-new-feature-20261128/build_sql/cold-artifacts/sql-capi-model-fixture-controls-02/fixtures/manifest.json

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build identical C fixtures for pinned SQLite and the native Mako C API."""
+"""Build C fixtures against SQLite and Mako; optionally run the KV model."""
 
 import argparse
 import ctypes
@@ -21,16 +21,26 @@ def main():
     parser.add_argument("--frontend", type=Path, required=True)
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--backend", choices=["native", "model"], default="native")
+    parser.add_argument("--specs", type=Path, default=ROOT / "scripts/sql/capi_cases.json")
+    parser.add_argument("--suite", action="append", help="Select a named suite; repeat to select several")
     args = parser.parse_args()
     if not (Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()):
-        parser.error("run native C checks inside the build container")
+        parser.error("run C checks inside the build container")
     sqlite = args.sqlite_directory.resolve(strict=True)
     frontend = args.frontend.resolve(strict=True)
     library = args.library.resolve(strict=True)
     reference = sqlite / "libsqlite3.so"
     verify_reference(sqlite, reference)
-    specs_path = ROOT / "scripts/sql/capi_cases.json"
+    specs_path = args.specs.resolve(strict=True)
     specs = json.loads(specs_path.read_text())
+    if args.suite:
+        missing = set(args.suite) - {spec["name"] for spec in specs}
+        if missing:
+            parser.error(f"unknown fixture suites: {sorted(missing)}")
+        specs = [spec for spec in specs if spec["name"] in args.suite]
+    if not specs:
+        parser.error("no fixture suites selected")
     wrapper = ROOT / "sql/mako-sql-capi/tests/c_fixture.c"
     paths = [Path(__file__), specs_path, wrapper, library, reference,
              ROOT / "dependencies/sqlite-oracle/pin.toml", sqlite / "sqlite3.c",
@@ -41,19 +51,25 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     results = []
     suites = {}
+    model_results = []
     error = None
 
-    def run(label, command, timeout=120):
+    def run(label, command, timeout=120, check=True):
         log = output / (label + ".log")
         started = time.monotonic()
         with log.open("x") as stream:
-            result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
-                                    timeout=timeout, preexec_fn=disable_core)
+            try:
+                result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
+                                        timeout=timeout, preexec_fn=disable_core)
+                returncode = result.returncode
+            except subprocess.TimeoutExpired:
+                returncode = "timeout"
         results.append({"label": label, "command": command,
-                        "returncode": result.returncode,
+                        "returncode": returncode,
                         "seconds": time.monotonic() - started,
                         "log": str(log), "log_sha256": sha(log)})
-        result.check_returncode()
+        if check and returncode != 0:
+            raise RuntimeError(f"{label} returned {returncode}; see {log}")
         return log.read_text()
 
     try:
@@ -76,6 +92,8 @@ def main():
                 '#define main fixture_main\n#include ' + json.dumps(str(source)) + '\n')
             binary = output / (name + "-mako")
             mode_flags = ["-DFIXTURE_VOID"] if spec["void"] else ["-DFIXTURE_PATHS=" + str(spec["paths"])]
+            if args.backend == "model":
+                mode_flags.append("-DFIXTURE_MODEL")
             if suffix := spec.get("aux_suffix"):
                 if spec["paths"] != 1 or not re.fullmatch(r"\.[A-Za-z0-9_-]+", suffix):
                     raise ValueError(f"invalid derived attachment suffix for {name}: {suffix!r}")
@@ -104,16 +122,42 @@ def main():
                         row.pop("finished_early")
                 cases.append({"mode": mode, "expected": observations,
                               "optional_overlap": optional_overlap})
+                if args.backend == "model":
+                    actual_text = run(name + "-" + mode + "-model",
+                                      [str(binary), "model", mode], timeout=30, check=False)
+                    actual = []
+                    parse_error = None
+                    try:
+                        actual = [json.loads(line) for line in actual_text.splitlines()
+                                  if line.startswith("{")]
+                        if optional_overlap:
+                            for row in actual:
+                                row.pop("finished_early")
+                    except (ValueError, KeyError) as exc:
+                        parse_error = str(exc)
+                    passed = (results[-1]["returncode"] == 0 and parse_error is None
+                              and actual == observations)
+                    model_results.append({"suite": name, "mode": mode, "passed": passed,
+                                          "observations": actual, "parse_error": parse_error,
+                                          "execution": results[-1]})
+                    if not passed:
+                        print(name, mode, "model comparison failed", flush=True)
             suites[name] = {"binary": str(binary), "binary_sha256": sha(binary),
                             "reference_binary_sha256": sha(ref_binary), "cases": cases}
             print(name, len(cases), "reference cases prepared", flush=True)
         for path, digest in inputs.items():
             if sha(path) != digest:
                 raise ValueError(f"input changed during fixture build: {path}")
+        failures = sum(not row["passed"] for row in model_results)
+        if failures:
+            error = f"{failures} model comparisons failed"
     except Exception as exc:
         error = repr(exc)
     report = {"inputs_sha256": inputs, "results": results, "suites": suites, "error": error,
-              "scope": "Pinned SQLite observations and compiled native Mako consumers. Execute the native Rust integration cases to compare Mako results."}
+              "backend": args.backend, "model_results": model_results,
+              "scope": ("Pinned SQLite observations compared with the production adapter over MemoryBackend. No native runtime qualification."
+                        if args.backend == "model" else
+                        "Pinned SQLite observations and compiled native Mako consumers. Execute the native Rust integration cases to compare Mako results.")}
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     if error:
         raise SystemExit(error)

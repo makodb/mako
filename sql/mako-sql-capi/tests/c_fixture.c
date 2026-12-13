@@ -1,5 +1,5 @@
 /* Run an unchanged frontend C fixture against registered Mako catalogs.
- * Each process gets a new durable runtime from the Rust integration fixture. */
+ * The native runner supplies a runtime; FIXTURE_MODEL uses the shared KV model. */
 #include "mako_sql.h"
 #include <assert.h>
 #include <stdio.h>
@@ -7,11 +7,15 @@
 #include <string.h>
 #include <sys/resource.h>
 
-static mako_sql_runtime *runtime;
-static mako_sql_catalog *catalogs[64];
 static char names[64][32];
 static unsigned catalog_count;
 
+#ifdef FIXTURE_MODEL
+int mako_fixture_model_register(const char *, const uint8_t *);
+int mako_fixture_model_close(void);
+#else
+static mako_sql_runtime *runtime;
+static mako_sql_catalog *catalogs[64];
 static void check_at(int rc, mako_sql_error *error,
                      const char *function, int line) {
     if (rc == SQLITE_OK) { assert(error == NULL); return; }
@@ -28,13 +32,18 @@ static void check_at(int rc, mako_sql_error *error,
     exit(1);
 }
 #define check(rc, error) check_at((rc), (error), __func__, __LINE__)
+#endif
 static const char *new_named_catalog(const char *name) {
     unsigned id = catalog_count;
-    assert(id < sizeof(catalogs) / sizeof(catalogs[0]));
+    assert(id < sizeof(names) / sizeof(names[0]));
     int length = name ? snprintf(names[id], sizeof(names[id]), "%s", name)
                       : snprintf(names[id], sizeof(names[id]), "fixture-%u", id);
     assert(length > 0 && (size_t)length < sizeof(names[id]));
     uint8_t namespace_id[16] = {0x72, (uint8_t)id};
+#ifdef FIXTURE_MODEL
+    assert(mako_fixture_model_register(names[id], namespace_id) == SQLITE_OK);
+    catalog_count++;
+#else
     mako_sql_error *error = NULL;
     int rc = mako_sql_catalog_register(runtime, names[id], 1, namespace_id,
                                        &catalogs[id], &error);
@@ -48,6 +57,7 @@ static const char *new_named_catalog(const char *name) {
         rc = mako_sql_catalog_configure_attachment(catalogs[i], names[id], catalogs[id], &error);
         check(rc, error);
     }
+#endif
     return names[id];
 }
 
@@ -75,6 +85,10 @@ int main(int argc, char **argv) {
     struct rlimit no_core = {0, 0};
     assert(setrlimit(RLIMIT_CORE, &no_core) == 0);
     setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef FIXTURE_MODEL
+    (void)argv;
+    int rc = SQLITE_OK;
+#else
     FILE *file = fopen(argv[1], "rb");
     assert(file != NULL);
     assert(fseek(file, 0, SEEK_END) == 0);
@@ -92,6 +106,7 @@ int main(int argc, char **argv) {
     check(rc, error);
     rc = mako_sql_runtime_wait_ready(runtime, 30000, &error);
     check(rc, error);
+#endif
 #ifdef FIXTURE_VOID
     rc = fixture_main();
 #else
@@ -113,7 +128,11 @@ int main(int argc, char **argv) {
 #endif
     rc = fixture_main(2 + FIXTURE_PATHS, args);
 #endif
+#ifdef FIXTURE_MODEL
+    if (mako_fixture_model_close() != SQLITE_OK) return EXIT_FAILURE;
+#else
     while (catalog_count) mako_sql_catalog_unregister(catalogs[--catalog_count]);
     mako_sql_runtime_close(runtime);
+#endif
     return rc;
 }

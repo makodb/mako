@@ -23,6 +23,7 @@ SQL_BUILD_DIR=/build bash ci/sql.sh model-corpus
 SQL_BUILD_DIR=/build bash ci/sql.sh model-corpus sqlite-sqltests/savepoint.sqltest
 SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model
 SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model-capi
+SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model-c-fixtures
 SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model-corpus
 SQL_BUILD_DIR=/build bash ci/sql.sh storage
 ```
@@ -58,7 +59,7 @@ These timings exclude compilation. They do not establish an equivalent-coverage
 speedup over native Mako tests. The C API cases cover schema/index/savepoint
 rollback, statement failure preserving earlier transaction writes, and catalog
 errors preserving data. They construct model-backed handles directly; filename
-registration and the external C fixture runner remain separate work.
+registration and external C fixtures use the production-adapter consumers below.
 
 The original 344-case slice passed 327 cases and reported
 `model integrity check disabled` for 17. Some STRICT ALTER operations require
@@ -125,8 +126,8 @@ failure are retained in the qualification logs.
 catalog registry. All four cases pass in 0.05 seconds after compilation. They
 cover prepared statements surviving unregister/close, readonly opens, statement
 and savepoint rollback, and a lost commit reply that keeps the original C handle
-fenced after outcome resolution. This target does not yet run the external C
-fixture executables against the model.
+fenced after outcome resolution. External C fixture executables use the separate
+`adapter-model-c-fixtures` command.
 
 `adapter-model-corpus` builds the corpus tool with `--no-default-features
 --features model` and selects `--backend mako-model`. The default native build
@@ -214,3 +215,53 @@ checkout whose artifact was replaced. The failed build remains recorded as
 The installed 129-patch frontend also passes the unchanged 352-case adapter SQL
 slice in 6.09 seconds including process startup. Strict owned adapter and C API
 lint passes. These results require no Mako node or native storage engine.
+
+## External C fixtures over the production adapter
+
+`adapter-model-c-fixtures` builds a test-only shared library from the
+`c_fixture_model` example. It registers initialized catalogs backed by the same
+`MemoryBackend` as the Rust tests. The C fixture body and observations are shared
+with SQLite and native Mako. Its explicit `sqlite3_open` calls use the existing
+wrapper: separate `:memory:` opens get separate catalogs, named opens share a
+catalog, and configured attachment names share one backend. SQL text is not
+rewritten. This does not implement production private or URI opens.
+
+The default selection passes all 19 binding, ownership and raw-callback cases,
+with 113 observations. Their model execution takes 0.40 seconds. The warm CI
+command takes 27.45 seconds including source verification, compilation, oracle
+validation and controls. The reference library is reused and checked against the
+pinned SQLite source, header and library identity on every run. It is built when
+absent. The dependency check excludes the Mako runtime, RocksDB, Masstree and
+SRPC from this consumer.
+
+A control verifies separate private catalogs, shared named catalogs and rollback
+across attached catalogs. Another deliberately ignores the SQL result of an
+unavailable checkpoint and emits the same observation as SQLite. The model
+tracks unavailable contracts until teardown, so the runner still fails that
+case. The check requires this exact failure; a compilation error or missing
+observation does not satisfy the control. All eight KV contract tests and the
+eight adapter plus six C API/model cases pass. Strict owned lint passes. Four
+native-wrapper variants compile with strict C warnings; native execution is
+not repeated for this test-support change.
+
+To run the supported collation registration cases:
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model-c-fixtures \
+    --specs scripts/sql/capi_collation_cases.json --suite collation-registry
+```
+
+The 69 registration cases pass through the production adapter. Adding the
+`collation-index-lifetime` suite reproduces twelve known custom schema/index
+failures and passes its two table-scan controls. The combined 83-case selection
+runs in 2.65 seconds after compilation, with 71 passes and twelve failures.
+Those failures remain required feature work; the runner does not skip them or
+accept their errors. During edits, invoke `scripts/sql/build_capi_fixtures.py`
+with `--backend model`, a captured model library and the pinned oracle directory
+to reuse the build and avoid repeating patch-series verification.
+
+The first CI attempt retains a strict C failure for an unused argument in the
+model-only void entry point. The corrected CI run passes, and the subsequent
+control run also checks all four native wrapper variants. The
+[model evidence manifest](model-development-logs.sha256) records both attempts,
+the model consumers, strict lint, and the complete collation comparison.
