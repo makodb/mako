@@ -12,3 +12,7 @@ af127352cfd7ca890ea3f4c81ea054b75b686204f984e2a89e8e98c791769909  logs/sql-text6
 e19010875666f18b443449420242c3b0b0fdd9ed69a905aaad01d9cd98de82fb  logs/sql-text64-failed-binding-01.json
 85b009841048be534ae26fd57c13731ec3311df5ddbad3c589c53b3934645a6e  logs/sql-text64-edit-05.json
 fcbb3a899a3afc2eacb2f882a4ab3fcb3c96d76165e38b960f4f259d3efcb7e4  logs/sql-text64-after-04.json
+f2c45691cf4d2e0ba21cb84cd312ffa27cc7c5170889cc26ce6a7fa70d5faa6b  logs/sql-text64-c-regressions-01.json
+0834a374bc6ffbb8657820c257aff4ad05f9a67e5c5cd6308267631dd3b1b17f  logs/sql-text64-c-quality-01.json
+026543ca127394c072907a7f5584090dbf2dcb88e9f8c7fcb5a85c96ba6d6b7c  logs/sql-text64-c-baseline-01.json
+107bc16fa821b3be71c70226ced249d5e241733ca68c7110edf8fa95326161d3  logs/sql-text64-provider-preparation-01.json
