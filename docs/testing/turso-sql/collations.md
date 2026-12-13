@@ -463,3 +463,47 @@ observations in 5.11 seconds, plus eight adapter and six C API/model Rust tests.
 All 24 new C cases also match SQLite on standalone Turso. Strict binding Clippy
 passes. `sql-disabled-index-integration-01.json` binds these checks to the final
 source tree. No native Mako service was started for this batch.
+
+
+## Collation registration and factory APIs
+
+The next patch adds `sqlite3_create_collation`, `sqlite3_create_collation16`,
+`sqlite3_collation_needed` and `sqlite3_collation_needed16`. Preparation asks the
+connection's factory for an unavailable collation after releasing compiler
+locks. The callback can register a comparator, replace its factory, or prepare
+and execute nested SQL. The C API retains its owner and restores the previous
+engine callback when the admitted call ends. Reentrant preparation tracks its
+own requested names, so a declined request terminates without recursive retry.
+
+Factories take precedence over UTF-16 comparator fallback and locale-name
+lookup. Explicit SQL preserves the requested name's spelling; schema checks
+use the stored name. Reading schema metadata alone does not invoke a factory.
+UTF-16 registration names support native order, byte-order marks and unaligned
+input. Registering a factory preserves the connection's existing diagnostic.
+SQLite can invoke a newly installed UTF-16 factory immediately after a UTF-8
+factory replaces itself; the implementation preserves that order.
+
+All 76 new C cases and all 137 existing collation cases match pinned SQLite
+through the production adapter over the KV model. The new cases cover valid
+and invalid encoding flags, factory refusal and replacement, nested queries
+and DDL, UTF-16 names, attached schemas, secondary indexes and WITHOUT ROWID
+primary keys. The previous library lacks all four exports and fails the
+retained 72-case baseline. Expanded comparisons exposed locale-name lookup
+and name-casing differences; those failures pass after correction. Strict C11
+and C++17 consumers accept the public declarations, and the model library
+exports all four symbols.
+
+These results do not qualify UTF-16 database storage or native Mako recovery.
+The comparison encoding remains UTF-8, including requests delivered through
+the UTF-16-name callback API. Native collation integration remains open.
+
+The 132-patch series reconstructs
+`d2b8854018781afacb020ff769c8fbd55ed443ce`. The final library passes all
+213 comparisons with 1,331 observations in 7.41 seconds of model
+execution. All 76 new cases also pass on standalone Turso. Component checks pass
+1,910 core tests with nine existing ignores, twenty binding tests, 270 logical
+models, twelve frontend C API model tests and fourteen production adapter/C API
+model tests. Strict binding lint passes. `sql-collation-factory-integration-01.json`
+binds these results to the exported source. Mainline was already included;
+no Mako service was started. Locale auto-loading without a factory remains an
+upstream extension that needs SQLite compatibility work.

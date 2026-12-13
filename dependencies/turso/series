@@ -130,3 +130,4 @@
 0129-capi-select-collation-registrations-by-encoding.patch
 0130-bind-schema-collations-per-connection.patch
 0131-retain-disabled-index-planning-state.patch
+0132-add-collation-creation-and-factory-callbacks.patch

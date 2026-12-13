@@ -57,8 +57,9 @@ synchronous and cursor inventories and tool controls also remain retained.
 Quoted TSV fields preserve empty final columns without trailing whitespace.
 Symbol presence is not a compatibility pass.
 
-The exported collation registration has known encoding and callback-lifetime
-differences. Custom schema and index collations are also rejected.
-The [collation investigation](collations.md) records comparisons
-against both SQLite reference builds. Those failures remain open and do not
-change the symbol inventory above.
+This native inventory predates the maintained collation changes. The
+[collation implementation and comparisons](collations.md) now cover encoding
+selection, callback lifetime, schema/index registrations and the four creation
+and factory APIs. Their model and standalone qualification is separate from
+this native symbol inventory. Refresh the inventory after the next native
+integration checkpoint; do not infer native qualification from these exports.

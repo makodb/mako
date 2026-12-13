@@ -125,6 +125,20 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Patch 0132 adds the UTF-8/UTF-16 collation creation and factory APIs. Callbacks
+can register comparators, replace themselves and execute nested SQL without
+holding compiler locks. All 213 C cases match SQLite through the production
+adapter over the KV model, covering 1,331 observations in
+7.41 seconds of model execution. All 76 new cases also pass on
+standalone Turso. The frontend passes 1,910 core tests with nine existing
+ignores, twenty binding tests, 270 logical models, twelve frontend C API model
+tests, fourteen production adapter/C API model tests, strict binding lint and
+C/C++ header consumers. The maintained tree is `d2b8854018781afacb020ff769c8fbd55ed443ce`.
+Next batch focused collation integration on both Mako engines, preserving the
+frozen reader restart failure. UTF-16 database encoding and locale auto-loading
+without a factory remain open compatibility work. See the
+[factory API evidence](../testing/turso-sql/collations.md#collation-registration-and-factory-apis).
+
 Patch 0131 keeps missing-collation index failures in connection-local planning
 state and retries compilation using the remaining indexes. Registration alone
 does not clear the failure. Reloading or recreating the index does; unrelated
