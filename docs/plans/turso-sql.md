@@ -54,10 +54,13 @@ binding lint. Nested cleanup and storage add 242 matching observations. Four
 typed header consumers and 150 sanitizer-enabled fixture runs pass, with
 uninstrumented database libraries. The repeated C regression selection retains
 180 matching cases and the same two baseline paused-writer rollback failures.
-Two-engine native qualification is running, including full runtime restart
-checks. A separate BOM allocation probe then found nine cleanup and retained-value
-differences across sixty observations. A correction is drafted but untested; these
-failures block integration. The candidate remains isolated. See the
+Both engines pass 92 selected native cases and 730 C observations each, plus
+strict owned lint; the audit verifies all source, binary and output identities.
+Both journal policies pass full runtime restart checks. A separate BOM allocation
+probe then found nine cleanup and retained-value differences across sixty
+observations. The correction compiles and passes bounded encoding checks; its
+remaining qualification is running. Those failures still block integration.
+The candidate remains isolated. See the
 [text API work and evidence](../testing/turso-sql/text64.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

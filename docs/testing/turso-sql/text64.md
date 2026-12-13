@@ -2,8 +2,8 @@
 
 The integrated frontend still lacks `sqlite3_bind_text64` and
 `sqlite3_result_text64`. A separate candidate implements both APIs over the
-qualified 121-patch tree. It is not integrated. Callback reentry checks now
-pass; qualification on both Mako engines is running.
+qualified 121-patch tree. It is not integrated. Callback reentry and selected
+native checks pass; a later BOM allocation correction is under qualification.
 
 SQLite 3.50.4 release and debug builds agree on 10,712 observations covering
 UTF-8, native UTF-16 and both explicit UTF-16 byte orders, lengths, statement
@@ -71,12 +71,19 @@ pass 11,922 observations per implementation. The database libraries remain
 uninstrumented. The repeated 182-case regression selection retains exactly the
 same two baseline rollback failures and no additional differences.
 
-The native provider now includes these 59 bounded C modes and two tests that
+The native provider includes these 59 bounded C modes and two tests that
 restart both Mako participants after text64 writes, schema changes and rollback.
-The latter exercise both WAL and rollback journal policies. Their execution is
-pending; the standalone close/reopen results do not establish runtime restart
-coverage. A final frontend edit adds Rust reexports for the two C functions and
-maintains the nested and storage fixtures, without changing function bodies.
+Both engines pass 92 selected cases and 730 C observations each, including both
+WAL and rollback journal restart policies. Strict owned lint passes on both.
+The terminal audit verifies source, native archive, binary and log hashes and
+compares all 178 selected C output files with the captured SQLite observations.
+The frontend revision includes Rust reexports for both C functions and the
+maintained nested and storage fixtures. This qualification covers edit 07.
+
+A separate callback-error control matches all 56 observations from both SQLite
+builds. A destructor prepares failing sibling SQL; successful binding and result
+cleanup preserve its error state. No error-state correction was needed. The
+fixture is retained in the probe artifacts and is not yet a maintained source.
 
 A later memory check covers the allocation needed to remove a byte-order mark.
 With a 160 MiB input under the same 384 MiB ceiling, both SQLite builds copy
@@ -89,8 +96,10 @@ and every difference. This is a newly identified integration blocker.
 A separate draft, `/build/turso-text64-bom-draft`, now distinguishes copying from
 conversion. It releases original ownership at the copy attempt, keeps a successful
 copy when conversion fails, and leaves NULL after a failed copy. Its source record
-is `sql-text64-bom-edit-01.json`; it has not been compiled or qualified. The native
-run continues on frozen edit 07 and cannot close these allocation failures.
+is `sql-text64-bom-edit-01.json`. It compiles and passes the 11,344 bounded
+encoding and Unicode observations; its memory-failure and remaining checks are
+still running. The completed native run uses edit 07 and cannot close these
+allocation failures.
 
 The behavioral oracle remains pinned to SQLite 3.50.4. Current online
 [binding documentation](https://www.sqlite.org/c3ref/bind_blob.html) and
@@ -105,7 +114,7 @@ relative to `/var/tmp/mako-turso-sql-build`. The isolated checkout is
 `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. Its latest source record is
 `sql-text64-edit-07.json`; the focused runtime run is `sql-text64-after-05.json`
 on edit 06, followed by `sql-text64-c-quality-02.json`. Native qualification
-must cover the Rust reexports in edit 07. The provider record is
-`sql-text64-provider-edit-01.json`. The integrated C inventory remains at 128
+`sql-text64-native-01.json` and its audit cover the Rust reexports in edit 07.
+The provider record is `sql-text64-provider-edit-01.json`. The integrated C inventory remains at 128
 exported functions. Full SQLite compatibility and the earlier corpus, allocation
 and recovery gaps remain open.

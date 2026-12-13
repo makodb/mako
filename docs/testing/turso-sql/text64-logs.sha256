@@ -30,3 +30,7 @@ df4ac66c6dd34a69c885f3a3f57d6a5935bfd16b98320fa1ccd623096a116b0b  logs/sql-text6
 89813f7b9bf872c8b54bb83ccd71983f7159db4fcd387ae4fd7972c7ca122fbd  logs/sql-text64-bom-copy-memory-before-01.json
 8c0ea826b4d8babe768dc163edb5b4af3e9ece597e04ebe9ee7465e73bfc47f0  logs/sql-text64-bom-preparation-01.json
 70eabf404c464a8ce6b43a337e9e7a74fee0d7d552dc30eeb1ba38627b7d412d  logs/sql-text64-bom-edit-01.json
+5dd356b051f50a2d76db21aed85b193dd01a7e0f3642cb7acc3f6ce95b190845  logs/sql-text64-reentry-error-before-01.json
+7eb2044ffd6094729d30082f886c3ad25054cd6b7f07145198d1234ce2786329  logs/sql-text64-native-01.json
+4cc3395f84715b816824d3c76ab7ef63f96be09769d42fef131a2b74ee4b92d6  logs/sql-text64-native-audit-01.json
+cccdea6ed39acaa465fc58b46868456ffebc707cfb96240fe573f7648dc03c67  logs/sql-limits-mainline-110.json
