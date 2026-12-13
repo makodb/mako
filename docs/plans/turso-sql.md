@@ -64,8 +64,10 @@ An isolated follow-up adds four signed-length UTF-16 input APIs. Both pinned
 SQLite builds and a temporary dispatch shim agree on 4,513 observations,
 including protected-page checks for bounded terminator scanning. The Rust draft
 shares text64 conversion and ownership. It passes 16,674 C observations, six
-core tests, 18 binding tests and strict lint. Header and sanitizer checks are
-running; native Mako validation remains required. It is not integrated. See the [UTF-16 work](../testing/turso-sql/text16.md).
+core tests, 18 binding tests and strict lint. Four typed header consumers and
+192 sanitizer-enabled fixtures pass, with uninstrumented database libraries.
+Native Mako validation remains required. It is not integrated. See the
+[UTF-16 work](../testing/turso-sql/text16.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

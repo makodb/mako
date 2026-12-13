@@ -1,4 +1,4 @@
-# Signed-length UTF-16 inputs
+# UTF-16 inputs with signed lengths
 
 An isolated draft adds `sqlite3_bind_text16`, `sqlite3_result_text16`,
 `sqlite3_result_text16le` and `sqlite3_result_text16be`. It is not integrated.
@@ -20,8 +20,11 @@ The Rust draft is `/build/turso-text16-draft`, recorded in
 `sql-text16-edit-02.json`. It passes all 16,674 C observations across 129 cases,
 including retained text64 allocation, reentry and ownership controls, six core
 inspection tests, 18 binding tests and strict binding lint. Source hashes remain
-unchanged. Typed C/C++ consumers and sanitizer fixtures are running; native Mako
-validation remains required. The integrated inventory still has 130 functions.
+unchanged. Four typed C/C++ header consumers and 192 sanitizer-enabled fixture
+runs pass, matching 16,491 observations per implementation. The database
+libraries are uninstrumented; the memory-failure controls retain their separate
+384 MiB limit. Native Mako validation remains required. The integrated inventory
+still has 130 functions.
 
 The [manifest](text16-logs.sha256) preserves the probe records, isolated source
 identities and an initial driver syntax error that occurred before execution.
