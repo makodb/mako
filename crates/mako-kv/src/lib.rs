@@ -9,7 +9,7 @@
 
 mod error;
 mod catalog_alias;
-pub use catalog_alias::{AliasCapture, CatalogAlias};
+pub use catalog_alias::{AliasCapture, CatalogAlias, CatalogSnapshot};
 mod replication;
 pub use replication::{MembershipChange, ReplicaPeer, ReplicaStatus, ReplicationOptions};
 pub mod queued;
@@ -220,6 +220,12 @@ pub trait Session: Send {
     /// must then read through the ordinary data operations instead.
     fn validate_catalog_alias(&mut self, _alias: &CatalogAlias) -> Result<bool> {
         Ok(false)
+    }
+    /// Describe the exact certified base of this alias, without retaining a
+    /// lease in the returned token or admitting a writer. Reject unavailable
+    /// provenance, including inherited bases the provider cannot describe.
+    fn catalog_snapshot(&mut self, _alias: &CatalogAlias) -> Result<CatalogSnapshot> {
+        Err(Error::unsupported("catalog snapshot identities are unsupported"))
     }
     /// Retain a completed alias's immutable data under a new alias identity.
     /// Only write admission requires equivalence with the current catalog.

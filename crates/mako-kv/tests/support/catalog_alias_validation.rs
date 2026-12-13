@@ -13,6 +13,54 @@ fn captured(tx: &mut StagedSession, scope: SqlScope) -> CatalogAlias {
 }
 
 #[test]
+fn snapshot_identity_survives_completion_without_retaining_reader_exclusion() {
+    let cluster = Cluster::new_sql_tables();
+    publish(&cluster, main(), b"a/row", b"old");
+    let mut old = cluster.backend.begin_sql_scoped(main()).unwrap();
+    let old_alias = capture(old.as_mut(), main());
+    let original = old.catalog_snapshot(&old_alias).unwrap();
+    let mut same = cluster.backend.begin_sql_scoped(main()).unwrap();
+    let same_alias = capture(same.as_mut(), main());
+    assert_eq!(same.catalog_snapshot(&same_alias).unwrap(), original);
+    same.rollback().unwrap();
+    publish(&cluster, main(), b"a/row", b"fresh");
+    assert_eq!(old.catalog_snapshot(&old_alias).unwrap(), original);
+    assert_eq!(old.get_alias(&old_alias, b"a/row").unwrap().unwrap(), b"old");
+    old.rollback().unwrap();
+    let mut next = cluster.backend.begin_sql_scoped(main()).unwrap();
+    let next_alias = capture(next.as_mut(), main());
+    assert_ne!(next.catalog_snapshot(&next_alias).unwrap(), original);
+    assert_eq!(next.admit_alias_write(&next_alias, WriteMode::Reserved).unwrap(), WriteAdmission::Admitted);
+    assert_eq!(next.exclude_alias_readers(&next_alias).unwrap(), mako_kv::ReaderExclusion::Granted);
+    assert_eq!(next.get_alias(&next_alias, b"a/row").unwrap().unwrap(), b"fresh");
+    next.rollback().unwrap();
+}
+
+#[test]
+fn snapshot_identity_checks_remote_authority() {
+    let mut cluster = Cluster::new_sql_tables();
+    publish(&cluster, main(), b"a/row", b"old");
+    let mut tx = cluster.backend.begin_sql_scoped(main()).unwrap();
+    let alias = capture(tx.as_mut(), main());
+    let snapshot = tx.catalog_snapshot(&alias).unwrap();
+    let id = tx.id();
+    cluster.restart_peer();
+    // A cached identity must not bypass the authority check for the live
+    // transaction, even when no data object needs to be fetched remotely.
+    let error = tx.catalog_snapshot(&alias).unwrap_err();
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(tx.get_alias(&alias, b"a/row").unwrap_err().transaction_id(), Some(id));
+    assert_eq!(tx.catalog_snapshot(&alias).unwrap_err().transaction_id(), Some(id));
+    if let Err(cleanup) = tx.rollback() {
+        assert_eq!(cleanup.transaction_id(), Some(id));
+    }
+    let mut next = cluster.backend.begin_sql_scoped(main()).unwrap();
+    let next_alias = capture(next.as_mut(), main());
+    assert_ne!(next.catalog_snapshot(&next_alias).unwrap(), snapshot);
+    next.rollback().unwrap();
+}
+
+#[test]
 fn validation_preserves_old_snapshot_private_writes_and_savepoint() {
     let cluster = Cluster::new_sql_tables();
     publish(&cluster, main(), b"a/row", b"old");

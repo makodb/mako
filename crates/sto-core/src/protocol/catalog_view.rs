@@ -91,6 +91,8 @@ pub enum Operation {
     ExcludeReaders { source: Option<super::read_lease::Id> },
     ExportConnection,
     ExcludeConnections { source: Option<ConnectionLeaseId> },
+    /// Immutable base identity for a confirmed capture, with no exported lease.
+    Snapshot,
 }
 impl Operation {
     pub fn valid(&self) -> bool {
@@ -150,11 +152,23 @@ pub enum Reply {
     ReaderExclusion(super::reader_exclusion::Admission),
     ConnectionExported(ConnectionLeaseId),
     ConnectionExclusion(super::reader_exclusion::Admission),
+    Snapshot { incarnation: u64, epoch: u64, generation: u64 },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_identity_preserves_incarnation_and_captured_counters_on_wire() {
+        assert!(Operation::Snapshot.valid());
+        let encoded = bincode::serialize(&Operation::Snapshot).unwrap();
+        assert_eq!(bincode::deserialize::<Operation>(&encoded).unwrap(), Operation::Snapshot);
+        let reply = Reply::Snapshot { incarnation: 19, epoch: 2, generation: 37 };
+        let encoded = bincode::serialize(&reply).unwrap();
+        assert_eq!(bincode::deserialize::<Reply>(&encoded).unwrap(), reply);
+        assert_ne!(reply, Reply::Snapshot { incarnation: 20, epoch: 2, generation: 37 });
+    }
     #[test]
     fn alias_connection_wire_tags_preserve_owner_and_validate_lease_identity() {
         let id = ConnectionLeaseId { owner: 7, incarnation: 19, serial: 23 };

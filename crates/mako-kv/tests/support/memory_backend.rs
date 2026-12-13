@@ -522,6 +522,18 @@ impl Session for Attempt {
         self.alias(alias)?;
         Ok(true) // Model authority never changes; identity was validated above.
     }
+    fn catalog_snapshot(&mut self, handle: &CatalogAlias) -> Result<mako_kv::CatalogSnapshot> {
+        let alias = self.alias(handle)?;
+        mako_kv::CatalogSnapshot::new(
+            handle.scope().clone(),
+            vec![(
+                0,
+                self.backend.0.lock().unwrap().incarnation,
+                1,
+                alias.snapshot.version,
+            )],
+        )
+    }
     fn admit_alias_write(
         &mut self,
         handle: &CatalogAlias,

@@ -31,6 +31,31 @@ pub enum CatalogCapture {
 }
 
 impl Transaction<'_, '_> {
+    /// Return captured generations, not a fresh view of the data. The token
+    /// retains no lease; reads still require the original live transaction.
+    pub fn catalog_snapshot(&mut self, alias: &CatalogReadView) -> Result<Vec<(u32, u64, u64, u64)>> {
+        self.attempt(|this| {
+            let started = Instant::now();
+            this.check_catalog_view(alias)?;
+            this.maintain_read_view()?;
+            let owners = this.read_view.clone().ok_or_else(bad_reply)?;
+            if owners != this.remotes.owners() {
+                return Err(Error::new(ErrorCode::Invalid, "catalog snapshot owner set changed"));
+            }
+            let mut captured = Vec::with_capacity(owners.len());
+            for owner in owners {
+                // This checks the confirmed alias and its original authority;
+                // Check is reserved for a still-unconfirmed capture round.
+                let Reply::Snapshot { incarnation, epoch, generation } =
+                    this.catalog_view_call(owner, &alias.descriptor, Operation::Snapshot)?
+                else { return Err(bad_reply()); };
+                if incarnation == 0 { return Err(bad_reply()); }
+                captured.push((owner, incarnation, epoch, generation));
+            }
+            deadline(started)?;
+            Ok(captured)
+        })
+    }
     /// Check every original participant before a client reuses alias data.
     /// Metadata and record objects may be routed to different owners.
     pub fn check_catalog_read_authority(&mut self, alias: &CatalogReadView) -> Result<()> {

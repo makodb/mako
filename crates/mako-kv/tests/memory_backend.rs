@@ -22,6 +22,95 @@ fn alias(attempt: &mut dyn Session) -> CatalogAlias {
 }
 
 #[test]
+fn catalog_snapshot_tracks_the_captured_base_after_completion_and_publication() {
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let handle = alias(first.as_mut());
+    let original = first.catalog_snapshot(&handle).unwrap();
+    let mut writer = attempt(&backend);
+    let write_alias = alias(writer.as_mut());
+    assert_eq!(writer.catalog_snapshot(&write_alias).unwrap(), original);
+    writer.put_alias(&write_alias, b"db/key", b"new").unwrap();
+    // The descriptor deliberately excludes private effects.
+    assert_eq!(writer.catalog_snapshot(&write_alias).unwrap(), original);
+    writer.commit().unwrap();
+    assert_eq!(first.catalog_snapshot(&handle).unwrap(), original);
+    assert_eq!(first.get_alias(&handle, b"db/key").unwrap(), None);
+    first.rollback().unwrap();
+    let mut later = attempt(&backend);
+    let later_alias = alias(later.as_mut());
+    assert_ne!(later.catalog_snapshot(&later_alias).unwrap(), original);
+    assert_eq!(
+        later.get_alias(&later_alias, b"db/key").unwrap(),
+        Some(b"new".to_vec())
+    );
+    later.rollback().unwrap();
+}
+
+#[test]
+fn catalog_snapshot_survives_read_completion_and_aborted_writers_without_changing() {
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let handle = alias(first.as_mut());
+    let original = first.catalog_snapshot(&handle).unwrap();
+    first.commit().unwrap();
+    let mut aborted = attempt(&backend);
+    let handle = alias(aborted.as_mut());
+    aborted.put_alias(&handle, b"db/key", b"aborted").unwrap();
+    aborted.rollback().unwrap();
+    let mut staged = mako_kv::staged::StagedSession::begin_sql_scoped(
+        &backend,
+        scope(),
+        mako_kv::staged::Limits::default(),
+    )
+    .unwrap();
+    let AliasCapture::Ready(handle) = staged.capture_catalog_alias(scope()).unwrap() else {
+        panic!("capture refused")
+    };
+    assert_eq!(staged.catalog_snapshot(&handle).unwrap(), original);
+    staged.rollback().unwrap();
+}
+
+#[test]
+fn catalog_snapshot_rejects_foreign_aliases_and_invalid_participant_sets() {
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let handle = alias(first.as_mut());
+    let mut second = attempt(&backend);
+    assert_eq!(
+        second.catalog_snapshot(&handle).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    for participants in [
+        vec![],
+        vec![(1, 1, 0, 0), (1, 1, 0, 0)],
+        vec![(2, 1, 0, 0), (1, 1, 0, 0)],
+        vec![(0, 0, 1, 7)],
+    ] {
+        assert!(mako_kv::CatalogSnapshot::new(scope(), participants).is_err());
+    }
+    let snapshot = mako_kv::CatalogSnapshot::new(scope(), vec![(0, 1, 1, 7)]).unwrap();
+    assert_ne!(
+        snapshot,
+        mako_kv::CatalogSnapshot::new(scope(), vec![(0, 2, 1, 7)]).unwrap()
+    );
+    assert_ne!(
+        snapshot,
+        mako_kv::CatalogSnapshot::new(scope(), vec![(0, 1, 2, 7)]).unwrap()
+    );
+    assert_ne!(
+        snapshot,
+        mako_kv::CatalogSnapshot::new(
+            SqlScope::new(1, b"other/".to_vec()).unwrap(),
+            vec![(0, 1, 1, 7)]
+        )
+        .unwrap()
+    );
+    first.rollback().unwrap();
+    second.rollback().unwrap();
+}
+
+#[test]
 fn unavailable_contracts_remain_visible_after_errors_are_consumed() {
     let backend = MemoryBackend::new([1]);
     let mut transaction = attempt(&backend);

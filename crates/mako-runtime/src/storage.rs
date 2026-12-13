@@ -97,6 +97,8 @@ pub struct Store {
     quarantine: parking_lot::Mutex<BTreeMap<Option<TransactionId>, Vec<Protection>>>,
     materializer: RwLock<Option<Arc<Materializer>>>,
     pub(crate) read_views: crate::read_view::Views,
+    // Storage epochs/generations may restart at the same values after reopen.
+    pub(crate) snapshot_incarnation: u64,
     pub(crate) connections: crate::connection_lease::Connections,
     pub(crate) writer_claims: Arc<crate::writer_claims::Claims>,
 }
@@ -149,6 +151,7 @@ impl Store {
             quarantine: parking_lot::Mutex::new(BTreeMap::new()),
             materializer: RwLock::new(None),
             read_views: crate::read_view::Views::new(owner)?,
+            snapshot_incarnation: crate::receiver::fresh_lease()?,
             connections: crate::connection_lease::Connections::new(owner)?,
             writer_claims: Arc::new(crate::writer_claims::Claims::new(owner)?),
         }))

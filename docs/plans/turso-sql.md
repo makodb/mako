@@ -131,14 +131,24 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+The shared KV contract now exposes a lease-free identity for a confirmed catalog
+base. It includes each owner's process incarnation, storage epoch and captured
+generation. Three model cases, the protocol codec case and two fresh native
+histories cover equivalence, publication, completed-reader release and participant
+restart. The native checks caught both use of a capture-only operation after
+confirmation and counter reuse across restart; both are corrected. The affected
+model selection passes 28 tests and strict KV lint. Mainline remains current at
+`5f36c3724663a60540a3df29ffc55f6249da082b`.
+
 Resumable tree and catalog writers now stage records across calls under one undo
 mark. Cancellation or a later failure restores all earlier batches and metadata.
 The affected component run passes 172 tests and strict owned-code lint without
 starting Mako. Ten of those tests cover the unintegrated full-copy backup API
-draft. Next, expose the resumable writer through the frontend contract and wire
-bounded backup steps, with source-change detection and correct progress. Native
-qualification follows that consumer. The existing full-copy draft still rejects
-small positive step budgets.
+draft. The frontend import ownership and stream-resumption consumer remains an
+unintegrated draft; its component run passes 105 SQL, C API and KV tests plus
+lint in 47.55 seconds without Mako. Next, integrate bounded backup steps with
+source-change detection and correct progress. The installed full-copy draft still
+rejects small positive step budgets; the bounded-copy draft has not been qualified.
 
 The [catalog-transfer prerequisite](../testing/turso-sql/catalog-transfer.md)
 exports stored root metadata without parsing SQL and replaces raw records inside

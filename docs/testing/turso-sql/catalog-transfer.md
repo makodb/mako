@@ -64,6 +64,26 @@ storage lint in 74.23 seconds. This includes the ten unintegrated backup API tes
 it does not qualify that API as complete. The installed frontend still contains
 its backup draft over the maintained 142-patch series.
 
+`Session::catalog_snapshot` now returns an identity for a confirmed catalog base
+without retaining a reader lease. Equality applies within one backend and scope;
+private effects and inherited overlays are excluded. The native provider checks
+every original participant and returns its process incarnation, storage epoch
+and captured generation. The identity can survive transaction completion, but
+it never authorizes a read. The model implements the same interface. The staged
+session forwards it without including staged writes.
+
+The first native attempt incorrectly used the capture-only Check operation after
+confirmation. A separate Snapshot operation now reads the confirmed base under
+its original authority. A restart regression then demonstrated that storage epoch
+and generation alone can repeat; a fresh per-store incarnation prevents that
+collision. Both failed histories are preserved in verified lossless archives
+under their original run directories. They have not been reopened or replayed.
+`sql-snapshot-identity-model-02` passes 28 focused KV, SQL and protocol tests plus
+strict KV lint. `sql-catalog-snapshot-native-05` passes two fresh RocksDB histories
+for unchanged and changed images, reader exclusion after completion, authority
+loss and distinct identity after participant restart. These checks qualify this
+contract, not the unfinished backup API.
+
 The next step is to connect the resumable writer to the backup lifecycle,
 including bounded steps, destination
 ownership, source-change handling, cleanup and error propagation. A retained

@@ -42,3 +42,34 @@ pub enum AliasCapture {
     Blocked,
     Capacity,
 }
+
+/// Identity of a certified catalog base, independent of its transaction and
+/// leases. Equality is meaningful only within the same backend. It proves
+/// equal captured contents, not current authority or the absence of later
+/// writers. Providers may conservatively change it for unrelated publications.
+/// Private writes and committed overlays are not represented by this token.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatalogSnapshot {
+    scope: SqlScope,
+    participants: Vec<(u32, u64, u64, u64)>,
+}
+
+impl CatalogSnapshot {
+    /// Provider constructor: owner, process incarnation, storage epoch and captured
+    /// generation for each original participant, in ascending owner order. These come
+    /// from the certified capture, never from a new observation of current data.
+    pub fn new(scope: SqlScope, participants: Vec<(u32, u64, u64, u64)>) -> Result<Self> {
+        if participants.is_empty()
+            || participants.iter().any(|participant| participant.1 == 0)
+            || participants.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return Err(Error::invalid(
+                "snapshot participants must be nonempty, ordered and have nonzero incarnations",
+            ));
+        }
+        Ok(Self {
+            scope,
+            participants,
+        })
+    }
+}

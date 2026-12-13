@@ -257,6 +257,19 @@ impl NativeEngine {
                 }
                 Reply::Done
             }
+            Operation::Snapshot => {
+                let slot = self.catalog_views.slots.get(&serial).ok_or_else(invalid)?;
+                if slot.alias.is_none() { return Err(invalid()); }
+                let facts = slot.view.read_view_facts().map_err(engine)?;
+                if facts.captured_epoch != facts.current_epoch {
+                    return Err(Error::new(ErrorCode::Conflict, "catalog snapshot epoch changed"));
+                }
+                Reply::Snapshot {
+                    incarnation: store.snapshot_incarnation,
+                    epoch: facts.captured_epoch,
+                    generation: facts.captured_generation,
+                }
+            }
             Operation::ExcludeReaders { source } => {
                 if self.catalog_views.pending() { return Err(invalid()); }
                 let slot = self.catalog_views.slots.get(&serial).ok_or_else(invalid)?;

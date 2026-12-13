@@ -147,6 +147,7 @@ fn participant_action(action: &Action) -> &'static str {
                 Operation::ExcludeReaders { .. } => "catalog_view.exclude_readers",
                 Operation::ExportConnection => "catalog_view.export_connection",
                 Operation::ExcludeConnections { .. } => "catalog_view.exclude_connections",
+                Operation::Snapshot => "catalog_view.snapshot",
             }
         }
     }

@@ -150,6 +150,12 @@ impl StagedSession {
         self.alias_target(alias)?;
         self.call(|inner| inner.validate_catalog_alias(alias))
     }
+    /// This identifies the provider's base only. The caller must separately
+    /// account for private writes and inherited committed overlays.
+    pub fn catalog_snapshot(&mut self, alias: &CatalogAlias) -> Result<crate::CatalogSnapshot> {
+        self.alias_target(alias)?;
+        self.call(|inner| inner.catalog_snapshot(alias))
+    }
     pub fn put_alias(&mut self, alias: &CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
         let target = self.alias_target(alias)?;
         self.mutate_target(target, key, Some(value))

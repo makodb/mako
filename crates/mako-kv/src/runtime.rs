@@ -658,6 +658,7 @@ enum Command {
     ExtendCatalogs(sto_core::protocol::scope_set::ScopeSet),
     CaptureAlias(sto_core::protocol::write_reservations::Scope),
     ValidateAlias(client::CatalogReadView),
+    CatalogSnapshot(client::CatalogReadView),
     AdmitAlias(client::CatalogReadView, WriteMode),
     GetAlias(client::CatalogReadView, Vec<u8>),
     MutateAlias(client::CatalogReadView, w::Mutation, Vec<u8>, Vec<u8>),
@@ -691,6 +692,7 @@ enum Response {
     Admission(WriteAdmission),
     CatalogAdmission(crate::CatalogAdmission),
     AliasCapture(client::CatalogCapture),
+    CatalogSnapshot(Vec<(u32, u64, u64, u64)>),
     Exclusion(crate::ReaderExclusion),
     Value(Option<Vec<u8>>),
     Rows(Vec<Row>),
@@ -879,6 +881,18 @@ impl Session for NativeSession {
             Response::Unit => Ok(true),
             _ => unreachable!(),
         }
+    }
+    fn catalog_snapshot(&mut self, alias: &crate::CatalogAlias) -> Result<crate::CatalogSnapshot> {
+        let view = self.checked_alias(alias)?;
+        if self.inherited_source(alias).is_some() {
+            return Err(Error::unsupported("inherited catalog snapshot identity is unavailable")
+                .with_transaction(self.id));
+        }
+        let Response::CatalogSnapshot(participants) = self.call(Command::CatalogSnapshot(view))? else {
+            unreachable!("catalog snapshot response")
+        };
+        crate::CatalogSnapshot::new(alias.scope().clone(), participants)
+            .map_err(|error| error.with_transaction(self.id))
     }
     fn put_alias(&mut self, alias: &crate::CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
         self.mutate_alias(alias, key, Some(value))
@@ -1271,6 +1285,7 @@ fn serve(
             Command::ExtendCatalogs(scopes) => tx.extend_catalog_scopes(scopes).map(Response::CatalogAdmission),
             Command::CaptureAlias(scope) => tx.capture_catalog_view(scope).map(Response::AliasCapture),
             Command::ValidateAlias(view) => tx.check_catalog_read_authority(&view).map(|()| Response::Unit),
+            Command::CatalogSnapshot(view) => tx.catalog_snapshot(&view).map(Response::CatalogSnapshot),
             Command::AdmitAlias(view, mode) => tx.admit_catalog_writer(&view, mode).map(Response::Admission),
             Command::GetAlias(view, key) => tx
                 .get_catalog_view_routed(&view, &shared.node.schema, table(view.scope().table()), &key)
