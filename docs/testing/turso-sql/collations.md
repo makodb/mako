@@ -3,7 +3,8 @@
 The captured callback candidate does not yet implement SQLite's collation
 registration contract. These comparisons use the immutable library from
 `sql-writer-callback-after-01.json`, plus pinned SQLite 3.50.4 release and debug
-libraries. No collation production change is included.
+libraries. No collation correction is integrated. An isolated lifetime draft
+is described below.
 
 SQLite selects among collation implementations by text encoding. Registration
 also controls when the old callback's destructor runs. Failed registration does
@@ -59,3 +60,49 @@ therefore needs an explicit error path before it can safely allocate callback
 arguments. The current ownership model also retains callback contexts through
 compiled programs. Both constraints need implementation work; accepting a flag
 alone would not satisfy the contract.
+
+## Lifetime correction draft
+
+A further fixture calls back into the database from the old collation's
+destructor. It reads the diagnostic, queries using the old collation, or registers
+another collation. Each action runs during replacement and deletion, with and
+without an idle prepared statement. SQLite release and debug agree on all twelve
+cases and 36 observations per library. The captured candidate times out in all
+six cases without a prepared statement. Its other six cases run the destructor
+too late and differ from SQLite. `sql-collation-reentry-before-01.json` preserves
+every result at the original 30-second bound.
+
+The independent `/build/turso-collation-lifetime-draft` now gives C registrations
+their own callback ownership. It rejects replacement while a statement is active
+and invokes the old destructor before changing registration, outside internal
+locks. The old callback stays visible to queries inside the destructor. An atomic
+flag prevents a later compiled-program drop from invoking that destructor again.
+The draft also clears the connection diagnostic on successful registration.
+Its runtime behavior remains unqualified.
+
+The public declaration now uses the actual comparator and destructor types.
+Both C and C++ reject the previous declaration and accept the corrected one.
+The first fixture compile exposed the missing `SQLITE_UTF16_ALIGNED` constant;
+the corrected header declares its reference value, 8. All three maintained C
+fixtures then pass strict syntax checks. Declaring this constant does not
+implement UTF-16 callbacks.
+
+The Tcl consumer also needed its obsolete callback casts removed. Strict
+compilation exposed five existing scalar-callback and BLOB output-pointer type
+errors. Correcting those types makes the actual Tcl source pass strict syntax
+compilation. The Tcl development package was downloaded into isolated artifacts,
+checked against its package hash and extracted without installation. No Tcl
+runtime result is claimed.
+
+`sql-collation-lifetime-preparation-audit-01.json` verifies the reference failures,
+initial draft and header correction. It records that runtime qualification is
+pending. `sql-collation-lifetime-consumer-edit-01.json` records the subsequent Tcl
+type correction, and `sql-collation-tcl-headers-02.json` verifies its compilation.
+The original failed header and Tcl checks remain retained.
+
+The serialized queue waits for the reader delivery job and requires the reader
+Rust regression gate to pass. It will copy that correction into the independent
+collation draft, then compare 21 C cases and 74 observations and run the 18 binding
+tests plus strict binding lint. The cases cover UTF-8 lifetime, destructor reentry
+and raw callback controls. Encoding selection, UTF-16 conversion, allocation
+failures, the missing APIs and native Mako coverage remain required work.

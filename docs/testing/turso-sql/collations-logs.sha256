@@ -1,3 +1,14 @@
 03f5196a9bc44dccd9bc2711c759b6456ba1110c47b44acec6e6f1abd377075c  /var/tmp/mako-turso-sql-build/logs/sql-collation-contract-before-01.json
 6340ea2d85bbb7d4b90457bfe73e78635e1a9c1fc699d9ffaef323d136135297  /var/tmp/mako-turso-sql-build/logs/sql-collation-encoding-before-02.json
 80428a073ca661c49d7630b1eeb67f8abd7a84a07376bc5f2ef5c17efa999db9  /var/tmp/mako-turso-sql-build/logs/sql-collation-contract-audit-01.json
+66b7ee514eae24e5e55c378ecddc2b7de070ec381de0214bfc8e86a64b53f64c  /var/tmp/mako-turso-sql-build/logs/sql-collation-reentry-before-01.json
+3d87931c704746f91c3758232faaddb11e52165634beb19e505ec2e912a750ca  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-preparation-01.json
+db57c2eb2c754030ef9fab148c5293775fffd03f88d7821891e8c476b56a35d9  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-edit-01.json
+448ced615cc81a1cc97c45ce9454b1f485be0f1a7607701b48c5f0a71018a5b9  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-edit-02.json
+0d8ede7808b581e8fa19c819763af495bc991333d74b13b93fe4e1df142bdb88  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-headers-01.json
+4ddd9abf207dff557afc345df2a5dc0d77f72955e5c2a1ce60ffd439f9eb426d  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-headers-02.json
+4f5c839b4c152e975ffde21a8b5f7a1644612492e95c4a1ec18d23faa25490f3  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-preparation-audit-01.json
+f634ef28d379fe41721888ce0ec565791a04b9d981156d279b48afeafa223d54  /var/tmp/mako-turso-sql-build/logs/sql-collation-tcl-headers-01.json
+ce33939598e5df3285077308afe15dae8e9d5d08841d9b6df486a7b14ee41dcf  /var/tmp/mako-turso-sql-build/logs/sql-collation-lifetime-consumer-edit-01.json
+6e7641e35e7174307ff78a52d1fe178574dee0285fa265593cd6c12c2c3c37c8  /var/tmp/mako-turso-sql-build/logs/sql-collation-tcl-headers-02.json
+a201420ca56dcc3969b4ed495928dde5789ee3739a33557e2f0a45a3b8522b00  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-121.json

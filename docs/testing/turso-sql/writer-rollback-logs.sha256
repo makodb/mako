@@ -112,3 +112,8 @@ fdc52bf03e449f60b15aa61dcd582c50ed5c43fbb3be5baad1f79ec155f5cb74  /var/tmp/mako-
 f5be6705a63f16e4332f1bd0cd82f043685a5660bb7322c0bf723118f38deddb  /var/tmp/mako-turso-sql-build/logs/sql-writer-reader-delivery-preparation-01.json
 86567b22e1832262bdcef06522241af59a4c70d465fd2b8368898b3f13b760bf  /var/tmp/mako-turso-sql-build/logs/sql-native-archive-cache-dedup-01.json
 8e62af29d2f215f8219f78c1c08500eb233eeb07cd230ca23b1b70e52408966c  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-120.json
+6d9fbc308bb320838cdb74439948ca4ee78e9429620d31d3fb2271373cb00a51  /var/tmp/mako-turso-sql-build/logs/sql-writer-native-02.json
+520a2bfd10525bfdcffbe58a0b6a35f31ea2ff40aabce8607c90d4350d43e7e7  /var/tmp/mako-turso-sql-build/logs/sql-writer-native-failures-audit-01.json
+455fccb21bb8fd18b467c931bea67267f858fa4645094453d288673c88e359ce  /var/tmp/mako-turso-sql-build/logs/sql-writer-native-failure-audit-queue-01.json
+a201420ca56dcc3969b4ed495928dde5789ee3739a33557e2f0a45a3b8522b00  /var/tmp/mako-turso-sql-build/logs/sql-limits-mainline-121.json
+373a933958cb26f52f5c9cc08f783ca4bba6217c304230ca6cd77930be0b7a99  /var/tmp/mako-turso-sql-build/logs/sql-writer-blob-schema-after-01.json

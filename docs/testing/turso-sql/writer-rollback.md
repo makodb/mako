@@ -291,3 +291,20 @@ to byte-identical copies. Every archive path, byte hash, mode and timestamp stay
 available; the active archive was not replaced. No failure history or captured
 binary was removed. `sql-native-archive-cache-dedup-01.json` records the operation.
 Mainline check 120 found the remote branch already included.
+
+The original native campaign is now terminal. Both RocksDB and Masstree pass
+242 of 247 cases and fail the same five cases: the three BLOB-open contexts and
+the two drain-then-reset reader cases. Both restart histories and strict owned
+lint pass on each engine. `sql-writer-native-failures-audit-01.json` verifies all
+494 case results, the source/archive/binary identities and all ten failed
+histories. It captures 2,270 C observations per engine against 2,279 expected;
+the three timeouts account for the nine missing observations. Its evidence
+verification passes while its compatibility result remains false.
+
+The BLOB correction now passes all 335 standalone C cases and 2,823 observations.
+All seven BLOB-open contexts match SQLite, including the three former timeouts.
+`sql-writer-blob-schema-after-01.json` retains the corrected library, source hashes
+and complete results. Allocation, lint and sanitizer checks are running; native
+validation remains queued. Reader and live-writer validation follow those jobs.
+No rollback, BLOB or reader correction is integrated. Mainline check 121 again
+found the remote branch already included.

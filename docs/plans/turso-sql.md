@@ -85,12 +85,16 @@ unintegrated. The full standalone SQL selection passes 24,496 cases with
 874 skips, and 292 sanitizer-enabled C fixture runs pass. The database libraries
 remain uninstrumented. Another 54 cross-database cases match 270 observations
 and pass 108 sanitizer-enabled fixture runs. They are now maintained in an
-independent draft; native coverage remains pending. Native checks pass both
-RocksDB restart histories. Its completed 247-case batch passes 242 cases and
-retains three BLOB context timeouts plus two paused-reader failures after a
-finished writer is reset. Masstree qualification is in progress. A separate
-draft releases the diagnostic mutex during BLOB schema loading; its validation
-is queued after the original campaign. A fresh diagnostic reproduces the reader
+independent draft; native coverage remains pending. The original native campaign
+has finished on both engines. Each passes 242 of 247 cases, including both
+restart histories, and retains the same three BLOB context timeouts plus two
+paused-reader failures after a finished writer is reset. The terminal audit
+verifies all ten failed histories and 2,270 captured C observations per engine
+against 2,279 expected observations. It records compatibility failure. A separate
+draft releases the diagnostic mutex during BLOB schema loading. It now passes
+all 335 standalone C cases and 2,823 observations, including the three former
+timeouts. Allocation, lint and sanitizer checks are running; native validation
+remains queued. A fresh diagnostic reproduces the reader
 failure and reports that its logical transaction has not begun. Three new model
 tests will check the proposed completion-flag correction before integration.
 No rollback patch is integrated yet.
@@ -105,7 +109,7 @@ qualified. Its queued 519-case comparison follows the retained-reader correction
 and keeps the pinned SQLite oracle unchanged. The retained-reader C, allocation,
 corpus and native checks are now queued after that comparison. Their provider
 will use the reader correction only after its Rust regression gate passes.
-Mainline check 120 fetched
+Mainline check 121 fetched
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
 
@@ -114,7 +118,14 @@ database, the candidate matches two of twelve encoding cases. It accepts invalid
 encoding flags and passes UTF-8 bytes to UTF-16 callbacks. Four of six replacement
 and deletion cases also differ in callback destruction or active-statement
 admission. SQLite release and debug builds agree on every reference observation.
-No collation correction is implemented yet. See the
+An isolated lifetime correction now separates registration ownership from old
+compiled programs and invokes destructors outside internal locks. Twelve further
+reference cases expose six destructor-reentry timeouts and six timing differences
+in the original candidate. The draft's C/C++ declarations and corrected Tcl
+consumer pass strict syntax checks. Its 21-case runtime comparison and binding
+checks are queued after the reader delivery work. It is not integrated or
+runtime-qualified; UTF-16 conversion and the remaining collation APIs are still
+required. See the
 [collation investigation](../testing/turso-sql/collations.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
