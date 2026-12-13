@@ -184,3 +184,70 @@ fn vacuum_interrupt_during_rebuild_preserves_rows_schema_and_cached_format() {
         [vec![20]]
     );
 }
+
+#[test]
+fn vacuum_progress_handler_can_cancel_bulk_work_and_preserve_connection_state() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (_, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v); CREATE INDEX i ON t(v); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<200) INSERT INTO t SELECT x,x FROM n; PRAGMA auto_vacuum=1").unwrap();
+    let schema = integers(&conn, "PRAGMA schema_version");
+    let mut statement = conn.prepare("VACUUM").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = calls.clone();
+    let frontend = Arc::downgrade(conn.frontend());
+    conn.set_progress_handler(
+        128,
+        Some(Box::new(move || {
+            let connection = frontend.upgrade().unwrap();
+            // SQLite permits inspection from a progress callback, but not prepare
+            // or step on the same connection. These reads must not deadlock.
+            assert!(!connection.get_auto_commit());
+            assert_eq!(connection.total_changes(), 200);
+            callback_calls.fetch_add(1, Ordering::SeqCst) + 1 == 3
+        })),
+    );
+    let result = statement.run_with_row_callback(|_| Ok(()));
+    conn.set_progress_handler(0, None);
+    assert!(
+        matches!(result, Err(mako_sql::LimboError::Interrupt)),
+        "{result:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    drop(statement);
+    assert!(conn.get_auto_commit());
+    assert_eq!(conn.total_changes(), 200);
+    assert_eq!(integers(&conn, "PRAGMA schema_version"), schema);
+    assert_eq!(integers(&conn, "PRAGMA auto_vacuum"), [vec![0]]);
+    assert_eq!(
+        integers(&conn, "SELECT count(*),sum(v) FROM t INDEXED BY i"),
+        [vec![200, 20100]]
+    );
+    conn.execute("PRAGMA integrity_check; VACUUM").unwrap();
+    assert_eq!(integers(&conn, "PRAGMA auto_vacuum"), [vec![1]]);
+}
+
+#[test]
+fn vacuum_progress_handler_can_continue_without_changing_row_counters() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (_, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(v); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<200) INSERT INTO t SELECT x FROM n").unwrap();
+    let mut statement = conn.prepare("VACUUM").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = calls.clone();
+    conn.set_progress_handler(
+        128,
+        Some(Box::new(move || {
+            callback_calls.fetch_add(1, Ordering::SeqCst);
+            false
+        })),
+    );
+    let result = statement.run_with_row_callback(|_| Ok(()));
+    conn.set_progress_handler(0, None);
+    result.unwrap();
+    assert!(calls.load(Ordering::SeqCst) >= 3);
+    assert!(conn.get_auto_commit());
+    assert_eq!(conn.total_changes(), 200);
+    assert_eq!(integers(&conn, "SELECT count(*) FROM t"), [vec![200]]);
+}

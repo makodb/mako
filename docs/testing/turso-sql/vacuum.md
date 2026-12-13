@@ -115,13 +115,51 @@ An initial frontend build used the wrong working directory and missed its
 Cargo configuration. It was stopped; the corrected command runs from the
 frontend directory and reuses the configured cache.
 
+## Callback and failure semantics
+
+Patch 0137 reconstructs frontend tree
+`65149b398d2826bcf44665a6b192fe2ec4fcea05`. All 1,900 core tests and strict
+adapter lint pass. The evidence manifest retains the earlier source as
+immutable snapshots alongside this correction.
+
+The subsequent lifecycle correction polls the connection progress handler
+during validation and copying. A separate work counter survives I/O yields;
+it does not change VM instruction metrics. A nonzero callback result aborts
+the original writer. The adapter model confirms that cancellation preserves
+rows, schema, cached format and change counters, and permits a later vacuum.
+A second case allows the callbacks to continue through successful completion.
+Both cases failed before the correction because the bulk operation never
+invoked their handlers. All 25 adapter model tests now pass in 0.72 seconds.
+
+Callbacks observe the internal vacuum transaction through `get_autocommit`,
+matching the pinned SQLite probe. A guard restores the outer statement's
+autocommit state before I/O suspension or error cleanup. The frontend model
+interrupts on the second storage poll across an I/O yield and verifies rollback
+and subsequent reuse. All 255 selected frontend logical tests pass. Callback
+inspection of autocommit and total-change counters is covered; callbacks must
+not prepare or step SQL or modify the invoking connection, as required by
+[SQLite's callback contract](https://www.sqlite.org/c3ref/progress_handler.html).
+
+The backend now reports source admission before validation and rebuilding.
+At that point, WAL consumes the pending page-size request, including when a
+later comparison interrupts the rebuild. Query-only rejection also consumes
+it; SQLite reports that error after opening its source transaction. Explicit
+transactions and active statements reject the operation earlier and preserve
+the request. The initial oracle assertion expected query-only rejection to
+preserve it. The observed result corrected that expectation before the adapter
+change. The final probe records all four failure paths, a successful control,
+and progress cancellation against pinned SQLite 3.50.4.
+
+Two native regressions fail before the correction, reporting a subsequent
+512-byte page size where SQLite retains 4096. The corrected tests pass on
+RocksDB and Masstree, each with a paired transaction or active-statement control.
+All four histories verify unchanged rows and schema after failure, the next
+rollback-policy vacuum's page size, indexed reads and integrity. This scope
+does not resolve earlier frozen native recovery failures.
+
 ## Remaining work
 
-Progress callbacks are still consulted between VM instructions, not during the
-single bulk rebuild. WAL clears the pending page-size request after successful
-rebuild; the pinned SQLite source clears it after acquiring the source
-transaction, before later rebuild failures. Add differential failure checks
-and correct that timing. Logical `VACUUM INTO` and full SQLite compatibility
-remain open. The existing 262,144-reference integrity budget and 32 MiB KV
-transaction budget remain limits. This checkpoint does not establish unbounded
-vacuum support or physical erasure of retained history.
+Logical `VACUUM INTO` and full SQLite compatibility remain open. The existing
+262,144-reference integrity budget and 32 MiB KV transaction budget remain
+limits. This checkpoint does not establish unbounded vacuum support or
+physical erasure of retained history.

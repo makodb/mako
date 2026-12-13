@@ -85,3 +85,104 @@ fn rollback_vacuum_applies_page_geometry_and_mode_across_restart() {
     );
     assert_eq!(query(&conn, "PRAGMA integrity_check"), [vec![json!("ok")]]);
 }
+
+struct VacuumFailure {
+    connection: std::sync::Weak<turso_core::Connection>,
+    interrupt: std::sync::atomic::AtomicBool,
+}
+unsafe fn fail_vacuum_comparison(
+    context: usize,
+    left: &[u8],
+    right: &[u8],
+) -> turso_core::Result<std::cmp::Ordering> {
+    let failure = unsafe { &*(context as *const VacuumFailure) };
+    if failure.interrupt.load(std::sync::atomic::Ordering::SeqCst) {
+        failure.connection.upgrade().unwrap().interrupt();
+    }
+    Ok(left.cmp(right))
+}
+unsafe extern "C" fn drop_vacuum_failure(context: usize) {
+    drop(unsafe { Arc::from_raw(context as *const VacuumFailure) });
+}
+
+#[test]
+fn wal_vacuum_consumes_page_request_after_rebuild_interrupt_but_not_transaction_rejection() {
+    check_failed_wal_vacuum(&["transaction", "interrupt"]);
+}
+
+#[test]
+fn wal_vacuum_consumes_page_request_after_query_only_but_not_active_statement_rejection() {
+    check_failed_wal_vacuum(&["active", "query_only"]);
+}
+
+fn check_failed_wal_vacuum(failures: &[&str]) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let backend = Arc::new(support::Cluster::new_sql());
+    for (index, failure) in failures.iter().enumerate() {
+        let db = Database::new(backend.clone(), 1, [110 + index as u8; 16]);
+        db.initialize().unwrap();
+        let conn = db.connect().unwrap();
+        let control = Arc::new(VacuumFailure {
+            connection: Arc::downgrade(conn.frontend()),
+            interrupt: AtomicBool::new(false),
+        });
+        conn.register_fallible_collation(
+            "vacuum_order".into(),
+            Arc::into_raw(control.clone()) as usize,
+            fail_vacuum_comparison,
+            Some(drop_vacuum_failure),
+        );
+        conn.execute("CREATE TABLE t(v TEXT); CREATE INDEX i ON t(v COLLATE vacuum_order); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<20) INSERT INTO t SELECT printf('%02d',x) FROM n; PRAGMA page_size=512").unwrap();
+        let schema = integers(&conn, "PRAGMA schema_version");
+        let mut active = None;
+        match *failure {
+            "transaction" => conn.execute("BEGIN").unwrap(),
+            "query_only" => conn.execute("PRAGMA query_only=1").unwrap(),
+            "active" => {
+                let mut reader = conn.prepare("SELECT * FROM t").unwrap();
+                assert!(matches!(reader.step().unwrap(), mako_sql::StepResult::Row));
+                active = Some(reader);
+            }
+            "interrupt" => control.interrupt.store(true, Ordering::SeqCst),
+            _ => unreachable!(),
+        }
+        let error = conn.execute("VACUUM").unwrap_err();
+        assert_eq!(
+            error.sqlite_result_code(),
+            match *failure {
+                "interrupt" => 9,
+                "query_only" => 8,
+                _ => 1,
+            }
+        );
+        control.interrupt.store(false, Ordering::SeqCst);
+        if *failure == "transaction" {
+            conn.execute("ROLLBACK").unwrap();
+        }
+        if *failure == "query_only" {
+            conn.execute("PRAGMA query_only=0").unwrap();
+        }
+        if let Some(mut reader) = active {
+            reader.reset().unwrap();
+        }
+        assert!(conn.get_auto_commit());
+        assert_eq!(integers(&conn, "PRAGMA schema_version"), schema);
+        assert_eq!(integers(&conn, "SELECT count(*) FROM t"), [vec![20]]);
+        conn.execute("PRAGMA journal_mode=DELETE; VACUUM").unwrap();
+        let expected = if matches!(*failure, "interrupt" | "query_only") {
+            4096
+        } else {
+            512
+        };
+        assert_eq!(
+            integers(&conn, "PRAGMA page_size"),
+            [vec![expected]],
+            "{failure}"
+        );
+        assert_eq!(
+            integers(&conn, "SELECT count(*) FROM t INDEXED BY i"),
+            [vec![20]]
+        );
+        assert_eq!(query(&conn, "PRAGMA integrity_check"), [vec![json!("ok")]]);
+    }
+}

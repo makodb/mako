@@ -130,13 +130,19 @@ original admitted Mako transaction. It applies deferred connection-wide format
 requests, advances the schema version, preserves retained readers and publishes
 the format cache only after known commit. Prepared tree descriptors retain
 resolved custom collations and refresh after schema changes. All 23 adapter
-model tests and 35 selected SQL cases pass; the 14 new SQL cases also pass on
-pinned SQLite. Four fresh native histories pass across RocksDB and Masstree,
+model tests and 35 selected SQL cases passed at the initial integration; the
+14 new SQL cases also passed on pinned SQLite. Four fresh native histories
+passed across RocksDB and Masstree,
 including retained readers, attachments, rollback-policy geometry and restart.
 The storage prerequisite passed 76 integration tests, two unit tests and strict
-lint. Continue with progress callbacks during the bulk operation, WAL pending
-page-size behavior after failure, and `VACUUM INTO`. The integrity-reference and
-KV transaction budgets remain limits before full compatibility. See the
+lint. The lifecycle correction now passes all 25 adapter model tests and 255
+frontend logical tests. Progress callbacks run during bulk work and retain
+their cadence across I/O. Four further native histories pass across both
+engines: WAL consumes pending page-size requests after interrupted rebuilding
+or query-only rejection, while transaction and active-statement rejection
+preserve the request. Six pinned SQLite histories establish those controls
+and progress-callback state. Continue with `VACUUM INTO`. The integrity-reference
+and KV transaction budgets remain limits before full compatibility. See the
 [vacuum checkpoint](../testing/turso-sql/vacuum.md).
 
 Logical auto-vacuum now persists NONE/FULL/INCREMENTAL policy, reclaims FULL-mode

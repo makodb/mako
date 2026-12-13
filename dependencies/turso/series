@@ -135,3 +135,4 @@
 0134-capi-accept-utf16-input-in-saved-sql-preparation.patch
 0135-core-route-auto-vacuum-through-logical-storage.patch
 0136-core-rebuild-logical-databases-with-vacuum.patch
+0137-core-preserve-logical-vacuum-callback-and-failure-semantics.patch

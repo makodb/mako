@@ -2,7 +2,7 @@ use crate::kv::{Failure, Writer};
 use crate::{integrity, record, session::Session};
 use mako_sql_storage::{AutoVacuum, Id, JournalPolicy, Kind, Read, Rows, Write};
 use std::collections::BTreeMap;
-use turso_core::storage::logical::{Tree, VacuumOptions, VacuumResult};
+use turso_core::storage::logical::{Tree, VacuumOptions, VacuumStart};
 use turso_core::Result;
 
 impl Session {
@@ -10,8 +10,9 @@ impl Session {
         &self,
         roots: &[(i64, Tree)],
         options: VacuumOptions,
+        before_rebuild: &dyn Fn(VacuumStart) -> Result<()>,
         check_interrupt: &dyn Fn() -> Result<()>,
-    ) -> Result<VacuumResult> {
+    ) -> Result<()> {
         let kinds: Vec<_> = roots
             .iter()
             .map(|(id, tree)| {
@@ -25,7 +26,12 @@ impl Session {
             })
             .collect();
         let descriptors: BTreeMap<_, _> = roots.iter().map(|(id, tree)| (*id, tree)).collect();
-        let (usage, size, mode, wal) = self.write(|writer, database| {
+        let (usage, size, mode) = self.write(|writer, database| {
+            let wal = database.journal_policy(writer)? == JournalPolicy::Wal;
+            before_rebuild(VacuumStart {
+                clear_page_size_request: wal,
+            })
+            .map_err(|error| mako_sql_storage::Error::Backend(Failure::Sql(error)))?;
             let mut store = CheckedStore {
                 writer,
                 check_interrupt,
@@ -44,7 +50,6 @@ impl Session {
                 integrity::validate(record, descriptors[&id])
                     .map_err(|error| mako_sql_storage::Error::Backend(Failure::Sql(error)))
             })?;
-            let wal = database.journal_policy(&mut store)? == JournalPolicy::Wal;
             let current_size = database.page_size(&mut store)?.unwrap_or(4096);
             let size = if wal {
                 current_size
@@ -60,7 +65,7 @@ impl Session {
                 None => database.auto_vacuum(&mut store)?,
             };
             let usage = database.vacuum(&mut store, &kinds, size, mode, compare)?;
-            Ok((usage, size, mode, wal))
+            Ok((usage, size, mode))
         })?;
         let mut state = self.lock_state()?;
         let catalog = state.catalog(self.catalog_id);
@@ -71,9 +76,7 @@ impl Session {
         // A later cookie write or completion can fail. Keep the old public cache
         // until the original transaction has a known successful completion.
         catalog.vacuum_format = Some(format);
-        Ok(VacuumResult {
-            clear_page_size_request: wal,
-        })
+        Ok(())
     }
 }
 

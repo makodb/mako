@@ -930,11 +930,13 @@ impl logical::Catalog for Session {
         &self,
         roots: &[(i64, Tree)],
         options: logical::VacuumOptions,
+        before_rebuild: &dyn Fn(logical::VacuumStart) -> Result<()>,
         check_interrupt: &dyn Fn() -> Result<()>,
-    ) -> IOResultOr<logical::VacuumResult> {
+    ) -> IOResultOr<()> {
         Ok(IOResult::Done(self.vacuum_catalog(
             roots,
             options,
+            before_rebuild,
             check_interrupt,
         )?))
     }
