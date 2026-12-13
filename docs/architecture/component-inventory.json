@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "bbb3aa51f91b3dea1be3a8a6d86267320377cb207a2bd8ea036c893518c1a02a",
+  "source_sha256": "a1d182ea80ef55e292aabbd3f2169bbb818fd66af27e19bf710d6b23edd82426",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -147,13 +147,13 @@
       "path": "sql/mako-sql",
       "kind": "cargo",
       "source": 3123,
-      "tests": 15079,
+      "tests": 15576,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 71,
-      "lines": 18827,
-      "nloc": 18202,
+      "files": 72,
+      "lines": 19333,
+      "nloc": 18699,
       "pub_hits": 36,
       "out": [
         "mako-kv",
@@ -3872,7 +3872,8 @@
     {"path": "sql/mako-sql/tests/support/temp.rs", "component": "mako-sql", "category": "tests", "lines": 238, "nloc": 232, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/temp_journal.rs", "component": "mako-sql", "category": "tests", "lines": 95, "nloc": 91, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/transaction_modes.rs", "component": "mako-sql", "category": "tests", "lines": 256, "nloc": 245, "pub_hits": 0},
-    {"path": "sql/mako-sql/tests/support/vacuum_into_model.rs", "component": "mako-sql", "category": "tests", "lines": 467, "nloc": 452, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/support/vacuum_into_io_model.rs", "component": "mako-sql", "category": "tests", "lines": 503, "nloc": 495, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/support/vacuum_into_model.rs", "component": "mako-sql", "category": "tests", "lines": 470, "nloc": 454, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/vacuum_into_native.rs", "component": "mako-sql", "category": "tests", "lines": 126, "nloc": 123, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/vacuum_model.rs", "component": "mako-sql", "category": "tests", "lines": 253, "nloc": 243, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/vacuum_native.rs", "component": "mako-sql", "category": "tests", "lines": 188, "nloc": 182, "pub_hits": 0},

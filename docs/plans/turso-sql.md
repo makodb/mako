@@ -151,10 +151,20 @@ tests and 1,900 core tests pass, along with 15 existing export SQL cases. Four
 native histories pass across RocksDB and Masstree, covering a concurrent writer,
 readonly export after restart and cancellation cleanup. SQLite opens and mutates
 the exported auto-vacuum files without integrity errors. Forty SQLite reference
-histories establish metadata and admission behavior. Continue with destination
-I/O failure qualification and the remaining application API and compatibility
-gates. Integrity-reference and KV transaction budgets remain limits. See the
+histories establish metadata and admission behavior. Integrity-reference and
+KV transaction budgets remain limits. See the
 [vacuum checkpoint](../testing/turso-sql/vacuum.md).
+
+The destination I/O follow-up honors URI VFS selection, checks the selected
+backend's file and registry identity, and converts short database/WAL writes
+into I/O errors. Its 24 injected failures preserve the source and permit a fresh
+export. All 40 adapter model tests, 257 frontend logical tests, 1,902 core tests
+and 15 export SQL cases pass, along with four fresh native export histories
+across RocksDB and Masstree. A deferred-completion control and an incomplete
+checkpoint control also pass. Continue with cancellation during target index
+construction, broader async failure interleavings and the remaining application
+API and compatibility gates. See the
+[destination I/O qualification](../testing/turso-sql/vacuum-destination-io.md).
 
 Logical auto-vacuum now persists NONE/FULL/INCREMENTAL policy, reclaims FULL-mode
 free units at commit, and implements bounded incremental steps with zero-column

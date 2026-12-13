@@ -1,0 +1,381 @@
+From f22c5bf656893fbfc3f57c6bb856669a523f57ae Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 17:17:21 +0000
+Subject: [PATCH] core: honor vacuum destination io and reject short writes
+
+Select the requested destination IO and its file identity, reject existing backend data, and propagate short page, WAL header and frame writes through completion callbacks and groups. Qualify failure cleanup through the production SQL adapter over the KV model and retain incomplete-checkpoint and deferred-completion controls.
+---
+ core/database.rs                         |  4 +-
+ core/io/completions.rs                   | 60 +++++++++++++++++++++++-
+ core/io/mod.rs                           | 13 +----
+ core/storage/sqlite3_ondisk.rs           | 19 ++------
+ core/storage/wal.rs                      | 11 ++---
+ core/vdbe/execute.rs                     | 32 ++++++++++---
+ core/vdbe/vacuum.rs                      | 25 ++++++++++
+ docs/sql-reference/statements/vacuum.mdx |  9 ++++
+ 8 files changed, 128 insertions(+), 45 deletions(-)
+
+diff --git a/core/database.rs b/core/database.rs
+index f8dd17989..3510c8b6f 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -1286,6 +1286,7 @@ impl Database {
+     /// This avoids opening a file (and acquiring a file lock) when the
+     /// database is already open in this process.
+     fn lookup_in_registry(
++        io: &Arc<dyn IO>,
+         path: &str,
+         encryption_opts: &Option<EncryptionOpts>,
+         dialect: &dyn Dialect,
+@@ -1295,7 +1296,7 @@ impl Database {
+         if is_memory_like(path) {
+             return Ok(None);
+         }
+-        let file_id = match io::get_file_id(path) {
++        let file_id = match io.file_id(path) {
+             Ok(id) => id,
+             Err(_) => return Ok(None), // file doesn't exist yet
+         };
+@@ -1416,6 +1417,7 @@ impl Database {
+         // lock that would conflict with an already-open Database in this process.
+         if use_registry {
+             if let Some(db) = Self::lookup_in_registry(
++                io,
+                 path,
+                 &options.encryption,
+                 options.dialect.as_ref(),
+diff --git a/core/io/completions.rs b/core/io/completions.rs
+index d193da66e..09f159872 100644
+--- a/core/io/completions.rs
++++ b/core/io/completions.rs
+@@ -346,6 +346,17 @@ impl Completion {
+         ))))
+     }
+ 
++    /// Require a full write before publishing success to callbacks or waiters.
++    pub fn new_write_checked<F>(expected_len: usize, complete: F) -> Self
++    where
++        F: Fn(Result<i32, CompletionError>) + Send + Sync + 'static,
++    {
++        Self::new(CompletionType::Write(WriteCompletion {
++            complete: Box::new(complete),
++            expected_len: Some(expected_len),
++        }))
++    }
++
+     pub fn new_read<F>(buf: Arc<Buffer>, complete: F) -> Self
+     where
+         F: Fn(Result<(Arc<Buffer>, i32), CompletionError>) -> Option<CompletionError>
+@@ -495,8 +506,18 @@ impl Completion {
+             let callback_error = match &inner.completion_type {
+                 CompletionType::Read(r) => r.callback(result),
+                 CompletionType::Write(w) => {
++                    let result = match result {
++                        Ok(n)
++                            if w.expected_len.is_some_and(|expected| {
++                                usize::try_from(n).ok() != Some(expected)
++                            }) =>
++                        {
++                            Err(CompletionError::ShortWrite)
++                        }
++                        other => other,
++                    };
+                     w.callback(result);
+-                    None
++                    result.err()
+                 }
+                 CompletionType::Sync(s) => {
+                     s.callback(result);
+@@ -582,11 +603,15 @@ impl ReadCompletion {
+ 
+ pub struct WriteCompletion {
+     pub complete: Box<WriteComplete>,
++    expected_len: Option<usize>,
+ }
+ 
+ impl WriteCompletion {
+     pub fn new(complete: Box<WriteComplete>) -> Self {
+-        Self { complete }
++        Self {
++            complete,
++            expected_len: None,
++        }
+     }
+ 
+     pub fn callback(&self, bytes_written: Result<i32, CompletionError>) {
+@@ -628,6 +653,37 @@ mod tests {
+ 
+     use super::*;
+ 
++    #[test]
++    fn checked_write_reports_mismatch_to_callback_waiter_and_group() {
++        for actual in [0, 7, 9, -1] {
++            let callback_result = Arc::new(OnceLock::new());
++            let observed = callback_result.clone();
++            let c = Completion::new_write_checked(8, move |result| {
++                observed.set(result).unwrap();
++            });
++            let mut group = CompletionGroup::new(|_| {});
++            group.add(&c);
++            let group = group.build();
++            c.complete(actual);
++            assert_eq!(
++                callback_result.get(),
++                Some(&Err(CompletionError::ShortWrite))
++            );
++            assert_eq!(c.get_error(), Some(CompletionError::ShortWrite));
++            assert_eq!(group.get_error(), Some(CompletionError::ShortWrite));
++            assert!(!c.succeeded());
++            assert!(group.finished());
++        }
++        let c = Completion::new_write_checked(8, |result| assert_eq!(result, Ok(8)));
++        c.complete(8);
++        assert!(c.succeeded());
++        let c = Completion::new_write_checked(8, |result| {
++            assert_eq!(result, Err(CompletionError::Aborted));
++        });
++        c.error(CompletionError::Aborted);
++        assert_eq!(c.get_error(), Some(CompletionError::Aborted));
++    }
++
+     #[test]
+     fn group_finishes_when_child_completes_on_another_thread_during_build() {
+         use std::sync::atomic::{AtomicBool, Ordering};
+diff --git a/core/io/mod.rs b/core/io/mod.rs
+index 4373ab46d..49a69bc60 100644
+--- a/core/io/mod.rs
++++ b/core/io/mod.rs
+@@ -2,7 +2,6 @@ use crate::alloc::DynBoxedSlice;
+ use crate::storage::buffer_pool::ArenaBuffer;
+ use crate::storage::sqlite3_ondisk::WAL_FRAME_HEADER_SIZE;
+ use crate::sync::Arc;
+-use crate::turso_assert;
+ use crate::{BufferPool, Result};
+ use bitflags::bitflags;
+ use cfg_block::cfg_block;
+@@ -661,16 +660,8 @@ impl<'a> WriteBatch<'a> {
+     pub fn submit(self, mut group: Option<&mut CompletionGroup>) -> Result<Vec<Completion>> {
+         let mut completions = Vec::with_capacity(self.ops.len());
+         for WriteOp { pos, bufs } in self.ops {
+-            let total_len = bufs.iter().map(|b| b.len()).sum::<usize>() as i32;
+-            let c = Completion::new_write(move |res| {
+-                let Ok(bytes_written) = res else {
+-                    return;
+-                };
+-                turso_assert!(
+-                    bytes_written == total_len,
+-                    "pwritev wrote {bytes_written} bytes, expected {total_len}"
+-                );
+-            });
++            let total_len = bufs.iter().map(|b| b.len()).sum::<usize>();
++            let c = Completion::new_write_checked(total_len, |_| {});
+             completions.push(start_in_group(group.as_deref_mut(), c, |c| {
+                 self.file.pwritev(pos, bufs.to_vec(), c)
+             })?);
+diff --git a/core/storage/sqlite3_ondisk.rs b/core/storage/sqlite3_ondisk.rs
+index 0b54b5a4f..e97a5adc6 100644
+--- a/core/storage/sqlite3_ondisk.rs
++++ b/core/storage/sqlite3_ondisk.rs
+@@ -636,19 +636,15 @@ pub fn begin_write_btree_page(
+ 
+     let write_complete = {
+         Box::new(move |res: Result<i32, CompletionError>| {
+-            let Ok(bytes_written) = res else {
++            let Ok(_) = res else {
+                 return;
+             };
+             tracing::trace!("finish_write_btree_page");
+ 
+             page_finish.clear_dirty();
+-            turso_assert!(
+-                bytes_written == buf_len as i32,
+-                "wrote({bytes_written}) != expected({buf_len})"
+-            );
+         })
+     };
+-    let c = Completion::new_write(write_complete);
++    let c = Completion::new_write_checked(buf_len, write_complete);
+     let io_ctx = pager.io_ctx.read();
+     start_in_group(group, c, |c| {
+         page_source.write_page(page_id, buffer, &io_ctx, c)
+@@ -2255,17 +2251,8 @@ pub fn begin_write_wal_header<F: File + ?Sized>(
+         Arc::new(buffer)
+     };
+ 
+-    let write_complete = move |res: Result<i32, CompletionError>| {
+-        let Ok(bytes_written) = res else {
+-            return;
+-        };
+-        turso_assert!(
+-            bytes_written == WAL_HEADER_SIZE as i32,
+-            "wal header wrote({bytes_written}) != expected({WAL_HEADER_SIZE})"
+-        );
+-    };
+     #[allow(clippy::arc_with_non_send_sync)]
+-    let c = Completion::new_write(write_complete);
++    let c = Completion::new_write_checked(WAL_HEADER_SIZE, |_| {});
+     start_in_group(group, c, |c| io.pwrite(0, buffer, c))
+ }
+ 
+diff --git a/core/storage/wal.rs b/core/storage/wal.rs
+index f6bcfa782..8504f14a2 100644
+--- a/core/storage/wal.rs
++++ b/core/storage/wal.rs
+@@ -4887,7 +4887,7 @@ impl Wal for WalFile {
+         let start_off = self.frame_offset(first_frame_id);
+ 
+         // single completion for the whole batch
+-        let total_len: i32 = iovecs.iter().map(|b| b.len() as i32).sum();
++        let total_len: usize = iovecs.iter().map(|b| b.len()).sum();
+         let page_frame_for_cb = page_frame_and_checksum.clone();
+         // Make the frames readable only once the write is durable. `find_frame`
+         // (reads) and `iter_latest_frames` (checkpoint) resolve a page->frame
+@@ -4898,14 +4898,9 @@ impl Wal for WalFile {
+         // publish nothing.
+         let coordination = self.coordination.clone();
+         let on_complete = move |res: Result<i32, CompletionError>| {
+-            let Ok(bytes_written) = res else {
++            let Ok(_) = res else {
+                 return;
+             };
+-            turso_assert!(
+-                bytes_written == total_len,
+-                "pwritev wrote unexpected number of bytes",
+-                { "bytes_written": bytes_written, "expected": total_len }
+-            );
+ 
+             for (page, fid, _csum) in &page_frame_for_cb {
+                 page.set_wal_tag(*fid, epoch);
+@@ -4913,7 +4908,7 @@ impl Wal for WalFile {
+             }
+         };
+ 
+-        let c = Completion::new_write(on_complete);
++        let c = Completion::new_write_checked(total_len, on_complete);
+ 
+         let file = self.coordination.wal_file()?;
+         let c = file.pwritev(start_off, iovecs, c)?;
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 6f993c7e5..46cd277ee 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -21508,6 +21508,9 @@ fn op_vacuum_into_inner(
+                 let output_in_memory = target.path.is_empty()
+                     || target.path == crate::util::MEMORY_PATH
+                     || target.mode == crate::util::OpenMode::Memory;
++                // Resolve even for memory destinations: an unknown requested VFS
++                // is an error, rather than permission to use another backend.
++                let selected_io = target.vfs.as_ref().map(Database::io_for_vfs).transpose()?;
+                 if !output_in_memory {
+                     if target.mode != crate::util::OpenMode::ReadWriteCreate {
+                         return Err(LimboError::InvalidArgument(format!(
+@@ -21515,7 +21518,9 @@ fn op_vacuum_into_inner(
+                         ))
+                         .into());
+                     }
+-                    if std::fs::metadata(&target.path).is_ok_and(|m| m.len() > 0) {
++                    if selected_io.is_none()
++                        && std::fs::metadata(&target.path).is_ok_and(|m| m.len() > 0)
++                    {
+                         return Err(LimboError::ParseError(format!(
+                             "output file already exists: {}",
+                             target.path
+@@ -21595,13 +21600,17 @@ fn op_vacuum_into_inner(
+                         Arc::new(crate::MemoryIO::new()),
+                         crate::util::MEMORY_PATH.to_string(),
+                     )
+-                } else if crate::is_memory_like(&target.path) {
+-                    (
+-                        Arc::new(crate::io::PlatformIO::new()?),
+-                        format!("./{}", target.path),
+-                    )
+                 } else {
+-                    (Arc::new(crate::io::PlatformIO::new()?), target.path)
++                    let io = match selected_io {
++                        Some(io) => io,
++                        None => Arc::new(crate::io::PlatformIO::new()?) as Arc<dyn crate::IO>,
++                    };
++                    let path = if crate::is_memory_like(&target.path) {
++                        format!("./{}", target.path)
++                    } else {
++                        target.path
++                    };
++                    (io, path)
+                 };
+                 let page_codec = source_pager
+                     .as_ref()
+@@ -21624,6 +21633,15 @@ fn op_vacuum_into_inner(
+                         source_db.dialect(),
+                     )?,
+                 };
++                // The selected backend may not use host filesystem paths. Check
++                // its opened storage, including an already initialized registry
++                // entry, before changing the destination's schema or geometry.
++                if output_db.db_file.size()? != 0 || output_db.initialized() {
++                    return Err(LimboError::ParseError(format!(
++                        "output file already exists: {dest_path}"
++                    ))
++                    .into());
++                }
+                 let output_conn = match page_codec {
+                     Some(codec) => output_db
+                         .connect(ConnectOpts::new(SessionRole::Superuser).with_page_codec(codec))?,
+diff --git a/core/vdbe/vacuum.rs b/core/vdbe/vacuum.rs
+index a2221a5b1..f0246477c 100644
+--- a/core/vdbe/vacuum.rs
++++ b/core/vdbe/vacuum.rs
+@@ -3191,6 +3191,31 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn finalize_vacuum_into_output_rejects_incomplete_checkpoint() -> Result<()> {
++        let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
++        let db = Database::open_file_with_flags(
++            io,
++            "vacuum-into-busy-output.db",
++            OpenFlags::Create,
++            DatabaseOpts::new(),
++            None,
++            Arc::new(DialectThatCannotParse),
++        )?;
++        let writer = db.connect(ConnectOpts::new(SessionRole::Superuser))?;
++        writer.wal_auto_actions_disable();
++        commit_new_pages(&writer, 1);
++        let reader = db.connect(ConnectOpts::new(SessionRole::Superuser))?;
++        reader.get_pager().begin_read_tx()?;
++        commit_new_pages(&writer, 1);
++        let target = VacuumTargetBuildContext::new(writer);
++        let result = finalize_vacuum_into_output(&target);
++        reader.get_pager().end_read_tx();
++        assert!(matches!(result, Err(LimboError::Busy)), "{result:?}");
++        finalize_vacuum_into_output(&target)?;
++        Ok(())
++    }
++
+     #[test]
+     fn finalize_vacuum_into_output_syncs_destination_db_file() -> Result<()> {
+         let io = Arc::new(SyncCountingIo::new("vacuum-into-output.db"));
+diff --git a/docs/sql-reference/statements/vacuum.mdx b/docs/sql-reference/statements/vacuum.mdx
+index 964569eba..dddc436a7 100644
+--- a/docs/sql-reference/statements/vacuum.mdx
++++ b/docs/sql-reference/statements/vacuum.mdx
+@@ -58,6 +58,15 @@ pages before commit. Registered collations are retained while indexes are built.
+ The destination must be absent or empty. A failed export may leave an incomplete
+ file, and the source transaction is cleaned up without replaying SQL.
+ 
++The destination URI can select a registered I/O backend with `vfs=NAME`.
++An unknown name is an error, including for a memory destination. The empty-file
++requirement applies to the selected backend. A nonempty file at the same host
++path does not describe a file held by a different backend.
++Destination open, write, sync and truncation failures are execution errors.
++A short database or WAL write reports an I/O error instead of a panic. Success
++requires the destination checkpoint to finish; a reader that prevents it returns
++`BUSY`.
++
+ The remaining sections describe the native page-storage implementation.
+ 
+ ## Common Requirements
+-- 
+2.43.0
+

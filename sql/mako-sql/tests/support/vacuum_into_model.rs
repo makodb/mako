@@ -2,6 +2,9 @@ use super::*;
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
 
+#[path = "vacuum_into_io_model.rs"]
+mod io_faults;
+
 struct ExportDirectory {
     path: PathBuf,
     keep: bool,

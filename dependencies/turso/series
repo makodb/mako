@@ -137,3 +137,4 @@
 0136-core-rebuild-logical-databases-with-vacuum.patch
 0137-core-preserve-logical-vacuum-callback-and-failure-semantics.patch
 0138-core-export-logical-snapshots-with-vacuum-into.patch
+0139-core-honor-vacuum-destination-io-and-reject-short-writes.patch
