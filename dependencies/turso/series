@@ -124,3 +124,4 @@
 0123-capi-add-signed-utf16-inputs.patch
 0124-tests-share-logical-storage-model.patch
 0125-tests-run-sql-corpus-on-logical-model.patch
+0126-tests-validate-logical-model-integrity.patch

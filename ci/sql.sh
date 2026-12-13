@@ -186,7 +186,8 @@ case "${1:-core}" in
         run model-runner-build turso cargo build --locked -p sqltest-sqlite --bin sqltest
         paths=("${@:2}")
         if [[ ${#paths[@]} == 0 ]]; then
-            paths=(sqlite-sqltests/logical-model-runner.sqltest)
+            paths=(sqlite-sqltests/logical-model-runner.sqltest
+                sqlite-sqltests/logical-model-integrity.sqltest)
         fi
         run model-conformance conformance "$CARGO_TARGET_DIR/debug/sqltest" run \
             "${paths[@]}" --backend model --jobs 1 --snapshot-mode no --snapshot-filter __never__

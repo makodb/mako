@@ -48,11 +48,11 @@ Use the following cadence for subsequent development batches:
   implementation to `testing/logical-model/mod.rs`; all 226 existing model
   tests, three new C API tests and six allocation-failure cases pass. The
   original integration target also compiles with the shared module. Patch 0125
-  adds `--backend model` to the SQL corpus runner. Seven adapter tests and five
-  SQL smoke cases pass. In a 344-case existing corpus slice, 327 pass and 17
-  report the model's disabled integrity hook. Implement that contract before
-  treating those cases as supported. Adapting the external C fixture runner
-  remains open.
+  adds `--backend model` to the SQL corpus runner. Patch 0126 validates model
+  structure and enables its integrity hook. The 344-case existing slice and
+  eight SQL smoke cases now pass. Nine corruption/contract tests, the existing
+  logical and C API consumers, and six allocation-failure cases pass. Adapting
+  the external C fixture runner remains open.
   Run shared contract cases against model and production providers to detect
   divergence.
 - Run targeted native checks when a change affects storage contracts, schema
@@ -81,8 +81,8 @@ BLOB comparison ran 335 C cases in 36.83 seconds, with 116.08 seconds for the
 whole recorded workflow. These are different suites, so they establish the
 cost of each workflow rather than an equivalent-coverage speedup.
 
-Patches 0124 and 0125 and the focused test commands are integrated. The maintained
-series now reconstructs `2df7a2f1fcbb6c18cb26aa8a94046fa1ef907846`. See the
+Patches 0124 through 0126 and the focused test commands are integrated. The
+maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See the
 [model development commands and evidence](../testing/turso-sql/model-development.md).
 
 ## Current work

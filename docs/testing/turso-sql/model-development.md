@@ -3,8 +3,9 @@
 Patch 0124 moves the existing in-memory backend into
 `testing/logical-model/mod.rs` in the pinned frontend. The logical SQL tests,
 the allocation-failure target and the new C API tests share this implementation.
-Patch 0125 adds the SQL corpus consumer. The 125-patch series reconstructs
-`2df7a2f1fcbb6c18cb26aa8a94046fa1ef907846`.
+Patch 0125 adds the SQL corpus consumer. Patch 0126 validates the model's
+structure and enables integrity checks for that consumer. The 126-patch series
+reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`.
 
 The model implements the frontend's backend, catalog, session and cursor
 contracts. It provides whole-image snapshots, version validation, savepoints,
@@ -30,8 +31,8 @@ filter. `storage` separately checks the SQL tree implementation using its
 in-memory `Read` and `Write` provider.
 
 `model-corpus` runs ordinary `.sqltest` files through the same model. With no
-paths it runs five smoke cases for tables, indexes, schema changes, rollback,
-triggers, joins and windows. Paths are relative to the frontend's
+paths it runs eight smoke cases for tables, indexes, schema changes, rollback,
+triggers, joins, windows and integrity checks. Paths are relative to the frontend's
 `sqlite/conformance` directory. The runner supports `:memory:` and isolated
 `:temp:` databases, skips physical fixture generation, and enforces query
 timeouts. It rejects existing SQLite file fixtures and native MVCC.
@@ -44,7 +45,10 @@ timeouts. It rejects existing SQLite file fixtures and native MVCC.
 | Existing statement-mark allocation failures | Six passed using the shared model |
 | Corpus adapter tests | Seven passed; 0.15 seconds |
 | Five new SQL corpus cases | Passed on the model, native Turso and pinned SQLite |
-| Existing table/index/ALTER/savepoint corpus slice | Model: 327 passed, 17 failed in 4.03 seconds; native Turso: 344 passed |
+| Model integrity regression | Six failures reproduced before the correction; all nine integrity tests pass after it |
+| Existing corpus slice plus eight smoke cases | All 352 passed on the model in 4.18 seconds |
+| Three integrity SQL cases | Passed on the model, native Turso and pinned SQLite; all failed on the previous model runner |
+| Shared model consumers after integrity changes | 235 logical/model tests, 31 common tests and 12 C API/model tests passed; six allocation-failure tests passed |
 | Patch reconstruction and installed source hashes | Match the qualified source |
 
 These timings exclude compilation. They do not establish an equivalent-coverage
@@ -53,13 +57,23 @@ rollback, statement failure preserving earlier transaction writes, and catalog
 errors preserving data. They construct model-backed handles directly; filename
 registration and the external C fixture runner remain separate work.
 
-All 17 corpus failures report `model integrity check disabled`. Some STRICT
-ALTER operations require that hook internally, so this limitation affects more
-than explicit `PRAGMA integrity_check` calls. These failures remain visible;
-the runner does not substitute a successful integrity result. Fixture rejection,
+The original 344-case slice passed 327 cases and reported
+`model integrity check disabled` for 17. Some STRICT ALTER operations require
+that hook internally. Patch 0126 checks catalog ownership, stored tree kinds,
+record encoding and duplicate keys in the active transaction image. It preserves
+execution errors and reports structural defects without panicking. Selected-tree
+checks exclude unrelated data. The frontend then checks SQL constraints and
+index membership. The original 17 cases now pass; the checker does not substitute
+an unconditional successful result. Fixture rejection,
 native-MVCC rejection and a one-second query deadline also pass their negative
 checks. The first adapter build failed on a local variable name and remains in
 the evidence alongside the corrected build.
+
+The integrity qualification also retains a test import error and two runner
+setup mistakes. The first expected count omitted 31 common tests even though
+every test passed. The allocation target required its `allocation_metric`
+feature. The corrected run reused the passing results and ran the six allocation
+cases with the required feature.
 
 The model shares the frontend's index comparator and uses a store-wide commit
 version. SQLite differential checks and independent storage tests remain
@@ -82,5 +96,12 @@ integration; patch 0124 changes test support only.
 
 [model-development-logs.sha256](model-development-logs.sha256) records the
 qualification evidence and preserved preparation failures. The final source
-verification covers all 125 patches. The earlier 123-patch verification overlapped
+verification covers all 126 patches. The earlier 123-patch verification overlapped
 installation and rejected the new files; it is retained as a failed check.
+
+Cold captured binaries and two regenerable cache archives now reside under the
+worktree's ignored `build_sql/cold-artifacts` directory. Their original `/build`
+paths resolve through symlinks, and each copied file passed a content-hash check.
+`sql-artifact-relocation-path-audit-01.json` records the workspace alias needed
+inside a replacement build container. All 72 relocated paths also resolve on
+the host. This recovered local disk space while retaining the recorded binaries.
