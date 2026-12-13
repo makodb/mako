@@ -1,4 +1,5 @@
 //! Typed import of immutable SQLite test fixtures.
+use crate::instance::open_error;
 use mako_sql::{Connection, Database, JournalPolicy, Numeric, Statement, Value};
 use rusqlite::{types::ValueRef, Connection as Sqlite, OpenFlags};
 use sqltest::BackendError;
@@ -235,8 +236,8 @@ pub(super) fn load(
         } else {
             JournalPolicy::Rollback
         })
-        .map_err(super::super::open_error)?;
-    let mut destination = database.connect().map_err(super::super::open_error)?;
+        .map_err(open_error)?;
+    let mut destination = database.connect().map_err(open_error)?;
     let result = load_schema_and_rows(&source, &mut destination, database, backend, namespace);
     if let Err(operation) = result {
         let uncertain = destination.last_storage_error().is_some_and(|e| {
@@ -327,7 +328,7 @@ fn load_schema_and_rows(
     if !views.is_empty() {
         // Load the preserved catalog through the ordinary SQL schema loader.
         // No connection with the earlier cached schema escapes fixture setup.
-        *destination = database.connect().map_err(super::super::open_error)?;
+        *destination = database.connect().map_err(open_error)?;
     }
     // Imported rows must not execute the fixture's triggers a second time.
     for (kind, _, sql) in &schema {

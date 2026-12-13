@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::Mako;
 use rusqlite::{params, Connection as Sqlite};
 use sqltest::{backends::DatabaseInstance, parser::ast::DatabaseConfig, SqlBackend};
 

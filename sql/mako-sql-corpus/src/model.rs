@@ -1,6 +1,7 @@
 //! Corpus consumer of the production SQL adapter over the shared KV model.
 #[path = "../../../crates/mako-kv/tests/support/memory_backend.rs"]
 mod memory_backend;
+use crate::fixtures;
 use crate::instance::{open_error, Instance};
 use async_trait::async_trait;
 use mako_kv::ErrorKind;
@@ -8,32 +9,107 @@ use mako_sql::Database;
 use memory_backend::MemoryBackend;
 use sqltest::{
     backends::{BackendError, DatabaseFileHandle, DatabaseInstance, QueryResult, SqlBackend},
-    parser::ast::{Backend, Capability, DatabaseConfig, DatabaseLocation},
+    parser::ast::{Backend, Capability, DatabaseConfig},
 };
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 const NAMESPACE: [u8; 16] = *b"corpus-kv-model_";
+static MODEL_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Model {
     timeout: Duration,
+    fixtures: fixtures::Cache,
+    template_backend: Arc<MemoryBackend>,
+    directory: PathBuf,
+    next: AtomicU64,
 }
 impl Model {
     pub fn new(timeout: Duration) -> Self {
-        Self { timeout }
+        let root = std::env::var_os("MAKO_SQL_CORPUS_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let id = MODEL_ID.fetch_add(1, Ordering::Relaxed);
+        Self {
+            timeout,
+            fixtures: fixtures::Cache::new(
+                std::env::var_os("MAKO_SQL_CORPUS_DEFAULTS").map(PathBuf::from),
+            ),
+            template_backend: Arc::new(MemoryBackend::new([1])),
+            directory: root.join(format!("mako-model-{}-{stamp}-{id}", std::process::id())),
+            next: AtomicU64::new(1),
+        }
     }
     fn open(
         &self,
         backend: Arc<MemoryBackend>,
         config: &DatabaseConfig,
     ) -> Result<Box<dyn DatabaseInstance>, BackendError> {
-        if !matches!(
-            config.location,
-            DatabaseLocation::Memory | DatabaseLocation::TempFile
-        ) {
-            return Err(BackendError::NotAvailable(
-                "mako-model accepts :memory: and :temp: databases; SQLite file fixtures require the native provider".into()));
-        }
-        let database = Database::new(backend, 1, NAMESPACE);
-        database.initialize().map_err(open_error)?;
+        let source = self.fixtures.source(&config.location)?;
+        let mut log: Box<dyn Write + Send + Sync> = Box::new(std::io::sink());
+        let namespace = if let Some(path) = source {
+            let error = |e: std::io::Error| BackendError::CreateDatabase(e.to_string());
+            std::fs::create_dir_all(&self.directory).map_err(error)?;
+            let id = fixtures::allocate_id(&self.next)?;
+            log = Box::new(
+                File::create_new(self.directory.join(format!("database-{id}.jsonl")))
+                    .map_err(error)?,
+            );
+            writeln!(
+                log,
+                "{}",
+                serde_json::json!({"case_id":id,"database":format!("{config:?}")})
+            )
+            .map_err(error)?;
+            let prepared = self.fixtures.prepare(
+                &fixtures::Provider {
+                    backend: self.template_backend.clone(),
+                    directory: &self.directory,
+                    next: &self.next,
+                },
+                &path,
+                fixtures::Destination {
+                    backend: backend.clone(),
+                    id,
+                    readonly: config.readonly,
+                },
+                &mut log,
+            );
+            match prepared {
+                Ok(namespace) => namespace,
+                Err(operation) => {
+                    writeln!(
+                        log,
+                        "{}",
+                        serde_json::json!({"fixture_error":operation.to_string()})
+                    )
+                    .map_err(|recording| {
+                        BackendError::CreateDatabase(format!(
+                            "{operation}; recording error failed: {recording}"
+                        ))
+                    })?;
+                    return Err(operation);
+                }
+            }
+        } else {
+            Database::new(backend.clone(), 1, NAMESPACE)
+                .initialize()
+                .map_err(open_error)?;
+            NAMESPACE
+        };
+        let database = Database::new(backend, 1, namespace);
         let connection = if config.readonly {
             database.connect_readonly()
         } else {
@@ -42,7 +118,7 @@ impl Model {
         .map_err(open_error)?;
         Ok(Box::new(ModelInstance(Instance {
             connection,
-            log: Box::new(std::io::sink()),
+            log,
             timeout: self.timeout,
         })))
     }
@@ -93,6 +169,7 @@ impl DatabaseInstance for ModelInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqltest::parser::ast::DatabaseLocation;
     fn config() -> DatabaseConfig {
         DatabaseConfig {
             location: DatabaseLocation::Memory,
@@ -121,22 +198,19 @@ mod tests {
         reopened.close().await.unwrap();
     }
     #[tokio::test]
-    async fn file_fixtures_are_rejected_and_readonly_is_enforced() {
+    async fn missing_fixtures_are_rejected_and_readonly_is_enforced() {
         let model = Model::new(Duration::from_secs(10));
-        for location in [
-            DatabaseLocation::Default,
-            DatabaseLocation::Path("missing-model-fixture.sqlite".into()),
-        ] {
-            assert!(matches!(
-                model
-                    .create_database(&DatabaseConfig {
-                        location,
-                        readonly: false
-                    })
-                    .await,
-                Err(BackendError::NotAvailable(_))
-            ));
-        }
+        let missing = model.directory.join("missing-model-fixture.sqlite");
+        assert!(matches!(
+            model
+                .create_database(&DatabaseConfig {
+                    location: DatabaseLocation::Path(missing.clone()),
+                    readonly: false,
+                })
+                .await,
+            Err(BackendError::CreateDatabase(_))
+        ));
+        assert!(!missing.exists());
         for location in [DatabaseLocation::Memory, DatabaseLocation::TempFile] {
             let mut instance = model
                 .create_database(&DatabaseConfig {
@@ -198,3 +272,7 @@ mod tests {
         instance.close().await.unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "model_fixture_tests.rs"]
+mod fixture_tests;

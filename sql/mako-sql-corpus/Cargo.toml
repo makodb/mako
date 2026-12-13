@@ -10,7 +10,7 @@ publish = false
 [features]
 default = ["native"]
 native = ["mako-sql/native", "mako-kv/rocksdb-engine", "dep:rusqlite", "dep:sha2", "dep:srpc"]
-model = ["dep:sto-core"]
+model = ["dep:sto-core", "dep:rusqlite", "dep:sha2"]
 masstree-engine = ["native", "mako-sql/masstree-engine"]
 
 [dependencies]

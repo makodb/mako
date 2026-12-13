@@ -3,7 +3,7 @@ mod catalog;
 mod import;
 mod template;
 
-use super::{namespace, Mako};
+use mako_kv::Backend;
 use mako_sql::Database;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -13,12 +13,36 @@ use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Instant,
 };
 
 const MAX_INPUT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Import into a private template namespace, using only the public KV contract.
+pub(crate) struct Provider<'a> {
+    pub backend: Arc<dyn Backend>,
+    pub directory: &'a Path,
+    pub next: &'a AtomicU64,
+}
+pub(crate) struct Destination {
+    pub backend: Arc<dyn Backend>,
+    pub id: u64,
+    pub readonly: bool,
+}
+pub(crate) fn allocate_id(next: &AtomicU64) -> Result<u64, BackendError> {
+    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| error("corpus namespaces exhausted"))
+}
+pub(crate) fn namespace(id: u64) -> [u8; 16] {
+    let mut namespace = *b"corpus00________";
+    namespace[8..].copy_from_slice(&id.to_be_bytes());
+    namespace
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Fingerprint {
     database: String,
@@ -102,7 +126,7 @@ struct Entries {
     paths: HashMap<PathBuf, Arc<Cached>>,
     bytes: usize,
 }
-pub(super) struct Cache {
+pub(crate) struct Cache {
     defaults: Option<PathBuf>,
     entries: Mutex<Entries>,
 }
@@ -135,11 +159,10 @@ impl Cache {
     }
     pub fn prepare(
         &self,
-        backend: &Mako,
+        provider: &Provider<'_>,
         source: &Path,
-        id: u64,
-        readonly: bool,
-        log: &mut File,
+        destination: Destination,
+        log: &mut dyn Write,
     ) -> Result<[u8; 16], BackendError> {
         let fingerprint = Fingerprint::read(source)?;
         let cached = {
@@ -156,8 +179,8 @@ impl Cache {
                 cached.clone()
             } else {
                 let started = Instant::now();
-                let template_id = backend.allocate_id()?;
-                let directory = backend.directory.join(format!("fixture-{template_id}"));
+                let template_id = allocate_id(provider.next)?;
+                let directory = provider.directory.join(format!("fixture-{template_id}"));
                 std::fs::create_dir(&directory).map_err(error)?;
                 let input = directory.join("input.sqlite");
                 copy_input(source, &input, &fingerprint)?;
@@ -172,15 +195,15 @@ impl Cache {
                 std::fs::create_dir(&load).map_err(error)?;
                 let load = load.join("input.sqlite");
                 copy_input(&input, &load, &fingerprint)?;
-                let database = Database::new(backend.runtime.clone(), 1, namespace(template_id));
+                let database = Database::new(provider.backend.clone(), 1, namespace(template_id));
                 let imported = import::load(
                     &load,
                     &database,
-                    backend.runtime.as_ref(),
+                    provider.backend.as_ref(),
                     namespace(template_id),
                 )?;
                 let template =
-                    template::Template::capture(backend.runtime.as_ref(), namespace(template_id))?;
+                    template::Template::capture(provider.backend.as_ref(), namespace(template_id))?;
                 if Fingerprint::read(source)? != fingerprint {
                     return Err(error("fixture input changed during import"));
                 }
@@ -212,13 +235,15 @@ impl Cache {
         let started = Instant::now();
         // Only immutable SQL handles may see the imported namespace. Writable
         // cases receive private copies, including when they run alongside readers.
-        let namespace = if readonly {
+        let shared_readonly =
+            destination.readonly && Arc::ptr_eq(&provider.backend, &destination.backend);
+        let namespace = if shared_readonly {
             namespace(cached.id)
         } else {
-            let namespace = namespace(id);
+            let namespace = namespace(destination.id);
             cached
                 .template
-                .copy_to(backend.runtime.as_ref(), namespace)?;
+                .copy_to(destination.backend.as_ref(), namespace)?;
             namespace
         };
         writeln!(
@@ -227,8 +252,8 @@ impl Cache {
             json!({"source":source,"template_id":cached.id,
             "database_sha256":cached.source.database,"wal_sha256":cached.source.wal,
             "objects":cached.template.objects(),"bytes":cached.template.bytes,
-            "shared_readonly":readonly,
-            "copied_objects":if readonly {0} else {cached.template.objects()},
+            "shared_readonly":shared_readonly,
+            "copied_objects":if shared_readonly {0} else {cached.template.objects()},
             "prepare_elapsed_ms":started.elapsed().as_millis()})
         )
         .map_err(error)?;
@@ -236,5 +261,5 @@ impl Cache {
     }
 }
 
-#[cfg(test)]
-pub(super) mod tests;
+#[cfg(all(test, feature = "native"))]
+pub(crate) mod tests;

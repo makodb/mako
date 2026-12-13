@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(feature = "native")]
 mod backend;
+mod fixtures;
 mod instance;
 #[cfg(feature = "model")]
 mod model;
@@ -34,9 +35,6 @@ impl Flavor for MakoFlavor {
         } else {
             "mako-model"
         }
-    }
-    fn needs_database_fixtures(&self, backend: &str) -> bool {
-        backend != "mako-model"
     }
     async fn run_backend(
         &self,

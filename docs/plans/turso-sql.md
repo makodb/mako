@@ -125,6 +125,17 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+The production-adapter mock now uses the shared SQLite fixture importer. Each
+case gets an isolated KV store, while the native runner keeps its immutable
+readonly-template reuse. Eight runner tests pass, including WAL input, raw text,
+metadata, default rowid variants and source mutation refusal. The fixture smoke
+and eight existing SQL smoke cases pass. Both previously rejected
+`innerjoin-leftjoin-where` fixture variants now pass through the mock in 41.37
+seconds, including 31.99 seconds of initial import. This does not close their
+historical native timeouts. Rollback-journal exclusion and unsupported import
+formats remain explicit framework errors. See the
+[fixture development path](../testing/turso-sql/model-development.md#sqlite-fixtures-through-the-kv-model).
+
 Patch 0134 adds the UTF-16 v2/v3 preparation APIs with SQLite tail-pointer,
 length-limit and schema-reprepare behavior. All sixteen standalone and
 production-adapter mock comparisons pass across 192 observations; the mock takes

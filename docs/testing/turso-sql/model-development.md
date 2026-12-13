@@ -133,12 +133,13 @@ fenced after outcome resolution. External C fixture executables use the separate
 --features model` and selects `--backend mako-model`. The default native build
 and `--backend mako` remain available. Both providers use the same query
 execution, value conversion, deadlines and cleanup. Native mode records its
-input history to a file; model mode uses a sink. An extraction check verifies
+input history to a file; model mode uses a sink for memory/temp databases and
+retains input copies and SQL histories for imported fixtures. An extraction check verifies
 that this code differs only in visibility and the log writer's type. The
 default native corpus and its tests compile and pass strict owned-code lint.
 
-The corpus model accepts isolated `:memory:` and `:temp:` databases and rejects
-SQLite fixture files and Turso MVCC. Five unit tests pass, including checks
+The original corpus model accepted isolated `:memory:` and `:temp:` databases
+and rejected SQLite fixture files and Turso MVCC. Five unit tests passed, including checks
 that missing provider contracts and uncertain completion are framework errors.
 CLI controls confirm that a one-second deadline, fixture rejection, missing
 storage contracts, MVCC rejection and unavailable file cross-checks fail the
@@ -359,3 +360,62 @@ comparison wrapper. The model now returns comparison errors and preserves rows
 when a removal fails. The updated backend passes 279 logical tests and nineteen
 C API/model tests. These include its shared sort/heap controls and a cursor
 state regression. The production adapter's MemoryBackend is unchanged.
+
+## SQLite fixtures through the KV model
+
+`mako-model` now imports existing SQLite fixtures through the same loader as the
+native corpus runner. The loader consumes the public KV backend interface.
+It preserves typed values, hidden rowids, indexes, views, triggers, sequences,
+page size and catalog metadata. It copies the original database and WAL before
+opening a private load copy, checks source hashes around import, and refuses
+source changes after caching a template.
+
+Each model case receives its own MemoryBackend, including readonly cases. The
+template is imported once and its logical objects are copied into these isolated
+stores. This avoids the model's conservative store-wide version check creating
+conflicts between unrelated cases. Native readonly cases still share their
+immutable template through readonly SQL handles.
+
+Use the existing generated defaults for cases that name `:default:` or
+`:default-no-rowidalias:`. From the repository root inside the build container:
+
+```sh
+MAKO_SQL_CORPUS_DEFAULTS=/build/sql-corpus-default-fixtures \
+    bash ci/sql.sh adapter-model-corpus sqlite-sqltests/join/default.sqltest
+```
+
+The directory must contain `database.db` and `database-no-rowidalias.db`.
+Explicit fixture paths need no defaults setting. `MAKO_SQL_CORPUS_ROOT` selects
+the parent directory for preserved inputs and per-case SQL traces; model mode
+uses the system temporary directory when it is unset. Memory/temp-only cases
+still need no fixture files or directories.
+
+The provider continues to reject reader/connection exclusion and checkpoints.
+Rollback-journal fixtures that need exclusion fail during import; the loader
+does not change their policy to WAL. Corrupt files, WITHOUT ROWID imports and
+other unavailable import contracts remain framework errors. Turso MVCC and
+SQLite file cross-checks remain unavailable. These limitations do not waive
+the corresponding SQLite compatibility requirements.
+
+The new regression covers live WAL input, invalid UTF-8 and embedded NUL text,
+indexes, views, triggers, AUTOINCREMENT, metadata, schema rollback, readonly TEMP
+state and overlapping writes in independent cases. It also verifies default
+fixture rowid variants, source mutation refusal and explicit unsupported errors.
+The first run exposed a missing snapshot capture in the shared template-copy
+routine. Each copy batch now captures its view before reading or writing.
+All eight runner tests pass, as do strict owned-code model lint and the model
+dependency audit. No native runtime or engine is linked into this model target.
+
+The unchanged fixture regression that failed before the change now passes in
+0.12 seconds. The eight existing smoke cases pass in 0.17 seconds. Both default
+fixture variants of `innerjoin-leftjoin-where` pass in 41.37 seconds, including
+13.13 and 18.86 seconds to import their 10,011 rows apiece. Templates are cached
+within the runner process, so further cases reuse the import. These mock results
+do not close the earlier native timeout histories.
+
+The native runner and its test targets also compile and pass strict owned-code
+Clippy with the Masstree feature enabled. No native SQL execution was needed
+for this test-tooling change. The frontend remains at patch 0134. The
+[fixture evidence hashes](model-fixture-logs.sha256) include the original
+fixture rejection, the missing-capture regression, final checks and one
+test-driver output-directory setup failure.

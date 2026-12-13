@@ -32,6 +32,13 @@ describes test selection and the provider's limits. It does not model networking
 durability or recovery. Run `bash ci/sql.sh adapter` at integration checkpoints
 with the native build environment configured.
 
+`adapter-model-corpus` also imports existing SQLite fixtures through the shared
+loader. Set `MAKO_SQL_CORPUS_DEFAULTS` to the generated defaults directory when
+using `:default:` cases. Each model case gets an isolated KV store. The runner
+retains source database/WAL copies and SQL traces under `MAKO_SQL_CORPUS_ROOT`,
+or the system temporary directory when unset. Unsupported import formats and
+rollback-journal reader exclusion remain explicit framework errors.
+
 `adapter` rebuilds and checks the pinned SQLite oracle, runs native SQL histories, sequential
 result/error/transaction-state comparisons, and the existing KV histories under this workspace's lockfile, then runs strict
 Clippy. It uses the established fresh-process runner. The root Mako workspace

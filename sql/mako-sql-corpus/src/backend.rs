@@ -1,4 +1,5 @@
 //! The upstream corpus runs through the public SQL API and real Mako storage.
+use crate::fixtures::{self, namespace};
 use crate::instance::{open_error, Instance};
 use async_trait::async_trait;
 use mako_kv::runtime::RuntimeBackend;
@@ -26,15 +27,12 @@ use {
     mako_kv::ErrorKind,
 };
 
-#[path = "fixtures/mod.rs"]
-mod fixtures;
-
 pub struct Mako {
-    runtime: Arc<RuntimeBackend>,
-    directory: PathBuf,
+    pub(crate) runtime: Arc<RuntimeBackend>,
+    pub(crate) directory: PathBuf,
     next: AtomicU64,
     timeout: Duration,
-    fixtures: fixtures::Cache,
+    pub(crate) fixtures: fixtures::Cache,
 }
 impl Mako {
     pub fn new(timeout: Duration) -> Result<Self, BackendError> {
@@ -157,9 +155,20 @@ impl SqlBackend for Mako {
         )
         .map_err(|e| BackendError::CreateDatabase(e.to_string()))?;
         let initialized = match source {
-            Some(path) => self
-                .fixtures
-                .prepare(self, &path, id, config.readonly, &mut log),
+            Some(path) => self.fixtures.prepare(
+                &fixtures::Provider {
+                    backend: self.runtime.clone(),
+                    directory: &self.directory,
+                    next: &self.next,
+                },
+                &path,
+                fixtures::Destination {
+                    backend: self.runtime.clone(),
+                    id,
+                    readonly: config.readonly,
+                },
+                &mut log,
+            ),
             None => Database::new(self.runtime.clone(), 1, namespace)
                 .initialize()
                 .map(|()| namespace)
@@ -193,11 +202,6 @@ impl SqlBackend for Mako {
             timeout: self.timeout,
         }))
     }
-}
-fn namespace(id: u64) -> [u8; 16] {
-    let mut namespace = *b"corpus00________";
-    namespace[8..].copy_from_slice(&id.to_be_bytes());
-    namespace
 }
 #[cfg(test)]
 #[path = "backend_tests.rs"]

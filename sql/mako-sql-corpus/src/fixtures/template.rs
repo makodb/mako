@@ -43,7 +43,7 @@ fn cancelled(session: Box<dyn Session>, operation: BackendError) -> BackendError
     }
 }
 impl Template {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native"))]
     pub(super) fn same_objects(&self, other: &Self) -> bool {
         self.rows
             .iter()
@@ -117,6 +117,7 @@ impl Template {
             let mut session = backend.begin_sql_scoped(scope.clone()).map_err(fixture)?;
             let id = session.id();
             let result = (|| {
+                session.capture_read_view()?;
                 if offset == 0
                     && !session
                         .scan(
