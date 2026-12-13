@@ -2723,3 +2723,7 @@ mod secondary_explain_tests;
 #[cfg(test)]
 #[path = "multikey_explain_tests.rs"]
 mod multikey_explain_tests;
+
+#[cfg(test)]
+#[path = "array_access_diagnostic_tests.rs"]
+mod array_access_diagnostic_tests;

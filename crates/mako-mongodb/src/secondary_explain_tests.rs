@@ -41,15 +41,12 @@ fn stage(value: Document) -> Document {
         .collect()
 }
 
-fn normalized(value: Document) -> Document {
+pub(super) fn normalized_for(value: Document, namespace: &str) -> Document {
     let planner = value
         .get_document("queryPlanner")
         .unwrap_or_else(|_| panic!("{value:?}"));
     assert_eq!(value.get_str("explainVersion"), Ok("1"));
-    assert_eq!(
-        planner.get_str("namespace"),
-        Ok("index_secondary_explain_probe.rows")
-    );
+    assert_eq!(planner.get_str("namespace"), Ok(namespace));
     assert_eq!(planner.get_bool("indexFilterSet"), Ok(false));
     assert!(planner.get_array("rejectedPlans").unwrap().is_empty());
     let mut result = doc! {
@@ -75,6 +72,10 @@ fn normalized(value: Document) -> Document {
         result.insert("executionStats", stats);
     }
     result
+}
+
+fn normalized(value: Document) -> Document {
+    normalized_for(value, "index_secondary_explain_probe.rows")
 }
 
 #[test]

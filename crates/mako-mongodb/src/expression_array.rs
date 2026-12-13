@@ -74,13 +74,21 @@ impl Function {
                 if nullish(value.as_ref()) || nullish(index.as_ref()) {
                     return Ok(Some(Value::null()));
                 }
-                let values = array(value.as_ref()).ok_or_else(invalid_array)?;
+                let values = array(value.as_ref())
+                    .ok_or_else(|| invalid_array("$arrayElemAt", true, value.as_ref()))?;
                 let index = index
                     .as_ref()
                     .and_then(Value::scalar)
                     .filter(|value| crate::compare::rank(value) == 10)
                     .ok_or_else(|| {
-                        Error::new(28690, "Location28690", "array index must be numeric")
+                        Error::new(
+                            28690,
+                            "Location28690",
+                            format!(
+                                "$arrayElemAt's second argument must be a numeric value, but is {}",
+                                super::inspection::type_name(index.as_ref())
+                            ),
+                        )
                     })?;
                 let index = crate::key::numeric_integer(index)?
                     .and_then(|value| i32::try_from(value).ok())
@@ -88,7 +96,8 @@ impl Function {
                         Error::new(
                             28691,
                             "Location28691",
-                            "array index must be a 32-bit integer",
+                            format!("$arrayElemAt's second argument must be representable as a 32-bit integer: {}",
+                                crate::bson_diagnostic::stream_double(crate::arithmetic::as_double(index).expect("validated numeric array index"))),
                         )
                     })?;
                 Ok(element(values, index))
@@ -98,7 +107,13 @@ impl Function {
                 if nullish(value.as_ref()) {
                     return Ok(Some(Value::null()));
                 }
-                let values = array(value.as_ref()).ok_or_else(invalid_array)?;
+                let operator = if matches!(self, Self::First(_)) {
+                    "$first"
+                } else {
+                    "$last"
+                };
+                let values = array(value.as_ref())
+                    .ok_or_else(|| invalid_array(operator, false, value.as_ref()))?;
                 Ok(element(
                     values,
                     if matches!(self, Self::First(_)) {
@@ -178,8 +193,16 @@ fn arity(operator: &str, expected: usize, actual: usize) -> Error {
     )
 }
 
-fn invalid_array() -> Error {
-    Error::new(28689, "Location28689", "array access requires an array")
+fn invalid_array(operator: &str, first: bool, value: Option<&Value>) -> Error {
+    let argument = if first { "first argument" } else { "argument" };
+    Error::new(
+        28689,
+        "Location28689",
+        format!(
+            "{operator}'s {argument} must be an array, but is {}",
+            super::inspection::type_name(value)
+        ),
+    )
 }
 
 #[cfg(test)]

@@ -586,7 +586,15 @@
         "crates/mako-mongodb/src/group_builtin_tests.rs",
         "crates/mako-mongodb/tests/fixtures/group_builtins.tsv",
         "crates/mako-mongodb/tests/fixtures/group_builtin_order.tsv",
-        "tests/mongodb/group_builtin_provenance.json"
+        "tests/mongodb/group_builtin_provenance.json",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ]
     },
     "analyzeShardKey": {
@@ -1918,7 +1926,15 @@
         "crates/mako-mongodb/src/secondary_step.rs",
         "crates/mako-mongodb/src/multikey_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/multikey_explain.hex",
-        "tests/mongodb/multikey_explain_provenance.json"
+        "tests/mongodb/multikey_explain_provenance.json",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ],
       "gaps": [
         "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, and branch/trial/merge explanations",
@@ -2416,7 +2432,15 @@
         "tests/mongodb/index_multikey_explain_driver.mjs",
         "crates/mako-mongodb/src/multikey_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/multikey_explain.hex",
-        "tests/mongodb/multikey_explain_provenance.json"
+        "tests/mongodb/multikey_explain_provenance.json",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ]
     },
     "findAndModify": {
@@ -3778,7 +3802,15 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/expression_array.rs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ]
     },
     "updateRole": {
@@ -4470,7 +4502,14 @@
         "tests/mongodb/date_parts_provenance.json",
         "tests/mongodb/array_arity_cases.py",
         "tests/mongodb/date_part_parse_order_cases.py",
-        "tests/mongodb/array_arity_provenance.json"
+        "tests/mongodb/array_arity_provenance.json",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ]
     },
     "$arrayToObject": {
@@ -5289,7 +5328,14 @@
         "tests/mongodb/date_parts_provenance.json",
         "tests/mongodb/array_arity_cases.py",
         "tests/mongodb/date_part_parse_order_cases.py",
-        "tests/mongodb/array_arity_provenance.json"
+        "tests/mongodb/array_arity_provenance.json",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ]
     },
     "$firstN": {
@@ -5617,7 +5663,14 @@
         "tests/mongodb/date_parts_provenance.json",
         "tests/mongodb/array_arity_cases.py",
         "tests/mongodb/date_part_parse_order_cases.py",
-        "tests/mongodb/array_arity_provenance.json"
+        "tests/mongodb/array_arity_provenance.json",
+        "tests/mongodb/array_access_diagnostic_cases.py",
+        "tests/mongodb/index_secondary_explain_error_cases.py",
+        "tests/mongodb/array_access_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
+        "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
+        "tests/mongodb/array_access_diagnostic_provenance.json"
       ]
     },
     "$lastN": {
@@ -7852,7 +7905,8 @@
     "Count builtin repair adds 9624 registered Python comparisons, including controlled timestamp activation and deferred JS_SCOPE query errors. The candidate passes 415 distinct native tests, 67746 targeted Python comparisons, 14 protocol checks and 94 Node scenarios. Historical full-run count failures also reproduced on the hashed-index checkpoint after timestamp writes; fresh isolated passes did not establish a repair. Native group builtin preparation remains an explicit gap. Full registered expectations are 2030489 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/count_builtin_clock_provenance.json.",
     "Native group builtin preparation adds 7920 registered Python comparisons, including the entire previously failing 1152-case context matrix. The candidate passes 417 distinct native tests, 102837 targeted Python comparisons, 14 protocol checks and 94 Node scenarios. The 300 group baseline mismatches and 10 context baseline mismatches are repaired in the captured matrices. Full registered expectations are 2038409 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/group_builtin_provenance.json.",
     "Scalar secondary find explain adds 3456 registered Python cases and one Node scenario with 222 explain requests. The candidate passes 418 distinct native tests, 16449 targeted Python comparisons, 14 protocol checks and 95 Node scenarios. Ordinary, sparse, partial and hashed bounds, collision FETCH predicates, skip placement and deterministic stage work are compared to MongoDB 8.0.38. Full expectations are 2041865 Python checks including 24 safety checks and 95 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/secondary_explain_provenance.json.",
-    "Multikey secondary find explain adds 2592 registered Python cases and one Node scenario with 342 explain requests. The candidate passes 419 distinct native tests, 19989 targeted Python comparisons, 14 protocol checks and 96 Node scenarios. Ordinary, sparse and partial index paths and duplicate checks are compared to MongoDB 8.0.38 before and after deleting array records. Full expectations are 2044457 Python checks including 24 safety checks and 96 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/multikey_explain_provenance.json."
+    "Multikey secondary find explain adds 2592 registered Python cases and one Node scenario with 342 explain requests. The candidate passes 419 distinct native tests, 19989 targeted Python comparisons, 14 protocol checks and 96 Node scenarios. Ordinary, sparse and partial index paths and duplicate checks are compared to MongoDB 8.0.38 before and after deleting array records. Full expectations are 2044457 Python checks including 24 safety checks and 96 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/multikey_explain_provenance.json.",
+    "Array access diagnostics and indexed explain failure audits add 2880 registered Python cases and one Node scenario with 372 operations including 108 explains. The candidate passes 421 distinct native tests, 35222 targeted Python comparisons, 14 protocol checks and 97 Node scenarios. Error messages retain operator names, operand types, numeric index rendering and the existing command context. The explain matrix compares failure flags, codes, messages and work counts. Full expectations are 2047337 Python checks including 24 safety checks and 97 Node scenarios, not a completed full-suite result. Evidence: tests/mongodb/array_access_diagnostic_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

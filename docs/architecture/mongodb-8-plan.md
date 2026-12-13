@@ -8071,3 +8071,38 @@ commands remain pending. The command inventory remains 40 partial and 120 pendin
 Complete compatibility and the final inventory audit remain open. The full runner
 expects 2,044,457 Python checks including 24 safety checks and 96 Node scenarios;
 these are expectations, not a completed full-suite pass.
+
+
+## Array access diagnostics and indexed explain failures
+
+`$arrayElemAt`, `$first` and `$last` now name the operator and the invalid BSON
+type in array-operand errors. `$arrayElemAt` also identifies a nonnumeric index
+and renders an invalid numeric index in its integer-range error. The change uses
+the existing type and number formatters. Evaluation order, nullish short circuits,
+error codes and command-context prefixes stay covered by the reference cases.
+
+A 1,440-case matrix compares find and aggregate replies with field and literal
+operands. It covers BSON types, missing values, nonfinite and out-of-range indices,
+and which error wins when both operands are invalid. Before the fix, 1,104 cases
+differed only in error text. A separate 1,440-case matrix compares indexed explain
+plans and execution failures for scalar, hashed, compound and multikey scans.
+It covers expressions in filters and projections, empty collections, pagination
+and all three verbosity levels. Its 112 explain differences and 168 find differences
+were also confined to array-access error text. The matrices now pass as native
+replays and live Python comparisons.
+
+Validation passes 421 distinct native tests, 35,222 targeted Python comparisons,
+14 protocol checks, Clippy and all 97 Node scenarios. The two focused native replays
+are excluded from the distinct count. The new SDK scenario checks 372 operations,
+including 108 explains, write rollback and sessions. Seven diagnostic comparator
+mutations and sixteen explain comparator mutations fail. Explain timings, yields,
+server/build metadata, engine parameters and cache/shape hashes remain outside the
+comparisons. Original replies are retained. Source and runtime evidence are bound
+in `tests/mongodb/array_access_diagnostic_provenance.json`.
+
+Broader parser, BSON, resource, cancellation and concurrency audits remain open,
+as do covered plans, merge/trial explanations, blocking sorts and other explain
+commands. The command inventory remains 40 partial and 120 pending. Complete
+compatibility and the final inventory audit remain open. The full runner expects
+2,047,337 Python checks including 24 safety checks and 97 Node scenarios; these
+are expectations, not a completed full-suite pass.
