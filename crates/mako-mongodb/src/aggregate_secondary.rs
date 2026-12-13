@@ -373,6 +373,15 @@ impl Pipeline {
                 }
             }
         }
+        // Group slots are prepared even when the source predicate yields an
+        // EOF plan. A missing namespace still bypasses native preparation.
+        if exists {
+            for stage in &mut self.stages {
+                if let Stage::Group(group) = stage {
+                    group.validate_native_builtins()?;
+                }
+            }
+        }
         if self.source_uuid.is_none() {
             self.source_uuid = tx
                 .collection_read_identity(database, collection)?

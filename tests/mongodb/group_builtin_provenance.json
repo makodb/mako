@@ -1,0 +1,995 @@
+{
+  "parent_commit": "da175ccec7c65fb9c75111280816806841ac5e49",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-group-builtin-prototype-v1",
+  "candidate_sha256": "abff479ed5e3acfe3f817ff5458eb096316ffc2284c5e90e28ccc8e95613999a",
+  "reference": {
+    "version": "8.0.38",
+    "sha256": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2"
+  },
+  "validation": {
+    "root": "/home/users/shuai/mako-archive/mongodb8-build-20261204/group-builtin-prototype-v1",
+    "parent_commit": "da175ccec7c65fb9c75111280816806841ac5e49",
+    "all_gates_passed": true,
+    "complete": false,
+    "inventory_audited": false,
+    "build": {
+      "exit": 0,
+      "files": 965,
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "--lib",
+            "--locked",
+            "--offline",
+            "document::group_builtin_tests::"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "-p",
+            "mako-mongodb-compression",
+            "-p",
+            "mako-mongodb-decimal",
+            "-p",
+            "mako-mongodb-calendar",
+            "-p",
+            "sto-rocksdb",
+            "--all-targets",
+            "--locked",
+            "--offline"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "pcre2",
+            "--lib",
+            "--locked",
+            "--offline"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "clippy",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "-p",
+            "mako-mongodb-compression",
+            "-p",
+            "mako-mongodb-decimal",
+            "-p",
+            "mako-mongodb-calendar",
+            "-p",
+            "sto-rocksdb",
+            "-p",
+            "mrx-rocks",
+            "--all-targets",
+            "--locked",
+            "--offline",
+            "--no-deps",
+            "--",
+            "-D",
+            "warnings"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "build",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "--bin",
+            "mako-mongodb",
+            "--locked",
+            "--offline"
+          ],
+          "exit": 0
+        }
+      ],
+      "binary": "mako-mongodb-group-builtin-prototype-v1",
+      "sha256": "abff479ed5e3acfe3f817ff5458eb096316ffc2284c5e90e28ccc8e95613999a"
+    },
+    "native_tests": 417,
+    "native_focused_repeats_excluded": 2,
+    "native_fixture_cases": {
+      "behavior": 6720,
+      "priority": 48
+    },
+    "native_manifest_sha256": "2877f6bcb98bda4bf1b2f5a02e480932a1a73f5a950be2d9d39bc1537f02f15d",
+    "native_changes": [
+      "crates/mako-mongodb/src/aggregate_group.rs",
+      "crates/mako-mongodb/src/aggregate_secondary.rs",
+      "crates/mako-mongodb/src/document.rs",
+      "crates/mako-mongodb/src/group_builtin_tests.rs",
+      "crates/mako-mongodb/tests/fixtures/group_builtin_order.tsv",
+      "crates/mako-mongodb/tests/fixtures/group_builtins.tsv"
+    ],
+    "runtime_manifests": {
+      "group-builtin-regression-new-v1-inputs.json": "82f74bc059b3f3795f61f7bb14ded03a4eaae9c1ae5bd5fe5723386b855f5354",
+      "group-builtin-regression-contexts-v1-inputs.json": "2d5572eff9937e3053f5904a1effe84e41f353d1de727015e56d766e18278a64",
+      "group-builtin-regression-count-v1-inputs.json": "92e18db7c24614b5c9d057fd9d4acfedbbea3134aa6ad0beddf2bd40fc14495b",
+      "group-builtin-regression-basic-v1-inputs.json": "11269bda479a896cd6f0094c51656644a40679002da251e20a3d6f35f56d8a55",
+      "group-builtin-regression-n-v1-inputs.json": "bf6f03c573973d00db15daa850a9f08706980d55e604e1bc7ca603c4a814335d",
+      "group-builtin-regression-ranked-v1-inputs.json": "7706c9aa69f73abcc7e14ea67eba1afb967789e1f2f112815e899f19bf5550c3",
+      "group-builtin-regression-other-v1-inputs.json": "e2d6da7b6d58850877dd92c6031da377bb75905ba71cefc49efb2ae7ac13317d",
+      "group-builtin-node-all-v1_inputs.json": "c2c10deceb93dcbd000fd5f4287c094b1b8f32afb51cb5700712cb89b5ae7827"
+    },
+    "runtime": {
+      "new": {
+        "exit": 0,
+        "checks": 6782,
+        "results": {
+          "protocol_cases": 14,
+          "group_builtins": 6720,
+          "group_builtin_order": 48
+        }
+      },
+      "contexts": {
+        "exit": 0,
+        "checks": 1152,
+        "results": {
+          "builtin_runtime_contexts": 1152
+        }
+      },
+      "count": {
+        "exit": 0,
+        "checks": 14664,
+        "results": {
+          "count_builtin_clocks": 3024,
+          "count_builtin_plans": 6600,
+          "view_builtin_plans": 5040
+        }
+      },
+      "basic": {
+        "exit": 0,
+        "checks": 14161,
+        "results": {
+          "group_parser": 824,
+          "group_numbers": 4760,
+          "group_constants": 672,
+          "group_values": 150,
+          "group_counts": 130,
+          "group_execution_expressions": 5808,
+          "group_execution_boundaries": 1232,
+          "group_execution_cursors": 96,
+          "group_context_execution": 72,
+          "group_cursors": 192,
+          "group_evaluation": 225
+        }
+      },
+      "n": {
+        "exit": 0,
+        "checks": 34040,
+        "results": {
+          "group_n_parser": 408,
+          "group_n_initializers": 1584,
+          "group_n_roots": 1008,
+          "group_n_values": 6840,
+          "group_n_evaluation": 1120,
+          "group_n_bson": 24,
+          "group_n_cursors": 48,
+          "group_n_dynamic": 1936,
+          "group_n_keys": 336,
+          "group_n_expression_fields": 720,
+          "group_n_runtime_order": 656,
+          "group_minmax_ties": 2280,
+          "group_minmax_parser": 408,
+          "group_minmax_initializers": 1584,
+          "group_minmax_roots": 1008,
+          "group_minmax_values": 6840,
+          "group_minmax_evaluation": 1120,
+          "group_minmax_bson": 24,
+          "group_minmax_cursors": 48,
+          "group_minmax_dynamic": 1936,
+          "group_minmax_keys": 336,
+          "group_minmax_raw_order": 256,
+          "group_minmax_error_order": 3520
+        }
+      },
+      "ranked": {
+        "exit": 0,
+        "checks": 24152,
+        "results": {
+          "group_ranked_n_initializers": 1584,
+          "group_ranked_n_roots": 1008,
+          "group_ranked_n_values": 6840,
+          "group_ranked_n_evaluation": 1120,
+          "group_ranked_n_bson": 24,
+          "group_ranked_n_cursors": 48,
+          "group_ranked_n_dynamic": 1936,
+          "group_ranked_n_keys": 336,
+          "group_ranked_parser": 2592,
+          "group_ranked_order": 3648,
+          "group_ranked_errors": 1152,
+          "group_ranked_scalar_cursors": 48,
+          "group_ranked_raw_order": 720,
+          "group_ranked_array_keys": 2520,
+          "group_ranked_key_paths": 576
+        }
+      },
+      "other": {
+        "exit": 0,
+        "checks": 7900,
+        "results": {
+          "group_quantile_parser": 1266,
+          "group_quantile_values": 156,
+          "group_quantile_compression": 65,
+          "group_quantile_evaluation": 900,
+          "group_quantile_bson": 54,
+          "group_quantile_cursors": 48,
+          "group_stddev_numbers": 2400,
+          "group_stddev_parser": 456,
+          "group_stddev_pipelines": 567,
+          "group_stddev_cursors": 48,
+          "group_bson_types": 468,
+          "aggregate_let_parser": 1158,
+          "aggregate_let_precedence": 96,
+          "aggregate_let_pipeline": 210,
+          "aggregate_let_cursors": 8
+        }
+      }
+    },
+    "distinct_targeted_python": 102837,
+    "protocol_checks": 14,
+    "excluded_protocol_checks": 14,
+    "node_scenarios": 94,
+    "new_registered_python": 7920,
+    "registration_sha256": "9d9f8429d4c8a13236798e5d20d0c6d307ccac000bbd43b062572e5a624cb1bd",
+    "registered_expectations_not_full_pass": {
+      "python_including_24_safety": 2038409,
+      "node_scenarios": 94
+    },
+    "scope": "Native group builtin preparation, preserved classic evaluation timing and error priority. New group/context matrices plus group operators, count builtin, variable binding and SDK regressions. Parent targeted results are not reattributed."
+  },
+  "artifacts": {
+    "group-builtin-preparation-v1.json": {
+      "sha256": "e7049a3059ede66d7772076c7289a76398ad42e7d20c3899082f7cc4efc50e25",
+      "bytes": 147
+    },
+    "group-builtin-reference-v1-source.zip": {
+      "sha256": "06e193965b1c31b7681ce15b2a22f8fc29b1b088f2b87413a63668cf4a32af49",
+      "bytes": 2755556
+    },
+    "group-builtin-reference-v1-inputs.json": {
+      "sha256": "fbef5a0d3c488f6c4b9e563ec2e1e70475a10d0da7f79ab991776e6237255837",
+      "bytes": 88564
+    },
+    "group-builtin-reference-v1-server.log": {
+      "sha256": "b9f74cca1838a0bd198e075b56079ace1563082b2bc42b6018ce1791537833ca",
+      "bytes": 6321635
+    },
+    "group-builtin-reference-v1-observations.json": {
+      "sha256": "4f792654843ded8300ad8ad697f1dced0f301cf9cfbde42ab7b38db513851bf4",
+      "bytes": 5540035
+    },
+    "group-builtin-reference-v1-result.json": {
+      "sha256": "8fb0557c3cc38183efa6ed0817bd10d9ec00ac2db91b75472c7b61d35d48ef8f",
+      "bytes": 33
+    },
+    "group-builtin-count-fixed-v1-source.zip": {
+      "sha256": "5195ea7dbc9653ada3e661d11752824769a747ab5b8c14022107b2f7e1fd5b23",
+      "bytes": 2755556
+    },
+    "group-builtin-count-fixed-v1-inputs.json": {
+      "sha256": "9c592a566e33bb3a3b837ff1a99e14ecb404ffcfdcf0970fa14562d47cf352b3",
+      "bytes": 88564
+    },
+    "group-builtin-count-fixed-v1-native-binding.json": {
+      "sha256": "23e756012c44cec6ae9f98da88fe94b38a18d1f2f4dbe6d344088fddbc03b2ea",
+      "bytes": 123140
+    },
+    "group-builtin-count-fixed-v1-server.log": {
+      "sha256": "9efcadde7ec758375a04435356bdc45ace97e4bd78b21b09f7c740e9eea2ef6f",
+      "bytes": 36
+    },
+    "group-builtin-count-fixed-v1-observations.json": {
+      "sha256": "5618ecd1cb842f595411d0fa495658143205223eb62839c409663ccd4219b79e",
+      "bytes": 5538055
+    },
+    "group-builtin-count-fixed-v1-result.json": {
+      "sha256": "8fb0557c3cc38183efa6ed0817bd10d9ec00ac2db91b75472c7b61d35d48ef8f",
+      "bytes": 33
+    },
+    "group-builtin-count-fixed-v1-analysis.json": {
+      "sha256": "5f489911a4dc90a63a22aa2c2dfdd93c1321451d088f2e88cd66956fa6c3850f",
+      "bytes": 149979
+    },
+    "group-builtin-next-plan-v1.json": {
+      "sha256": "3a00f6c83110ca932f9d8cc53f5f2f1ece5344b1d4018216af4a8ff7a79d53d6",
+      "bytes": 879
+    },
+    "group-builtin-order-preparation-v1.json": {
+      "sha256": "09a5c79302a6f2d2eabe70278aff2a186a99f731e6d57d83c8b76f9f4425c982",
+      "bytes": 151
+    },
+    "group-builtin-order-reference-v1-source.zip": {
+      "sha256": "bd8ee5707881d3715b4bc499086125558a0b68dcaaea8ac35874a45a356f91b3",
+      "bytes": 2755241
+    },
+    "group-builtin-order-reference-v1-inputs.json": {
+      "sha256": "edbf46666bb2ba9b4ec196d9b22dc4a222ca1314ad0af52e07574b1d559aed4d",
+      "bytes": 88568
+    },
+    "group-builtin-order-reference-v1-server.log": {
+      "sha256": "ccc2006c0e2616983f5f4ece8a74f9ba91d90fc86d1d2922934d63c1eb34ec21",
+      "bytes": 94621
+    },
+    "group-builtin-order-reference-v1-observations.json": {
+      "sha256": "891fc1e1369da585cc345c77ead6c78eda0504711887efc10c2449952ae4a2b4",
+      "bytes": 35139
+    },
+    "group-builtin-order-reference-v1-result.json": {
+      "sha256": "c5a9abf62a89ae153e0f1c640a2f0b825fa99366515c0ce322e550c1905ed796",
+      "bytes": 31
+    },
+    "group-builtin-order-reference-v1-analysis.json": {
+      "sha256": "ebf2b80d1491c37f9b1543182bc90066530a8b724a1dad1975fa5c04846e7e38",
+      "bytes": 12094
+    },
+    "group-builtin-regression-specs-v1.json": {
+      "sha256": "cd6f0510f7e05694c759b969b5dbea9f9609ef2a7f7241d946255657e14be7ce",
+      "bytes": 6303
+    },
+    "group-builtin-prototype-v1-base.json": {
+      "sha256": "c3e386d07bd5159ba5bb1ca96ac85a486aff381612f40463c765958c1bf00717",
+      "bytes": 434
+    },
+    "group-builtin-native-fixture-v1.json": {
+      "sha256": "799db7bec19efa198c257e553f042c15254daab00f0a8d2e9ab19e3abefba7f0",
+      "bytes": 586
+    },
+    "group-builtin-prototype-v1-preparation.json": {
+      "sha256": "d3363dad67917200744630d9e83ff7b217c954ac6e3d0b8a9a7377ee48906d44",
+      "bytes": 1717
+    },
+    "group-builtin-prototype-native-v1.log": {
+      "sha256": "da34fea37e9bee6e9b3d243f8db05599157ed2badd0c85750e4007b9c2f51db5",
+      "bytes": 64112
+    },
+    "group-builtin-prototype-native-v1-inputs.json": {
+      "sha256": "2877f6bcb98bda4bf1b2f5a02e480932a1a73f5a950be2d9d39bc1537f02f15d",
+      "bytes": 119324
+    },
+    "group-builtin-prototype-native-v1-source.zip": {
+      "sha256": "1f3cee83c751a988c3f32f7a88e0ae5778d2ac4f7e9ea4496d6527370c5dae52",
+      "bytes": 10458917
+    },
+    "group-builtin-cargo-relocation-v1.json": {
+      "sha256": "7220f195a5a0625b6406b615a9566b7e19b034d461650fabdc4e33cf75218a3b",
+      "bytes": 10130
+    },
+    "group-builtin-registration-draft-v1.json": {
+      "sha256": "9d9f8429d4c8a13236798e5d20d0c6d307ccac000bbd43b062572e5a624cb1bd",
+      "bytes": 6574
+    },
+    "group-builtin-prototype-native-v1-result.json": {
+      "sha256": "e1a4e1ed30001b1dd039618c3182ad0072a54a051dfe65baa8f8d889c27ff44f",
+      "bytes": 1932
+    },
+    "group-builtin-prototype-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-node-all-v1-native-binding.json": {
+      "sha256": "dbdd0dee31b7635634aff2e7278be2b336b69a56bab55306ce003230a734bfb7",
+      "bytes": 123418
+    },
+    "group-builtin-node-all-v1-frozen.zip": {
+      "sha256": "59507f18e06049c50fda39735003f7337908eb30540b4c8a02063fcfdba5a5d7",
+      "bytes": 2771779
+    },
+    "group-builtin-regression-ranked-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-regression-n-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-regression-basic-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-regression-other-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-regression-new-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-regression-count-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-regression-contexts-v1-source.zip": {
+      "sha256": "6ea277b32fc5cc8060f022bc20340e59f72ba4849ef2c3e3b8fe582f5a052e43",
+      "bytes": 4891647
+    },
+    "group-builtin-node-all-v1-reference-binding.json": {
+      "sha256": "3a5eaa30eac4188bf048d31b0fe85d2d1715023675f737cece6bb726624ed0fa",
+      "bytes": 180
+    },
+    "group-builtin-node-all-v1_inputs.json": {
+      "sha256": "c2c10deceb93dcbd000fd5f4287c094b1b8f32afb51cb5700712cb89b5ae7827",
+      "bytes": 88460
+    },
+    "group-builtin-node-all-v1_mako.log": {
+      "sha256": "b9beeb2bdf7df3312b9e679995d00ea10fab78e4133f8cbae8f16135aa3df82e",
+      "bytes": 457
+    },
+    "group-builtin-regression-count-v1-inputs.json": {
+      "sha256": "92e18db7c24614b5c9d057fd9d4acfedbbea3134aa6ad0beddf2bd40fc14495b",
+      "bytes": 227576
+    },
+    "group-builtin-regression-count-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-count-v1-reference.log": {
+      "sha256": "c0235b776209de1727e735cbf3a153da2c33b7f5882d3f2661117543ecee636c",
+      "bytes": 13820839
+    },
+    "group-builtin-regression-count-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-n-v1-inputs.json": {
+      "sha256": "bf6f03c573973d00db15daa850a9f08706980d55e604e1bc7ca603c4a814335d",
+      "bytes": 228885
+    },
+    "group-builtin-regression-n-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-n-v1-reference.log": {
+      "sha256": "6997da281dafb493914580318ce95284e6de6a3ea10f12bdd67f33bd13db509d",
+      "bytes": 12006910
+    },
+    "group-builtin-regression-n-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-ranked-v1-inputs.json": {
+      "sha256": "7706c9aa69f73abcc7e14ea67eba1afb967789e1f2f112815e899f19bf5550c3",
+      "bytes": 228445
+    },
+    "group-builtin-regression-ranked-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-ranked-v1-reference.log": {
+      "sha256": "b5095c194286a7e839f120482ea5ebccaa0394bccde35548232b5dbc1012261d",
+      "bytes": 5433590
+    },
+    "group-builtin-regression-ranked-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-basic-v1-inputs.json": {
+      "sha256": "11269bda479a896cd6f0094c51656644a40679002da251e20a3d6f35f56d8a55",
+      "bytes": 228081
+    },
+    "group-builtin-regression-basic-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-basic-v1-reference.log": {
+      "sha256": "696e899621fd9b1b8fae1f0892585943ee1ee1debb63af60d50c97f11e989a47",
+      "bytes": 5401361
+    },
+    "group-builtin-regression-basic-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-contexts-v1-inputs.json": {
+      "sha256": "2d5572eff9937e3053f5904a1effe84e41f353d1de727015e56d766e18278a64",
+      "bytes": 227435
+    },
+    "group-builtin-regression-contexts-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-contexts-v1-reference.log": {
+      "sha256": "582a085300cef743977ef6936f07101e7d622808c33def65fdb07d9b62516350",
+      "bytes": 3719542
+    },
+    "group-builtin-regression-contexts-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-new-v1-inputs.json": {
+      "sha256": "82f74bc059b3f3795f61f7bb14ded03a4eaae9c1ae5bd5fe5723386b855f5354",
+      "bytes": 227491
+    },
+    "group-builtin-regression-new-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-new-v1-reference.log": {
+      "sha256": "6655abf91c0a811dc05d137e3b8f3fde5d5c728f767f3f1f8eaa87d5b660037b",
+      "bytes": 6407887
+    },
+    "group-builtin-regression-new-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-other-v1-inputs.json": {
+      "sha256": "e2d6da7b6d58850877dd92c6031da377bb75905ba71cefc49efb2ae7ac13317d",
+      "bytes": 228432
+    },
+    "group-builtin-regression-other-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "group-builtin-regression-other-v1-reference.log": {
+      "sha256": "f2ec41e0b9b9e59c3442b100be049be505496a27845a6dc1d19e1ca482033a5b",
+      "bytes": 3210410
+    },
+    "group-builtin-regression-other-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "group-builtin-regression-n-v1-results.json": {
+      "sha256": "f7ab8a433f1813c3f3e07b95ed4df8d4b2d888f443e48dabe191be8c36d31a86",
+      "bytes": 684
+    },
+    "group-builtin-regression-basic-v1-results.json": {
+      "sha256": "1c3b506ecda19052700ebf674b944c2aeaf477e4fb1d4fed24dd5df1e537c6da",
+      "bytes": 317
+    },
+    "group-builtin-regression-other-v1-results.json": {
+      "sha256": "b32fd2cde1bedf2a7b870d234502e6975c89db084c8944dc56aefd742c11b682",
+      "bytes": 482
+    },
+    "group-builtin-regression-count-v1-count_builtin_clocks-127.0.0.1_46637-1-observations.json": {
+      "sha256": "e15e3f82d2e39a15bafc1c72c705b87614023def207b808b1a994183193f04ed",
+      "bytes": 2071683
+    },
+    "group-builtin-regression-ranked-v1-results.json": {
+      "sha256": "e40f4845bf1092224885ad09cee4be433f7beaf3010f2422d0007a7a2e84188d",
+      "bytes": 499
+    },
+    "group-builtin-regression-contexts-v1-builtin_runtime_contexts-127.0.0.1_49673-1-observations.json": {
+      "sha256": "8b90523c1c0b70017be1233e4e98a94e421c67413a8ffca6501f0c52c33d835a",
+      "bytes": 1110743
+    },
+    "group-builtin-regression-new-v1-group_builtins-127.0.0.1_43935-1-observations.json": {
+      "sha256": "4f792654843ded8300ad8ad697f1dced0f301cf9cfbde42ab7b38db513851bf4",
+      "bytes": 5540035
+    },
+    "group-builtin-regression-count-v1-count_builtin_clocks-127.0.0.1_46403-1-observations.json": {
+      "sha256": "d0898fc6a5ea1572851f07f085a1406e8354bdbca2b6e6a80b4bdcff7499fada",
+      "bytes": 2071683
+    },
+    "group-builtin-regression-count-v1-results.json": {
+      "sha256": "9eab5a8b8bccd6b0eebf81cf96f870274f5cc9824014eb660a476db7dffb8ee8",
+      "bytes": 96
+    },
+    "group-builtin-regression-contexts-v1-builtin_runtime_contexts-127.0.0.1_35351-1-observations.json": {
+      "sha256": "70c439b861ee8ceb72ec3ac202f241cb4f337447f0c52dd5dccbd88085e3057b",
+      "bytes": 1110743
+    },
+    "group-builtin-regression-contexts-v1-results.json": {
+      "sha256": "18cf8d688eb64855e4f2016b7cd68017942ac3363d3d9bf1eece32f72a718c5e",
+      "bytes": 39
+    },
+    "group-builtin-regression-contexts-v1-result.json": {
+      "sha256": "ae1b14be8c1e04b3e4965a8365983db526682dbe4c08c6c5cd6a6e0c080c943d",
+      "bytes": 91
+    },
+    "group-builtin-regression-contexts-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-regression-count-v1-count_builtin_plans-127.0.0.1_46637-1-observations.json": {
+      "sha256": "6c99c193f1a0d491d9f651ca04ba973c925ada7841774bcbf0de9686bc07bda7",
+      "bytes": 4588471
+    },
+    "group-builtin-regression-new-v1-group_builtins-127.0.0.1_38323-1-observations.json": {
+      "sha256": "6d0ea32ecf00649a78e4cccd278e5a0207374b53cd83df940374c5c78b9ac7f0",
+      "bytes": 5540035
+    },
+    "group-builtin-regression-new-v1-results.json": {
+      "sha256": "3f421f224cff71ff91c4a605c109875aa75f294db0bcaf10a77fd35b9bebac79",
+      "bytes": 82
+    },
+    "group-builtin-regression-new-v1-group_builtin_order-127.0.0.1_43935-1-observations.json": {
+      "sha256": "804b9822eb3f6ccd19b81f33d8d761a18a485299df039663cba25d0cb9b19625",
+      "bytes": 35075
+    },
+    "group-builtin-regression-new-v1-group_builtin_order-127.0.0.1_38323-1-observations.json": {
+      "sha256": "35d2d9b8fe5d75087d9ecbfe840a49869690c8a22d137beacbd55903b6fb7722",
+      "bytes": 35075
+    },
+    "group-builtin-regression-new-v1-result.json": {
+      "sha256": "9570c38bd1e3458d71790e28d6a99617821a26dacbbb0c0ba232341f983af78b",
+      "bytes": 138
+    },
+    "group-builtin-regression-new-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-regression-count-v1-count_builtin_plans-127.0.0.1_46403-1-observations.json": {
+      "sha256": "9426db3f16d2b2a5f479fc49b7ceb76b60d75be7119f9d00a05e052f35fe2dc2",
+      "bytes": 4588471
+    },
+    "group-builtin-regression-count-v1-view_builtin_plans-127.0.0.1_46637-1-observations.json": {
+      "sha256": "ae8c6bf9780a550aff8e619cfcd31bafada102b7e5df76fdd5bd24b58d4b7002",
+      "bytes": 3807547
+    },
+    "group-builtin-node-all-v1_results.json": {
+      "sha256": "6e7c902acec79b178d6e4f5c6cd0c0b4f0f1ffa8d5b778824700ce2386b33f1c",
+      "bytes": 27
+    },
+    "group-builtin-regression-count-v1-view_builtin_plans-127.0.0.1_46403-1-observations.json": {
+      "sha256": "85c0704e137297d9b96c9f22f998b1db218adcbafcab0b7896c2ddd7ea2fb1fe",
+      "bytes": 3807547
+    },
+    "group-builtin-regression-count-v1-result.json": {
+      "sha256": "989cdb561596db5dd2e09464bef695ab93cd4617e08ab859625511df2031749a",
+      "bytes": 153
+    },
+    "group-builtin-regression-count-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-regression-ranked-v1-result.json": {
+      "sha256": "02b8fdaea03fef542185700c8316c84078ef8cf16d735332cd2ff5689f3f3f8c",
+      "bytes": 580
+    },
+    "group-builtin-regression-ranked-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-regression-n-v1-result.json": {
+      "sha256": "c13d2b734e371fb6c5c4e27438e4d980d47388fa66baffffa4be86cf06530a15",
+      "bytes": 781
+    },
+    "group-builtin-regression-n-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-regression-other-v1-result.json": {
+      "sha256": "c2ecb3889869933cc8b12ac4b0f013b73cb0ed376f7855f85df40252e5a95445",
+      "bytes": 562
+    },
+    "group-builtin-regression-other-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-regression-basic-v1-result.json": {
+      "sha256": "c8bb2c62d15523209ffa303f2d9df677ffefeb006c1814d43087def78c4ad880",
+      "bytes": 390
+    },
+    "group-builtin-regression-basic-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "group-builtin-validation-v1.json": {
+      "sha256": "16c0753e794c749d5de1b7de7191c67c31217d315ff4494fa64dfaa3e4f2d470",
+      "bytes": 7811
+    },
+    "group-builtin-promotion-status-retry-v1.json": {
+      "sha256": "9ff0470b6eb0e73b243aa4dee6a95d05f6945d8101234c10fed80bc0d0dc62ce",
+      "bytes": 513
+    },
+    "group-builtin-promotion-v1.json": {
+      "sha256": "d0ddac4a21dc60f5cb309c00dd2dca6d82157e65215ca22827a493ed1d8669b8",
+      "bytes": 9405
+    },
+    "group_builtin_probe_v1.py": {
+      "sha256": "6c612f0a4a0ee3dc2729d653cfdec86e32fda1cc449d035eb3a975ad12650711",
+      "bytes": 4035
+    },
+    "group_builtin_tests_draft_v1.rs": {
+      "sha256": "4af14c98c784b38d7f25a24266d2bdb06116fb83b738601a888edf0ad94d06dc",
+      "bytes": 4945
+    },
+    "group_builtin_order_probe_v1.py": {
+      "sha256": "856eea0eb421cc1c7b1ee9eb91d0ef3f08593b95b7d8d9e9100a13716a060528",
+      "bytes": 3029
+    },
+    "run_group_builtin_reference_v1.py": {
+      "sha256": "2fbd70c9c7ae7b5da8dd2ffb9ae4973fed9995196e9a1c09959c5e36e1f8af31",
+      "bytes": 2821
+    },
+    "run_group_builtin_count_fixed_v1.py": {
+      "sha256": "d6ddfb81af702f8e93e85d7d47e9c7b0bd7e123468b5c7f82b13799577c0ef22",
+      "bytes": 3386
+    },
+    "analyze_group_builtin_v1.py": {
+      "sha256": "0185b9b013a4d895c20f31a42fbc84c34205828cddb77a76dd2539e4c20687b1",
+      "bytes": 1538
+    },
+    "prepare_group_builtin_base_v1.py": {
+      "sha256": "ae86c124c6bf9bf3343d2e51370d1f83f8b390e445075f65b2a650b26198f229",
+      "bytes": 1644
+    },
+    "prepare_group_builtin_fixture_v1.py": {
+      "sha256": "0e33ed16c31e3d2102b595c08db8ba7cb0069d5e029f18d7a16bad0e0c3084c4",
+      "bytes": 1900
+    },
+    "run_group_builtin_prototype_native_v1.py": {
+      "sha256": "398cd43b0793f2b5e1798063d22ae7d7f2a4384680990fb8901c8cbb83219ada",
+      "bytes": 3607
+    },
+    "launch_group_builtin_prototype_native_v1.py": {
+      "sha256": "8d5218fae3aa02a841580a1fde61418ed71e69074befefa38cd9571cefe70fd8",
+      "bytes": 202
+    },
+    "run_group_builtin_order_reference_v1.py": {
+      "sha256": "f77fb5dae25e25bd73ef8c1d65107bed60da293cbbb0a830d2b55afc5010a517",
+      "bytes": 2845
+    },
+    "analyze_group_builtin_order_v1.py": {
+      "sha256": "f86ed56b02aea0b5017203d172f079a687c1843b18332699b84d9520dbe4e9df",
+      "bytes": 617
+    },
+    "run_group_builtin_regression_v1.py": {
+      "sha256": "54da7cbe7a62e275cdac668205d94dec57233ae22b67a1bf85943dceee966dcd",
+      "bytes": 5960
+    },
+    "run_group_builtin_node_all_v1.py": {
+      "sha256": "fcc7d04108c41ae45c087a5ace19ba2e0ba288248eec3ab4e6c8b99a84d8017a",
+      "bytes": 3574
+    },
+    "await_group_builtin_runtime_v1.py": {
+      "sha256": "83f6a0487bd48dabc1ef6deefc7a1ce40170212d8bc7cc4a9afcad50bdc9b721",
+      "bytes": 668
+    },
+    "validate_group_builtin_v1.py": {
+      "sha256": "2fb371a7cb349a322fe1463970534cedbae8c0a40da3b18706d931af3a1becfa",
+      "bytes": 4505
+    },
+    "promote_group_builtin_v1.py": {
+      "sha256": "ca5ef69ab1e6affe5518ed3f541b101debdfa3302862a9d4704a997cf0464ba0",
+      "bytes": 3630
+    },
+    "freeze_group_builtin_v1.py": {
+      "sha256": "3504842f51cb4d0402fcf1db8a9f7eedcdab35ab4e03523b537b47d21fc0b5ff",
+      "bytes": 2621
+    },
+    "commit_group_builtin_host_v1.py": {
+      "sha256": "138ab522af09c1f609a565fab7281b037fb63fcc1fb91b5724c461489065ecc7",
+      "bytes": 1859
+    },
+    "record_group_builtin_commit_host_v1.py": {
+      "sha256": "2ef6aec8a79e80a465393db4afeb0c6ad90343bb9144c7380802f2c382855f30",
+      "bytes": 2580
+    },
+    "finalize_group_builtin_v1.py": {
+      "sha256": "8a8c14a281cef2f3fc2bca4b319bbe7c754b8b82536e00040829b5c65327eee3",
+      "bytes": 6700
+    },
+    "await_group_builtin_metadata_v1.py": {
+      "sha256": "8281877f13c23c4faa3c854b35abda03270b97fac96c6fe40202c923a466c7e4",
+      "bytes": 539
+    },
+    "launch_full_group_builtin_v1.py": {
+      "sha256": "eb10af77f590e44fac19b7937f75a85404e36324abc48ba90913d6d03e17ff96",
+      "bytes": 1186
+    },
+    "run_full_group_builtin_v1.py": {
+      "sha256": "da1970cd5fb08fda898bcd47630f143ade626b7632341faed358dbf3c59c9215",
+      "bytes": 3875
+    },
+    "instrument_full_group_builtin_v1.py": {
+      "sha256": "64379f91fd1e27c97ae97393e60d6e5f356d23bb447a204cc31af9d7dc06d5dd",
+      "bytes": 13731
+    },
+    "verify_full_group_builtin_v1.py": {
+      "sha256": "10703705cfd2d4abf3f91397cf9c4d5883cbef38559d4ce576122efa585c3ada",
+      "bytes": 4558
+    },
+    "await_group_builtin_validation_v1.py": {
+      "sha256": "ef5290eddd958ba6e714ec9f6f63554d00dfce83e49ee855dbdd0df65cf29049",
+      "bytes": 520
+    },
+    "await_group_builtin_validation_v2.py": {
+      "sha256": "5dbd829c7efa4a7279693299d917128c31185270cebed321ee72a811b762af7a",
+      "bytes": 529
+    },
+    "promote_group_builtin_v2.py": {
+      "sha256": "84d16bbe9616cca0ebe5bb82c28074a1f4b441e1dd0d5daa9388f3cffe776a95",
+      "bytes": 3660
+    },
+    "mako-mongodb-group-builtin-prototype-v1": {
+      "sha256": "abff479ed5e3acfe3f817ff5458eb096316ffc2284c5e90e28ccc8e95613999a",
+      "bytes": 95653056
+    },
+    "builtin-runtime-context-preparation-v1.json": {
+      "sha256": "dbe74bb2b04b3f21d74c8bd860200e84014f3d171517a19f842c7d005d74d685",
+      "bytes": 157
+    },
+    "builtin-runtime-context-reference-v1-source.zip": {
+      "sha256": "cf059d5dcfa25162d548224548c20798bf2bab07e7f1828952acd3c436cc351b",
+      "bytes": 2755576
+    },
+    "builtin-runtime-context-baseline-v1-source.zip": {
+      "sha256": "cf059d5dcfa25162d548224548c20798bf2bab07e7f1828952acd3c436cc351b",
+      "bytes": 2755576
+    },
+    "builtin-runtime-context-baseline-v1-inputs.json": {
+      "sha256": "e5e4bdecbc37fed88e7a6d61ebd4f568d222a851bda8d61fc2d92a14e103f656",
+      "bytes": 88574
+    },
+    "builtin-runtime-context-reference-v1-inputs.json": {
+      "sha256": "66b246894118e1cee8005cf26410b7aba852c2f3462ccd74bee678e4335cfa48",
+      "bytes": 88574
+    },
+    "builtin-runtime-context-reference-v1-server.log": {
+      "sha256": "387e8e15e8bae5e5f1ff686f00657fda205d112e07df3d2068056de41c3ad077",
+      "bytes": 3719327
+    },
+    "builtin-runtime-context-reference-v1-observations.json": {
+      "sha256": "8b90523c1c0b70017be1233e4e98a94e421c67413a8ffca6501f0c52c33d835a",
+      "bytes": 1110743
+    },
+    "builtin-runtime-context-reference-v1-result.json": {
+      "sha256": "02928ec6f45028c8f783cb5958d72fbdbf0b6611b99268cb41eae50d36e96e8f",
+      "bytes": 33
+    },
+    "builtin-runtime-context-baseline-v1-native-binding.json": {
+      "sha256": "d08379bf5a8591e8b87222803d135973d732ed0f9d7cf88b3e9ed7a5f1ebbae8",
+      "bytes": 126198
+    },
+    "builtin-runtime-context-baseline-v1-server.log": {
+      "sha256": "0a088185ab5d288ac84d1e64cc38ba78c769a8356ee2b7bcccfde1a094eb1b29",
+      "bytes": 36
+    },
+    "builtin-runtime-context-regression-specs-v1.json": {
+      "sha256": "13ffd9b5a59a86ec368bc17c13577b7a815a329b2db32cd543eb71daf67de83c",
+      "bytes": 432
+    },
+    "builtin-runtime-context-baseline-v1-observations.json": {
+      "sha256": "3b609cdea2903b276f4de461a734fbc0062f9f167cc7993971d1320decfef60e",
+      "bytes": 1120779
+    },
+    "builtin-runtime-context-baseline-v1-result.json": {
+      "sha256": "02928ec6f45028c8f783cb5958d72fbdbf0b6611b99268cb41eae50d36e96e8f",
+      "bytes": 33
+    },
+    "builtin-runtime-context-baseline-v1-analysis.json": {
+      "sha256": "bb3a858c90b6ca3f95ebdfa0af0ac24abdaa129f2e6c9bf2315a765c712e3e75",
+      "bytes": 408099
+    },
+    "builtin-runtime-context-regression-contexts-v2-source.zip": {
+      "sha256": "91c611b65eb3bce6b9c156ba6d64632ffa692422f55d54959107bf5de25363ee",
+      "bytes": 4750313
+    },
+    "builtin-runtime-context-regression-contexts-v2-inputs.json": {
+      "sha256": "9ad477d09528628935b398b4a258f38ca346d46c6b4737d512589205cffe861d",
+      "bytes": 226303
+    },
+    "builtin-runtime-context-regression-contexts-v2-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "builtin-runtime-context-regression-contexts-v2-reference.log": {
+      "sha256": "3892016706db2f144725e038a37b5c39af5331401291fdd32d4655a5a22cf788",
+      "bytes": 3724752
+    },
+    "builtin-runtime-context-regression-contexts-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "builtin-runtime-context-regression-contexts-v2-builtin_runtime_contexts-127.0.0.1_33417-1-observations.json": {
+      "sha256": "8b90523c1c0b70017be1233e4e98a94e421c67413a8ffca6501f0c52c33d835a",
+      "bytes": 1110743
+    },
+    "builtin-runtime-context-regression-contexts-v2-builtin_runtime_contexts-127.0.0.1_45021-1-observations.json": {
+      "sha256": "fb69fcf36e8bd06de81602f7abc30ea203002290939f59284fe8474abbd4b7ba",
+      "bytes": 1110923
+    },
+    "builtin-runtime-context-regression-contexts-v2-builtin_runtime_contexts-failure.txt": {
+      "sha256": "6bf582ebe6b56e8c73d5c0b23457b11ecfa4ff4e8c2d6e9ff2afd1d6d83da465",
+      "bytes": 764
+    },
+    "builtin-runtime-context-regression-contexts-v2-results.json": {
+      "sha256": "d4f98eb9335e74c2204f257ecd634d32b70dc9ce20a30430651cc0b9651046af",
+      "bytes": 39
+    },
+    "builtin-runtime-context-regression-contexts-v2-result.json": {
+      "sha256": "004fe14ced80f310c1d6b084addf2312314e1457d70279803fe5bdecc5deee17",
+      "bytes": 88
+    },
+    "builtin-runtime-context-regression-contexts-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "builtin-runtime-context-candidate-v2-analysis.json": {
+      "sha256": "de374a1dc483c59953ab4d2a5c1cf08f52bab61deb2f8a6d2d32805865b9649a",
+      "bytes": 13770
+    },
+    "builtin_runtime_context_probe_v1.py": {
+      "sha256": "490de68fea9c1bffff7c18eda4647f5430b6b736dbddd17a5695a8a866a0dd8f",
+      "bytes": 4160
+    },
+    "run_builtin_runtime_context_reference_v1.py": {
+      "sha256": "2f600b5d48785d30adb7d6e1fd971f3051fde56084f3eec08df90df97fb79a3a",
+      "bytes": 2861
+    },
+    "run_builtin_runtime_context_baseline_v1.py": {
+      "sha256": "4f63240ffd3c3af0e3ffc9b45cda6e6d002df0661890aa50a11e67a3ba495fbb",
+      "bytes": 3402
+    },
+    "run_builtin_runtime_context_regression_v1.py": {
+      "sha256": "d6efca33f11ca212aee8e55380c494d069c4b080337ff98eecb7dcab2d4d5145",
+      "bytes": 5991
+    },
+    "await_builtin_runtime_context_regression_v1.py": {
+      "sha256": "7a7d94544126dee0102db2e5dabbd4b5dc8f6c02b22abed690faa8cbffc299ce",
+      "bytes": 690
+    },
+    "analyze_builtin_runtime_context_v1.py": {
+      "sha256": "778d7047f9d8c3de9f675d97049a461ddaa1b364726fbdf5015baa21937280df",
+      "bytes": 1498
+    },
+    "analyze_builtin_runtime_context_candidate_v1.py": {
+      "sha256": "69af37b8d6dab77bfa9bb601602dbaf68430adce032cac5ce651b6f49540e9d8",
+      "bytes": 2236
+    },
+    "count-builtin-clock-commit-v2.json": {
+      "sha256": "ffed53a57340888e8f73f6e146b42ca505c0f9157ca025a6112156608d2defd3",
+      "bytes": 1019
+    },
+    "count-builtin-clock-final-source-v2.json": {
+      "sha256": "92889f56d6e83ea3d10d457500f1ae89c88eb8bc7829d72989c431498279a941",
+      "bytes": 206022
+    },
+    "count-builtin-clock-final-source-v2.zip": {
+      "sha256": "4f0dda99da8403a9784a46aa0d6d2bfe829021d67fc2b60a7131d88884733362",
+      "bytes": 13266764
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    }
+  },
+  "source_binding": {
+    "native_manifest": "group-builtin-prototype-native-v1-inputs.json",
+    "post_validation_metadata": {
+      "docs/architecture/mongodb-8-plan.md": {
+        "before": "dfe00ea607dd94acedcc033723723f0b6ba9d6b328fe877becf8cb29ed58fc4e",
+        "after": "3b1839dc51f59afdaa046358ac3636a4fb237ced0e14675b72623f9cfeff266e"
+      },
+      "tests/mongodb/compatibility.json": {
+        "before": "866230bc60efa5ba09c80eebf0808d320d0a4ea04a62daaee40b06c789e8ff0c",
+        "after": "0e45b02f1f356456f83585edcacd13f511399bde14d0bd0ad7f5af42dea74da8"
+      }
+    }
+  },
+  "normalization": "Only reply/cursor envelope field order and nondeterministic cursor identities are canonicalized. BSON values and error codes, names and messages are retained.",
+  "pending": [
+    "Full secondary-index explain output and broader planner behavior remain pending.",
+    "Complete MongoDB 8.0 API compatibility, distributed behavior, security and the final inventory audit remain open."
+  ]
+}

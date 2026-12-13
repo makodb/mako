@@ -2711,3 +2711,7 @@ mod read_preference_tests;
 #[cfg(test)]
 #[path = "count_builtin_tests.rs"]
 mod count_builtin_tests;
+
+#[cfg(test)]
+#[path = "group_builtin_tests.rs"]
+mod group_builtin_tests;

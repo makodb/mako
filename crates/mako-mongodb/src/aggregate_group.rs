@@ -175,6 +175,21 @@ impl Grouping {
         self.classic_required
     }
 
+    /// Native group plans bind system slots before reading their input. Classic
+    /// groups retain evaluation-time errors, including empty-input shortcuts.
+    pub fn validate_native_builtins(&mut self) -> Result<()> {
+        if !self.classic {
+            self.key.validate_native_builtins()?;
+            for spec in &mut self.accumulators {
+                spec.expression.validate_native_builtins()?;
+                if let Some(initializer) = &mut spec.initializer {
+                    initializer.validate_native_builtins()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn require_classic(&mut self, classic: bool) {
         self.classic_required |= classic;
     }

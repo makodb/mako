@@ -7967,3 +7967,33 @@ outside registered coverage, and is the next implementation target. Full API
 compatibility and the inventory audit remain incomplete. The full runner now
 expects 2,030,489 Python checks including 24 safety checks, plus 94 Node scenarios;
 these expectations are not a completed full-suite result.
+
+
+## Native group builtin preparation
+
+Native group plans check unavailable builtin variables before consuming input,
+including existing empty collections and source predicates with a proven empty
+result. Missing namespaces bypass this preparation, and classic group plans keep
+their evaluation-time behavior. Dead branches are optimized before these checks.
+Error priority follows the source predicate, group key, accumulator input and
+initializer order observed in MongoDB 8.0.38.
+
+The registered matrices add 7,920 comparisons: 6,720 group cases, 48 error-priority
+cases and all 1,152 expression-context cases retained at the preceding checkpoint.
+Both native fixtures replay the group and priority cases from fresh state through
+timestamp activation. The 300 group baseline differences and ten context
+differences are repaired in these matrices, with no omitted cases or error fields.
+
+The candidate passes 417 distinct native tests, 102,837 targeted Python
+comparisons, 14 protocol checks and all 94 Node scenarios. Two repeated native
+fixture tests are excluded from that total. Group, accumulator, variable-binding,
+count and view regressions pass, as does Clippy. Earlier checkpoint results remain
+attached to their own executable hashes. Reference captures, baseline failures,
+source bindings and validation records are retained in
+`tests/mongodb/group_builtin_provenance.json`.
+
+The inventory remains at 40 partial commands and 120 pending commands. Full
+MongoDB 8.0 compatibility and the inventory audit remain incomplete. The full
+runner expects 2,038,409 Python checks including 24 safety checks, plus 94 Node
+scenarios; these are registered expectations, not a completed full-suite result.
+Secondary-index explain support remains the next planned feature.
