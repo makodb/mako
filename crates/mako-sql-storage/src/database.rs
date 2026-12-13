@@ -99,6 +99,45 @@ impl Database {
     pub fn auto_vacuum<S: Read>(&self, s: &mut S) -> Result<AutoVacuum, S::Error> {
         Ok(self.header(s)?.auto_vacuum)
     }
+
+    /// Rebuild every live tree, apply format choices and discard free allocation
+    /// units in one private undo mark. Preserve catalog entries, cookies and tree
+    /// identities. The caller owns SQL admission, schema invalidation, permitted
+    /// page-size transitions and completion of the enclosing KV transaction.
+    ///
+    /// `trees` must describe the complete live schema, including the catalog.
+    /// The source integrity check rejects missing, extra or corrupt objects.
+    /// Retained generations remain queued for transactional GC. Validation uses
+    /// the integrity check's reference budget; KV write limits still apply.
+    pub fn vacuum<S: Write>(
+        &self,
+        store: &mut S,
+        trees: &[(i64, Kind)],
+        page_size: u32,
+        auto_vacuum: AutoVacuum,
+        mut compare: impl FnMut(i64, &[u8], &[u8]) -> Result<std::cmp::Ordering, S::Error>,
+    ) -> Result<crate::PageUsage, S::Error> {
+        if !valid_page_size(page_size) {
+            return Err(Error::Invalid("SQLite format page size"));
+        }
+        atomic(store, |store| {
+            self.integrity_check(store, trees, &mut compare, |_, _| Ok(()))?;
+            for &(id, _) in trees {
+                self.tree(id)
+                    .rebuild_unaccounted(store, |a, b| compare(id, a, b))?;
+            }
+            let mut header = self.header(store)?;
+            header.page_size = Some(page_size);
+            header.auto_vacuum = auto_vacuum;
+            self.put_header(store, &header)?;
+            // SQLite permits VACUUM to increase page count beyond the previous
+            // connection ceiling when geometry changes. The frontend refreshes
+            // that ceiling from the resulting image. KV staging limits remain.
+            self.rebase_allocation(store, page_size, crate::MAX_PAGE_COUNT)?;
+            self.page_usage(store)
+        })
+    }
+
     /// Update persistent policy inside the caller's admitted transaction.
     /// SQL owns capability transitions, deferred VACUUM choices and prepare-time
     /// caching. This operation does not reclaim pages or commit the transaction.
@@ -425,7 +464,7 @@ impl Tree {
         // The complete replacement is charged above, including its empty root.
         s.put(&root.object(0, ROOT), &empty).map_err(Error::Backend)
     }
-    fn retire<S: Write>(&self, s: &mut S, root: &Root) -> Result<(), S::Error> {
+    pub(crate) fn retire<S: Write>(&self, s: &mut S, root: &Root) -> Result<(), S::Error> {
         let mut key = self.database.prefix(3);
         key.extend(self.id.to_be_bytes());
         key.extend(root.generation);

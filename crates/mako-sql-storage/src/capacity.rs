@@ -155,6 +155,15 @@ impl Database {
         s: &mut S,
         page_size: u32,
     ) -> Result<(), S::Error> {
+        self.rebase_allocation(s, page_size, s.maximum_pages().min(MAX_PAGE_COUNT))
+    }
+
+    pub(crate) fn rebase_allocation<S: Write>(
+        &self,
+        s: &mut S,
+        page_size: u32,
+        limit: u32,
+    ) -> Result<(), S::Error> {
         let prefix = self.prefix(1);
         let mut after: Option<Vec<u8>> = None;
         let mut used = 0u32;
@@ -184,7 +193,7 @@ impl Database {
                 break;
             }
         }
-        if used > s.maximum_pages().min(MAX_PAGE_COUNT) {
+        if used > limit {
             return Err(Error::Full);
         }
         let current = self.allocation(s)?;

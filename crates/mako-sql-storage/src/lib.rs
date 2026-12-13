@@ -11,6 +11,7 @@ mod codec;
 mod database;
 mod integrity;
 mod payload;
+mod rebuild;
 mod tree;
 
 pub use capacity::{PageUsage, MAX_PAGE_COUNT};
