@@ -48,6 +48,7 @@ mod date_trunc;
 mod fields;
 #[path = "expression_hashed_index.rs"]
 mod hashed_index;
+pub(crate) use hashed_index::key as hashed_index_key;
 #[path = "expression_initializer.rs"]
 mod initializer;
 #[path = "expression_type.rs"]

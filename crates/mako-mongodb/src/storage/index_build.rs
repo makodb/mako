@@ -93,7 +93,7 @@ impl Store {
             let exists = tx.metadata(database, collection, false)?.is_some();
             let normalized = specs
                 .iter()
-                .map(|spec| spec.finish(exists))
+                .map(|spec| spec.finish_catalog(exists))
                 .collect::<Result<Vec<_>>>()?;
             tx.start_indexes(database, collection, &normalized)
         })?;
@@ -197,7 +197,7 @@ impl Store {
                 {
                     // A failed constraint must remove its pending group without
                     // preventing the rest of the database from reopening.
-                    if !matches!(error.code, 11000 | 171 | 115 | 10334 | 276) {
+                    if !matches!(error.code, 11000 | 171 | 115 | 10334 | 276 | 16766) {
                         return Err(error);
                     }
                 }
@@ -311,6 +311,21 @@ impl DocumentTransaction<'_> {
         if existing.len() > before {
             let uuid = Uuid::new();
             for spec in &existing[before..] {
+                crate::index_spec::validate_hashed(spec).map_err(|error| {
+                    if created {
+                        return error;
+                    }
+                    let error = if populated {
+                        let mut context = format!("Caught exception during index builder ((None)) initialization on namespace{database}.{collection} ({}). {} index specs provided. First index spec: ", metadata.uuid, existing.len() - before).into_bytes();
+                        if let Err(error) = crate::bson_diagnostic::document(&mut context, &information[before]) {
+                            return error;
+                        }
+                        error.with_context_bytes(&context)
+                    } else {
+                        error.with_context(&format!("index build on empty collection failed: {uuid}"))
+                    };
+                    error.with_context(&format!("Index build failed: {uuid}: Collection {database}.{collection} ( {} )", metadata.uuid))
+                })?;
                 let index = Index {
                     id: ObjectId::new().bytes(),
                     spec: spec.clone(),
@@ -444,7 +459,17 @@ impl DocumentTransaction<'_> {
             for position in &positions {
                 let index = &metadata.indexes[*position];
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
-                    .insert_secondary(&document, &locator, false)?;
+                    .insert_secondary(&document, &locator, false)
+                    .map_err(|error| {
+                        if error.code == 16766 {
+                            error.with_context(&format!(
+                                "Index build failed: {}: Collection {database}.{collection} ( {} )",
+                                build.uuid, metadata.uuid
+                            ))
+                        } else {
+                            error
+                        }
+                    })?;
             }
             start = exclusive_after(&record);
             after = Some(record);

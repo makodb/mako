@@ -18,6 +18,7 @@ pub(crate) struct Component {
     pub name: bson::FieldName,
     pub logical: Bounds,
     pub descending: bool,
+    pub hashed: bool,
     physical: Bounds,
 }
 
@@ -108,6 +109,7 @@ impl Plan {
                 physical: physical(&logical, descending),
                 logical,
                 descending,
+                hashed: direction.as_str() == Some("hashed"),
             });
         }
         let scan = if components

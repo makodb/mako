@@ -410,6 +410,9 @@ pub(crate) fn index_order(
         else {
             return Ok(None);
         };
+        if field.hashed {
+            return Ok(None);
+        }
         if !paths[position].is_empty() {
             for (bounded, multikey) in plan.components.iter().zip(paths) {
                 if !multikey.is_empty() && bounded.name.split('.').next() == name.split('.').next()

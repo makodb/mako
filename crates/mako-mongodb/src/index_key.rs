@@ -6,6 +6,10 @@ use bson::{Bson, Document};
 use std::collections::BTreeSet;
 mod retained;
 
+#[cfg(test)]
+#[path = "index_key_hashed_tests.rs"]
+mod hashed_tests;
+
 pub(crate) type MultikeyPaths = Vec<BTreeSet<usize>>;
 
 pub(crate) struct Keys {
@@ -15,6 +19,7 @@ pub(crate) struct Keys {
 
 pub(crate) struct Pattern {
     fields: Vec<(Vec<bson::FieldName>, bool)>,
+    hashed: Option<usize>,
     sparse: bool,
     partial: Option<Box<crate::query::Query>>,
 }
@@ -46,6 +51,9 @@ impl Pattern {
             .collect::<Result<_>>()?;
         Ok(Self {
             fields,
+            hashed: key
+                .values()
+                .position(|kind| kind.as_str() == Some("hashed")),
             sparse: spec.get_bool("sparse").unwrap_or(false),
             partial: spec
                 .get_document("partialFilterExpression")
@@ -144,13 +152,17 @@ impl Pattern {
                     return Ok(true);
                 }
                 let mut values = Document::new();
-                for ((path, _), cursor) in self.fields.iter().zip(cursors) {
+                for (field, ((path, _), cursor)) in self.fields.iter().zip(cursors).enumerate() {
                     let Cursor::Value(value) = cursor else {
                         unreachable!("complete index tuple");
                     };
                     values.insert(
                         path.join_names("."),
-                        retained::normalized_nan(value.unwrap_or(&Bson::Null)),
+                        if self.hashed == Some(field) {
+                            crate::expression::hashed_index_key(value.unwrap_or(&Bson::Null))?
+                        } else {
+                            retained::normalized_nan(value.unwrap_or(&Bson::Null))
+                        },
                     );
                 }
                 found = Some(values);
@@ -191,6 +203,13 @@ impl Pattern {
         for (field, cursor) in cursors.iter_mut().enumerate() {
             *cursor = self.resolve(field, *cursor);
             if let Cursor::Array(values, offset) = cursor {
+                if self.hashed.is_some() {
+                    let mut message = b"Error: hashed indexes do not currently support array values. Found array at path: ".to_vec();
+                    message.extend_from_slice(
+                        self.fields[field].0[..*offset].join_names(".").as_bytes(),
+                    );
+                    return Err(Error::from_bytes(16766, "Location16766", message));
+                }
                 paths[field].insert(*offset - 1);
                 let component = &self.fields[field].0[*offset - 1];
                 if let Some((other, previous)) = array {
@@ -228,7 +247,12 @@ impl Pattern {
                 let Cursor::Value(value) = cursor else {
                     unreachable!("all paths have reached a value")
                 };
-                let mut component = crate::ordered_key::encode(value.unwrap_or(&Bson::Null))?;
+                let value = value.unwrap_or(&Bson::Null);
+                let mut component = if self.hashed == Some(field) {
+                    crate::ordered_key::encode(&crate::expression::hashed_index_key(value)?)?
+                } else {
+                    crate::ordered_key::encode(value)?
+                };
                 if self.fields[field].1 {
                     for byte in &mut component {
                         *byte = !*byte;

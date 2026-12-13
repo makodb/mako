@@ -204,6 +204,17 @@ from index_partial_conflict_cases import index_partial_conflicts
 from index_partial_edge_cases import index_partial_edges
 from index_partial_phase_cases import index_partial_phases
 from index_parallel_array_cases import index_parallel_arrays
+from index_hashed_key_cases import index_hashed_key
+from index_hashed_definition_cases import index_hashed_definition
+from index_hashed_unique_cases import index_hashed_unique
+from index_hashed_read_cases import index_hashed_read
+from index_hashed_collision_cases import index_hashed_collision
+from index_hashed_pattern_hint_cases import index_hashed_pattern_hint
+from index_hashed_stored_value_cases import index_hashed_stored_value
+from index_hashed_build_phase_cases import index_hashed_build_phase
+from index_hashed_total_order_cases import index_hashed_total_order
+from index_hashed_restart_cases import index_hashed_restart_suite
+from index_hashed_ttl_cases import index_hashed_ttl
 from index_secondary_sorted_trial_cases import index_secondary_sorted_trials
 from index_secondary_sorted_trial_cache_cases import index_secondary_sorted_trial_cache
 from index_secondary_sorted_trial_replan_cases import index_secondary_sorted_trial_replans
@@ -966,6 +977,8 @@ def main():
                                              results, client, process, wait_ready)
     record_order_count = record_order_suite(target / "debug/mako-mongodb", paths["mongod"],
                                            results, client, process, wait_ready)
+    index_hashed_restart_count = index_hashed_restart_suite(target / "debug/mako-mongodb", paths["mongod"],
+                                                            results, client, process, wait_ready)
     with tempfile.TemporaryDirectory(prefix="mongodb-compat-") as temporary:
         data = Path(temporary) / "reference"
         data.mkdir()
@@ -1120,6 +1133,16 @@ def main():
                                             + index_secondary_sorted_trial_replans(addresses, client)
                                             + index_secondary_sorted_trial_errors(addresses, client)
                                             + index_secondary_sorted_trial_lifetimes(addresses, client))
+                    index_hashed_checks = (index_hashed_key(addresses, client)
+                                            + index_hashed_definition(addresses, client)
+                                            + index_hashed_unique(addresses, client)
+                                            + index_hashed_read(addresses, client)
+                                            + index_hashed_collision(addresses, client)
+                                            + index_hashed_pattern_hint(addresses, client)
+                                            + index_hashed_stored_value(addresses, client)
+                                            + index_hashed_build_phase(addresses, client)
+                                            + index_hashed_total_order(addresses, client)
+                                            + index_hashed_ttl(addresses, client))
                     collection_validation = (collection_validator_options(addresses, client)
                                              + collection_validator_phases(addresses, client)
                                              + collection_validator_writes(addresses, client)
@@ -1953,6 +1976,7 @@ def main():
                               "python_schema_duplicate_cases": schema_duplicate_checks,
                               "python_schema_duplicate_context_cases": schema_duplicate_context_checks,
                               "python_index_partial_cases": index_partial_checks,
+                              "python_index_hashed_cases": index_hashed_checks + index_hashed_restart_count,
                               "python_index_secondary_sorted_trial_cases": index_secondary_sorted_trial_checks,
                               "python_index_secondary_unsorted_trial_cases": index_secondary_unsorted_trial_checks,
                               "python_index_partial_unsorted_trial_cases": index_partial_unsorted_trial_checks,
@@ -2066,7 +2090,7 @@ def main():
                               "python_identifier_trial_resource_cases": identifier_trial_resources,
                               "python_sort_cases": sorts,
                               "python_natural_cases": natural,
-                              "node_driver": "7.7.0", "node_index_secondary_sorted_trial_scenarios": 1, "node_index_secondary_unsorted_trial_scenarios": 1, "node_index_partial_unsorted_trial_scenarios": 1, "node_index_partial_unsorted_scenarios": 1, "node_index_partial_plan_scenarios": 1, "node_index_partial_scenarios": 1, "node_schema_keyword_scenarios": 1, "node_collection_validation_scenarios": 1, "node_index_unique_scenarios": 1, "node_index_modify_scenarios": 1, "node_random_scenarios": 1, "node_view_scenarios": 1, "node_date_arithmetic_scenarios": 1, "node_date_diff_scenarios": 1, "node_date_trunc_scenarios": 1, "node_hashed_index_scenarios": 1, "node_date_to_string_scenarios": 1, "node_date_from_string_scenarios": 1, "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
+                              "node_driver": "7.7.0", "node_index_hashed_scenarios": 1, "node_index_secondary_sorted_trial_scenarios": 1, "node_index_secondary_unsorted_trial_scenarios": 1, "node_index_partial_unsorted_trial_scenarios": 1, "node_index_partial_unsorted_scenarios": 1, "node_index_partial_plan_scenarios": 1, "node_index_partial_scenarios": 1, "node_schema_keyword_scenarios": 1, "node_collection_validation_scenarios": 1, "node_index_unique_scenarios": 1, "node_index_modify_scenarios": 1, "node_random_scenarios": 1, "node_view_scenarios": 1, "node_date_arithmetic_scenarios": 1, "node_date_diff_scenarios": 1, "node_date_trunc_scenarios": 1, "node_hashed_index_scenarios": 1, "node_date_to_string_scenarios": 1, "node_date_from_string_scenarios": 1, "node_date_from_parts_scenarios": 1, "node_date_parts_scenarios": 1, "node_trigonometric_scenarios": 1, "node_count_scenarios": 1, "node_facet_scenarios": 1, "node_logarithm_scenarios": 1, "node_exponential_scenarios": 1, "node_explain_scenarios": 1, "node_index_scenarios": 4, "node_group_scenarios": 35, "node_write_reply_scenarios": 1, "node_find_error_scenarios": 1, "node_automatic_sort_scenarios": 1, "node_automatic_sparse_scenarios": 1, "node_read_collation_scenarios": 1, "node_distinct_scenarios": 1, "node_find_modify_scenarios": 1, "node_bulk_write_scenarios": 1, "node_statement_write_scenarios": 1, "node_write_envelope_scenarios": 1, "node_shared_concern_scenarios": 1, "node_ddl_concern_scenarios": 1, "node_database_listing_scenarios": 1, "node_database_stats_scenarios": 1, "node_collection_stats_scenarios": 1, "node_data_size_scenarios": 1, "node_session_scenarios": 1, "node_transaction_command_scenarios": 1, "node_connection_diagnostic_scenarios": 1, "node_operation_scenarios": 1, "node_read_deadline_scenarios": 1, "node_read_concern_scenarios": 1, "node_read_preference_scenarios": 1, "node_compression_scenarios": 1, "status": "passed",
                               "scope": "protocol, API validation, persistent CRUD subset, query predicates and expressions, projections, sorting, natural scans, pagination, cursor batch parsing and byte limits, concurrent cursor resources, update operators and pipelines, aggregate scans, transforms, filters, count, unwind, sort and group stages with basic, statistical, bounded N, ranked and quantile accumulators, find and aggregation command variables, lexical expression variables, BSON round trips, byte boundaries, identifiers and persistent ordered identifier traversal, hints and shortcut eligibility, database and collection lifecycle, catalog filters and cursors, ready identifier index listings and UUID resolution, typed identifier ranges, sorted and sequential range branch cursors, exact spillable record histories, identifier branch key and document filters, owned merge rows"}
                     (results / "integration.json").write_text(json.dumps(report, indent=2) + "\n")
                     print(json.dumps(report), flush=True)

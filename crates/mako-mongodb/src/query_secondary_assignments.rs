@@ -31,6 +31,7 @@ struct Collector<'a> {
     names: Vec<&'a bson::FieldName>,
     paths: &'a [BTreeSet<usize>],
     sparse: bool,
+    hashed: Option<usize>,
     leaves: Vec<Leaf>,
     seen: BTreeSet<(usize, Option<Vec<usize>>, Vec<u8>)>,
 }
@@ -64,6 +65,9 @@ impl Query {
             names: key.keys().collect(),
             paths,
             sparse: index.spec.get_bool("sparse").unwrap_or(false),
+            hashed: key
+                .values()
+                .position(|kind| kind.as_str() == Some("hashed")),
             leaves: Vec::new(),
             seen: BTreeSet::new(),
         };
@@ -255,9 +259,12 @@ impl Collector<'_> {
                 let multikey = self.paths[field]
                     .iter()
                     .any(|p| scope.as_ref().is_none_or(|scope| *p >= scope.length));
-                if let Some(bounds) =
+                let bounds = if self.hashed == Some(field) {
+                    super::secondary::hashed_condition(value, self.sparse)?
+                } else {
                     super::bounds::secondary_index_condition(value, multikey, self.sparse)?
-                {
+                };
+                if let Some(bounds) = bounds {
                     if let Some(identity) = predicate_identity(value)? {
                         if !self.seen.insert((
                             field,

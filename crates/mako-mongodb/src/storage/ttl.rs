@@ -86,7 +86,10 @@ impl Store {
             let mut targets = VecDeque::new();
             if metadata.database_epoch == tx.database_epoch(database)? {
                 for index in metadata.indexes {
-                    if index.build.is_none() && index.spec.contains_key("expireAfterSeconds") {
+                    if index.build.is_none()
+                        && index.spec.contains_key("expireAfterSeconds")
+                        && !crate::index_spec::hashed(&index.spec)
+                    {
                         targets.push_back(Target {
                             database: database.to_owned(),
                             collection: collection.to_owned(),
@@ -132,7 +135,7 @@ impl DocumentTransaction<'_> {
         let Ok(seconds) = index.spec.get_i32("expireAfterSeconds") else {
             return Ok((0, true));
         };
-        if index.build.is_some() {
+        if index.build.is_some() || crate::index_spec::hashed(&index.spec) {
             return Ok((0, true));
         }
         let Some(cutoff) = now
@@ -198,6 +201,56 @@ fn date_bounds(cutoff: i64, reverse: bool) -> Result<Bounds> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashed_ttl_exclusion_matches_reference_survivors() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let mut count = 0;
+        for line in include_str!("../../tests/fixtures/index_hashed_ttl.hex").lines() {
+            let bytes: Vec<_> = line
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            let fixture = crate::codec::decode(&bytes).unwrap();
+            let name = fixture.get_array("case").unwrap()[0].as_str().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    for document in fixture.get_array("documents").unwrap() {
+                        tx.insert("hashed_ttl", name, document.as_document().unwrap())?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let spec = crate::index_spec::normalize(fixture.get_document("spec").unwrap()).unwrap();
+            store
+                .create_indexes(&mut worker, "hashed_ttl", name, &[spec])
+                .unwrap();
+            drain(&store, &mut worker, fixture.get_i64("now").unwrap());
+            drain(&store, &mut worker, fixture.get_i64("now").unwrap());
+            let mut ids = store
+                .read_transaction(&mut worker, |tx| {
+                    Ok(tx
+                        .scan("hashed_ttl", name, None, 100)?
+                        .into_iter()
+                        .map(|(_, document)| document.get_i32("_id").unwrap())
+                        .collect::<Vec<_>>())
+                })
+                .unwrap();
+            ids.sort();
+            let expected: Vec<_> = fixture
+                .get_array("survivors")
+                .unwrap()
+                .iter()
+                .map(|value| value.as_i32().unwrap())
+                .collect();
+            assert_eq!(ids, expected, "{name}");
+            count += 1;
+        }
+        assert_eq!(count, 6);
+    }
 
     fn date(millis: i64) -> Bson {
         Bson::DateTime(bson::DateTime::from_millis(millis))

@@ -260,6 +260,9 @@ impl Request<'_> {
             .position(|field| field == self.key);
         let exact = query.distinct_secondary_exact(&plan, index)?;
         let covered = field.is_some_and(|field| {
+            if plan.components[field].hashed {
+                return false;
+            }
             if self.empty_query {
                 field == 0
             } else {

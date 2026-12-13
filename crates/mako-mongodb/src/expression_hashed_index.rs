@@ -9,6 +9,15 @@ use bson::{Bson, RawLegacy};
 mod md5;
 use md5::Md5;
 
+pub(crate) fn key(value: &Bson) -> Result<Bson> {
+    let mut digest = Md5::new();
+    digest.update(&0i32.to_le_bytes());
+    scalar(&mut digest, value, None)?;
+    Ok(Bson::Int64(i64::from_le_bytes(
+        digest.finish()[..8].try_into().unwrap(),
+    )))
+}
+
 pub(super) fn evaluate(input: Option<Value>) -> Result<Value> {
     let input = input
         .filter(|value| !value.is_missing())

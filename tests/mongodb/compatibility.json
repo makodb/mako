@@ -73,7 +73,8 @@
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete.",
-        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage."
+        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -554,7 +555,26 @@
         "tests/mongodb/index_secondary_sorted_trial_driver.mjs",
         "tests/mongodb/index_secondary_sorted_trial_provenance.json",
         "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_plans.hex",
-        "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_work.hex"
+        "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_work.hex",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "analyzeShardKey": {
@@ -805,7 +825,26 @@
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "collStats": {
@@ -926,7 +965,8 @@
         "queryable encryption and query-analysis sampling options",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1022,7 +1062,26 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "create": {
@@ -1098,13 +1157,16 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createindexes/",
       "gaps": [
         "remaining multikey and compound range planning, automatic query plans, aggregate/count/distinct hints and numeric array positions",
-        "nonbinary collation, hashed, text, geo, wildcard and remaining index options",
+        "nonbinary collation, text, geo, wildcard and remaining index options; hashed indexes have captured binary-collation support, with full build diagnostics and broader planning still pending",
         "ordinary single-field and partial TTL creation, indexed expiration and collMod duration changes are implemented; time-series/clustered TTL, monitor configuration and metrics, replica-set-state suppression and distributed expiration remain pending",
         "large multikey build/write budgets, memory accounting and full resource limits",
         "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
         "remaining concurrent-build joins, cancellation and failure behavior",
         "authorization, sessions, transactions, replication, quorum and distributed index construction",
-        "Partial ordered indexes have captured creation, membership, unique-write, hinted-read, filter-equivalence, parser and single sorted and bounded unsorted automatic-plan coverage. Remaining automatic consumers, broader implication/cache combinations, raw duplicate specification diagnostics, additional options and specialized index families remain pending."
+        "Partial ordered indexes have captured creation, membership, unique-write, hinted-read, filter-equivalence, parser and single sorted and bounded unsorted automatic-plan coverage. Remaining automatic consumers, broader implication/cache combinations, raw duplicate specification diagnostics, additional options and specialized index families remain pending.",
+        "Nonbinary collation remains unsupported. All 48 locale en definition probes remain discovery evidence; 24 differ and 24 reject an invalid index before applying collation.",
+        "Failed hashed-array builds retain the reference code, name, namespace and causal path. The 143 captured comparisons omit the validated collection-scan progress clause; complete progress diagnostics and natural-order build scans remain pending.",
+        "Full hashed explain output, broader competing-index/cache/write planning, concurrent build/recovery failures and remaining index-family interactions require further auditing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -1213,7 +1275,26 @@
         "tests/mongodb/index_partial_unsorted_driver.mjs",
         "tests/mongodb/index_partial_unsorted_provenance.json",
         "crates/mako-mongodb/src/storage/index_selection_tests.rs",
-        "crates/mako-mongodb/tests/fixtures/index_partial_unsorted_plans.hex"
+        "crates/mako-mongodb/tests/fixtures/index_partial_unsorted_plans.hex",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "createRole": {
@@ -1437,7 +1518,26 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "distinct": {
@@ -1448,7 +1548,8 @@
         "nonbinary collation, remaining view options, time series and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -1533,7 +1634,26 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "drop": {
@@ -1661,7 +1781,26 @@
         "tests/mongodb/automatic_sort_cases.py",
         "tests/mongodb/index_modify_provenance.json",
         "crates/mako-mongodb/src/index_modify.rs",
-        "crates/mako-mongodb/src/storage/index_modify.rs"
+        "crates/mako-mongodb/src/storage/index_modify.rs",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "dropRole": {
@@ -1780,7 +1919,8 @@
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
-        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage."
+        "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2198,7 +2338,26 @@
         "tests/mongodb/index_secondary_sorted_trial_driver.mjs",
         "tests/mongodb/index_secondary_sorted_trial_provenance.json",
         "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_plans.hex",
-        "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_work.hex"
+        "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_work.hex",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "findAndModify": {
@@ -2499,7 +2658,26 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "invalidateUserCache": {
@@ -2777,7 +2955,26 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "listShards": {
@@ -3503,7 +3700,26 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/index_hashed_key_cases.py",
+        "tests/mongodb/index_hashed_definition_cases.py",
+        "tests/mongodb/index_hashed_unique_cases.py",
+        "tests/mongodb/index_hashed_read_cases.py",
+        "tests/mongodb/index_hashed_collision_cases.py",
+        "tests/mongodb/index_hashed_pattern_hint_cases.py",
+        "tests/mongodb/index_hashed_stored_value_cases.py",
+        "tests/mongodb/index_hashed_build_phase_cases.py",
+        "tests/mongodb/index_hashed_total_order_cases.py",
+        "tests/mongodb/index_hashed_restart_cases.py",
+        "tests/mongodb/index_hashed_ttl_cases.py",
+        "tests/mongodb/index_hashed_compare.py",
+        "tests/mongodb/index_hashed_driver.mjs",
+        "tests/mongodb/index_hashed_provenance.json",
+        "crates/mako-mongodb/src/index_key_hashed_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
       ]
     },
     "updateRole": {
@@ -7572,7 +7788,8 @@
     "Single bounded automatic unsorted secondary-index reads pass 1040 new MongoDB 8.0.38 comparisons, 406 distinct native tests, 98196 targeted Python checks and 90 Node scenarios. Identifier sort preservation has a retained regression and repair. Multiple-index and identifier competition, broader planner behavior and other partial-index consumers remain pending. The full registered expectation is 2010010 Python checks including 24 safety checks, not a full-suite pass. Evidence: tests/mongodb/index_partial_unsorted_provenance.json.",
     "Automatic unsorted partial-index multikey alternatives and cache reuse pass 1136 new MongoDB 8.0.38 comparisons, 407 distinct native tests, 41662 targeted Python checks and 91 Node scenarios. The new native fixture contains 48 captured index choices. Broader planner, index and API support remain incomplete. The full registered expectation is 2011146 Python checks including 24 safety checks, not a full-suite pass. Evidence: tests/mongodb/index_partial_unsorted_trial_provenance.json.",
     "Automatic unsorted ordinary and sparse multikey alternatives and cache reuse pass 1832 new MongoDB 8.0.38 comparisons, 408 distinct native tests, 61394 targeted Python checks and 92 Node scenarios. A 32-row native fixture checks index selection and competing-plan counts. Completion and inventory audit remain false. The full registered expectation is 2012978 Python checks including 24 safety checks, not a full-suite pass. Evidence: tests/mongodb/index_secondary_unsorted_trial_provenance.json.",
-    "Sorted ordinary and sparse index alternatives and cache reuse pass 1832 new MongoDB 8.0.38 comparisons, 410 distinct native tests, 75420 targeted Python checks and 93 Node scenarios. Native fixtures add 32 index choices and 24 candidate-work traces. Full compatibility and the inventory audit remain false. The full registered expectation is 2014810 Python checks including 24 safety checks. Evidence: tests/mongodb/index_secondary_sorted_trial_provenance.json."
+    "Sorted ordinary and sparse index alternatives and cache reuse pass 1832 new MongoDB 8.0.38 comparisons, 410 distinct native tests, 75420 targeted Python checks and 93 Node scenarios. Native fixtures add 32 index choices and 24 candidate-work traces. Full compatibility and the inventory audit remain false. The full registered expectation is 2014810 Python checks including 24 safety checks. Evidence: tests/mongodb/index_secondary_sorted_trial_provenance.json.",
+    "Hashed indexes add 6055 registered Python comparisons: 5947 command cases, 96 restart cases and 12 TTL-cycle checks. The candidate passes 414 distinct native tests, 81475 targeted Python checks and 94 Node scenarios. Failed-build progress diagnostics and nonbinary collation remain explicit gaps. Full registered expectations are 2020865 Python checks including 24 safety checks and 94 Node scenarios, not a completed full-suite pass. Evidence: tests/mongodb/index_hashed_provenance.json."
   ],
   "deployment": {
     "local_durable_storage": "partial",

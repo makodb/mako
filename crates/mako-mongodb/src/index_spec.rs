@@ -1,4 +1,4 @@
-//! Validation and catalog normalization for ordinary ordered index definitions.
+//! Validation and catalog normalization for ordered and hashed index definitions.
 //! Index construction and key maintenance are separate from this representation.
 use crate::error::{Error, Result};
 use bson::{doc, Bson, Document};
@@ -6,6 +6,19 @@ use std::cmp::Ordering;
 
 fn cannot_create(message: impl Into<String>) -> Error {
     Error::new(67, "CannotCreateIndex", message)
+}
+
+pub(crate) fn hashed(spec: &Document) -> bool {
+    spec.get_document("key")
+        .is_ok_and(|key| key.values().any(|kind| kind.as_str() == Some("hashed")))
+}
+
+pub(crate) fn hashed_unique() -> Error {
+    Error::new(
+        16764,
+        "Location16764",
+        "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.",
+    )
 }
 
 fn wrong_type(field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized), kind: &str) -> Error {
@@ -69,29 +82,55 @@ fn key_pattern(pattern: &Document) -> Result<()> {
             "index key pattern is empty or exceeds 2048 bytes",
         ));
     }
+    let hashed = pattern
+        .values()
+        .filter(|kind| kind.as_str() == Some("hashed"))
+        .count();
+    if hashed != 0
+        && pattern
+            .values()
+            .filter_map(Bson::as_str)
+            .any(|kind| kind != "hashed")
+    {
+        return Err(cannot_create(
+            "Can't use more than one index plugin for a single index.",
+        ));
+    }
     for (name, direction) in pattern {
         if let Bson::String(plugin) = direction {
-            return Err(
-                if matches!(
-                    plugin.as_str(),
-                    "text" | "2d" | "2dsphere" | "hashed" | "columnstore" | "2dsphere_bucket"
-                ) {
-                    Error::unsupported(format!("{plugin} indexes are not implemented"))
+            if plugin != "hashed" {
+                return Err(
+                    if matches!(
+                        plugin.as_str(),
+                        "text" | "2d" | "2dsphere" | "hashed" | "columnstore" | "2dsphere_bucket"
+                    ) {
+                        Error::unsupported(format!("{plugin} indexes are not implemented"))
+                    } else {
+                        cannot_create(format!("unknown index plugin {plugin}"))
+                    },
+                );
+            }
+        }
+        if direction.as_str() != Some("hashed") {
+            if !numeric(direction) {
+                return Err(cannot_create(if hashed != 0 {
+                    format!("Values in v:2 index key pattern cannot be of type {}. Only numbers > 0, numbers < 0, and strings are allowed.", crate::command::bson_type_name(direction))
                 } else {
-                    cannot_create(format!("unknown index plugin {plugin}"))
-                },
-            );
+                    "index direction must be nonzero numeric".to_owned()
+                }));
+            }
+            // The reference validates directions through BSON numberDouble(),
+            // including underflowing Decimal128 values and signed zero.
+            let as_double = number_double(direction);
+            if as_double.is_nan() || as_double == 0.0 {
+                return Err(cannot_create(if hashed != 0 && as_double == 0.0 {
+                    "Values in the index key pattern cannot be 0."
+                } else {
+                    "index direction cannot be zero or NaN"
+                }));
+            }
         }
-        if !numeric(direction) {
-            return Err(cannot_create("index direction must be nonzero numeric"));
-        }
-        // The reference validates directions through BSON numberDouble(),
-        // including underflowing Decimal128 values and signed zero.
-        let as_double = number_double(direction);
-        if as_double.is_nan() || as_double == 0.0 {
-            return Err(cannot_create("index direction cannot be zero or NaN"));
-        }
-        if name == "$**" || name.ends_with(".$**") {
+        if hashed == 0 && (name == "$**" || name.ends_with(".$**")) {
             return Err(Error::unsupported("wildcard indexes are not implemented"));
         }
         if name == "_fts" || name.contains('\0') {
@@ -109,6 +148,32 @@ fn key_pattern(pattern: &Document) -> Result<()> {
                 ));
             }
         }
+    }
+
+    Ok(())
+}
+
+fn finish_hashed(output: Document) -> Result<Document> {
+    validate_hashed(&output)?;
+    Ok(output)
+}
+
+pub(crate) fn validate_hashed(spec: &Document) -> Result<()> {
+    let pattern = spec.get_document("key").expect("normalized index");
+    let hashed = pattern
+        .values()
+        .filter(|kind| kind.as_str() == Some("hashed"))
+        .count();
+    if hashed != 0 && spec.get_bool("unique").unwrap_or(false) {
+        return Err(hashed_unique());
+    }
+    if hashed > 1 {
+        let mut message = format!(
+            "A maximum of one index field is allowed to be hashed but found {hashed} for 'key' "
+        )
+        .into_bytes();
+        crate::bson_diagnostic::document(&mut message, pattern)?;
+        return Err(Error::from_bytes(31303, "Location31303", message));
     }
     Ok(())
 }
@@ -134,7 +199,10 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
-    finish_partial(input, finish_ttl(input, normalize_base(input)?)?)
+    finish_hashed(finish_partial(
+        input,
+        finish_ttl(input, normalize_base(input)?)?,
+    )?)
 }
 
 /// Envelope and specification syntax are checked before resolving the target.
@@ -159,7 +227,7 @@ impl CommandSpec {
         })
     }
 
-    pub fn finish(&self, collection_exists: bool) -> Result<Document> {
+    pub fn finish_catalog(&self, collection_exists: bool) -> Result<Document> {
         if collection_exists {
             finish_ttl(
                 &self.original,
@@ -171,6 +239,11 @@ impl CommandSpec {
                 finish_ttl(&self.original, self.normalized.clone())?,
             )
         }
+    }
+
+    #[cfg(test)]
+    pub fn finish(&self, collection_exists: bool) -> Result<Document> {
+        finish_hashed(self.finish_catalog(collection_exists)?)
     }
 }
 
@@ -276,10 +349,14 @@ fn normalize_base(input: &Document) -> Result<Document> {
     ];
     for field in input.keys() {
         if !field.as_str().is_some_and(|field| FIELDS.contains(&field)) {
-            return Err(Error::new(
-                197,
-                "InvalidIndexSpecificationOption",
-                format!("unknown index option {field}"),
+            let mut message = format!(
+                "The field '{field}' is not valid for an index specification. Specification: "
+            )
+            .into_bytes();
+            crate::bson_diagnostic::document(&mut message, input)?;
+            return Err(specification_context(
+                input,
+                Error::from_bytes(197, "InvalidIndexSpecificationOption", message),
             ));
         }
     }
@@ -412,7 +489,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
         }
     };
     let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
-    if pattern.len() == 1 && pattern.contains_key("_id") {
+    if pattern.len() == 1 && pattern.contains_key("_id") && !hashed(input) {
         for field in input.keys() {
             if !field.as_str().is_some_and(|field| {
                 ["key", "name", "v", "ns", "_id", "collation"].contains(&field)
@@ -467,6 +544,35 @@ fn normalize_base(input: &Document) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashed_definitions_match_reference() {
+        let mut failures = Vec::new();
+        let mut count = 0;
+        for line in include_str!("../tests/fixtures/index_hashed_specs.tsv").lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            let input = crate::codec::decode(&unhex(fields[1])).unwrap();
+            let actual = match normalize_command(&input) {
+                Ok(spec) => doc! {"spec": spec},
+                Err(error) => error.response(),
+            };
+            let expected = crate::codec::decode(&unhex(fields[2])).unwrap();
+            if crate::codec::encode(&actual).unwrap() != crate::codec::encode(&expected).unwrap() {
+                failures.push(format!(
+                    "{}: input {input:?}; actual {actual:?}; expected {expected:?}",
+                    fields[0]
+                ));
+            }
+            count += 1;
+        }
+        assert_eq!(count, 204);
+        assert!(
+            failures.is_empty(),
+            "{} hashed definition differences:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
 
     fn unhex(text: &str) -> Vec<u8> {
         text.as_bytes()

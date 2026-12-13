@@ -3480,3 +3480,55 @@ Identifier and multiple-index competition, general OR and self-intersection,
 broader compound/merge, cache and resource cases, full explain output and other
 automatic partial-index consumers remain pending. Specialized indexes, nonbinary
 collation and complete MongoDB 8.0 API support are still open.
+
+
+## Hashed indexes with binary collation
+
+Single and compound hashed indexes store MongoDB-compatible signed 64-bit hash
+keys while retaining the original BSON values for document filtering and distinct
+reads. Equality and IN bounds use hashed points; hash collisions always retain
+the original predicate. Hashed components do not provide value-range ordering.
+Captured key-pattern hints include a secondary hashed `_id` index beside `_id_`.
+Sparse and partial membership, key-changing writes and array rejection are
+covered. Arrays along any indexed compound path are rejected; arrays inside a
+whole embedded object are hashed as part of that object.
+
+Unique hashed definitions are rejected. `prepareUnique` can protect hash buckets
+against new collisions, with duplicate admission and conversion error ordering
+matching the captured cases. Hashed TTL metadata is accepted, but the expiration
+worker skips those indexes. Four server starts verify durable keys, membership
+changes, collision-bucket reads, delete/reinsert ordering and rejected arrays.
+Two TTL cycles use expiring ordinary indexes as controls and confirm that hashed
+indexes retain their documents.
+
+The registered matrices add 5,947 command comparisons, 96 restart cases and 12
+TTL-cycle checks. Native fixtures cover 240 key/membership cases, 204 definition
+cases, six TTL definitions and 944 stored-value hashes, including raw BSON.
+The root zero timestamp is excluded from the fixed-hash fixture because insertion
+assigns its value; it remains in the 945-case wire matrix. The tested candidate
+passes 414 distinct native tests, 81,475 targeted Python checks and 94 Node
+scenarios. Totals exclude 15 repeated native tests, 70 repeated protocol checks
+and 24 repeated session-activity checks. Earlier checkpoints retain their other
+results on their own binaries.
+
+Comparisons retain BSON types and embedded field order while canonicalizing
+reply envelopes, generated UUIDs and cursor identities. For reference blocking
+sorts, tied rows may permute only when complete sort keys match, the exact BSON
+document multiset is unchanged and cursor batch shapes agree. Index-satisfied
+sorts are compared exactly, including MongoDB's captured single-hash-bucket
+sort elision. A separate 1,536-case matrix adds unique identifier tie-breakers.
+
+The discovery captures retain 143 failed-array-build differences in collection
+scan progress wording. Registered checks compare their code, name, namespace and
+causal path but omit that validated progress clause. Mako's builder still scans
+identifier order; full natural-order build diagnostics remain pending. All 48
+nonbinary-collation definition probes remain outside registration; 24 differ and
+24 fail earlier index validation. Full hashed explain output, broader planner
+and concurrent-build behavior, other index families and complete MongoDB 8.0
+support remain open. The command inventory stays at 40 partial and 120 pending.
+
+The full runner expects 2,020,865 Python checks including 24 reference-abort
+safety checks, plus 94 Node scenarios. These are registered expectations, not a
+completed full-suite result. Exact source and executable hashes, raw captures,
+retained failures and validation records are recorded in
+`tests/mongodb/index_hashed_provenance.json`.

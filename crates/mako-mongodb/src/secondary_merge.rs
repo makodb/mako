@@ -62,7 +62,7 @@ impl Merge {
         }
         let mut reverse = None;
         for ((path, ascending), field) in sort.fields.iter().zip(&plan.components[prefix..]) {
-            if path.join_names(".") != field.name {
+            if field.hashed || path.join_names(".") != field.name {
                 return None;
             }
             let backwards = *ascending == field.descending;

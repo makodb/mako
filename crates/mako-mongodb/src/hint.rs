@@ -55,7 +55,9 @@ impl Hint {
     pub fn secondary(&self) -> bool {
         match self {
             Self::Index(Bson::String(name)) => name != "_id_",
-            Self::Index(Bson::Document(key)) => key.len() != 1 || !key.contains_key("_id"),
+            Self::Index(Bson::Document(key)) => {
+                key.len() != 1 || !key.contains_key("_id") || key.get_str("_id") == Ok("hashed")
+            }
             _ => false,
         }
     }

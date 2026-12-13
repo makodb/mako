@@ -110,7 +110,8 @@ impl Query {
                             .paths
                             .as_ref()
                             .is_none_or(|paths| !paths[i].is_empty());
-                        condition_exact(condition, multikey, count)
+                        !field.hashed
+                            && condition_exact(condition, multikey, count)
                             && field.logical.intersect(&bounds) == field.logical
                     } else {
                         false
@@ -152,7 +153,7 @@ impl Query {
                     if let (Some(field), Some(bounds)) =
                         (field, super::bounds::secondary_condition(condition, false)?)
                     {
-                        if field.logical.intersect(&bounds) == field.logical {
+                        if !field.hashed && field.logical.intersect(&bounds) == field.logical {
                             Expression::Always(true)
                         } else {
                             value.clone()
@@ -201,6 +202,13 @@ impl Query {
                 .expect("index component"),
             arrays: index.paths.as_ref().map(|paths| &paths[position]),
             sparse: index.spec.get_bool("sparse").unwrap_or(false),
+            hashed: index
+                .spec
+                .get_document("key")
+                .expect("normalized index")
+                .values()
+                .nth(position)
+                .is_some_and(|kind| kind.as_str() == Some("hashed")),
         };
         context.expression(&self.root, "", &None, &mut Vec::new())
     }
@@ -210,6 +218,7 @@ struct Context<'a> {
     field: &'a bson::FieldName,
     arrays: Option<&'a BTreeSet<usize>>,
     sparse: bool,
+    hashed: bool,
 }
 
 impl Context<'_> {
@@ -284,6 +293,10 @@ impl Context<'_> {
                 result
             }
             _ if path != self.field.as_bytes() => Ok(FieldBounds::default()),
+            _ if self.hashed => Ok(FieldBounds {
+                bounds: hashed_condition(value, self.sparse)?,
+                scope: scope.clone(),
+            }),
             Condition::ElemValue(child) => Ok(FieldBounds {
                 bounds: if self.sparse {
                     super::bounds::secondary_index_condition(value, false, true)?
@@ -354,6 +367,38 @@ impl Context<'_> {
         }
         result
     }
+}
+
+pub(super) fn hashed_condition(value: &Condition, sparse: bool) -> Result<Option<Bounds>> {
+    use bson::Bson;
+    let point = |value: &Bson| -> Result<Bounds> {
+        Ok(Bounds::point(crate::ordered_key::encode(
+            &crate::expression::hashed_index_key(value)?,
+        )?))
+    };
+    Ok(match value {
+        Condition::Compare(super::Comparison::Eq, value)
+            if !matches!(value, Bson::Array(_)) && !(sparse && matches!(value, Bson::Null)) =>
+        {
+            Some(point(value)?)
+        }
+        Condition::In(children) => {
+            let mut bounds = Bounds::empty();
+            for child in children {
+                let Some(next) = hashed_condition(child, sparse)? else {
+                    return Ok(None);
+                };
+                bounds = bounds.union(next);
+            }
+            Some(bounds)
+        }
+        Condition::Exists => Some(Bounds::all()),
+        Condition::Not(child) if !sparse && matches!(child.as_ref(), Condition::Exists) => {
+            Some(point(&Bson::Null)?)
+        }
+        Condition::Never => Some(Bounds::empty()),
+        _ => None,
+    })
 }
 
 fn union(children: Vec<FieldBounds>) -> FieldBounds {

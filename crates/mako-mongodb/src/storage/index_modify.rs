@@ -207,6 +207,9 @@ impl DocumentTransaction<'_> {
             if request.dry_run {
                 return Ok(doc! {"ok":1.0});
             }
+            if change.unique == Some(true) && crate::index_spec::hashed(&index.spec) {
+                return Err(crate::index_spec::hashed_unique());
+            }
             if let Some(seconds) = change.expiration {
                 if let Ok(old) = index.spec.get_i32("expireAfterSeconds") {
                     reply.insert("expireAfterSeconds_old", i64::from(old));
