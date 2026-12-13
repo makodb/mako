@@ -47,16 +47,15 @@ remain retained with their corrections. The new C inventory declares all 128
 exported functions. See the [zero-BLOB evidence](../testing/turso-sql/zero-blobs.md).
 
 The next isolated candidate adds 64-bit text bindings and callback results.
-SQLite release/debug references agree on 11,344 bounded and Unicode observations.
-A thirty-observation memory probe exposes retained-binding and destructor timing
-differences after UTF-16 conversion fails. The correction preserves the input in
-the existing binding-owner slot and retains callback input until cleanup. All
-11,467 observations, 18 binding tests and strict binding lint now pass. Callback
-reentry and two-engine native gates remain open.
-Four typed header consumers and 32 sanitizer-enabled fixture runs pass, with
-uninstrumented database libraries. The existing C regression selection has 180
-matching cases and two paused-writer rollback failures. Both failures reproduce
-on the captured 121-patch baseline and remain open. See the
+It preserves UTF-16 input and ownership after failed conversion, and the original
+input view during custom-destructor inspection. It passes 11,803 focused C
+observations, six shared-inspection core tests, 18 binding tests and strict
+binding lint. Nested cleanup and storage add 242 matching observations. Four
+typed header consumers and 150 sanitizer-enabled fixture runs pass, with
+uninstrumented database libraries. The repeated C regression selection retains
+180 matching cases and the same two baseline paused-writer rollback failures.
+Two-engine native qualification is running, including full runtime restart
+checks. The candidate remains isolated. See the
 [text API work and evidence](../testing/turso-sql/text64.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

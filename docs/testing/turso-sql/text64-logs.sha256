@@ -16,3 +16,13 @@ f2c45691cf4d2e0ba21cb84cd312ffa27cc7c5170889cc26ce6a7fa70d5faa6b  logs/sql-text6
 0834a374bc6ffbb8657820c257aff4ad05f9a67e5c5cd6308267631dd3b1b17f  logs/sql-text64-c-quality-01.json
 026543ca127394c072907a7f5584090dbf2dcb88e9f8c7fcb5a85c96ba6d6b7c  logs/sql-text64-c-baseline-01.json
 107bc16fa821b3be71c70226ced249d5e241733ca68c7110edf8fa95326161d3  logs/sql-text64-provider-preparation-01.json
+ee18741a443c5d259e9ab4f1582ba873a4abf8bf14d6d6d6abab3d2a968bcd94  logs/sql-text64-reentry-before-01.json
+8ae602bbb12f96c1bc0e3a6b942deafcc830115cd65f825912c8b0867c883cb0  logs/sql-text64-reentry-inputs-before-01.json
+fb1b939a7969bf48fc94f6dc704b0f8903a04a0218d109c0f9b8e1e0793ca17c  logs/sql-text64-storage-before-01.json
+cf0e55ce4d9765c967edc8fda7db3cbeaa72d8d1473766559ba75676e5cbc383  logs/sql-text64-nested-before-01.json
+f897150968dcd767d3e17f0a3fc0402d763fd6cf55739653c92ee0b92bc11f43  logs/sql-text64-edit-06.json
+055f694c90b69d0568f58b088aa8d4ab0d9ef32e85d314967811e1ede1614f6a  logs/sql-text64-after-05.json
+c373f53f7ee2d8d9189199dc21d86f0b79219ecf60e92a5afc0a9f87911e6e4f  logs/sql-text64-c-quality-02.json
+72f7cdaa1745667d76a8553a4a5c74ca14008f070612f6c626d066bab06c10fb  logs/sql-text64-c-regressions-02.json
+c2f6ab24a816d0d97c61f33f125ff26a3e4048b1ebb0bd44d8e560e4d9e49a1b  logs/sql-text64-edit-07.json
+df4ac66c6dd34a69c885f3a3f57d6a5935bfd16b98320fa1ccd623096a116b0b  logs/sql-text64-provider-edit-01.json

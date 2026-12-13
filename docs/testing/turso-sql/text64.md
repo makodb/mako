@@ -2,8 +2,8 @@
 
 The integrated frontend still lacks `sqlite3_bind_text64` and
 `sqlite3_result_text64`. A separate candidate implements both APIs over the
-qualified 121-patch tree. It is not integrated. Callback reentry checks and
-qualification on both Mako engines remain.
+qualified 121-patch tree. It is not integrated. Callback reentry checks now
+pass; qualification on both Mako engines is running.
 
 SQLite 3.50.4 release and debug builds agree on 10,712 observations covering
 UTF-8, native UTF-16 and both explicit UTF-16 byte orders, lengths, statement
@@ -53,6 +53,31 @@ retain transaction state where SQLite completes rollback. The captured 121-patch
 library reproduces both differences exactly. These remain compatibility failures;
 the selection is not a complete pass. All source hashes remain unchanged.
 
+Successful UTF-16 cleanup exposed another difference: inside the custom input
+destructor, SQLite's expanded SQL still reads the original bytes. The candidate
+had already exposed the converted text. The original eight histories retain
+three differences; forty expanded histories retain twelve. The fix gives SQL
+inspection a temporary view of the original bytes during cleanup, bounded by
+the input length. Nested callbacks preserve their outer views. Execution keeps
+the converted value, and cleanup needs no second input allocation.
+
+That revision passes all 11,803 focused C observations, six shared-inspection
+core tests, 18 binding tests and strict binding lint. Three further nested
+cleanup histories match all 18 observations; their original nine differences
+remain recorded. Eight storage histories match 224 observations for ordinary
+TEXT rows, bound index lookups, savepoints, rollback, table rename and handle
+close/reopen. Four typed C/C++ header consumers and 150 sanitizer-enabled runs
+pass 11,922 observations per implementation. The database libraries remain
+uninstrumented. The repeated 182-case regression selection retains exactly the
+same two baseline rollback failures and no additional differences.
+
+The native provider now includes these 59 bounded C modes and two tests that
+restart both Mako participants after text64 writes, schema changes and rollback.
+The latter exercise both WAL and rollback journal policies. Their execution is
+pending; the standalone close/reopen results do not establish runtime restart
+coverage. A final frontend edit adds Rust reexports for the two C functions and
+maintains the nested and storage fixtures, without changing function bodies.
+
 The behavioral oracle remains pinned to SQLite 3.50.4. Current online
 [binding documentation](https://www.sqlite.org/c3ref/bind_blob.html) and
 [result documentation](https://www.sqlite.org/c3ref/result_blob.html) describe
@@ -64,8 +89,9 @@ The [evidence manifest](text64-logs.sha256) records immutable terminal records
 relative to `/var/tmp/mako-turso-sql-build`. The isolated checkout is
 `/build/turso-text64-draft`, based on tree
 `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. Its latest source record is
-`sql-text64-edit-05.json`; the passing focused run is `sql-text64-after-04.json`.
-A separate native provider now contains 843 hash-verified files from the current
-Mako worktree and links this frontend. Its storage fixtures and execution gates
-are still to be added. The integrated C inventory remains at 128 exported functions. Full SQLite
-compatibility and the earlier corpus, allocation and recovery gaps remain open.
+`sql-text64-edit-07.json`; the focused runtime run is `sql-text64-after-05.json`
+on edit 06, followed by `sql-text64-c-quality-02.json`. Native qualification
+must cover the Rust reexports in edit 07. The provider record is
+`sql-text64-provider-edit-01.json`. The integrated C inventory remains at 128
+exported functions. Full SQLite compatibility and the earlier corpus, allocation
+and recovery gaps remain open.
