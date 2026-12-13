@@ -128,3 +128,4 @@
 0127-sql-preserve-readers-after-writer-rollback.patch
 0128-capi-propagate-collation-errors-and-encode-utf16.patch
 0129-capi-select-collation-registrations-by-encoding.patch
+0130-bind-schema-collations-per-connection.patch

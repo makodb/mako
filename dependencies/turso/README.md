@@ -406,3 +406,15 @@ unused UTF-16 registration changes. The 129-patch series reconstructs
 1,900 core tests with nine existing ignores. Production adapter and C API mock
 tests pass, including the new built-in schema/index regression. Custom schema
 and index collations and native collation qualification remain open.
+
+
+Patch 0130 stores schema collation names without connection callbacks and binds
+private compilation metadata to each connection's registrations. It adds custom
+table/index collations, DDL validation and REINDEX name resolution. The 130-patch
+series reconstructs `88e8c8556dfad784080e0d6483eb2623672bf75c`. All 83 prior
+collation cases and 24 new DDL cases pass through the production adapter mock.
+Four of six connection/reload cases pass; two still require SQLite's persistent
+index disabling after a missing collation. The final source passes 270 logical
+models, twelve frontend C API/model tests, 1,910 core tests with nine existing
+ignores, twenty binding tests and strict binding lint. Native collation
+qualification remains open. See the [schema-collation record](../../docs/testing/turso-sql/collations.md#connection-specific-schema-collations).

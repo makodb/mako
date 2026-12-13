@@ -265,3 +265,21 @@ model-only void entry point. The corrected CI run passes, and the subsequent
 control run also checks all four native wrapper variants. The
 [model evidence manifest](model-development-logs.sha256) records both attempts,
 the model consumers, strict lint, and the complete collation comparison.
+
+
+Patch 0130 uses this same mock runner for all development
+comparisons. Its 83 existing registration/index cases pass, including the twelve
+previously unsupported definitions. Another 24 DDL/REINDEX cases pass. Of six
+new connection/reload cases, four pass and two retain the missing-collation
+index-disabling discrepancy described in the [collation record](collations.md#connection-specific-schema-collations).
+The full 113-case selection runs in 3.59 seconds after compilation. A whole-suite
+run correctly exits with failure for the two open cases. Select
+`--suite schema-collation-ddl` for the 24-case DDL matrix, or
+`--suite collation-index-lifetime` for the fourteen lifetime cases.
+
+The final maintained patch also passes the unchanged 352-case adapter corpus
+slice in 6.00 seconds including process startup. Frontend component tests for
+this checkpoint ran from `/workspace/build_sql/turso`, the same canonical source
+path used by the adapter, to avoid duplicating builds solely because of a second
+checkout path. The editable retained checkout remains `/build/turso-model-support-draft`;
+its committed tree and the installed patch tree are identical.

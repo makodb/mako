@@ -1,9 +1,10 @@
 # Custom collation compatibility
 
-Patches 0128 and 0129 implement callback lifetime, comparison error propagation,
-UTF-16 conversion and separate registrations by encoding. The focused frontend
-checks below pass. Native Mako qualification, custom schema and index collations,
-and missing registration and collation-needed APIs remain open.
+Patches 0128 through 0130 implement callback lifetime, comparison error propagation,
+UTF-16 conversion, separate registrations by encoding and connection-specific
+schema/index collation resolution. The focused checks below pass except for two
+retained missing-collation index-disabling cases. Native Mako qualification and
+missing registration and collation-needed APIs remain open.
 
 The initial comparisons below use the immutable library from
 `sql-writer-callback-after-01.json`, plus pinned SQLite 3.50.4 release and debug
@@ -346,3 +347,65 @@ execution. `sql-capi-model-fixtures-collations-01.json` and its fixture manifest
 preserve every result; these failures are not filtered out of that run. See the
 [model runner](model-development.md#external-c-fixtures-over-the-production-adapter)
 for the supported registration-only command and the complete diagnostic suite.
+
+
+## Connection-specific schema collations
+
+Patch 0130 retains names in loaded schema metadata and binds
+private table and index copies to the preparing connection. Looking at schema
+metadata does not cache a UTF-16 fallback. Compilation selects that fallback
+when a comparison or index cursor needs it. Rowid-table reads that do not
+compare the declared text can proceed without a registration. New table,
+constraint, index and added-column definitions still validate their collation
+names. `REINDEX` resolves application collation names through the connection.
+
+All 83 existing registration and index-lifetime C cases now pass through the
+production SQL adapter over `MemoryBackend`. This includes the twelve cases
+that previously failed at custom schema/index definitions. The first draft
+matched the standalone frontend and model on this selection. Six further DDL
+failures exposed missing validation of table constraints and added columns,
+and missing preparation of UTF-16 WITHOUT ROWID primary keys. Adding REINDEX
+checks produced 22 failing cases in the 24-case DDL matrix before correction;
+all 24 pass after correction.
+
+The new connection fixture checks ordinary tables, secondary indexes and
+WITHOUT ROWID primary keys, with two custom names. It opens a second connection
+without the registration, then registers its own callback, deletes it, closes
+the creator, and reopens the catalog. The ordinary-table and secondary-index
+cases match SQLite, including callback ownership and schema reload. The two
+WITHOUT ROWID cases still differ after a missing-collation planning failure.
+SQLite disables that index until schema reload, even after registration. The
+draft instead makes it usable after registration. The pinned reference's
+`sqlite3KeyInfoOfIndex` sets `bNoQuery` in this situation. This remains required
+compatibility work; the fixtures are not skipped or changed to accept it.
+
+The complete 113-case comparison reports 111 passes and those two failures in
+3.59 seconds of model execution. `sql-schema-collation-model-c-02/manifest.json`
+contains the observations and source/library identities. The production
+adapter's eight Rust cases and six C API/model cases also pass. Native Mako
+collation qualification remains separate.
+
+The failed initial model connection-fixture run used the wrong argument order.
+Its reference modes therefore all parsed as zero, and model opens failed. The
+fixture now validates its mode argument and uses the runner's mode/path order.
+`sql-schema-collation-model-connections-01/setup-error.txt` records that failure;
+its observations are not compatibility evidence. The corrected run is `-02`.
+An earlier adapter build also encountered the known unhashed C-binding artifact
+collision. Rebuilding the binding after switching source paths resolved it;
+no dependency cache was cleared.
+
+The 130-patch series reconstructs
+`88e8c8556dfad784080e0d6483eb2623672bf75c`. The final source passes 270 logical
+model tests, twelve frontend C API/model tests, 1,910 core tests with nine
+existing ignores, twenty binding tests and strict binding Clippy. The core
+and binding tests were run together, so their feature selection differs from
+the earlier standalone 1,900-case core command. The initial compile errors and
+all failed comparisons remain in the evidence records.
+
+The unchanged 352-case production-adapter SQL slice also passes on patch 0130,
+with 5.17 seconds reported by the runner and 6.00 seconds including process
+startup. The patch series verification matches the exported tree. Mainline was
+fetched at this checkpoint; `5f36c3724663a60540a3df29ffc55f6249da082b` was already
+an ancestor, so no merge was required. The [evidence manifest](collations-logs.sha256)
+includes the unsuccessful builds and fixture setup, the before/after comparisons,
+component checks and exported source identities.

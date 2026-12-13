@@ -122,6 +122,21 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+Patch 0130 resolves stored collation names separately for each connection and
+supports custom table, primary-key and secondary-index collations. New DDL still
+rejects unknown names; REINDEX uses the connection's registration. The production
+adapter mock now passes all 83 prior collation cases, including the twelve
+previously unsupported schema/index cases, plus all 24 DDL/REINDEX comparisons.
+The expanded 113-case selection has 111 passes and two retained failures where
+SQLite disables a WITHOUT ROWID index after a missing-collation planning error.
+Implement that connection-local invalid-index state and its schema-reload reset
+next. Then extend attachment/encoding checks before native qualification.
+The maintained frontend tree is `88e8c8556dfad784080e0d6483eb2623672bf75c`.
+It passes 270 logical models, twelve frontend C API/model tests, 1,910 core tests
+with nine existing ignores, twenty binding tests, strict binding lint and all
+fourteen production adapter/C API mock tests. See the
+[schema-collation evidence](../testing/turso-sql/collations.md#connection-specific-schema-collations).
+
 Patch 0129 adds separate C collation registrations for UTF-8, UTF-16LE and
 UTF-16BE, including cached fallback selection, alias invalidation and context
 ownership. Changing an unused encoding preserves built-in table/index behavior.
@@ -130,8 +145,8 @@ All 148 focused C cases match 569 SQLite observations; 270 logical-model,
 core ignores. The production adapter passes eight mock cases and six C API mock
 cases, including a regression that fails on the previous frontend. The patch
 series reconstructs `de2b4e9e3b348b2de20973fccf76192a1b689150`.
-Custom schema/index collations, missing collation registration/needed APIs and
-native collation qualification remain open. See the
+At that checkpoint, custom schema/index collations, missing collation
+registration/needed APIs and native collation qualification remained open. See the
 [collation evidence](../testing/turso-sql/collations.md#separate-registrations-by-encoding).
 
 The last native C inventory has 134 exported functions on both engines.

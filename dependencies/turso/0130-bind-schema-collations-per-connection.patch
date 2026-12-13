@@ -1,0 +1,835 @@
+diff --git a/bindings/c/src/collation.rs b/bindings/c/src/collation.rs
+index 0b48c3b2127d953554141bda8536bdef3c797b0b..3558b0247af17218bc67508851b9dd50572f6f06 100644
+--- a/bindings/c/src/collation.rs
++++ b/bindings/c/src/collation.rs
+@@ -258,14 +258,21 @@ fn normalize_encoding(encoding: u8) -> Option<u8> {
+     }
+ }
+ 
+-unsafe fn prepare_family(context: usize, registered: TextCollation) -> Option<TextCollation> {
++unsafe fn prepare_family(
++    context: usize,
++    registered: TextCollation,
++    use_comparison: bool,
++) -> Option<TextCollation> {
+     let family = unsafe { &*(context as *const Family) };
+-    if !family.prepare() {
++    if use_comparison && !family.prepare() {
+         return None;
+     }
+-    let selected = family.active(0).expect("prepared collation has a callback");
+-    // An untouched UTF8 built-in must keep its schema and index encoding.
+-    // A UTF16 fallback still needs the bridge's argument conversion.
++    // Inspecting a schema must not synthesize UTF8 from a UTF16 registration.
++    // SQLite chooses and caches that fallback only when comparison is needed.
++    let selected = family
++        .active(0)
++        .or_else(|| family.active(2))
++        .or_else(|| family.active(1))?;
+     if selected.encoding == 1 {
+         if let Some(builtin) = selected.builtin {
+             return Some(builtin);
+diff --git a/bindings/c/tests/sqlite3_collation_schema_ddl_tests.c b/bindings/c/tests/sqlite3_collation_schema_ddl_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e45255a49eaa1e304139095f47c67532eef2cb80
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_schema_ddl_tests.c
+@@ -0,0 +1,52 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++static int compare(void *arg, int na, const void *a, int nb, const void *b) {
++    (void)arg;
++    int n = na < nb ? na : nb;
++    int cmp = n ? memcmp(a, b, (size_t)n) : 0;
++    return cmp ? cmp : (na > nb) - (na < nb);
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int kind, encoding;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d%c", &kind, &encoding, &extra) == 2);
++    assert(kind >= 0 && kind < 6 && encoding >= 0 && encoding <= 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    if (kind == 3) assert(sqlite3_exec(db, "CREATE TABLE t(id)", NULL, NULL, NULL) == SQLITE_OK);
++    if (kind == 4) assert(sqlite3_exec(db, "CREATE TABLE t(v)", NULL, NULL, NULL) == SQLITE_OK);
++    if (encoding) assert(sqlite3_create_collation_v2(db, "app_order", encoding, NULL, compare, NULL) == SQLITE_OK);
++    const char *sql[] = {
++        "CREATE TABLE t(v TEXT COLLATE app_order)",
++        "CREATE TABLE t(v TEXT, UNIQUE(v COLLATE app_order))",
++        "CREATE TABLE t(v TEXT, PRIMARY KEY(v COLLATE app_order))",
++        "ALTER TABLE t ADD COLUMN v TEXT COLLATE app_order",
++        "CREATE INDEX ix ON t(v COLLATE app_order)",
++        "CREATE TABLE t(v TEXT, PRIMARY KEY(v COLLATE app_order)) WITHOUT ROWID"
++    };
++    int rc = sqlite3_exec(db, sql[kind], NULL, NULL, NULL);
++    printf("{\"stage\":\"ddl\",\"rc\":%d}\n", rc);
++    int write = -1, reindex = -1, prepare = -1, step = -1, rows = 0, hash = 0;
++    if (rc == SQLITE_OK) {
++        write = sqlite3_exec(db, "INSERT INTO t(v) VALUES('b'),('a'),('c')", NULL, NULL, NULL);
++        reindex = sqlite3_exec(db, "REINDEX app_order", NULL, NULL, NULL);
++        sqlite3_stmt *stmt = NULL;
++        prepare = sqlite3_prepare_v2(db, "SELECT v FROM t ORDER BY v COLLATE app_order", -1, &stmt, NULL);
++        if (prepare == SQLITE_OK) {
++            while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++                assert(++rows < 10);
++                const unsigned char *text = sqlite3_column_text(stmt, 0);
++                assert(text);
++                hash = (hash * 31 + text[0]) % 100000;
++            }
++        }
++        sqlite3_finalize(stmt);
++    }
++    printf("{\"stage\":\"use\",\"write\":%d,\"reindex\":%d,\"prepare\":%d,\"step\":%d,\"rows\":%d,\"hash\":%d}\n", write, reindex, prepare, step, rows, hash);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_schema_collation_tests.c b/bindings/c/tests/sqlite3_schema_collation_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..772865fc2f16fb03a87387acc55c51977f4f393e
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_schema_collation_tests.c
+@@ -0,0 +1,86 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++struct owner { int alive, calls, stale; };
++static int compare(void *arg, int na, const void *a, int nb, const void *b) {
++    struct owner *owner = arg;
++    ++owner->calls;
++    if (!owner->alive) ++owner->stale;
++    int n = na < nb ? na : nb;
++    int cmp = n ? memcmp(a, b, (size_t)n) : 0;
++    return cmp ? cmp : (na > nb) - (na < nb);
++}
++static void destroy(void *arg) { ((struct owner *)arg)->alive = 0; }
++static void registration(sqlite3 *db, const char *name, struct owner *owner) {
++    assert(sqlite3_create_collation_v2(db, name, SQLITE_UTF8, owner,
++        owner ? compare : NULL, owner ? destroy : NULL) == SQLITE_OK);
++}
++static void exec_ok(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++static void query(sqlite3 *db, const char *stage, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
++    if (rc != SQLITE_OK) fprintf(stderr, "%s: %d %s\n", stage, rc, sqlite3_errmsg(db));
++    int step = rc, rows = 0, hash = 0;
++    if (rc == SQLITE_OK) {
++        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++            assert(++rows < 100);
++            const unsigned char *text = sqlite3_column_text(stmt, 0);
++            hash = (hash * 31 + (text ? text[0] : 0)) % 100000;
++        }
++    }
++    sqlite3_finalize(stmt);
++    printf("{\"stage\":\"%s\",\"prepare\":%d,\"step\":%d,\"rows\":%d,\"hash\":%d}\n",
++        stage, rc, step, rows, hash);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    char *end = NULL;
++    int mode = (int)strtol(argv[1], &end, 10), kind = mode % 3;
++    assert(end != argv[1] && *end == 0);
++    assert(mode >= 0 && mode < 6);
++    const char *name = mode < 3 ? "app_order" : "owner";
++    sqlite3 *a = NULL, *b = NULL, *c = NULL;
++    struct owner first = {1,0,0}, second = {1,0,0}, third = {1,0,0}, fourth = {1,0,0};
++    assert(sqlite3_open(argv[2], &a) == SQLITE_OK);
++    registration(a, name, &first);
++    char sql[256];
++    snprintf(sql, sizeof(sql), kind == 2
++        ? "CREATE TABLE t(v TEXT COLLATE %s PRIMARY KEY) WITHOUT ROWID"
++        : "CREATE TABLE t(v TEXT COLLATE %s)", name);
++    exec_ok(a, sql);
++    if (kind == 1) exec_ok(a, "CREATE INDEX ix ON t(v)");
++    exec_ok(a, "INSERT INTO t VALUES('b'),('a'),('c')");
++    assert(sqlite3_open(argv[2], &b) == SQLITE_OK);
++    query(b, "missing_scan", kind == 2 ? "SELECT v FROM t" : "SELECT v FROM t ORDER BY rowid");
++    query(b, "missing_count", "SELECT count(*) FROM t");
++    query(b, "missing_sort", "SELECT v FROM t ORDER BY v");
++    query(b, "missing_filter", "SELECT v FROM t WHERE v='b'");
++    query(b, "missing_schema", "SELECT name FROM sqlite_schema ORDER BY name");
++    registration(b, name, &second);
++    first.calls = second.calls = 0;
++    query(b, "registered_filter", "SELECT v FROM t WHERE v>='b' ORDER BY v");
++    printf("{\"stage\":\"connection_owner\",\"other_used\":%d,\"own_used\":%d}\n", first.calls != 0, second.calls != 0);
++    registration(b, name, NULL);
++    query(b, "deleted_sort", "SELECT v FROM t ORDER BY v");
++    assert(sqlite3_close(a) == SQLITE_OK);
++    registration(b, name, &third);
++    query(b, "creator_closed", "SELECT v FROM t WHERE v>='b' ORDER BY v");
++    assert(sqlite3_close(b) == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &c) == SQLITE_OK);
++    query(c, "reopen_missing_sort", "SELECT v FROM t ORDER BY v");
++    registration(c, name, &fourth);
++    query(c, "reopen_registered", "SELECT v FROM t WHERE v>='b' ORDER BY v");
++    assert(sqlite3_close(c) == SQLITE_OK);
++    printf("{\"stage\":\"owners\",\"alive\":%d,\"stale\":%d,\"third_used\":%d,\"fourth_used\":%d}\n",
++        first.alive+second.alive+third.alive+fourth.alive,
++        first.stale+second.stale+third.stale+fourth.stale, third.calls != 0, fourth.calls != 0);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index 455ced6f83e7f7d9b704840809393efca055d2f7..23a8f8cc47ccd8f049304111579b39dbbe87cc4e 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -6245,12 +6245,29 @@ impl SymbolTable {
+             .is_some_and(|f| f.is_sqlite_constant())
+     }
+ 
++    /// Resolve schema metadata without selecting an encoding fallback. An
++    /// unavailable registration stays a name until a comparison requires it.
++    pub(crate) fn schema_collation(&self, collation: TextCollation) -> Result<TextCollation> {
++        let name = collation.name();
++        let Some(external) = self.collations.get(&crate::util::normalize_ident(&name)) else {
++            return Ok(collation);
++        };
++        if let Some(prepare) = external.prepare {
++            return match unsafe { prepare(external.context, external.collation, false) } {
++                Some(selected) => Ok(selected),
++                None => TextCollation::unresolved_name(&name),
++            };
++        }
++        Ok(external.collation)
++    }
++
+     pub fn resolve_collation(&self, name: &str) -> Result<Option<TextCollation>> {
+         let Some(external) = self.collations.get(&crate::util::normalize_ident(name)) else {
+             return Ok(None);
+         };
+         let collation = if let Some(prepare) = external.prepare {
+-            let Some(collation) = (unsafe { prepare(external.context, external.collation) }) else {
++            let Some(collation) = (unsafe { prepare(external.context, external.collation, true) })
++            else {
+                 crate::bail_parse_error!("no such collation sequence: {name}");
+             };
+             collation
+diff --git a/core/function.rs b/core/function.rs
+index 9831ccc4554b5c302af8ff9b400c5297e96b3e79..0e4707e809458cb04975ffee322ea4991d0c2ded 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -22,9 +22,13 @@ pub type ContextCollationFunction = unsafe extern "C" fn(
+ pub type FallibleCollationFunction =
+     unsafe fn(context: usize, left: &[u8], right: &[u8]) -> crate::Result<std::cmp::Ordering>;
+ 
+-/// Select a registered or built-in implementation during preparation.
+-pub type CollationPrepareFunction =
+-    unsafe fn(context: usize, registered: TextCollation) -> Option<TextCollation>;
++/// Select a registered or built-in implementation. A false use_comparison
++/// inspects metadata without caching an encoding fallback.
++pub type CollationPrepareFunction = unsafe fn(
++    context: usize,
++    registered: TextCollation,
++    use_comparison: bool,
++) -> Option<TextCollation>;
+ 
+ pub enum CollationCallback {
+     External(ContextCollationFunction),
+diff --git a/core/schema.rs b/core/schema.rs
+index dfb4f37666e6abac656996b3fd76910cbab4b37f..f6a9b953eca1e29ab4614a7c91b28cc313573888 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -5508,6 +5508,69 @@ impl TryClone for Index {
+     }
+ }
+ 
++impl Schema {
++    /// A statement owns these copies. Shared catalog entries retain names and
++    /// never retain the callbacks of the connection that last loaded them.
++    pub(crate) fn bind_collations(&self, symbols: &SymbolTable) -> Result<Self> {
++        let mut schema = self.try_clone()?;
++        for namespace in schema.namespaces.values_mut() {
++            for entry in namespace.tables.values_mut() {
++                if let Table::BTree(table) = entry.as_ref() {
++                    let mut table = table.as_ref().try_clone()?;
++                    table.bind_collations(symbols)?;
++                    *entry = Arc::new(Table::BTree(Arc::new(table)));
++                }
++            }
++            for indexes in namespace.indexes.values_mut() {
++                for entry in indexes {
++                    let mut index = entry.as_ref().try_clone()?;
++                    index.bind_collations(symbols)?;
++                    *entry = Arc::new(index);
++                }
++            }
++        }
++        Ok(schema)
++    }
++}
++
++impl BTreeTable {
++    pub(crate) fn bind_collations(&mut self, symbols: &SymbolTable) -> Result<()> {
++        for column in &mut self.columns {
++            let collation = column.collation.unwrap_or(TextCollation::Binary);
++            let bound = symbols.schema_collation(collation)?;
++            if bound != collation {
++                column.collation = Some(bound);
++            }
++        }
++        for set in &mut self.unique_sets {
++            for column in &mut set.columns {
++                if let Some(collation) = column.collation {
++                    column.collation = Some(symbols.schema_collation(collation)?);
++                }
++            }
++        }
++        Ok(())
++    }
++}
++
++impl Index {
++    pub(crate) fn bind_collations(&mut self, symbols: &SymbolTable) -> Result<()> {
++        for column in self.columns.iter_mut().chain(
++            self.primary_key
++                .iter_mut()
++                .flat_map(|key| key.auxiliary.iter_mut()),
++        ) {
++            if let CollationSeq::Text(collation) = column.collation {
++                column.collation = CollationSeq::Text(symbols.schema_collation(collation)?);
++            }
++            if let Some(collation) = column.explicit_collation {
++                column.explicit_collation = Some(symbols.schema_collation(collation)?);
++            }
++        }
++        Ok(())
++    }
++}
++
+ impl TryClone for Schema {
+     /// The copy shares the tables, indexes, views and triggers with `self`,
+     /// because they are behind an `Arc`. Code that changes one of them in a
+@@ -7126,13 +7189,10 @@ fn push_collation(sql: &mut String, collation: Option<TextCollation>) {
+         TextCollation::Binary => sql.push_str(" COLLATE BINARY"),
+         TextCollation::NoCase => sql.push_str(" COLLATE NOCASE"),
+         TextCollation::Rtrim => sql.push_str(" COLLATE RTRIM"),
+-        TextCollation::Locale(_) => {
++        TextCollation::Locale(_) | TextCollation::Custom(_) | TextCollation::Named(_) => {
+             sql.push_str(" COLLATE ");
+             sql.push_str(&quote_ident(&collation.name()));
+         }
+-        TextCollation::Custom(_) => {
+-            // Custom collation is not allowed in schema definitions
+-        }
+     };
+ }
+ 
+@@ -7796,12 +7856,7 @@ pub(crate) fn validate_generated_expr(expr: &Expr) -> Result<()> {
+ fn constraint_column_collation(expr: &Expr) -> Result<(&Expr, Option<TextCollation>)> {
+     match expr {
+         Expr::Collate(inner, collation_name) => {
+-            let collation_seq = TextCollation::new(collation_name.as_str())?;
+-            if collation_seq.is_custom() {
+-                crate::bail_parse_error!(
+-                    "custom collations are not supported in schema definitions"
+-                );
+-            }
++            let collation_seq = TextCollation::from_schema_name(collation_name.as_str())?;
+             Ok((inner.as_ref(), Some(collation_seq)))
+         }
+         _ => Ok((expr, None)),
+@@ -8155,12 +8210,8 @@ pub fn create_table(
+                             })?;
+                         }
+                         ast::ColumnConstraint::Collate { ref collation_name } => {
+-                            let collation_seq = TextCollation::new(collation_name.as_str())?;
+-                            if collation_seq.is_custom() {
+-                                crate::bail_parse_error!(
+-                                    "custom collations are not supported in schema definitions"
+-                                );
+-                            }
++                            let collation_seq =
++                                TextCollation::from_schema_name(collation_name.as_str())?;
+                             collation = Some(collation_seq);
+                         }
+                         ast::ColumnConstraint::ForeignKey { .. } => {
+@@ -8998,12 +9049,7 @@ impl Column {
+                     );
+                 }
+                 ast::ColumnConstraint::Collate { collation_name } => {
+-                    let collation_seq = TextCollation::new(collation_name.as_str())?;
+-                    if collation_seq.is_custom() {
+-                        crate::bail_parse_error!(
+-                            "custom collations are not supported in schema definitions"
+-                        );
+-                    }
++                    let collation_seq = TextCollation::from_schema_name(collation_name.as_str())?;
+                     collation.replace(collation_seq);
+                 }
+                 ast::ColumnConstraint::Generated { expr, typ, .. } => {
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index d11a1ef31476c5f99b80b82b2a296f76cf55a6ce..99d74525d06292a32d91a3e86bf6c6a43abee837 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -1104,8 +1104,14 @@ pub fn translate_alter_table(
+                 }
+             }
+             for c in &col_def.constraints {
+-                if let ast::ColumnConstraint::Default(expr) = &c.constraint {
+-                    validate_default_expr(expr, &col_def)?;
++                match &c.constraint {
++                    ast::ColumnConstraint::Default(expr) => validate_default_expr(expr, &col_def)?,
++                    ast::ColumnConstraint::Collate { collation_name } => {
++                        resolver
++                            .catalog
++                            .resolve_collation(collation_name.as_str())?;
++                    }
++                    _ => {}
+                 }
+             }
+             let constraints = col_def.constraints.clone();
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index 0b74e7efcedfdf6e1630f907ea9fddc45efbf38c..8d224bba8613f283a4f0547f961137cce440511b 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -38,6 +38,7 @@ impl Drop for ExpressionBudgetScope<'_> {
+ 
+ pub(crate) struct CatalogContext<'a> {
+     schema: &'a Schema,
++    bound_schema: Option<Arc<Schema>>,
+     database_schemas: &'a RwLock<HashMap<usize, Arc<Schema>>>,
+     temp_database: &'a RwLock<Option<crate::connection::TempDatabase>>,
+     attached_databases: &'a RwLock<DatabaseCatalog>,
+@@ -112,6 +113,7 @@ impl<'a> CatalogContext<'a> {
+         let has_temp_schema = temp_database.read().is_some();
+         Self {
+             schema,
++            bound_schema: None,
+             database_schemas,
+             temp_database,
+             attached_databases,
+@@ -137,11 +139,12 @@ impl<'a> CatalogContext<'a> {
+     pub(crate) fn fork(&self) -> Self {
+         Self {
+             schema: self.schema,
++            bound_schema: self.bound_schema.clone(),
+             database_schemas: self.database_schemas,
+             temp_database: self.temp_database,
+             attached_databases: self.attached_databases,
+             qualifiers: self.qualifiers,
+-            non_main_schema_cache: RefCell::new(HashMap::default()),
++            non_main_schema_cache: RefCell::new(self.non_main_schema_cache.borrow().clone()),
+             symbol_table: self.symbol_table,
+             enable_custom_types: self.enable_custom_types,
+             trusted_schema: self.trusted_schema,
+@@ -156,7 +159,33 @@ impl<'a> CatalogContext<'a> {
+     }
+ 
+     pub fn schema(&self) -> &Schema {
+-        self.schema
++        self.bound_schema.as_deref().unwrap_or(self.schema)
++    }
++
++    pub(crate) fn bind_schema_collations(&mut self) -> Result<()> {
++        // With no registrations the shared names are already the right metadata.
++        if self.symbol_table.collations.is_empty() {
++            return Ok(());
++        }
++        self.bound_schema = Some(Arc::new(self.schema.bind_collations(self.symbol_table)?));
++        let mut ids: Vec<_> = self
++            .attached_databases
++            .read()
++            .index_to_data
++            .keys()
++            .copied()
++            .collect();
++        if self.has_temp_schema {
++            ids.push(crate::TEMP_DB_ID);
++        }
++        for id in ids {
++            let schema = self.cached_non_main_schema(id);
++            let bound = schema.bind_collations(self.symbol_table)?;
++            self.non_main_schema_cache
++                .borrow_mut()
++                .insert(id, Arc::new(bound));
++        }
++        Ok(())
+     }
+ 
+     /// Restore the caller's origin after planning a view or CTE, including on
+@@ -384,7 +413,7 @@ impl<'a> CatalogContext<'a> {
+     /// Access schema for a database using a closure pattern to avoid cloning
+     pub(crate) fn with_schema<T>(&self, database_id: usize, f: impl FnOnce(&Schema) -> T) -> T {
+         match database_id {
+-            crate::MAIN_DB_ID => f(self.schema),
++            crate::MAIN_DB_ID => f(self.schema()),
+             _ => {
+                 let schema = self.cached_non_main_schema(database_id);
+                 f(&schema)
+diff --git a/core/translate/collate.rs b/core/translate/collate.rs
+index 4a7879c7e3bde4e1d0dc770abd3b057997956cf0..d544524f166718394286564a17fe02929abb346e 100644
+--- a/core/translate/collate.rs
++++ b/core/translate/collate.rs
+@@ -55,6 +55,8 @@ pub enum TextCollation {
+     /// number in [CUSTOM_COLLATIONS]. Two registrations of the same name get
+     /// different numbers.
+     Custom(u32),
++    /// A name loaded from schema SQL, without a connection or callback.
++    Named(u32),
+ }
+ 
+ /// Every registered custom collation, by its number in [CollationSeq::Custom].
+@@ -106,7 +108,9 @@ impl CollationSeq {
+             Self::Text(TextCollation::NoCase) => 2,
+             Self::Text(TextCollation::Rtrim) => 3,
+             Self::Text(TextCollation::Locale(id)) => id.to_bits(),
+-            Self::Text(TextCollation::Custom(_)) => Self::NO_COLLATION_BITS,
++            Self::Text(TextCollation::Custom(_) | TextCollation::Named(_)) => {
++                Self::NO_COLLATION_BITS
++            }
+             Self::Type(ordering) => Self::FIRST_TYPE_ORDERING_BITS + ordering as u16,
+         }
+     }
+@@ -156,7 +160,10 @@ impl CollationSeq {
+     /// queries that compare with one must not use a hash table.
+     #[inline]
+     pub const fn can_hash(self) -> bool {
+-        !self.is_custom()
++        !matches!(
++            self,
++            Self::Text(TextCollation::Custom(_) | TextCollation::Named(_))
++        )
+     }
+ 
+     pub fn name(self) -> String {
+@@ -236,7 +243,54 @@ impl CollationSeq {
+     }
+ }
+ 
++// Like the locale registry, this registry interns names only. It never owns an
++// application callback. Stored schemas can therefore outlive every connection.
++static SCHEMA_COLLATION_NAMES: LazyLock<RwLock<Vec<String>>> =
++    LazyLock::new(|| RwLock::new(Vec::new()));
++
+ impl TextCollation {
++    /// Load a schema name without consulting connection registrations. Missing
++    /// registrations are errors only when a statement needs a comparison.
++    pub(crate) fn from_schema_name(name: &str) -> Result<Self> {
++        match Self::new(name) {
++            Ok(collation) => return Ok(collation),
++            Err(LimboError::ParseError(_)) => {}
++            Err(error) => return Err(error),
++        }
++        Self::unresolved_name(name)
++    }
++
++    pub(crate) fn unresolved_name(name: &str) -> Result<Self> {
++        let name = crate::util::normalize_ident(name);
++        let mut names = SCHEMA_COLLATION_NAMES.write();
++        if let Some(number) = names.iter().position(|entry| entry == &name) {
++            return Ok(Self::Named(number as u32));
++        }
++        let number = u32::try_from(names.len()).map_err(|_| LimboError::TooBig)?;
++        names.try_reserve(1)?;
++        names.push(name);
++        Ok(Self::Named(number))
++    }
++
++    /// Prepare a comparison after planning has decided which collations it uses.
++    pub(crate) fn prepare_comparison(self) -> Result<()> {
++        match self {
++            Self::Named(_) => {
++                crate::bail_parse_error!("no such collation sequence: {}", self.name())
++            }
++            Self::Custom(number) => {
++                let external = custom_collation(number);
++                if let Some(prepare) = external.prepare {
++                    if unsafe { prepare(external.context, self, true) }.is_none() {
++                        crate::bail_parse_error!("no such collation sequence: {}", external.name);
++                    }
++                }
++            }
++            _ => {}
++        }
++        Ok(())
++    }
++
+     /// Gives a new custom collation a number and returns the
+     /// [ExternalCollation] that `new_external` makes for it. Comparisons with
+     /// the collation call that ExternalCollation's callback.
+@@ -286,6 +340,7 @@ impl TextCollation {
+             Self::Rtrim => "RTrim".to_string(),
+             Self::Locale(id) => LocaleCollationRegistry::global().name(id),
+             Self::Custom(number) => custom_collation(number).name.clone(),
++            Self::Named(number) => SCHEMA_COLLATION_NAMES.read()[number as usize].clone(),
+         }
+     }
+ 
+@@ -304,7 +359,7 @@ impl TextCollation {
+             }
+             Self::Rtrim => hasher.write(trim_spaces(text)),
+             Self::Locale(id) => hasher.write(&LocaleCollationRegistry::global().sort_key(id, text)),
+-            Self::Custom(_) => {
++            Self::Custom(_) | Self::Named(_) => {
+                 unreachable!("hash tables reject collations that cannot hash (see can_hash)")
+             }
+         }
+@@ -323,6 +378,10 @@ impl TextCollation {
+             Self::Rtrim => Ok(rtrim_cmp(lhs, rhs)),
+             Self::Locale(id) => Ok(LocaleCollationRegistry::global().compare(id, lhs, rhs)),
+             Self::Custom(number) => custom_collation(number).compare(lhs, rhs),
++            Self::Named(_) => Err(LimboError::ParseError(format!(
++                "no such collation sequence: {}",
++                self.name()
++            ))),
+         }
+     }
+ }
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index a2f81af52ece3cb6e97792d9e494997b07741bbb..4f62afd026ff243466a2a000dba3bb5a3657bb48 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -849,7 +849,10 @@ fn resolve_reindex_targets(
+ 
+     let normalized_name = normalize_ident(name.name.as_str());
+     if name.namespace.is_none() {
+-        let collation = CollationSeq::new(&normalized_name).ok();
++        let collation = resolver
++            .resolve_collation(&normalized_name)
++            .ok()
++            .map(CollationSeq::Text);
+         if let Some(collation) = collation {
+             let targets = collect_reindex_targets_by_collation(resolver, connection, collation);
+             if !targets.is_empty()
+@@ -1223,11 +1226,8 @@ fn extract_collation<'a>(
+                 if coll.is_none() {
+                     let collation = match resolver {
+                         Some(resolver) => resolver.resolve_collation(seq.as_str())?,
+-                        None => TextCollation::new(seq.as_str())?,
++                        None => TextCollation::from_schema_name(seq.as_str())?,
+                     };
+-                    if collation.is_custom() {
+-                        crate::bail_parse_error!("custom collations are not supported in indexes");
+-                    }
+                     coll = Some(collation);
+                 }
+                 current = inner.as_ref();
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index f2d318938a696cc42ee3c750a67bdeb7d4e80fe1..6b7a5d2392701fe9af433eebaad4d3c449fdb38c 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -164,6 +164,7 @@ pub fn translate(
+         origin,
+         connection.get_trusted_schema(),
+     );
++    resolver.catalog.bind_schema_collations()?;
+     if !connection.schema_reparse_in_progress() {
+         resolver.catalog.function_schema_checks = Some(&connection.schema_function_checks);
+     }
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 01232ab6e30714f80a9c51f8a617116b7cc85e58..6d6669bfdaa6f25bec5a44c6cfafae090f068294 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -737,12 +737,7 @@ fn validate(
+                         validate_generated_function_calls(expr, resolver)?;
+                     }
+                     ast::ColumnConstraint::Collate { collation_name } => {
+-                        let collation = resolver.resolve_collation(collation_name.as_str())?;
+-                        if collation.is_custom() {
+-                            bail_parse_error!(
+-                                "custom collations are not supported in schema definitions"
+-                            );
+-                        }
++                        resolver.resolve_collation(collation_name.as_str())?;
+                     }
+                     _ => {}
+                 }
+@@ -758,8 +753,22 @@ fn validate(
+             }
+         }
+         for constraint in constraints {
+-            if let ast::TableConstraint::Check { ref expr, .. } = constraint.constraint {
+-                validate_check_expr(expr, table_name, &column_names, resolver)?;
++            match &constraint.constraint {
++                ast::TableConstraint::Check { expr, .. } => {
++                    validate_check_expr(expr, table_name, &column_names, resolver)?;
++                }
++                ast::TableConstraint::PrimaryKey { columns, .. }
++                | ast::TableConstraint::Unique { columns, .. } => {
++                    for column in columns {
++                        walk_expr(&column.expr, &mut |expr| {
++                            if let ast::Expr::Collate(_, name) = expr {
++                                resolver.resolve_collation(name.as_str())?;
++                            }
++                            Ok(WalkControl::Continue)
++                        })?;
++                    }
++                }
++                _ => {}
+             }
+         }
+ 
+@@ -1474,6 +1483,7 @@ pub fn translate_create_table(
+         0,
+         resolver.catalog.dialect.supports_namespaces(),
+     )?;
++    table.bind_collations(resolver.catalog.symbol_table)?;
+     // FIXME(pg-catalog): HACK. See refuse_timestamp_timestamptz_comparison_in_schema_expr.
+     for column in table.columns() {
+         if let crate::schema::GeneratedType::Virtual { expr, .. }
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 2500f6316d392b60150da2215846cdf3f57c14c8..81e60487481b62969b6fdbf40c457a4253986534 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2828,6 +2828,49 @@ impl ProgramBuilder {
+         sql: &str,
+     ) -> crate::Result<PreparedProgram> {
+         self.resolve_labels()?;
++        for (insn, _) in &self.insns {
++            insn.for_each_collation(|collation| {
++                if let crate::translate::collate::CollationSeq::Text(collation) = collation {
++                    collation.prepare_comparison()?;
++                }
++                Ok(())
++            })?;
++        }
++        for (cursor_id, (_, cursor_type)) in self.cursor_ref.iter().enumerate() {
++            let primary = match cursor_type {
++                CursorType::BTreeTable(table) if !table.has_rowid => {
++                    table.without_rowid_primary_index()?
++                }
++                _ => None,
++            };
++            let index = match cursor_type {
++                CursorType::BTreeIndex(index) => {
++                    // A rowid table's secondary index can supply Count without
++                    // comparing keys. WITHOUT ROWID also needs its primary key.
++                    if self.insns.iter().any(|(insn, _)| matches!(insn,
++                        Insn::Count { cursor_id: count_cursor, .. } if *count_cursor == cursor_id
++                    )) {
++                        continue;
++                    }
++                    Some(index.as_ref())
++                }
++                _ => primary.as_ref(),
++            };
++            if let Some(index) = index {
++                for column in index.columns.iter().chain(
++                    index
++                        .primary_key
++                        .iter()
++                        .flat_map(|key| key.auxiliary.iter()),
++                ) {
++                    if let crate::translate::collate::CollationSeq::Text(collation) =
++                        column.collation
++                    {
++                        collation.prepare_comparison()?;
++                    }
++                }
++            }
++        }
+ 
+         // Fill in the is_index field on Next and Prev, now that we know all cursor types
+         for (insn, _) in self.insns.iter_mut() {
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index b20c5a3414244d0a7772787c147ca41d19427861..08fc8a679a4a9206de6d63c1bf6e68887378333d 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -2737,28 +2737,55 @@ impl InsnVariants {
+ }
+ 
+ impl Insn {
+-    /// The collations this instruction compares values with.
+-    #[cfg(feature = "test_helper")]
+-    pub(crate) fn collations(&self) -> Vec<CollationSeq> {
++    /// Visit comparison metadata without allocating during statement preparation.
++    pub(crate) fn for_each_collation(
++        &self,
++        mut visit: impl FnMut(CollationSeq) -> crate::Result<()>,
++    ) -> crate::Result<()> {
+         match self {
+             Insn::Eq { collation, .. }
+             | Insn::Ne { collation, .. }
+             | Insn::Lt { collation, .. }
+             | Insn::Le { collation, .. }
+             | Insn::Gt { collation, .. }
+-            | Insn::Ge { collation, .. } => vec![*collation],
+-            Insn::Compare { key_info, .. } => key_info.iter().map(|key| key.collation).collect(),
+-            Insn::SorterOpen { data } => data
+-                .order_collations_nulls
+-                .iter()
+-                .map(|(_, collation, _)| *collation)
+-                .collect(),
+-            Insn::AggStep { data } => vec![data.collation],
+-            Insn::HashBuild { data } => data.collations.clone(),
+-            Insn::HashDistinct { data } => data.collations.clone(),
+-            Insn::Function { func, .. } => vec![func.collation],
+-            _ => Vec::new(),
++            | Insn::Ge { collation, .. } => visit(*collation)?,
++            Insn::Compare { key_info, .. } => {
++                for key in key_info {
++                    visit(key.collation)?;
++                }
++            }
++            Insn::SorterOpen { data } => {
++                for (_, collation, _) in &data.order_collations_nulls {
++                    visit(*collation)?;
++                }
++            }
++            Insn::AggStep { data } => visit(data.collation)?,
++            Insn::HashBuild { data } => {
++                for collation in &data.collations {
++                    visit(*collation)?;
++                }
++            }
++            Insn::HashDistinct { data } => {
++                for collation in &data.collations {
++                    visit(*collation)?;
++                }
++            }
++            Insn::Function { func, .. } => visit(func.collation)?,
++            _ => {}
+         }
++        Ok(())
++    }
++
++    /// The collations this instruction compares values with.
++    #[cfg(feature = "test_helper")]
++    pub(crate) fn collations(&self) -> Vec<CollationSeq> {
++        let mut collations = Vec::new();
++        self.for_each_collation(|collation| {
++            collations.push(collation);
++            Ok(())
++        })
++        .expect("collecting test metadata cannot return a comparison error");
++        collations
+     }
+ 
+     // SAFETY: If the enumeration specifies a primitive representation,
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index f71260918521e3a819434ae79a92f06eb7280b34..eb6ae7c419bbf7738efddfa183205845284d7d33 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -240,8 +240,20 @@ Adding an unused encoding is allowed while a statement is active. Replacing an
+ occupied encoding returns `SQLITE_BUSY` while any statement is active.
+ 
+ Changing an unused UTF-16 registration for `BINARY`, `NOCASE` or `RTRIM` preserves
+-the built-in UTF-8 behavior, including its use in tables and indexes. Custom
+-collations in schemas or indexes remain unsupported.
++the built-in UTF-8 behavior, including its use in tables and indexes.
++
++Custom collation names can appear in table columns, primary keys, and secondary,
++unique, expression, partial and TEMP indexes. Each connection must register the
++callbacks it uses. Shared schema metadata retains names; preparing a statement
++binds them to that connection's registrations. Replacing a callback expires idle
++statements, and closing the connection that created a table does not leave its
++callback in the shared schema.
++
++A rowid-table scan that does not compare text can read a column without its
++custom collation. A comparison requires the registration. SQLite's persistent
++disabling of an index after a missing-collation planning failure is not yet
++implemented; registering the collation can make that index usable immediately
++in Turso, while SQLite requires a schema reload in those cases.
+ 
+ A comparison error stops the statement. If the statement has a statement journal,
+ an out-of-memory comparison error rolls back that statement and can preserve
