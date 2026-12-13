@@ -28,7 +28,7 @@ implemented behavior, model-tested behavior, Mako integration and final
 compatibility. Broad qualification must not become a prerequisite for trying
 an unrelated frontend correction.
 
-Two engine-free test implementations already exist. Turso's
+Two engine-free SQL test implementations already exist. Turso's
 `testing/logical-model/mod.rs` implements `Backend`, `Catalog`,
 `Session` and cursors with an in-memory transactional model. It supports
 snapshot copies, version checks, savepoints and injected failures or yields.
@@ -38,6 +38,36 @@ boundaries; neither alone tests their composition with the real Mako adapter.
 The container commands are `bash ci/sql.sh model`, `model-capi`, `model-corpus` and
 `storage`. The model command verifies the integrated patch
 series; work on an unintegrated draft uses focused Cargo tests in that draft.
+
+There is also a KV transaction model in `crates/mako-kv/tests/staged.rs`.
+It implements `mako_kv::Backend` and `Session`, but is private to those tests
+and does not implement every contract used by the SQL adapter. The production
+`mako_sql::Database::new` already accepts `Arc<dyn mako_kv::Backend>`. No new
+production abstraction is needed to substitute a test provider.
+
+The reusable provider in `crates/mako-kv/tests/support/memory_backend.rs` now
+exercises the production SQL adapter through `bash ci/sql.sh adapter-model`.
+It is test-only and builds without native engine features. Seven KV contract
+cases and five SQL cases cover scoped snapshots, catalog aliases, retained
+handles, tables, indexes, schema changes, statement/savepoint rollback,
+attached-catalog atomicity, conflicts and lost commit replies. Keep the older
+staging model's fault-injection tests intact. The new provider uses whole-image
+snapshots and conservative store-wide write validation; exclusion and checkpoint
+operations explicitly return unsupported errors.
+
+The same provider now supports `adapter-model-capi` and `adapter-model-corpus`.
+Four public C API cases and five corpus adapter checks pass. The corpus's
+default eight smoke cases pass; its 352-case slice reports 349 passes and three
+large-record failures in 4.79 seconds. The failed records of 1.72 or 2 million bytes
+exceed the production storage package's 1 MiB limit and pass the pinned SQLite
+oracle. Preserve these failures as the next storage compatibility work; do not
+raise a limit without checking KV value, transaction and memory budgets.
+
+Compare shared contract histories with native Mako at an integration checkpoint.
+Extend reader/connection exclusion before using the model to qualify
+rollback-journal locking. External C fixture executables still need a model
+registration mechanism. Do not replace unsupported operations with unconditional
+success or try to simulate networking, replication and crash recovery here.
 
 Use the following cadence for subsequent development batches:
 

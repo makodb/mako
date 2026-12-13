@@ -21,19 +21,19 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 28,073 | 48,768 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,666 | 62,152 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 30,666 | 63,237 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,597 | 4,294 |
-| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 6,171 | 34,144 |
+| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 6,171 | 34,485 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,360 | 33,735 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,061 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,352 | 78,148 |
-| **Total** | | 185,602 | 405,599 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,352 | 78,428 |
+| **Total** | | 185,602 | 407,305 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.

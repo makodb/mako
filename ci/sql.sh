@@ -144,6 +144,27 @@ case "${1:-core}" in
         run capi-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --features "$test_features" --all-targets --no-deps -- -D warnings
         ;;
+    adapter-model)
+        run kv-model cargo test --locked --manifest-path crates/Cargo.toml \
+            -p mako-kv --no-default-features --test memory_backend -- --test-threads=1
+        run adapter-model cargo test --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql --no-default-features --test model "${@:2}" -- --test-threads=1
+        ;;
+    adapter-model-capi)
+        run adapter-model-capi cargo test --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-capi --no-default-features --test model "${@:2}" -- --test-threads=1
+        ;;
+    adapter-model-corpus)
+        run adapter-model-runner-build cargo build --locked --manifest-path sql/Cargo.toml \
+            -p mako-sql-corpus --no-default-features --features model --bin mako_sqltest
+        paths=("${@:2}")
+        if [[ ${#paths[@]} == 0 ]]; then
+            paths=(sqlite-sqltests/logical-model-runner.sqltest
+                sqlite-sqltests/logical-model-integrity.sqltest)
+        fi
+        run adapter-model-conformance conformance "$CARGO_TARGET_DIR/debug/mako_sqltest" run \
+            "${paths[@]}" --backend mako-model --jobs 1 --snapshot-mode no --snapshot-filter __never__
+        ;;
     adapter)
         run oracle python3 scripts/sql/build_sqlite_oracle.py \
             --output "$sql_build_dir/sqlite-oracle" --check-transaction-state --build-differential --check-schema-rollback --check-writer-rollback --check-interrupt --check-successor --check-reserved-lifecycle --check-rollback-policy --check-rollback-variants --check-journal-query --check-journal-transitions --check-journal-options --check-constraint-codes --check-readonly --check-attachment-histories
@@ -244,6 +265,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {cli|capi|adapter|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

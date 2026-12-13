@@ -1,0 +1,870 @@
+//! Test-only provider for the public KV contract, including the production SQL adapter.
+//!
+//! Snapshots copy a whole image and write validation uses a store-wide version.
+//! This deliberately permits more conflicts than native Mako. It models no
+//! network, persistence, authority changes or recovery. Reader/connection
+//! exclusion and checkpoints remain explicitly unsupported.
+use mako_kv::{
+    AliasCapture, Backend, Bound, CatalogAdmission, CatalogAlias, ConnectionLease, Error,
+    ErrorKind, MetadataRead, Outcome, ReadView, Result, Row, Session, SqlScope, SqlScopes,
+    TransactionId, WriteAdmission, WriteMode,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+
+type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
+type Changes = BTreeMap<(u64, u64, Vec<u8>), Option<Vec<u8>>>;
+type Completion = Arc<Mutex<Result<Outcome>>>;
+static INCARNATION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+pub struct MemoryBackend(Arc<Mutex<State>>);
+struct State {
+    sql_tables: BTreeSet<u64>,
+    incarnation: u64,
+    sequence: u64,
+    image: Snapshot,
+    decisions: BTreeMap<TransactionId, Outcome>,
+    claims: BTreeMap<(TransactionId, u64), Claim>,
+    lose_commit_reply: bool,
+}
+#[derive(Clone, Default)]
+struct Snapshot {
+    rows: Arc<Rows>,
+    version: u64,
+}
+struct Claim {
+    scope: SqlScope,
+    mode: WriteMode,
+}
+
+impl MemoryBackend {
+    pub fn new(sql_tables: impl IntoIterator<Item = u64>) -> Self {
+        Self(Arc::new(Mutex::new(State {
+            sql_tables: sql_tables.into_iter().collect(),
+            incarnation: INCARNATION.fetch_add(1, Ordering::Relaxed),
+            sequence: 0,
+            image: Snapshot::default(),
+            decisions: BTreeMap::new(),
+            claims: BTreeMap::new(),
+            lose_commit_reply: false,
+        })))
+    }
+    #[allow(
+        dead_code,
+        reason = "Fault injection is used by tests, not normal corpus execution."
+    )]
+    pub fn lose_next_commit_reply(&self) {
+        self.0.lock().unwrap().lose_commit_reply = true;
+    }
+    fn open(&self, scopes: Option<SqlScopes>) -> Result<Box<dyn Session>> {
+        let mut state = self.0.lock().unwrap();
+        if scopes.as_ref().is_some_and(|scopes| {
+            scopes
+                .as_slice()
+                .iter()
+                .any(|scope| !state.sql_tables.contains(&scope.table()))
+        }) {
+            return Err(Error::invalid("SQL table is not configured"));
+        }
+        let id = state.next_id();
+        Ok(Box::new(Attempt {
+            backend: self.clone(),
+            id,
+            scopes,
+            snapshot: None,
+            aliases: BTreeMap::new(),
+            writes: BTreeMap::new(),
+            completion: Arc::new(Mutex::new(Err(Error::new(
+                ErrorKind::Busy,
+                "attempt is pending",
+            )))),
+            base_view: None,
+            base_connection: None,
+            finished: false,
+            legacy_read: false,
+        }))
+    }
+}
+impl State {
+    fn next_id(&mut self) -> TransactionId {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .expect("model identity capacity");
+        TransactionId {
+            coordinator: 0,
+            worker: 0,
+            incarnation: self.incarnation,
+            attempt: self.sequence,
+        }
+    }
+}
+impl Backend for MemoryBackend {
+    fn begin(&self) -> Result<Box<dyn Session>> {
+        self.open(None)
+    }
+    fn begin_sql(&self, table: u64) -> Result<Box<dyn Session>> {
+        self.begin_sql_scoped(SqlScope::new(table, vec![])?)
+    }
+    fn begin_sql_scoped(&self, scope: SqlScope) -> Result<Box<dyn Session>> {
+        self.open(Some(scope.into()))
+    }
+    fn begin_sql_scopes(&self, scopes: SqlScopes) -> Result<Box<dyn Session>> {
+        self.open(Some(scopes))
+    }
+    fn read_sql_metadata(&self, scope: SqlScope, key: &[u8]) -> Result<MetadataRead> {
+        check_point(&scope, scope.table(), key)?;
+        let mut state = self.0.lock().unwrap();
+        if !state.sql_tables.contains(&scope.table()) {
+            return Err(Error::invalid("SQL table is not configured"));
+        }
+        // One atomic read and decision under the same model lock.
+        let transaction = state.next_id();
+        let value = state
+            .image
+            .rows
+            .get(&(scope.table(), key.to_vec()))
+            .cloned();
+        state.decisions.insert(transaction, Outcome::Commit);
+        Ok(MetadataRead { transaction, value })
+    }
+    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
+        self.0
+            .lock()
+            .unwrap()
+            .decisions
+            .get(&id)
+            .copied()
+            .ok_or_else(|| {
+                Error::new(ErrorKind::UnknownCommit, "model decision is unknown")
+                    .with_transaction(id)
+            })
+    }
+}
+
+struct Alias {
+    handle: CatalogAlias,
+    snapshot: Snapshot,
+    successor: Option<Snapshot>,
+    view: Option<Arc<View>>,
+    connection: Option<Arc<Membership>>,
+    bound_connection: Option<Arc<dyn ConnectionLease>>,
+}
+struct Attempt {
+    backend: MemoryBackend,
+    id: TransactionId,
+    scopes: Option<SqlScopes>,
+    snapshot: Option<Snapshot>,
+    aliases: BTreeMap<u64, Alias>,
+    writes: Changes,
+    completion: Completion,
+    base_view: Option<Arc<View>>,
+    base_connection: Option<Arc<Membership>>,
+    finished: bool,
+    legacy_read: bool,
+}
+impl Attempt {
+    fn snapshot(&self) -> Result<&Snapshot> {
+        self.snapshot
+            .as_ref()
+            .ok_or_else(|| Error::invalid("capture must precede data access"))
+    }
+    fn point(&self, table: u64, key: &[u8]) -> Result<()> {
+        self.snapshot()?;
+        if let Some(scopes) = &self.scopes {
+            let scope = scopes
+                .as_slice()
+                .iter()
+                .find(|scope| scope.table() == table && key.starts_with(scope.prefix()))
+                .ok_or_else(|| Error::invalid("point is outside SQL scopes"))?;
+            check_point(scope, table, key)
+        } else if self.backend.0.lock().unwrap().sql_tables.contains(&table) {
+            Err(Error::invalid("ordinary KV cannot access SQL tables"))
+        } else {
+            check_key(key)
+        }
+    }
+    fn alias(&self, handle: &CatalogAlias) -> Result<&Alias> {
+        self.aliases
+            .get(&handle.serial())
+            .filter(|alias| alias.handle == *handle)
+            .ok_or_else(|| Error::invalid("alias was not captured by this attempt"))
+    }
+    fn add_alias(
+        &mut self,
+        scope: SqlScope,
+        snapshot: Snapshot,
+        successor: Option<Snapshot>,
+    ) -> Result<AliasCapture> {
+        self.snapshot()?;
+        if self
+            .scopes
+            .as_ref()
+            .is_none_or(|scopes| !scopes.as_slice().contains(&scope))
+        {
+            return Err(Error::invalid("alias requires an exact authorized scope"));
+        }
+        if self.aliases.len() >= sto_core::protocol::catalog_view::MAX_VIEWS {
+            return Ok(AliasCapture::Capacity);
+        }
+        let handle = CatalogAlias::new(self.id, self.aliases.len() as u64 + 1, scope)?;
+        self.aliases.insert(
+            handle.serial(),
+            Alias {
+                handle: handle.clone(),
+                snapshot,
+                successor,
+                view: None,
+                connection: None,
+                bound_connection: None,
+            },
+        );
+        Ok(AliasCapture::Ready(handle))
+    }
+    fn read(&self, serial: u64, snapshot: &Snapshot, table: u64, key: &[u8]) -> Option<Vec<u8>> {
+        self.writes
+            .get(&(serial, table, key.to_vec()))
+            .cloned()
+            .unwrap_or_else(|| snapshot.rows.get(&(table, key.to_vec())).cloned())
+    }
+    fn admit(&mut self, serial: u64, scope: SqlScope, mode: WriteMode) -> Result<WriteAdmission> {
+        let snapshot = if serial == 0 {
+            self.snapshot()?
+        } else {
+            let alias = &self.aliases[&serial];
+            alias.successor.as_ref().unwrap_or(&alias.snapshot)
+        };
+        let mut state = self.backend.0.lock().unwrap();
+        if let Some(prior) = state.claims.get(&(self.id, serial)) {
+            if prior.mode == mode || prior.mode == WriteMode::Reserved {
+                return Ok(WriteAdmission::Admitted);
+            }
+        }
+        if snapshot.version != state.image.version {
+            return Ok(WriteAdmission::SnapshotChanged);
+        }
+        if state.claims.iter().any(|(owner, claim)| {
+            *owner != (self.id, serial)
+                && overlaps(&claim.scope, &scope)
+                && (owner.0 == self.id
+                    || claim.mode == WriteMode::Reserved
+                    || mode == WriteMode::Reserved)
+        }) {
+            return Ok(WriteAdmission::WriterBusy);
+        }
+        state
+            .claims
+            .insert((self.id, serial), Claim { scope, mode });
+        if serial != 0 {
+            let alias = self.aliases.get_mut(&serial).unwrap();
+            if let Some(successor) = alias.successor.take() {
+                alias.snapshot = successor;
+            }
+        }
+        Ok(WriteAdmission::Admitted)
+    }
+    fn write(&mut self, serial: u64, table: u64, key: &[u8], value: Option<&[u8]>) -> Result<()> {
+        if value.is_some_and(|value| value.len() > sto_core::limits::MAX_VALUE) {
+            return Err(Error::invalid("model value exceeds KV limit"));
+        }
+        let admitted = if serial == 0 {
+            self.point(table, key)?;
+            self.admit_write_mode(WriteMode::Shared)?
+        } else {
+            let handle = self.aliases[&serial].handle.clone();
+            check_point(handle.scope(), table, key)?;
+            self.admit_alias_write(&handle, WriteMode::Shared)?
+        };
+        admission_result(admitted)?;
+        self.writes
+            .insert((serial, table, key.to_vec()), value.map(<[u8]>::to_vec));
+        Ok(())
+    }
+    fn finish(&mut self, commit: bool) -> Result<()> {
+        let mut state = self.backend.0.lock().unwrap();
+        let conflict = commit
+            && !self.writes.is_empty()
+            && ((self.legacy_read || self.writes.keys().any(|(serial, _, _)| *serial == 0))
+                && self.snapshot.as_ref().unwrap().version != state.image.version
+                || self
+                    .aliases
+                    .values()
+                    .any(|alias| alias.snapshot.version != state.image.version));
+        let outcome = if commit && !conflict {
+            Outcome::Commit
+        } else {
+            Outcome::Abort
+        };
+        let before = state.image.version;
+        if outcome == Outcome::Commit && !self.writes.is_empty() {
+            let rows = Arc::make_mut(&mut state.image.rows);
+            for ((_, table, key), value) in &self.writes {
+                match value {
+                    Some(value) => {
+                        rows.insert((*table, key.clone()), value.clone());
+                    }
+                    None => {
+                        rows.remove(&(*table, key.clone()));
+                    }
+                }
+            }
+            state.image.version += 1;
+        }
+        state.decisions.insert(self.id, outcome);
+        state.claims.retain(|(id, _), _| *id != self.id);
+        self.finished = true;
+        let lost = outcome == Outcome::Commit && std::mem::take(&mut state.lose_commit_reply);
+        let completed = if lost {
+            Err(
+                Error::new(ErrorKind::UnknownCommit, "injected lost commit reply")
+                    .with_transaction(self.id),
+            )
+        } else {
+            Ok(outcome)
+        };
+        *self.completion.lock().unwrap() = completed.clone();
+        for (serial, view) in self.base_view.iter().map(|view| (0, view)).chain(
+            self.aliases
+                .iter()
+                .filter_map(|(serial, alias)| alias.view.as_ref().map(|view| (*serial, view))),
+        ) {
+            // A read-only continuation retains the earlier transaction's own
+            // committed effects for a later writer, while its exposed base
+            // still excludes those effects for the staging overlay.
+            let mut snapshot = view
+                .successor
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| view.snapshot.clone());
+            if outcome == Outcome::Commit {
+                let rows = Arc::make_mut(&mut snapshot.rows);
+                for ((target, table, key), value) in &self.writes {
+                    if *target != serial {
+                        continue;
+                    }
+                    match value {
+                        Some(value) => {
+                            rows.insert((*table, key.clone()), value.clone());
+                        }
+                        None => {
+                            rows.remove(&(*table, key.clone()));
+                        }
+                    }
+                }
+            }
+            if snapshot.version == before {
+                snapshot.version = state.image.version;
+            }
+            *view.successor.lock().unwrap() = Some(snapshot);
+        }
+        completed?;
+        if conflict {
+            Err(Error::new(ErrorKind::Busy, "model write validation failed")
+                .with_transaction(self.id))
+        } else {
+            Ok(())
+        }
+    }
+}
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.finish(false);
+        }
+    }
+}
+
+impl Session for Attempt {
+    fn id(&self) -> TransactionId {
+        self.id
+    }
+    fn sql_scope(&self) -> Option<SqlScope> {
+        self.scopes
+            .as_ref()
+            .and_then(|scopes| match scopes.as_slice() {
+                [scope] => Some(scope.clone()),
+                _ => None,
+            })
+    }
+    fn sql_scopes(&self) -> Option<SqlScopes> {
+        self.scopes.clone()
+    }
+    fn capture_read_view(&mut self) -> Result<()> {
+        if self.snapshot.is_none() {
+            self.snapshot = Some(self.backend.0.lock().unwrap().image.clone());
+        }
+        Ok(())
+    }
+    fn read_view_is_current(&mut self) -> Result<bool> {
+        Ok(self.snapshot()?.version == self.backend.0.lock().unwrap().image.version)
+    }
+    fn admit_write_mode(&mut self, mode: WriteMode) -> Result<WriteAdmission> {
+        if let Some(scope) = self.sql_scope() {
+            self.admit(0, scope, mode)
+        } else if self.scopes.is_some() {
+            Err(Error::unsupported("legacy multi-catalog write admission"))
+        } else if mode == WriteMode::Reserved {
+            Err(Error::unsupported("unscoped reservation"))
+        } else {
+            self.read_view_is_current().map(|current| {
+                if current {
+                    WriteAdmission::Admitted
+                } else {
+                    WriteAdmission::SnapshotChanged
+                }
+            })
+        }
+    }
+    fn extend_catalog_scopes(&mut self, desired: SqlScopes) -> Result<CatalogAdmission> {
+        let previous = self
+            .scopes
+            .as_ref()
+            .ok_or_else(|| Error::invalid("ordinary session has no SQL scopes"))?;
+        let state = self.backend.0.lock().unwrap();
+        if previous
+            .as_slice()
+            .iter()
+            .any(|scope| !desired.as_slice().contains(scope))
+            || desired
+                .as_slice()
+                .iter()
+                .any(|scope| !state.sql_tables.contains(&scope.table()))
+        {
+            return Err(Error::invalid("invalid SQL scope extension"));
+        }
+        self.scopes = Some(desired);
+        Ok(CatalogAdmission::Admitted)
+    }
+    fn capture_catalog_alias(&mut self, scope: SqlScope) -> Result<AliasCapture> {
+        let snapshot = self.backend.0.lock().unwrap().image.clone();
+        self.add_alias(scope, snapshot, None)
+    }
+    fn inherit_catalog_alias(
+        &mut self,
+        scope: SqlScope,
+        source: Arc<dyn ReadView>,
+    ) -> Result<AliasCapture> {
+        source.check()?;
+        let view = (source.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<View>()
+            .ok_or_else(|| Error::invalid("foreign model reader type"))?;
+        if !Arc::ptr_eq(&self.backend.0, &view.backend.0)
+            || view.scopes.as_slice() != [scope.clone()]
+        {
+            return Err(Error::invalid("reader belongs to another backend or scope"));
+        }
+        let successor = view.successor.lock().unwrap().clone();
+        self.add_alias(scope, view.snapshot.clone(), successor)
+    }
+    fn validate_catalog_alias(&mut self, alias: &CatalogAlias) -> Result<bool> {
+        self.alias(alias)?;
+        Ok(true) // Model authority never changes; identity was validated above.
+    }
+    fn admit_alias_write(
+        &mut self,
+        handle: &CatalogAlias,
+        mode: WriteMode,
+    ) -> Result<WriteAdmission> {
+        self.alias(handle)?;
+        self.admit(handle.serial(), handle.scope().clone(), mode)
+    }
+    fn get_alias(&mut self, handle: &CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let alias = self.alias(handle)?;
+        check_point(handle.scope(), handle.scope().table(), key)?;
+        Ok(self.read(
+            handle.serial(),
+            &alias.snapshot,
+            handle.scope().table(),
+            key,
+        ))
+    }
+    fn put_alias(&mut self, alias: &CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
+        self.alias(alias)?;
+        self.write(alias.serial(), alias.scope().table(), key, Some(value))
+    }
+    fn delete_alias(&mut self, alias: &CatalogAlias, key: &[u8]) -> Result<()> {
+        self.alias(alias)?;
+        self.write(alias.serial(), alias.scope().table(), key, None)
+    }
+    fn scan_alias_page(
+        &mut self,
+        handle: &CatalogAlias,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        let alias = self.alias(handle)?;
+        check_range(handle.scope(), handle.scope().table(), &lower, &upper)?;
+        scan(
+            &alias.snapshot,
+            &self.writes,
+            (handle.serial(), handle.scope().table()),
+            lower,
+            upper,
+            reverse,
+            1,
+        )
+    }
+    fn export_catalog_alias(&mut self, handle: &CatalogAlias) -> Result<Arc<dyn ReadView>> {
+        self.alias(handle)?;
+        if self
+            .writes
+            .keys()
+            .any(|(serial, _, _)| *serial == handle.serial())
+        {
+            return Err(Error::invalid("export must precede native writes"));
+        }
+        let alias = self.aliases.get_mut(&handle.serial()).unwrap();
+        Ok(alias
+            .view
+            .get_or_insert_with(|| {
+                Arc::new(View {
+                    backend: self.backend.clone(),
+                    snapshot: alias.snapshot.clone(),
+                    scopes: handle.scope().clone().into(),
+                    completion: self.completion.clone(),
+                    successor: Mutex::new(alias.successor.clone()),
+                })
+            })
+            .clone())
+    }
+    fn export_read_view(&mut self) -> Result<Arc<dyn ReadView>> {
+        if !self.writes.is_empty() {
+            return Err(Error::invalid("export must precede native writes"));
+        }
+        let scopes = self
+            .scopes
+            .clone()
+            .ok_or_else(|| Error::unsupported("unscoped model retained views"))?;
+        let snapshot = self.snapshot()?.clone();
+        Ok(self
+            .base_view
+            .get_or_insert_with(|| {
+                Arc::new(View {
+                    backend: self.backend.clone(),
+                    snapshot,
+                    scopes,
+                    completion: self.completion.clone(),
+                    successor: Mutex::new(None),
+                })
+            })
+            .clone())
+    }
+    fn export_alias_connection(
+        &mut self,
+        handle: &CatalogAlias,
+    ) -> Result<Arc<dyn ConnectionLease>> {
+        self.alias(handle)?;
+        if !self.writes.is_empty() {
+            return Err(Error::invalid(
+                "membership export must precede native writes",
+            ));
+        }
+        let alias = self.aliases.get_mut(&handle.serial()).unwrap();
+        Ok(alias
+            .connection
+            .get_or_insert_with(|| {
+                Arc::new(Membership {
+                    backend: self.backend.clone(),
+                    scope: handle.scope().clone(),
+                    completion: self.completion.clone(),
+                })
+            })
+            .clone())
+    }
+    fn export_connection(&mut self) -> Result<Arc<dyn ConnectionLease>> {
+        self.snapshot()?;
+        if !self.writes.is_empty() {
+            return Err(Error::invalid(
+                "membership export must precede native writes",
+            ));
+        }
+        let scope = self
+            .sql_scope()
+            .ok_or_else(|| Error::unsupported("membership requires one scope"))?;
+        Ok(self
+            .base_connection
+            .get_or_insert_with(|| {
+                Arc::new(Membership {
+                    backend: self.backend.clone(),
+                    scope,
+                    completion: self.completion.clone(),
+                })
+            })
+            .clone())
+    }
+    fn bind_alias_connection(
+        &mut self,
+        handle: &CatalogAlias,
+        source: Arc<dyn ConnectionLease>,
+    ) -> Result<()> {
+        self.alias(handle)?;
+        source.check()?;
+        let membership = (source.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<Membership>()
+            .ok_or_else(|| Error::invalid("foreign model membership type"))?;
+        if !Arc::ptr_eq(&self.backend.0, &membership.backend.0)
+            || membership.scope != *handle.scope()
+            || self
+                .backend
+                .0
+                .lock()
+                .unwrap()
+                .claims
+                .contains_key(&(self.id, handle.serial()))
+        {
+            return Err(Error::invalid(
+                "membership requires same backend/scope and precedes writer admission",
+            ));
+        }
+        self.aliases
+            .get_mut(&handle.serial())
+            .unwrap()
+            .bound_connection = Some(source);
+        Ok(())
+    }
+    fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.point(table, key)?;
+        self.legacy_read = true;
+        Ok(self.read(0, self.snapshot()?, table, key))
+    }
+    fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.write(0, table, key, Some(value))
+    }
+    fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        self.write(0, table, key, None)
+    }
+    fn scan(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        if let Some(scopes) = &self.scopes {
+            check_scoped_range(scopes, table, &lower, &upper)?;
+        } else if self.backend.0.lock().unwrap().sql_tables.contains(&table) {
+            return Err(Error::invalid("ordinary KV cannot scan SQL tables"));
+        }
+        self.legacy_read = true;
+        scan(
+            self.snapshot()?,
+            &self.writes,
+            (0, table),
+            lower,
+            upper,
+            reverse,
+            limit,
+        )
+    }
+    fn commit(mut self: Box<Self>) -> Result<()> {
+        self.finish(true)
+    }
+    fn rollback(mut self: Box<Self>) -> Result<()> {
+        self.finish(false)
+    }
+}
+
+struct View {
+    backend: MemoryBackend,
+    snapshot: Snapshot,
+    scopes: SqlScopes,
+    completion: Completion,
+    successor: Mutex<Option<Snapshot>>,
+}
+impl ReadView for View {
+    fn check(&self) -> Result<()> {
+        self.completion.lock().unwrap().clone().map(|_| ())
+    }
+    fn outcome(&self) -> Result<Outcome> {
+        self.completion.lock().unwrap().clone()
+    }
+    fn begin_alias_session(&self) -> Result<Box<dyn Session>> {
+        self.check()?;
+        self.backend.begin_sql_scopes(self.scopes.clone())
+    }
+    fn get(&self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.check()?;
+        let scope = self
+            .scopes
+            .as_slice()
+            .iter()
+            .find(|scope| check_point(scope, table, key).is_ok())
+            .ok_or_else(|| Error::invalid("point is outside exported scopes"))?;
+        check_point(scope, table, key)?;
+        Ok(self.snapshot.rows.get(&(table, key.to_vec())).cloned())
+    }
+    fn scan(
+        &self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.check()?;
+        check_scoped_range(&self.scopes, table, &lower, &upper)?;
+        scan(
+            &self.snapshot,
+            &Changes::new(),
+            (0, table),
+            lower,
+            upper,
+            reverse,
+            limit,
+        )
+    }
+}
+struct Membership {
+    backend: MemoryBackend,
+    scope: SqlScope,
+    completion: Completion,
+}
+impl ConnectionLease for Membership {
+    fn check(&self) -> Result<()> {
+        self.completion.lock().unwrap().clone().map(|_| ())
+    }
+    fn outcome(&self) -> Result<Outcome> {
+        self.completion.lock().unwrap().clone()
+    }
+    fn begin_session(&self) -> Result<Box<dyn Session>> {
+        self.check()?;
+        self.backend.begin_sql_scoped(self.scope.clone())
+    }
+}
+
+fn overlaps(left: &SqlScope, right: &SqlScope) -> bool {
+    left.table() == right.table()
+        && (left.prefix().starts_with(right.prefix()) || right.prefix().starts_with(left.prefix()))
+}
+fn check_key(key: &[u8]) -> Result<()> {
+    if key.len() > sto_core::limits::MAX_KEY {
+        Err(Error::invalid("key exceeds KV limit"))
+    } else {
+        Ok(())
+    }
+}
+fn check_point(scope: &SqlScope, table: u64, key: &[u8]) -> Result<()> {
+    check_key(key)?;
+    if scope.table() != table || !key.starts_with(scope.prefix()) {
+        Err(Error::invalid("point is outside scope"))
+    } else {
+        Ok(())
+    }
+}
+fn check_range(scope: &SqlScope, table: u64, lower: &Bound, upper: &Bound) -> Result<()> {
+    let mut end = scope.prefix().to_vec();
+    while end.last() == Some(&255) {
+        end.pop();
+    }
+    let end = if let Some(last) = end.last_mut() {
+        *last += 1;
+        Some(end)
+    } else {
+        None
+    };
+    let low = match lower {
+        Bound::Unbounded => scope.prefix().is_empty(),
+        Bound::Included(key) | Bound::Excluded(key) => check_point(scope, table, key).is_ok(),
+    };
+    let high = match upper {
+        Bound::Unbounded => end.is_none(),
+        Bound::Included(key) => check_point(scope, table, key).is_ok(),
+        Bound::Excluded(key) => check_point(scope, table, key).is_ok() || end.as_ref() == Some(key),
+    };
+    if scope.table() != table || !low || !high {
+        Err(Error::invalid("range is outside scope"))
+    } else {
+        Ok(())
+    }
+}
+fn check_scoped_range(scopes: &SqlScopes, table: u64, lower: &Bound, upper: &Bound) -> Result<()> {
+    if scopes
+        .as_slice()
+        .iter()
+        .any(|scope| check_range(scope, table, lower, upper).is_ok())
+    {
+        Ok(())
+    } else {
+        Err(Error::invalid("range must lie within one exported scope"))
+    }
+}
+fn admission_result(admission: WriteAdmission) -> Result<()> {
+    match admission {
+        WriteAdmission::Admitted => Ok(()),
+        WriteAdmission::SnapshotChanged => {
+            Err(Error::new(ErrorKind::Busy, "model snapshot is stale"))
+        }
+        _ => Err(Error::new(ErrorKind::TryAgain, "model writer is occupied")),
+    }
+}
+fn scan(
+    snapshot: &Snapshot,
+    changes: &Changes,
+    target: (u64, u64),
+    lower: Bound,
+    upper: Bound,
+    reverse: bool,
+    limit: usize,
+) -> Result<Vec<Row>> {
+    let (serial, table) = target;
+    if !(1..=4096).contains(&limit) {
+        return Err(Error::invalid("scan limit is outside 1..=4096"));
+    }
+    let mut rows = snapshot.rows.as_ref().clone();
+    for ((target, table, key), value) in changes {
+        if *target != serial {
+            continue;
+        }
+        match value {
+            Some(value) => {
+                rows.insert((*table, key.clone()), value.clone());
+            }
+            None => {
+                rows.remove(&(*table, key.clone()));
+            }
+        }
+    }
+    let matches = |((t, key), _): &(&(u64, Vec<u8>), &Vec<u8>)| {
+        *t == table
+            && match &lower {
+                Bound::Unbounded => true,
+                Bound::Included(k) => key >= k,
+                Bound::Excluded(k) => key > k,
+            }
+            && match &upper {
+                Bound::Unbounded => true,
+                Bound::Included(k) => key <= k,
+                Bound::Excluded(k) => key < k,
+            }
+    };
+    let iter: Box<dyn Iterator<Item = _>> = if reverse {
+        Box::new(rows.iter().rev().filter(matches))
+    } else {
+        Box::new(rows.iter().filter(matches))
+    };
+    let mut bytes = 0;
+    Ok(iter
+        .take(limit)
+        .take_while(|((_, key), value)| {
+            bytes += key.len() + value.len() + 32;
+            bytes <= sto_core::limits::MAX_MESSAGE_BYTES
+        })
+        .map(|((_, key), value)| Row {
+            key: key.clone(),
+            value: value.clone(),
+            commit_time: sto_core::clock::distributed::CommitTime::new(
+                sto_core::clock::MakoTimestamp::new((1 << 48) + snapshot.version, 0, 1).unwrap(),
+                sto_core::clock::distributed::DistributedTerm::new(1).unwrap(),
+            ),
+        })
+        .collect())
+}

@@ -1,0 +1,230 @@
+#[path = "support/memory_backend.rs"]
+mod memory_backend;
+use mako_kv::{
+    AliasCapture, Backend, Bound, CatalogAlias, ErrorKind, Outcome, Session, SqlScope,
+    WriteAdmission, WriteMode,
+};
+use memory_backend::MemoryBackend;
+
+fn scope() -> SqlScope {
+    SqlScope::new(1, b"db/".to_vec()).unwrap()
+}
+fn attempt(backend: &MemoryBackend) -> Box<dyn Session> {
+    let mut attempt = backend.begin_sql_scoped(scope()).unwrap();
+    attempt.capture_read_view().unwrap();
+    attempt
+}
+fn alias(attempt: &mut dyn Session) -> CatalogAlias {
+    match attempt.capture_catalog_alias(scope()).unwrap() {
+        AliasCapture::Ready(alias) => alias,
+        other => panic!("unexpected capture: {other:?}"),
+    }
+}
+
+#[test]
+fn aliases_reject_other_attempts_and_scope_escapes() {
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let handle = alias(first.as_mut());
+    let mut second = attempt(&backend);
+    let _ = alias(second.as_mut());
+    assert_eq!(
+        second.get_alias(&handle, b"db/key").unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        first
+            .put_alias(&handle, b"other/key", b"bad")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert!(first
+        .scan_alias_page(&handle, Bound::Unbounded, Bound::Unbounded, false)
+        .is_err());
+    let mut ordinary = backend.begin().unwrap();
+    ordinary.capture_read_view().unwrap();
+    assert!(ordinary.get(1, b"db/key").is_err());
+    assert!(ordinary.put(1, b"db/key", b"bad").is_err());
+    assert!(ordinary
+        .scan(1, Bound::Unbounded, Bound::Unbounded, false, 1)
+        .is_err());
+    first.rollback().unwrap();
+    second.rollback().unwrap();
+    ordinary.rollback().unwrap();
+}
+
+#[test]
+fn stale_alias_keeps_its_snapshot_and_refuses_writes() {
+    let backend = MemoryBackend::new([1]);
+    let mut old = attempt(&backend);
+    let old_alias = alias(old.as_mut());
+    let mut writer = attempt(&backend);
+    writer.put(1, b"db/key", b"new").unwrap();
+    writer.commit().unwrap();
+    assert_eq!(old.get_alias(&old_alias, b"db/key").unwrap(), None);
+    assert_eq!(
+        old.admit_alias_write(&old_alias, WriteMode::Shared)
+            .unwrap(),
+        WriteAdmission::SnapshotChanged
+    );
+    old.commit().unwrap();
+}
+
+#[test]
+fn readonly_alias_continuation_preserves_successor_eligibility() {
+    let backend = MemoryBackend::new([1]);
+    let mut source = attempt(&backend);
+    let handle = alias(source.as_mut());
+    let original = source.export_catalog_alias(&handle).unwrap();
+    source.put_alias(&handle, b"db/key", b"own").unwrap();
+    source.commit().unwrap();
+    let mut reader = original.begin_alias_session().unwrap();
+    reader.capture_read_view().unwrap();
+    let AliasCapture::Ready(handle) = reader.inherit_catalog_alias(scope(), original).unwrap()
+    else {
+        panic!("inherit refused")
+    };
+    let continued = reader.export_catalog_alias(&handle).unwrap();
+    reader.commit().unwrap();
+    let mut writer = continued.begin_alias_session().unwrap();
+    writer.capture_read_view().unwrap();
+    let AliasCapture::Ready(handle) = writer.inherit_catalog_alias(scope(), continued).unwrap()
+    else {
+        panic!("inherit refused")
+    };
+    assert_eq!(
+        writer
+            .admit_alias_write(&handle, WriteMode::Shared)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    assert_eq!(
+        writer.get_alias(&handle, b"db/key").unwrap(),
+        Some(b"own".to_vec())
+    );
+    writer.rollback().unwrap();
+}
+
+#[test]
+fn reserved_writer_refusal_and_release_preserve_the_reader() {
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let first_alias = alias(first.as_mut());
+    let mut second = attempt(&backend);
+    let second_alias = alias(second.as_mut());
+    assert_eq!(
+        first
+            .admit_alias_write(&first_alias, WriteMode::Reserved)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    assert_eq!(
+        second
+            .admit_alias_write(&second_alias, WriteMode::Shared)
+            .unwrap(),
+        WriteAdmission::WriterBusy
+    );
+    assert_eq!(second.get_alias(&second_alias, b"db/key").unwrap(), None);
+    first.rollback().unwrap();
+    assert_eq!(
+        second
+            .admit_alias_write(&second_alias, WriteMode::Shared)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    second.rollback().unwrap();
+}
+
+#[test]
+fn retained_base_excludes_own_writes_and_successor_includes_them() {
+    let backend = MemoryBackend::new([1]);
+    let mut source = attempt(&backend);
+    let handle = alias(source.as_mut());
+    let view = source.export_catalog_alias(&handle).unwrap();
+    assert_eq!(view.check().unwrap_err().kind(), ErrorKind::Busy);
+    source.put_alias(&handle, b"db/key", b"own").unwrap();
+    source.commit().unwrap();
+    assert_eq!(view.get(1, b"db/key").unwrap(), None);
+    assert_eq!(view.outcome().unwrap(), Outcome::Commit);
+    let mut successor = view.begin_alias_session().unwrap();
+    successor.capture_read_view().unwrap();
+    let AliasCapture::Ready(next) = successor
+        .inherit_catalog_alias(scope(), view.clone())
+        .unwrap()
+    else {
+        panic!("inherit refused")
+    };
+    assert_eq!(successor.get_alias(&next, b"db/key").unwrap(), None);
+    assert_eq!(
+        successor
+            .admit_alias_write(&next, WriteMode::Shared)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    assert_eq!(
+        successor.get_alias(&next, b"db/key").unwrap(),
+        Some(b"own".to_vec())
+    );
+    successor.rollback().unwrap();
+}
+
+#[test]
+fn lost_commit_reply_never_reactivates_retained_handles() {
+    let backend = MemoryBackend::new([1]);
+    let mut source = attempt(&backend);
+    let handle = alias(source.as_mut());
+    let view = source.export_catalog_alias(&handle).unwrap();
+    let membership = source.export_alias_connection(&handle).unwrap();
+    source.put_alias(&handle, b"db/key", b"committed").unwrap();
+    backend.lose_next_commit_reply();
+    let id = source.id();
+    let error = source.commit().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(backend.resolve(id).unwrap(), Outcome::Commit);
+    assert_eq!(view.check().unwrap_err().kind(), ErrorKind::UnknownCommit);
+    assert_eq!(
+        membership.check().unwrap_err().kind(),
+        ErrorKind::UnknownCommit
+    );
+    let metadata = backend.read_sql_metadata(scope(), b"db/key").unwrap();
+    assert_eq!(metadata.value, Some(b"committed".to_vec()));
+    assert_eq!(
+        backend.resolve(metadata.transaction).unwrap(),
+        Outcome::Commit
+    );
+}
+
+#[test]
+fn shared_writer_conflict_aborts_atomically_and_scan_respects_bounds() {
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let mut second = attempt(&backend);
+    for key in [b"db/a", b"db/b", b"db/c"] {
+        first.put(1, key, key).unwrap();
+    }
+    second.put(1, b"db/d", b"discard").unwrap();
+    let id = second.id();
+    first.commit().unwrap();
+    assert_eq!(second.commit().unwrap_err().kind(), ErrorKind::Busy);
+    assert_eq!(backend.resolve(id).unwrap(), Outcome::Abort);
+    let mut reader = attempt(&backend);
+    assert_eq!(reader.get(1, b"db/d").unwrap(), None);
+    let rows = reader
+        .scan(
+            1,
+            Bound::Excluded(b"db/a".to_vec()),
+            Bound::Included(b"db/c".to_vec()),
+            true,
+            2,
+        )
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.key.as_slice())
+            .collect::<Vec<_>>(),
+        [b"db/c", b"db/b"]
+    );
+    reader.commit().unwrap();
+}

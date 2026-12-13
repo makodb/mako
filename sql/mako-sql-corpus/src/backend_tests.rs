@@ -162,7 +162,7 @@ async fn corpus_databases_use_mako_and_isolate_state() {
         .unwrap();
     let mut timed = Instance {
         connection,
-        log: File::create(backend.directory.join("timeout.jsonl")).unwrap(),
+        log: Box::new(File::create(backend.directory.join("timeout.jsonl")).unwrap()),
         timeout: Duration::ZERO,
     };
     assert!(matches!(

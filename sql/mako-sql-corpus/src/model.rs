@@ -1,0 +1,200 @@
+//! Corpus consumer of the production SQL adapter over the shared KV model.
+#[path = "../../../crates/mako-kv/tests/support/memory_backend.rs"]
+mod memory_backend;
+use crate::instance::{open_error, Instance};
+use async_trait::async_trait;
+use mako_kv::ErrorKind;
+use mako_sql::Database;
+use memory_backend::MemoryBackend;
+use sqltest::{
+    backends::{BackendError, DatabaseFileHandle, DatabaseInstance, QueryResult, SqlBackend},
+    parser::ast::{Backend, Capability, DatabaseConfig, DatabaseLocation},
+};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+
+const NAMESPACE: [u8; 16] = *b"corpus-kv-model_";
+pub struct Model {
+    timeout: Duration,
+}
+impl Model {
+    pub fn new(timeout: Duration) -> Self {
+        Self { timeout }
+    }
+    fn open(
+        &self,
+        backend: Arc<MemoryBackend>,
+        config: &DatabaseConfig,
+    ) -> Result<Box<dyn DatabaseInstance>, BackendError> {
+        if !matches!(
+            config.location,
+            DatabaseLocation::Memory | DatabaseLocation::TempFile
+        ) {
+            return Err(BackendError::NotAvailable(
+                "mako-model accepts :memory: and :temp: databases; SQLite file fixtures require the native provider".into()));
+        }
+        let database = Database::new(backend, 1, NAMESPACE);
+        database.initialize().map_err(open_error)?;
+        let connection = if config.readonly {
+            database.connect_readonly()
+        } else {
+            database.connect()
+        }
+        .map_err(open_error)?;
+        Ok(Box::new(ModelInstance(Instance {
+            connection,
+            log: Box::new(std::io::sink()),
+            timeout: self.timeout,
+        })))
+    }
+}
+#[async_trait]
+impl SqlBackend for Model {
+    fn name(&self) -> &str {
+        "mako-model"
+    }
+    fn backend_type(&self) -> Backend {
+        Backend::Rust
+    }
+    fn capabilities(&self) -> HashSet<Capability> {
+        HashSet::from([Capability::Trigger, Capability::Strict])
+    }
+    async fn create_database(
+        &self,
+        config: &DatabaseConfig,
+    ) -> Result<Box<dyn DatabaseInstance>, BackendError> {
+        // Independent model instances avoid artificial store-wide conflicts
+        // between unrelated parallel test cases.
+        self.open(Arc::new(MemoryBackend::new([1])), config)
+    }
+}
+struct ModelInstance(Instance);
+#[async_trait]
+impl DatabaseInstance for ModelInstance {
+    async fn execute(&mut self, sql: &str) -> Result<QueryResult, BackendError> {
+        let result = self.0.execute(sql).await?;
+        // A missing provider contract must not satisfy an expected SQL error.
+        if let Some(error) = self
+            .0
+            .connection
+            .last_storage_error()
+            .filter(|error| error.kind() == ErrorKind::NotSupported)
+        {
+            return Err(BackendError::Execute(format!(
+                "KV model contract unavailable: {error}"
+            )));
+        }
+        Ok(result)
+    }
+    async fn close(self: Box<Self>) -> Result<DatabaseFileHandle, BackendError> {
+        Box::new(self.0).close().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config() -> DatabaseConfig {
+        DatabaseConfig {
+            location: DatabaseLocation::Memory,
+            readonly: false,
+        }
+    }
+    #[tokio::test]
+    async fn cases_are_isolated_and_close_rolls_back_uncommitted_work() {
+        let model = Model::new(Duration::from_secs(10));
+        let backend = Arc::new(MemoryBackend::new([1]));
+        let mut first = model.open(backend.clone(), &config()).unwrap();
+        first.execute_setup("CREATE TABLE t(n INTEGER); INSERT INTO t VALUES(1); BEGIN; INSERT INTO t VALUES(2)").await.unwrap();
+        assert_eq!(
+            first.execute("SELECT sum(n) FROM t").await.unwrap().rows,
+            [vec!["3"]]
+        );
+        let mut other = model.create_database(&config()).await.unwrap();
+        assert!(other.execute("SELECT * FROM t").await.unwrap().is_error());
+        other.close().await.unwrap();
+        assert!(first.close().await.unwrap().path.is_none());
+        let mut reopened = model.open(backend, &config()).unwrap();
+        assert_eq!(
+            reopened.execute("SELECT sum(n) FROM t").await.unwrap().rows,
+            [vec!["1"]]
+        );
+        reopened.close().await.unwrap();
+    }
+    #[tokio::test]
+    async fn file_fixtures_are_rejected_and_readonly_is_enforced() {
+        let model = Model::new(Duration::from_secs(10));
+        for location in [
+            DatabaseLocation::Default,
+            DatabaseLocation::Path("missing-model-fixture.sqlite".into()),
+        ] {
+            assert!(matches!(
+                model
+                    .create_database(&DatabaseConfig {
+                        location,
+                        readonly: false
+                    })
+                    .await,
+                Err(BackendError::NotAvailable(_))
+            ));
+        }
+        for location in [DatabaseLocation::Memory, DatabaseLocation::TempFile] {
+            let mut instance = model
+                .create_database(&DatabaseConfig {
+                    location,
+                    readonly: true,
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                instance.execute("SELECT 42").await.unwrap().rows,
+                [vec!["42"]]
+            );
+            assert!(instance
+                .execute("CREATE TABLE t(n)")
+                .await
+                .unwrap()
+                .is_error());
+            instance.close().await.unwrap();
+        }
+    }
+    #[tokio::test]
+    async fn timeouts_and_unknown_outcomes_are_framework_errors() {
+        let mut timed = Model::new(Duration::ZERO)
+            .create_database(&config())
+            .await
+            .unwrap();
+        assert!(matches!(
+            timed.execute("SELECT 1").await,
+            Err(BackendError::Timeout(_))
+        ));
+        timed.close().await.unwrap();
+        let model = Model::new(Duration::from_secs(10));
+        let backend = Arc::new(MemoryBackend::new([1]));
+        let mut uncertain = model.open(backend.clone(), &config()).unwrap();
+        uncertain
+            .execute_setup("CREATE TABLE t(n); BEGIN; INSERT INTO t VALUES(7)")
+            .await
+            .unwrap();
+        backend.lose_next_commit_reply();
+        assert!(
+            matches!(uncertain.execute("COMMIT").await, Err(BackendError::Execute(message)) if message.contains("UnknownCommit") && message.contains("attempt:"))
+        );
+        assert!(matches!(
+            uncertain.close().await,
+            Err(BackendError::Close(_))
+        ));
+    }
+    #[tokio::test]
+    async fn unsupported_model_contract_cannot_pass_as_expected_sql_error() {
+        let mut instance = Model::new(Duration::from_secs(10))
+            .create_database(&config())
+            .await
+            .unwrap();
+        let result = instance.execute("PRAGMA journal_mode=delete").await;
+        assert!(
+            matches!(result, Err(BackendError::Execute(message)) if message.contains("KV model contract unavailable"))
+        );
+        // The attempted transition may have left a transaction requiring cleanup.
+        instance.close().await.unwrap();
+    }
+}

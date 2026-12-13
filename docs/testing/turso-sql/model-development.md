@@ -21,6 +21,9 @@ SQL_BUILD_DIR=/build bash ci/sql.sh model logical_storage::logical_statement_rol
 SQL_BUILD_DIR=/build bash ci/sql.sh model-capi
 SQL_BUILD_DIR=/build bash ci/sql.sh model-corpus
 SQL_BUILD_DIR=/build bash ci/sql.sh model-corpus sqlite-sqltests/savepoint.sqltest
+SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model
+SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model-capi
+SQL_BUILD_DIR=/build bash ci/sql.sh adapter-model-corpus
 SQL_BUILD_DIR=/build bash ci/sql.sh storage
 ```
 
@@ -80,6 +83,77 @@ version. SQLite differential checks and independent storage tests remain
 necessary. Mako integration tests establish actual conflict behavior, sharding,
 durability and recovery. These mocks cover two separate interfaces; they are
 not a complete replacement for the Mako service under the production SQL adapter.
+
+`adapter-model` exercises Turso, the production SQL adapter, staging and logical
+trees together. Its reusable provider lives in
+`crates/mako-kv/tests/support/memory_backend.rs` and implements the public
+`mako_kv::Backend` and `Session` contracts. It uses the adapter's existing
+`Arc<dyn mako_kv::Backend>` parameter; no production abstraction changed.
+The older private model in `crates/mako-kv/tests/staged.rs` and its fault-injection
+tests remain intact.
+
+The provider supplies scoped snapshots, catalog aliases, metadata reads,
+writer admission, retained readers, connection membership, atomic completion
+and injected lost commit replies. Seven KV contract tests cover these behaviors.
+Five SQL cases cover tables, indexes, schema changes, reconnect, statement and
+savepoint rollback, stale readers, uncertain commit and attached catalogs.
+All five take 0.08 seconds after compilation; the recorded build took 1.89
+seconds after editing the provider. The full `adapter-model` command took
+24.48 seconds including verification of the 126-patch frontend. With the build
+environment and cache already configured, use focused Cargo tests during edits:
+
+```sh
+cargo test --locked --manifest-path sql/Cargo.toml -p mako-sql \
+    --no-default-features --test model failed_statement_and_nested_savepoint
+```
+
+Both new test targets pass strict owned-code Clippy. A dependency
+audit excludes Mako runtime, RocksDB, Masstree and SRPC from this target.
+
+This provider copies whole images and validates writes against a store-wide
+version, so it can reject more concurrent writes than native Mako. It explicitly
+refuses reader/connection exclusion, historical HLC reads and checkpoints.
+It does not simulate networking, persistence, leases or crash recovery.
+Use native tests for those contracts and to compare model behavior with Mako.
+A continuation regression initially failed because a read-only transaction
+discarded a predecessor's writer eligibility. The corrected model preserves
+the predecessor's committed effects for the successor while leaving the
+exported base unchanged. The original failed regression and the first lint
+failure are retained in the qualification logs.
+
+`adapter-model-capi` calls the public SQLite functions through the production
+catalog registry. All four cases pass in 0.05 seconds after compilation. They
+cover prepared statements surviving unregister/close, readonly opens, statement
+and savepoint rollback, and a lost commit reply that keeps the original C handle
+fenced after outcome resolution. This target does not yet run the external C
+fixture executables against the model.
+
+`adapter-model-corpus` builds the corpus tool with `--no-default-features
+--features model` and selects `--backend mako-model`. The default native build
+and `--backend mako` remain available. Both providers use the same query
+execution, value conversion, deadlines and cleanup. Native mode records its
+input history to a file; model mode uses a sink. An extraction check verifies
+that this code differs only in visibility and the log writer's type. The
+default native corpus and its tests compile and pass strict owned-code lint.
+
+The corpus model accepts isolated `:memory:` and `:temp:` databases and rejects
+SQLite fixture files and Turso MVCC. Five unit tests pass, including checks
+that missing provider contracts and uncertain completion are framework errors.
+CLI controls confirm that a one-second deadline, fixture rejection, missing
+storage contracts, MVCC rejection and unavailable file cross-checks fail the
+run rather than satisfy an expected SQL error. Dependency audits for both new
+consumers exclude Mako runtime, RocksDB, Masstree and SRPC. The corpus tool still
+includes upstream SQLite oracle tooling.
+
+The eight default smoke cases pass. The same 352-case slice used by the
+frontend-only model runs through the production adapter in 4.79 seconds and
+reports 349 passes and three failures. All three involve records of 1.72 or
+2 million bytes that exceed `mako-sql-storage::MAX_RECORD_BYTES`, currently
+1 MiB. They pass with integrity checks on the pinned SQLite oracle. These are
+open storage compatibility failures, not a passing corpus qualification.
+The new model makes them reproducible without starting Mako. The first corpus
+build also retains two compile errors, a missing `Sync` bound on the log sink
+and a moved runner argument; both are corrected.
 
 The scheduling change also releases reader frontend checks from the BLOB native
 campaign. The two use different build directories. Native campaigns remain

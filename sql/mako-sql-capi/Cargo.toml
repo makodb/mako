@@ -22,6 +22,8 @@ mako-sql = { path = "../mako-sql" }
 mako-kv = { path = "../../crates/mako-kv" }
 turso_sqlite3 = { path = "../../build_sql/turso/bindings/c", features = ["external-storage"] }
 
+[dev-dependencies]
+sto-core = { path = "../../crates/sto-core", features = ["protocol"] }
 
 [[test]]
 name = "native"

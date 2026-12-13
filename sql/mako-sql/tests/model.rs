@@ -1,0 +1,162 @@
+//! The production SQL adapter and logical trees over a test-only KV provider.
+//! Run without native features; no Mako node, native engine, or socket is needed.
+#[path = "../../../crates/mako-kv/tests/support/memory_backend.rs"]
+mod memory_backend;
+use mako_sql::{Connection, Database, Numeric, Value};
+use memory_backend::MemoryBackend;
+use std::sync::Arc;
+
+fn database() -> (Arc<MemoryBackend>, Database) {
+    let backend = Arc::new(MemoryBackend::new([1]));
+    let database = Database::new(backend.clone(), 1, [7; 16]);
+    database.initialize().unwrap();
+    (backend, database)
+}
+fn integers(conn: &Connection, sql: &str) -> Vec<Vec<i64>> {
+    let mut stmt = conn.prepare(sql).unwrap();
+    let mut rows = vec![];
+    stmt.run_with_row_callback(|row| {
+        rows.push(
+            row.get_values()
+                .map(|value| match value {
+                    Value::Numeric(Numeric::Integer(value)) => *value,
+                    other => panic!("expected integer from {sql:?}, got {other:?}"),
+                })
+                .collect(),
+        );
+        Ok(())
+    })
+    .unwrap_or_else(|error| {
+        panic!(
+            "{sql:?}: {error:?}, storage: {:?}",
+            conn.last_storage_error()
+        )
+    });
+    rows
+}
+
+#[test]
+fn tables_indexes_schema_changes_and_reconnect_use_the_production_adapter() {
+    let (_, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, n INTEGER NOT NULL); CREATE INDEX by_n ON items(n); INSERT INTO items VALUES(1,10),(2,20),(3,30)").unwrap();
+    assert_eq!(
+        integers(
+            &conn,
+            "SELECT id FROM items INDEXED BY by_n WHERE n>=20 ORDER BY n DESC"
+        ),
+        [vec![3], vec![2]]
+    );
+    conn.execute(
+        "ALTER TABLE items ADD COLUMN extra INTEGER DEFAULT 7; ALTER TABLE items RENAME TO renamed",
+    )
+    .unwrap();
+    drop(conn);
+    let reopened = db.connect().unwrap();
+    assert_eq!(
+        integers(&reopened, "SELECT sum(n),sum(extra) FROM renamed"),
+        [vec![60, 21]]
+    );
+    reopened
+        .execute("DROP INDEX by_n; DROP TABLE renamed")
+        .unwrap();
+    assert_eq!(
+        integers(
+            &reopened,
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('renamed','by_n')"
+        ),
+        [vec![0]]
+    );
+}
+
+#[test]
+fn failed_statement_and_nested_savepoint_preserve_prior_writes() {
+    let (_, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER UNIQUE); BEGIN; INSERT INTO t VALUES(1,10); SAVEPOINT s; INSERT INTO t VALUES(2,20)").unwrap();
+    assert!(conn.execute("INSERT INTO t VALUES(3,30),(4,10)").is_err());
+    assert_eq!(
+        integers(&conn, "SELECT id FROM t ORDER BY id"),
+        [vec![1], vec![2]]
+    );
+    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
+    assert_eq!(integers(&conn, "SELECT id,n FROM t"), [vec![1, 10]]);
+    conn.execute("BEGIN; UPDATE t SET n=99; CREATE TABLE discarded(x); ROLLBACK")
+        .unwrap();
+    assert_eq!(integers(&conn, "SELECT n FROM t"), [vec![10]]);
+    assert_eq!(
+        integers(
+            &conn,
+            "SELECT count(*) FROM sqlite_schema WHERE name='discarded'"
+        ),
+        [vec![0]]
+    );
+}
+
+#[test]
+fn two_connections_keep_old_reads_and_refuse_a_stale_upgrade() {
+    let (_, db) = database();
+    let reader = db.connect().unwrap();
+    reader
+        .execute("CREATE TABLE t(n INTEGER); INSERT INTO t VALUES(1); BEGIN")
+        .unwrap();
+    assert_eq!(integers(&reader, "SELECT n FROM t"), [vec![1]]);
+    let writer = db.connect().unwrap();
+    writer.execute("UPDATE t SET n=2").unwrap();
+    assert_eq!(integers(&reader, "SELECT n FROM t"), [vec![1]]);
+    assert!(reader.execute("UPDATE t SET n=3").is_err());
+    reader.execute("ROLLBACK").unwrap();
+    assert_eq!(integers(&reader, "SELECT n FROM t"), [vec![2]]);
+}
+
+#[test]
+fn uncertain_commit_is_resolved_without_replaying_sql() {
+    use mako_kv::{Backend, ErrorKind, Outcome};
+    let (backend, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(n INTEGER); BEGIN; INSERT INTO t VALUES(42)")
+        .unwrap();
+    backend.lose_next_commit_reply();
+    assert!(conn.execute("COMMIT").is_err());
+    let error = conn.last_storage_error().unwrap();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(
+        backend.resolve(error.transaction_id().unwrap()).unwrap(),
+        Outcome::Commit
+    );
+    let fresh = db.connect().unwrap();
+    assert_eq!(integers(&fresh, "SELECT n FROM t"), [vec![42]]);
+}
+
+#[test]
+fn attached_catalogs_share_atomic_commit_and_rollback() {
+    let backend = Arc::new(MemoryBackend::new([1]));
+    let main = Database::new(backend.clone(), 1, [7; 16]);
+    let other = Database::new(backend, 1, [8; 16]);
+    main.initialize().unwrap();
+    other.initialize().unwrap();
+    let main = main.with_catalog("other", &other).unwrap();
+    let conn = main.connect().unwrap();
+    conn.execute("CREATE TABLE t(n INTEGER); ATTACH 'other' AS aux; CREATE TABLE aux.t(n INTEGER)")
+        .unwrap();
+    conn.execute("BEGIN; INSERT INTO main.t VALUES(1); INSERT INTO aux.t VALUES(2); ROLLBACK")
+        .unwrap();
+    assert_eq!(
+        integers(
+            &conn,
+            "SELECT (SELECT count(*) FROM main.t),(SELECT count(*) FROM aux.t)"
+        ),
+        [vec![0, 0]]
+    );
+    conn.execute("BEGIN; INSERT INTO main.t VALUES(3); INSERT INTO aux.t VALUES(4); COMMIT")
+        .unwrap();
+    assert_eq!(
+        integers(
+            &conn,
+            "SELECT (SELECT sum(n) FROM main.t),(SELECT sum(n) FROM aux.t)"
+        ),
+        [vec![3, 4]]
+    );
+    let reopened = other.connect().unwrap();
+    assert_eq!(integers(&reopened, "SELECT n FROM t"), [vec![4]]);
+}
