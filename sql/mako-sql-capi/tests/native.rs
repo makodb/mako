@@ -3,6 +3,8 @@
 mod attachment_config;
 #[path = "support/c_fixtures.rs"]
 mod c_fixtures;
+#[path = "support/text64.rs"]
+mod text64;
 #[cfg(feature = "test-hooks")]
 use mako_kv::ErrorKind;
 use mako_kv::{Backend, Outcome, TransactionId};

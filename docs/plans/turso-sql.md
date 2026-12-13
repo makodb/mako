@@ -22,8 +22,8 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The latest integrated C inventory has 128 exported functions on both engines.
-It still lacks 150 reference functions and three globals; seven backup and
+The latest integrated C inventory has 130 exported functions on both engines.
+It still lacks 148 reference functions and three globals; seven backup and
 serialization entry points still abort. There are 41 declaration differences
 to review. These gaps remain required work. See the
 [current C inventory](../testing/turso-sql/c-api-symbols.md).
@@ -46,24 +46,26 @@ allocation failures. Two patch-format failures and eight corpus setup errors
 remain retained with their corrections. The new C inventory declares all 128
 exported functions. See the [zero-BLOB evidence](../testing/turso-sql/zero-blobs.md).
 
-The next isolated candidate adds 64-bit text bindings and callback results.
-It preserves UTF-16 input and ownership after failed conversion, and the original
-input view during custom-destructor inspection. It passes 11,803 focused C
-observations, six shared-inspection core tests, 18 binding tests and strict
-binding lint. Nested cleanup and storage add 242 matching observations. Four
-typed header consumers and 150 sanitizer-enabled fixture runs pass, with
-uninstrumented database libraries. The repeated C regression selection retains
-180 matching cases and the same two baseline paused-writer rollback failures.
-Both engines pass 92 selected native cases and 730 C observations each, plus
-strict owned lint; the audit verifies all source, binary and output identities.
-Both journal policies pass full runtime restart checks. A separate BOM allocation
-probe then found nine cleanup and retained-value differences across sixty
-observations. The correction now passes all 12,105 focused C observations,
-six core tests, 18 binding tests and strict binding lint. Four typed header
-consumers and 166 sanitizer-enabled runs pass with uninstrumented database
-libraries. Corrected native qualification selects 100 cases and 786 C
-observations per engine and is running. The candidate remains isolated. See the
-[text API work and evidence](../testing/turso-sql/text64.md).
+Patch 0122 integrates 64-bit text bindings and callback results. The 122-patch
+series reconstructs `76ddf8aed5b1e79ec22fc547c474822bd495c360` and exactly matches
+the qualified source. It preserves UTF-16 input and ownership after conversion
+failure, callback inspection of original input, and BOM-copy cleanup rules.
+The corrected frontend passes 12,105 focused C observations, six core tests,
+18 binding tests and strict binding lint. Four typed header consumers and
+166 sanitizer-enabled fixtures pass; database libraries are uninstrumented.
+Both Mako engines pass 100 selected native cases and 786 C observations each,
+including both full participant restart policies and strict owned lint. The
+terminal audit verifies the source, archives, binaries and captured observations.
+The 182-case C regression selection retains exactly two baseline rollback
+failures across 43,452 observations. Those failures remain open. See the
+[text API evidence](../testing/turso-sql/text64.md).
+
+An isolated follow-up adds four signed-length UTF-16 input APIs. Both pinned
+SQLite builds and a temporary dispatch shim agree on 4,513 observations,
+including protected-page checks for bounded terminator scanning. The Rust draft
+shares text64 conversion and ownership. It passes 16,674 C observations, six
+core tests, 18 binding tests and strict lint. Header and sanitizer checks are
+running; native Mako validation remains required. It is not integrated. See the [UTF-16 work](../testing/turso-sql/text16.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

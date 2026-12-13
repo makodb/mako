@@ -1,9 +1,9 @@
 # 64-bit text bindings and callback results
 
-The integrated frontend still lacks `sqlite3_bind_text64` and
-`sqlite3_result_text64`. A separate candidate implements both APIs over the
-qualified 121-patch tree. It is not integrated. Callback reentry and selected
-native checks pass; a later BOM allocation correction is under qualification.
+Patch 0122 adds `sqlite3_bind_text64` and `sqlite3_result_text64`. The maintained
+122-patch series reconstructs `76ddf8aed5b1e79ec22fc547c474822bd495c360`.
+The integrated source matches the candidate qualified below, including the
+BOM allocation correction. Full SQLite compatibility remains incomplete.
 
 SQLite 3.50.4 release and debug builds agree on 10,712 observations covering
 UTF-8, native UTF-16 and both explicit UTF-16 byte orders, lengths, statement
@@ -106,8 +106,12 @@ observations per implementation. The database libraries remain uninstrumented.
 by those sanitizer runs. A new independent provider,
 `/build/mako-sql-text64-bom-draft`, adds its eight modes while preserving the prior
 provider and both restart cases. The corrected native run selects 100 cases and
-786 C observations per engine and is running. Its result must pass before
-integration; the completed native run on edit 07 remains separate evidence.
+786 C observations per engine and passes, including both full participant
+restart policies and strict owned lint. Its terminal audit checks all 200 cases,
+194 C output files, source maps, native archives, binaries and logs. The repeated
+182-case C regression selection preserves exactly the same two baseline rollback
+failures across 43,452 observations; its compatibility gate remains false.
+The earlier native run on edit 07 remains separate evidence.
 
 The behavioral oracle remains pinned to SQLite 3.50.4. Current online
 [binding documentation](https://www.sqlite.org/c3ref/bind_blob.html) and
@@ -118,11 +122,19 @@ pinned build; they do not establish a stronger public validity guarantee.
 
 The [evidence manifest](text64-logs.sha256) records immutable terminal records
 relative to `/var/tmp/mako-turso-sql-build`. Both candidates start from the
-integrated tree `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. The original candidate,
+121-patch tree `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. The original candidate,
 `/build/turso-text64-draft`, is frozen at `sql-text64-edit-07.json`; its provider
 is recorded in `sql-text64-provider-edit-01.json`. The corrected candidate is
 `/build/turso-text64-bom-draft`, frozen at `sql-text64-bom-edit-02.json`, with its
 independent provider in `sql-text64-bom-provider-preparation-01.json`.
 
-The integrated C inventory remains at 128 exported functions. Full SQLite
+The integration preflight replays all 122 patches from the pinned upstream
+revision and compares every qualified frontend source hash. Four owned provider
+files add the C fixture catalog and both restart tests. The integration record
+verifies the managed checkout and provider files after applying the patch.
+A final whitespace check found sixteen lone context spaces in the patch file.
+Normalizing those lines preserves the exact frontend tree; the original check
+and patch remain retained. No implementation changed.
+The C inventory now declares and exports 130 functions on both engines, with
+148 reference functions and three globals still missing. Full SQLite
 compatibility and the earlier corpus, allocation and recovery gaps remain open.

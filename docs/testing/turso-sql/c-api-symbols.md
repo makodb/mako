@@ -1,17 +1,18 @@
 # C API declarations and exports
 
 The [symbol inventory](c-api-symbols.tsv) compares SQLite 3.50.4 with both native
-libraries from the [zero-BLOB qualification](zero-blobs.md). Their frontend
-source is the maintained 121-patch tree
-`ac1c36c6a6529ae7359318d9adb8fc71c522192e`.
+libraries from the [text64 qualification](text64.md). Their frontend
+source is the maintained 122-patch tree
+`76ddf8aed5b1e79ec22fc547c474822bd495c360`.
 
 SQLite's header declares 292 functions and three globals. The pinned shared
 reference build exports 278 functions and all three globals. Each Mako engine
-exports 128 functions, all present in the reference library. Thus 150 reference
+exports 130 functions, all present in the reference library. Thus 148 reference
 functions and three public globals are missing. Mako also exports the private
 `sqlite3_search_count` global. Both engines have identical symbol sets.
-The frontend header declares all 128 exported functions. Patch 0120 supplies
-the existing busy-handler declaration; patch 0121 adds both zero-BLOB bindings.
+The frontend header declares all 130 exported functions. Patch 0120 supplies
+the existing busy-handler declaration; patch 0121 adds both zero-BLOB bindings
+and patch 0122 adds 64-bit text bindings and results.
 
 Seven exported functions still call the Rust aborting stub macro. They are the
 five backup functions, serialization and deserialization. The tool flags 41
@@ -31,8 +32,8 @@ python3 scripts/sql/inventory_capi.py \
   --sqlite-library /build/sql-capi-native/sqlite-oracle/libsqlite3.so \
   --frontend-header build_sql/turso/bindings/c/include/sqlite3.h \
   --frontend-source build_sql/turso/bindings/c/src/lib.rs \
-  --library rocksdb=/build/artifacts/sql-zero-blob-native-01/rocksdb-libmako_sql_capi.so \
-  --library masstree=/build/artifacts/sql-zero-blob-native-01/masstree-libmako_sql_capi.so \
+  --library rocksdb=/build/artifacts/sql-text64-bom-native-01/rocksdb-libmako_sql_capi.so \
+  --library masstree=/build/artifacts/sql-text64-bom-native-01/masstree-libmako_sql_capi.so \
   --output /build/new-capi-inventory
 ```
 
@@ -41,8 +42,8 @@ source ID, then records Clang declarations, symbol dumps, input hashes and a TSV
 It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
-`/build/artifacts/sql-zero-blob-capi-inventory-01/inventory.json` records the
-current audit. `sql-zero-blob-native-01.json` binds both captured libraries to
+`/build/artifacts/sql-text64-capi-inventory-01/inventory.json` records the
+current audit. `sql-text64-bom-native-01.json` binds both captured libraries to
 their completed native qualification. The integration record verifies their
 frontend and provider source identities. The [manifest](c-api-inventory-logs.sha256)
 records these immutable evidence hashes.

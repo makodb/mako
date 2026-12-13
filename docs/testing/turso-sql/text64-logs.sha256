@@ -39,3 +39,14 @@ c41a3019508e89b4c3381570abf1eea30304f9003b7020548984a6aafd883158  logs/sql-text6
 e930cb092cd7813c0c7e36ee199124b8f457e0d0197a3b5b08abc741bbe165e6  logs/sql-text64-bom-c-quality-01.json
 9f80d81cee4d504b3b731ca33e8c75174455057f0e025979860bcfc955943065  logs/sql-text64-bom-edit-02.json
 6da5ae0774350b687d076a4df59a970f7d38a98711ec846f81d157e10d09605f  logs/sql-text64-bom-provider-preparation-01.json
+373acb1e919e6fb09b7ab91446c80e8ffbf5486578a87233857426947b785709  logs/sql-text64-bom-native-01.json
+4483e43a17d911eb0c719b780e9a912fc7bccb899032fda820f415fcd020d501  logs/sql-text64-bom-native-audit-01.json
+b0a845e863d3bcd7945e6833df72402e0ffccd68644e9afcf44f2a942d32c16a  logs/sql-text64-bom-native-queue-01.json
+90ffc743e627b27a4e0ac4a9e41ee36d2d285292a377312954255fa4d6ef5db1  logs/sql-text64-bom-c-regressions-01.json
+92da4f386658da00edcfd73fb045c18ae04a0a8f6276b0b81069a920ad8e8eb3  logs/sql-text64-bom-c-regressions-audit-01.json
+21be1e81bf0c36600ed2ccb858f666c69088e6038a850d0808e55c3997eb3c8c  logs/sql-text64-capi-inventory-01.json
+78f5e52f9149618897c1f1a07380d3a70184163434aeaf5f82a099d7ef478e94  logs/sql-text64-integration-preflight-01.json
+725710ae26a4dee6a56da44fbd4a620057c853134f49b192dde61ba1989ed03d  logs/sql-text64-integration-land-01.json
+f23154f21178eb8c474ba74d8592eb97ddacbda016750d863d395d5ae5a65ae4  logs/sql-limits-mainline-112.json
+ce7829012c3f5f0fec13aea4bb43bd83bc2b8d6bcaf84395a990a836ca218c64  logs/sql-text64-patch-format-01.json
+4984a99a97f735e95a4af655b3187f9856fe3395c6e283edcfa98442a82bede2  logs/sql-text64-integration-queue-01.json

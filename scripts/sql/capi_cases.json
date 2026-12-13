@@ -1831,5 +1831,117 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "text64-reentry",
+    "file": "sqlite3_text64_reentry_tests.c",
+    "modes": {
+      "bind-1": 7,
+      "bind-2": 7,
+      "bind-3": 7,
+      "bind-4": 7,
+      "result-1": 7,
+      "result-2": 7,
+      "result-3": 7,
+      "result-4": 7
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "text64-reentry-inputs",
+    "file": "sqlite3_text64_reentry_inputs_tests.c",
+    "modes": {
+      "bind-1": 7,
+      "bind-1-bom": 7,
+      "bind-1-quote": 7,
+      "bind-1-nul": 7,
+      "bind-1-wide": 7,
+      "bind-2": 7,
+      "bind-2-bom": 7,
+      "bind-2-quote": 7,
+      "bind-2-nul": 7,
+      "bind-2-wide": 7,
+      "bind-3": 7,
+      "bind-3-bom": 7,
+      "bind-3-quote": 7,
+      "bind-3-nul": 7,
+      "bind-3-wide": 7,
+      "bind-4": 7,
+      "bind-4-bom": 7,
+      "bind-4-quote": 7,
+      "bind-4-nul": 7,
+      "bind-4-wide": 7,
+      "result-1": 7,
+      "result-1-bom": 7,
+      "result-1-quote": 7,
+      "result-1-nul": 7,
+      "result-1-wide": 7,
+      "result-2": 7,
+      "result-2-bom": 7,
+      "result-2-quote": 7,
+      "result-2-nul": 7,
+      "result-2-wide": 7,
+      "result-3": 7,
+      "result-3-bom": 7,
+      "result-3-quote": 7,
+      "result-3-nul": 7,
+      "result-3-wide": 7,
+      "result-4": 7,
+      "result-4-bom": 7,
+      "result-4-quote": 7,
+      "result-4-nul": 7,
+      "result-4-wide": 7
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "text64-nested",
+    "file": "sqlite3_text64_nested_tests.c",
+    "modes": {
+      "2": 6,
+      "3": 6,
+      "4": 6
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "text64-storage",
+    "file": "sqlite3_text64_storage_tests.c",
+    "modes": {
+      "bind-1": 28,
+      "bind-2": 28,
+      "bind-3": 28,
+      "bind-4": 28,
+      "result-1": 28,
+      "result-2": 28,
+      "result-3": 28,
+      "result-4": 28
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "text64-reentry-error",
+    "file": "sqlite3_text64_reentry_error_tests.c",
+    "modes": {
+      "bind-1": 7,
+      "bind-2": 7,
+      "bind-3": 7,
+      "bind-4": 7,
+      "result-1": 7,
+      "result-2": 7,
+      "result-3": 7,
+      "result-4": 7
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]
