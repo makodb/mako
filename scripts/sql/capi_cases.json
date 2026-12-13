@@ -1943,5 +1943,81 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "text16-reentry-inputs",
+    "file": "sqlite3_text16_reentry_inputs_tests.c",
+    "modes": {
+      "bind-4-explicit": 7,
+      "bind-4-explicit-bom": 7,
+      "bind-4-explicit-quote": 7,
+      "bind-4-explicit-nul": 7,
+      "bind-4-explicit-wide": 7,
+      "bind-4-negative": 7,
+      "bind-4-negative-bom": 7,
+      "bind-4-negative-quote": 7,
+      "bind-4-negative-nul": 7,
+      "bind-4-negative-wide": 7,
+      "result-2-explicit": 7,
+      "result-2-explicit-bom": 7,
+      "result-2-explicit-quote": 7,
+      "result-2-explicit-nul": 7,
+      "result-2-explicit-wide": 7,
+      "result-2-negative": 7,
+      "result-2-negative-bom": 7,
+      "result-2-negative-quote": 7,
+      "result-2-negative-nul": 7,
+      "result-2-negative-wide": 7,
+      "result-3-explicit": 7,
+      "result-3-explicit-bom": 7,
+      "result-3-explicit-quote": 7,
+      "result-3-explicit-nul": 7,
+      "result-3-explicit-wide": 7,
+      "result-3-negative": 7,
+      "result-3-negative-bom": 7,
+      "result-3-negative-quote": 7,
+      "result-3-negative-nul": 7,
+      "result-3-negative-wide": 7,
+      "result-4-explicit": 7,
+      "result-4-explicit-bom": 7,
+      "result-4-explicit-quote": 7,
+      "result-4-explicit-nul": 7,
+      "result-4-explicit-wide": 7,
+      "result-4-negative": 7,
+      "result-4-negative-bom": 7,
+      "result-4-negative-quote": 7,
+      "result-4-negative-nul": 7,
+      "result-4-negative-wide": 7
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "text16-storage",
+    "file": "sqlite3_text16_storage_tests.c",
+    "modes": {
+      "bind-4-explicit": 28,
+      "bind-4-negative": 28,
+      "result-2-explicit": 28,
+      "result-2-negative": 28,
+      "result-3-explicit": 28,
+      "result-3-negative": 28,
+      "result-4-explicit": 28,
+      "result-4-negative": 28
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
+  },
+  {
+    "name": "text16-scan",
+    "file": "sqlite3_text16_scan_tests.c",
+    "modes": {
+      "all": 49
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

@@ -11,3 +11,5 @@
 f827ae7176087e0a392853b788a8a82fc0b1374792805b7772c11ea406ac383a  logs/sql-zero-blob-integration-land-01.json
 21be1e81bf0c36600ed2ccb858f666c69088e6038a850d0808e55c3997eb3c8c  logs/sql-text64-capi-inventory-01.json
 c0a9cd7c4214eb411f907829ec1c2dbe0ce4c486b340befdc8c6fcf50f57d3a9  artifacts/sql-text64-capi-inventory-01/inventory.json
+1c096eaefed5517210fc74576ba5c04f110b3ebc648403c4486b47f35cac7d54  logs/sql-text16-capi-inventory-01.json
+995860b6d758e7e22ec20da5c2c8b64994bb9a7aee5416d968d671025d832a74  artifacts/sql-text16-capi-inventory-01/inventory.json

@@ -22,8 +22,8 @@ core and SQL regression suites passed with Mako's toolchain. See the
 
 ## Current work
 
-The latest integrated C inventory has 130 exported functions on both engines.
-It still lacks 148 reference functions and three globals; seven backup and
+The latest integrated C inventory has 134 exported functions on both engines.
+It still lacks 144 reference functions and three globals; seven backup and
 serialization entry points still abort. There are 41 declaration differences
 to review. These gaps remain required work. See the
 [current C inventory](../testing/turso-sql/c-api-symbols.md).
@@ -60,14 +60,17 @@ The 182-case C regression selection retains exactly two baseline rollback
 failures across 43,452 observations. Those failures remain open. See the
 [text API evidence](../testing/turso-sql/text64.md).
 
-An isolated follow-up adds four signed-length UTF-16 input APIs. Both pinned
-SQLite builds and a temporary dispatch shim agree on 4,513 observations,
-including protected-page checks for bounded terminator scanning. The Rust draft
-shares text64 conversion and ownership. It passes 16,674 C observations, six
-core tests, 18 binding tests and strict lint. Four typed header consumers and
-192 sanitizer-enabled fixtures pass, with uninstrumented database libraries.
-Native Mako validation remains required. It is not integrated. See the
-[UTF-16 work](../testing/turso-sql/text16.md).
+Patch 0123 integrates four signed-length UTF-16 input APIs. The maintained
+123-patch series reconstructs `aa1036249a0b68b301f0ae9654fb4fdc9c558b56` and matches all
+qualified source hashes. The wrappers share text64 conversion and ownership.
+They pass 16,674 focused C observations, six core tests, 18 binding tests and
+strict lint. Three additional fixtures match 684 allocation-failure, reentry and
+storage observations. Four typed header consumers and 288 sanitizer-enabled
+fixture runs pass; database libraries remain uninstrumented. Both Mako engines
+pass 90 selected native cases and 929 C observations each, including both full
+runtime restart policies and strict owned lint. The terminal audit verifies all
+cases and captured source, binary and archive identities. See the
+[UTF-16 evidence](../testing/turso-sql/text16.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an
 existing writer while emitting actual catalog-row callbacks and avoids duplicate

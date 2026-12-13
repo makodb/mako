@@ -3,6 +3,8 @@
 mod attachment_config;
 #[path = "support/c_fixtures.rs"]
 mod c_fixtures;
+#[path = "support/text16.rs"]
+mod text16;
 #[path = "support/text64.rs"]
 mod text64;
 #[cfg(feature = "test-hooks")]
