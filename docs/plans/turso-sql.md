@@ -58,9 +58,11 @@ Both engines pass 92 selected native cases and 730 C observations each, plus
 strict owned lint; the audit verifies all source, binary and output identities.
 Both journal policies pass full runtime restart checks. A separate BOM allocation
 probe then found nine cleanup and retained-value differences across sixty
-observations. The correction compiles and passes bounded encoding checks; its
-remaining qualification is running. Those failures still block integration.
-The candidate remains isolated. See the
+observations. The correction now passes all 12,105 focused C observations,
+six core tests, 18 binding tests and strict binding lint. Four typed header
+consumers and 166 sanitizer-enabled runs pass with uninstrumented database
+libraries. Corrected native qualification selects 100 cases and 786 C
+observations per engine and is running. The candidate remains isolated. See the
 [text API work and evidence](../testing/turso-sql/text64.md).
 
 The latest logical catalog work passes all 191 model cases. It preserves an

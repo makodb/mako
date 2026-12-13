@@ -83,7 +83,7 @@ maintained nested and storage fixtures. This qualification covers edit 07.
 A separate callback-error control matches all 56 observations from both SQLite
 builds. A destructor prepares failing sibling SQL; successful binding and result
 cleanup preserve its error state. No error-state correction was needed. The
-fixture is retained in the probe artifacts and is not yet a maintained source.
+fixture is now maintained in the corrected frontend and native catalog.
 
 A later memory check covers the allocation needed to remove a byte-order mark.
 With a 160 MiB input under the same 384 MiB ceiling, both SQLite builds copy
@@ -91,15 +91,23 @@ and release the custom input before conversion fails. The candidate releases it
 later, producing four differences. With a 240 MiB input, copying itself fails:
 SQLite releases custom input and leaves a NULL binding. The candidate retains
 the original input, producing five differences. Both probe records retain all sixty observations
-and every difference. This is a newly identified integration blocker.
+and every original difference. The correction below now matches these observations.
 
 A separate draft, `/build/turso-text64-bom-draft`, now distinguishes copying from
 conversion. It releases original ownership at the copy attempt, keeps a successful
 copy when conversion fails, and leaves NULL after a failed copy. Its source record
-is `sql-text64-bom-edit-01.json`. It compiles and passes the 11,344 bounded
-encoding and Unicode observations; its memory-failure and remaining checks are
-still running. The completed native run uses edit 07 and cannot close these
-allocation failures.
+is `sql-text64-bom-edit-01.json`. It passes all 12,105 focused C observations,
+including every BOM-copy and conversion failure under the unchanged 384 MiB
+ceiling, six shared-inspection core tests, 18 binding tests and strict binding
+lint. Four typed header consumers and 166 sanitizer-enabled runs pass 11,978
+observations per implementation. The database libraries remain uninstrumented.
+
+`sql-text64-bom-edit-02.json` adds only the callback-error fixture already covered
+by those sanitizer runs. A new independent provider,
+`/build/mako-sql-text64-bom-draft`, adds its eight modes while preserving the prior
+provider and both restart cases. The corrected native run selects 100 cases and
+786 C observations per engine and is running. Its result must pass before
+integration; the completed native run on edit 07 remains separate evidence.
 
 The behavioral oracle remains pinned to SQLite 3.50.4. Current online
 [binding documentation](https://www.sqlite.org/c3ref/bind_blob.html) and
@@ -109,12 +117,12 @@ inferred from these results. Malformed Unicode observations characterize the
 pinned build; they do not establish a stronger public validity guarantee.
 
 The [evidence manifest](text64-logs.sha256) records immutable terminal records
-relative to `/var/tmp/mako-turso-sql-build`. The isolated checkout is
-`/build/turso-text64-draft`, based on tree
-`ac1c36c6a6529ae7359318d9adb8fc71c522192e`. Its latest source record is
-`sql-text64-edit-07.json`; the focused runtime run is `sql-text64-after-05.json`
-on edit 06, followed by `sql-text64-c-quality-02.json`. Native qualification
-`sql-text64-native-01.json` and its audit cover the Rust reexports in edit 07.
-The provider record is `sql-text64-provider-edit-01.json`. The integrated C inventory remains at 128
-exported functions. Full SQLite compatibility and the earlier corpus, allocation
-and recovery gaps remain open.
+relative to `/var/tmp/mako-turso-sql-build`. Both candidates start from the
+integrated tree `ac1c36c6a6529ae7359318d9adb8fc71c522192e`. The original candidate,
+`/build/turso-text64-draft`, is frozen at `sql-text64-edit-07.json`; its provider
+is recorded in `sql-text64-provider-edit-01.json`. The corrected candidate is
+`/build/turso-text64-bom-draft`, frozen at `sql-text64-bom-edit-02.json`, with its
+independent provider in `sql-text64-bom-provider-preparation-01.json`.
+
+The integrated C inventory remains at 128 exported functions. Full SQLite
+compatibility and the earlier corpus, allocation and recovery gaps remain open.
