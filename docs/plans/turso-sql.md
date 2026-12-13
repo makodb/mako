@@ -213,8 +213,22 @@ strict owned lint pass; two fresh RocksDB integration histories pass.
 The frontend reconstructs commit `98e4a624071cf13af8a6f8ac754a3382928a114a`,
 tree `e6cf8b6f3b2e0e42cb9d48b43565a08dc070c8d9`.
 
+Patch 0149 adds private C API opens and URI selection of registered Mako
+catalogs. Private memory and temporary databases work before Mako registration;
+URI modes preserve read-only access and reject escalation. Named URI memory
+handles share data until the final owner closes. Temporary filenames stay out
+of public metadata, and close_v2 retains the backing files through statement
+finalization. Private connections accept private attachments; persistent
+attachments require an external catalog connection and cannot create local files.
+All 126 SQL/C API component tests, strict owned lint, the frontend provider test
+and two fresh Mako C API histories pass. The [private-open checkpoint](../testing/turso-sql/private-opens.md)
+records reference cases and remaining limitations. The frontend reconstructs
+commit `5539be5322a17c2ff9e1feb904c49489846ae711`, tree
+`f8c79f5f51159a669212124be2c6f4ffdaa3ca3f`.
+
 Compatibility remains partial. Codec-converting destinations still rebuild
-physical allocation. Deserialization and private/URI opens remain open.
+physical allocation. Deserialization, persistent attachments from private
+connections, shared-cache table locking and remaining URI/VFS behavior are open.
 Native file-source changes currently restart even for local
 commits; preserving their progress and native MVCC sources remain open.
 Large records are buffered and staged

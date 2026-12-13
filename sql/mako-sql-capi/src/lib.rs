@@ -5,9 +5,11 @@
 //! retain the catalog after unregistering. Persistent opens never create a
 //! runtime, use the RocksDB facade, or fall back to a local SQLite file.
 //!
-//! This initial binding accepts exact registered names. URI/private opens
-//! remain pending compatibility work. Failed opens return closable
-//! diagnostic handles that retain any original Mako outcome authority.
+//! Persistent opens accept registered names and decoded URI names. Private
+//! memory and temporary opens use local execution storage, including before
+//! registration. Failed opens return closable diagnostic handles that retain
+//! any original Mako outcome authority. Persistent attachments from private
+//! connections remain unsupported; they never fall back to local files.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod ffi;

@@ -1,7 +1,7 @@
 use crate::{handle, sqlite, Context};
 use mako_kv::{Error, ErrorKind, Outcome};
 use mako_sql::Database;
-use sqlite::external_storage::OpenError;
+use sqlite::external_storage::{OpenError, OpenOptions};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -128,18 +128,25 @@ fn reject(code: i32, message: &str) -> Result<sqlite::sqlite3, OpenError> {
 }
 fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, OpenError> {
     OPEN_FAILURE.with(|slot| *slot.borrow_mut() = None);
-    let access = flags & (sqlite::SQLITE_OPEN_READONLY | sqlite::SQLITE_OPEN_READWRITE);
-    if ![sqlite::SQLITE_OPEN_READONLY, sqlite::SQLITE_OPEN_READWRITE].contains(&access)
-        || (flags & sqlite::SQLITE_OPEN_CREATE != 0 && access != sqlite::SQLITE_OPEN_READWRITE)
-    {
-        return reject(sqlite::SQLITE_MISUSE, "invalid SQLite access flags");
+    let diagnostic = |error: OpenError| {
+        failure(OpenFailure {
+            code: error.code(),
+            message: error.message().to_owned(),
+            storage: None,
+            database: None,
+        })
+    };
+    let options = OpenOptions::parse(name, flags, vfs).map_err(diagnostic)?;
+    if let Some(handle) = options.open_private().map_err(diagnostic)? {
+        return Ok(handle);
     }
-    if vfs.is_some() || flags & (sqlite::SQLITE_OPEN_MEMORY | sqlite::SQLITE_OPEN_URI) != 0 {
+    if options.vfs.is_some() {
         return reject(
             sqlite::SQLITE_CANTOPEN,
-            "this binding requires an exact registered catalog name",
+            "registered Mako catalogs do not use a SQLite VFS",
         );
     }
+    let name = options.filename.as_c_str();
     // Release the registry lock before any storage call. An open that has
     // already captured the binding may finish after registration is dropped.
     let database = CATALOGS
@@ -153,7 +160,7 @@ fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, 
             "SQL catalog name is not registered",
         );
     };
-    let connection = if access == sqlite::SQLITE_OPEN_READONLY {
+    let connection = if options.flags & sqlite::SQLITE_OPEN_READONLY != 0 {
         database.connect_readonly()
     } else {
         database.connect()

@@ -5,6 +5,8 @@ mod attachment_config;
 mod c_fixtures;
 #[path = "support/serialize_model.rs"]
 mod serialization;
+#[path = "support/private_open_model.rs"]
+mod private_open;
 #[path = "support/text16.rs"]
 mod text16;
 #[path = "support/text64.rs"]
