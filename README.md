@@ -65,9 +65,9 @@ configuration, duration and CPU-throttling options. The familiar
 | Program | Purpose |
 | --- | --- |
 | `mako_manager` | Separate cluster catalog, routing and migration authority; local/Raft persistence |
-| `mako_node` | Native shard server, optionally colocating shards |
-| `mako_bench` | TPC-C and micro workloads and resumable loaders |
-| `mako_transactions` | Distributed transaction example and invariant checks |
+| `mako_node` | Native shard server; one data shard per process |
+| `mako_bench` | TPC-C and micro workloads and resumable loaders; can colocate shards |
+| `mako_transactions` | Distributed transaction example and invariant checks; can colocate shards |
 | `mako_redis` | Redis-compatible server, including transactional MULTI/EXEC |
 | `mako_client`, `mako_admin` | Gateway operations and sharding administration |
 

@@ -36,7 +36,7 @@ ctest --test-dir build_storage --output-on-failure
 
 The production source audit deliberately excludes these test objects.
 `BUILD_DIR=build bash ci/native_rust.sh storage` manages the same separate
-profile under `build/storage-tests`.
+build under `build/storage-tests`.
 
 ### Masstree engine component
 
@@ -161,7 +161,6 @@ recompilation. Plain `cmake --build` and Cargo compilation run no test suites.
 | --- | --- |
 | `components` | Shared OCC, support libraries, tree/ABI and the separately owned Masstree transaction suite |
 | `storage` | C++ Masstree and storage runtime tests; C11 ABI header checks |
-| `health` | Actual native poison transition with a separate test-only helper |
 | `quality` | Runtime/adapter Clippy and compile-fail API doctests |
 | `runtime` | Native services and fresh-process integration in debug and release |
 | `workloads` | Sharded/colocated transactions, TPC-C, persistence and throttling |
@@ -216,7 +215,7 @@ command is part of compilation or `ci upper`.
 ports and stores configuration/logs below the selected build directory.
 It retains failures. Select `--engine rocksdb` for the `ROCKSDB_RUNTIME` build;
 the default `--engine masstree` uses the optional Masstree data layer.
-`mako_node`, `mako_bench`, `mako_transactions`, `mako_redis`,
+`mako_node`, `mako_manager`, `mako_bench`, `mako_transactions`, `mako_redis`,
 `mako_client` and `mako_admin` expose `--help`.
 
 The compatibility CLI reads the supported legacy topology/configuration

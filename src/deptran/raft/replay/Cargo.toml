@@ -1,8 +1,9 @@
 # raft-replay: the Raft core's history as text.
-# The shell's recorder writes one record per RaftCore::step -- the event,
+# A recorder writes one record per RaftCore::step -- the event,
 # then the actions, log lines and reply it produced -- and the replay feeds the
 # recorded events to a fresh core and compares what it produces, byte for
-# byte. A member of the Raft workspace; the shell (`raft`) uses its writer.
+# byte. A member of the Raft workspace. The shell that recorded is removed;
+# crates/raft-host does not record, so only this crate's tests use the writer.
 [package]
 name = "raft-replay"
 version = "0.0.0"

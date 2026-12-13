@@ -526,9 +526,9 @@ Masstree engine: ordered index, native ABI, allocator, RCU and threads
 
 | Owned unit | Responsibility | Source LOC | Total LOC |
 |---|---|---:|---:|
-| `sto-masstree` | STO callbacks, safe native row bindings and row contract tests | 2,518 | 5,778 |
-| `sto-masstree-api` | Safe database/table/worker API and retained participant ownership | 1,137 | 1,994 |
-| `native-masstree-rows` | C++ row storage, buffers, locks and history | 772 | 772 |
+| `sto-masstree` | STO callbacks, safe native row bindings and row contract tests | 2,529 | 5,854 |
+| `sto-masstree-api` | Safe database/table/worker API and retained participant ownership | 1,128 | 2,024 |
+| `native-masstree-rows` | C++ row storage, buffers, locks and history | 783 | 783 |
 
 `native-masstree-rows` is an accounting unit in this same logical component.
 Its files are `src/mako/storage/mtree_rows.{cc,h}`. The safe row bindings and
@@ -702,13 +702,13 @@ an equivalent mechanism before it can be removed.
 ### RocksDB transaction component
 
 `sto-rocksdb` provides transactional rows, conflict handling, prepare/install
-state and recovery directly over RocksDB. Its 3,417 Source LOC and 4,641 Total
+state and recovery directly over RocksDB. Its 3,718 Source LOC and 5,242 Total
 LOC are separate from runtime orchestration. It uses `sto-core` and
 `mako-rocksdb-store`; it has no dependency on Masstree, the node runtime, RPC
 or Raft. `Database`, `Table`, `Worker`, `Transaction`, `Prepared`, `Checkpoint`
 and the distributed participant API define its storage boundary.
 
-`mako-storage-rocksdb` contributes 961 Source/Total LOC to the runtime component.
+`mako-storage-rocksdb` contributes 1,017 Source/Total LOC to the runtime component.
 It connects that API to `mako-storage-api`, matching the ownership of
 `mako-storage-masstree`. The application-facing `mako-rocksdb` compatibility API
 remains above the node runtime.
@@ -802,12 +802,12 @@ source links for signatures, error variants and proof preconditions.
 | Transaction manager OCC machinery → transactional objects | [`sto-core::TObject`](../crates/sto-core/src/object.rs) defines object-local state, locking, point/predicate validation, installation and cleanup. `sto-masstree` and test datatypes implement these obligations. `sto-core` must remain independent of Masstree. |
 | Runtime → Masstree transaction component | `mako-storage-masstree` consumes [`sto-masstree-api::native`](../crates/sto-masstree-api/src/native.rs); `sto-masstree` owns engine-specific transaction state. Their independent build/test boundary is described [above](#masstree-transaction-component). |
 | Runtime → local/replicated journal | [`Journal`](../crates/sto-core/src/protocol/journal.rs), [`CommitLog` and `CommitPermit`](../crates/sto-core/src/protocol/contracts.rs) distinguish persistence, authority, saved decisions and applied progress. MemoryLog is the test implementation. LocalLog and ReplicatedLog share the RocksDB journal format. |
-| Materialization/checkpoint → persistent rows | [`PersistentApplication`](../crates/mako-storage-api/src/lib.rs) atomically installs rows, protocol metadata and applied position. Direct RocksDB and optional Masstree use the same persistent format. Log replay fills the gap after a Masstree checkpoint. |
+| Materialization/checkpoint → persistent rows | [`PersistentApplication`](../crates/mako-storage-api/src/lib.rs) atomically installs rows, protocol metadata and applied position. Direct RocksDB and optional Masstree use the same persistent format. Log replay fills the gap above the materialized RocksDB position. |
 | Manager coordinator → runtime host | [`manager::Host`](../src/cluster/manager.rs) supplies fresh authority, atomic metadata and peer RPC. Data shards consume routing through [`ManagerClient`](../src/cluster/host.rs). |
 | Runtime → Raft host → Raft core/store | [`raft-host::Host` and `StateMachine`](../crates/raft-host/src/lib.rs) carry proposals, authority, read barriers, committed application and checkpoint publication. The host drives `raft-core`; `raft-store::journal` owns persistent entries and metadata. `raft-replay` is a separate replay/checking tool. |
 | Node runtime and Raft host → SRPC | [`Transport`](../crates/sto-core/src/protocol/contracts.rs) exchanges bounded owned requests and replies; [`runtime::rpc`](../crates/mako-runtime/src/rpc.rs) binds them to Rust SRPC services. [`protocol::wire`](../crates/sto-core/src/protocol/wire.rs), runtime wire modules and Raft codecs are compatibility boundaries, even though Cargo sees only a package dependency. |
 | Sharding → runtime storage host | [`Source` and `Store`](../src/cluster/storage.rs), [`RawStore`](../src/cluster/transfer.rs), and [`DurableKv`](../src/cluster/durable_kv.rs) cover ordered range scans, exact EOF, scoped mutations and atomic metadata writes with Unknown outcomes. Admission and drain protect migration ranges. |
-| Sharding host → native adapters | [`HostAbi`](../src/cluster/host.rs) contains row/reply sinks and storage/admin callbacks. The runtime migration adapter applies `shard-host-core` scan bounds and supplies physical effects through the transaction/storage contracts. These callback edges are absent from Cargo's dependency counts. |
+| Sharding host → native adapters | [`HostAbi`](../src/cluster/host.rs) holds the host context and its thread-entry, storage (open, scan, put, remove) and peer-RPC callbacks, plus two retained epoch slots. Rows and replies return through the `RowSink` and `ReplySink` callback types. The runtime migration adapter applies `shard-host-core` scan bounds and supplies physical effects through the transaction/storage contracts. These callback edges are absent from Cargo's dependency counts. |
 | Sharding → transactional range exclusion | [`RangeLocks` and `RangeGuard`](../src/cluster/range_lock.rs) bind acquisition, drainage and I/O authorization to a migration plan. The shared implementation is [`sto_core::protocol::range_lock`](../crates/sto-core/src/protocol/range_lock.rs); the runtime supplies the same provider for both storage modes. |
 | Rust ordered index → native storage | `masstree` → `mtree-sys` → [`mtree_abi.h`](../src/mako/storage/mtree_abi.h). The ABIs carry byte slices, scans, opaque ownership and thread/RCU lifetime requirements. The support closure includes allocator, RCU and registration code. |
 | RocksDB adapters → external RocksDB | `mako-rocksdb-store` implements byte-store contracts over the maintained `rocksdb` crate; `sto-rocksdb` adds transactional row/version state. `raft-store` and sharding metadata use the same upstream crate. RocksDB atomicity/durability remain lower-layer obligations. |
@@ -818,7 +818,7 @@ its storage support. It does not imply original authorship.
 
 The native Masstree bucket counts the maintained source tree, including files
 outside the current link. It is not the C++ linked-size claim. The default native
-build compiles the 15 translation units listed in
+build compiles the 16 translation units listed in
 [`native-storage-sources.txt`](../cmake/native-storage-sources.txt), with the
 reviewed support closure in
 [`native-storage-headers.txt`](../cmake/native-storage-headers.txt). SRPC's native
@@ -827,7 +827,8 @@ bucket is C and assembly, with roles and architecture selection recorded in
 represent a C++ RPC backend.
 
 Source imports also cross boundaries without a normal Cargo edge. Sharding
-proofs import `shard-host-core` and `tla/mako` files with `#[path]`; SRPC's generated
+proofs import `shard-host-core`, `sto-core`'s verified protocol module and
+`tla/mako` files with `#[path]`; SRPC's generated
 crate view and verification harness reuse canonical SRPC modules. Some integration tests reuse another crate's contract test source. The ledger charges each physical file to one owner,
 regardless of how many times it is imported.
 
@@ -889,8 +890,10 @@ qualification stays in its separate scheduled suite.
 
 The distributed application supports RocksDB with the transaction wrapper, or
 that same persistent store with optional Masstree acceleration. Both use the
-common OCC + 2PC protocol and local/Raft journal. The Masstree mode checkpoints
-rows into RocksDB and recovers the committed gap from the log.
+common OCC + 2PC protocol and local/Raft journal. The Masstree mode serves
+transactions from a full in-memory committed image. It writes committed
+effects to RocksDB in bounded batches and recovers the committed gap from the
+log.
 
 The earlier standalone `mako-cache` and `mrx` engines, cache-only
 `mako-engine*` facades, `mrxdb` C API, `mtx` ABI, cache benchmarks and their CI
@@ -1573,8 +1576,11 @@ shard it hosts.
 
 The manager reuses the existing verified migration coordinator. Its host
 interface supplies current quorum authority, atomic metadata batches and peer
-RPC. Metadata batches enter the common `LocalLog` or `ReplicatedLog`, both stored
-in RocksDB. Ordered replay reconstructs the metadata map. Checkpoints retain its
+RPC. Metadata batches are proposed to `raft_host::LocalHost` or
+`raft_host::Host` and applied by the manager's own state machine. Both hosts
+store the common journal format in RocksDB. The manager does not use the data
+shards' `LocalLog` or `ReplicatedLog`. Ordered replay reconstructs the metadata
+map. Checkpoints retain its
 exact applied position, cluster identity and checksum before the host trims the
 journal. Revision checks prevent delayed writes from replacing newer actor
 state. A successful batch must also have an application receipt at its own log
@@ -2357,10 +2363,11 @@ The retired `MAKO` application profile is rejected.
 Native source and link audits constrain the remaining C++ dependency closure.
 
 The primary programs are `mako_node`, `mako_transactions`, `mako_bench`,
-`mako_client`, `mako_admin`, `mako_manager` and `mako_redis`. Each has `--help`. JSON/YAML parsing
-and CLI compatibility live under runtime `configuration.rs` and
-`configuration/`. Validation runs before creating databases, listeners or
-workers.
+`mako_client`, `mako_admin`, `mako_manager` and `mako_redis`. Each has `--help`.
+JSON/YAML parsing lives in `crates/mako-runtime/src/configuration.rs`. Benchmark
+topology conversion and the benchmark's CLI compatibility live in
+`crates/mako-workloads/src/configuration/`. Validation runs before creating
+databases, listeners or workers.
 
 Node configuration specifies owner count, listen addresses, worker counts,
 tables, peer endpoints and optional replica groups. Choose either local

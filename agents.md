@@ -193,8 +193,10 @@ local/integration suite; performance measurement stays weekly/manual.
 ## Supported storage paths
 
 Keep the distributed RocksDB transaction path, with optional Masstree acceleration.
-Both modes use the common OCC + 2PC protocol and local/Raft journal. Masstree
-checkpoints rows into RocksDB; recovery replays the committed gap from the log.
+Both modes use the common OCC + 2PC protocol and local/Raft journal. With
+Masstree, transactions run on a full in-memory committed image. Committed
+effects reach RocksDB in bounded batches, not only at checkpoints. Recovery
+replays the committed gap from the log.
 
 The standalone `mako-cache` and `mrx` engines, cache-only `mako-engine*` facades,
 `mrxdb` C API, `mtx` ABI, cache-only clock sequence, tools and CI entry points

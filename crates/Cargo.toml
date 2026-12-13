@@ -38,9 +38,10 @@ opt-level = 3
 lto = false
 
 # raft-host depends on srpc (whose Lion runtime names
-# vstd from Verus's git repository), on raft-core (Verus's crates.io release)
-# and on src/cluster (another git revision). Cargo refuses two Verus releases
-# in one graph, so unify them exactly as src/deptran/raft/Cargo.toml does.
+# vstd from Verus's git repository) and on raft-core (Verus's crates.io release).
+# mako-runtime, mako-rocksdb and mako-storage-api also depend on src/cluster
+# (another git revision). Cargo refuses two Verus releases in one graph, so
+# unify them exactly as src/deptran/raft/Cargo.toml does.
 # Standalone sharding verification retains its own pinned verifier dependency.
 #
 # The entry is a table, not the bare version string src/deptran/raft/Cargo.toml
