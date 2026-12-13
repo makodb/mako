@@ -407,6 +407,14 @@ impl BackupHandle {
             )
         }
     }
+    fn complete_after_model_conflict(&self, destination: *mut sqlite::sqlite3) {
+        // The model validates writes against one store-wide version. Source
+        // commits make a retained destination candidate conservatively stale.
+        // Native cases qualify independent catalog commits without this retry.
+        assert_eq!(self.step(-1), sqlite::SQLITE_BUSY);
+        assert_eq!(scalar(destination, c"SELECT x FROM old"), 99);
+        assert_eq!(self.step(-1), sqlite::SQLITE_DONE);
+    }
     fn finish(mut self) -> i32 {
         let handle = std::mem::replace(&mut self.0, std::ptr::null_mut());
         unsafe { sqlite::sqlite3_backup_finish(handle) }
@@ -484,7 +492,7 @@ fn backup_bounded_external_same_size_update_restarts_from_the_new_image() {
     assert_eq!(backup.counters(), (pages - 2, pages));
     assert_eq!(backup.step(1), sqlite::SQLITE_OK);
     assert_eq!(backup.counters(), (pages - 1, pages));
-    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    backup.complete_after_model_conflict(pair.destination);
     assert_eq!(backup.finish(), sqlite::SQLITE_OK);
     assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 52);
     assert_eq!(
@@ -533,7 +541,7 @@ fn backup_bounded_external_writes_between_local_commits_still_restart() {
     execute(pair.source, "UPDATE wr SET v=78 WHERE k='key'");
     assert_eq!(backup.step(1), sqlite::SQLITE_OK);
     assert_eq!(backup.counters(), (pages - 1, pages));
-    assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+    backup.complete_after_model_conflict(pair.destination);
     assert_eq!(backup.finish(), sqlite::SQLITE_OK);
     assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 53);
     assert_eq!(scalar(pair.destination, c"SELECT v FROM wr"), 78);
@@ -557,6 +565,155 @@ fn backup_local_schema_changes_refresh_at_zero_budget_and_cancel_atomically() {
     assert_eq!(backup.finish(), sqlite::SQLITE_OK);
     assert_eq!(scalar(pair.destination, c"SELECT x FROM added"), 8);
     assert_eq!(scalar(pair.destination, c"SELECT count(*) FROM sqlite_schema WHERE name='wr'"), 0);
+}
+
+#[test]
+fn backup_source_restart_retains_the_original_destination_writer() {
+    let pair = Pair::new(false);
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    let owners = pair.backend.active_writers();
+    assert_eq!(owners.len(), 1);
+    execute(
+        pair.source,
+        "BEGIN; UPDATE t SET v=43 WHERE rowid=-7; ROLLBACK",
+    );
+    assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+    assert_eq!(pair.backend.active_writers(), owners);
+    // An external publication must retain the same destination admission too.
+    let writer = open(c"model-backup-source", sqlite::SQLITE_OPEN_READWRITE);
+    execute(writer, "UPDATE t SET v=43 WHERE rowid=-7");
+    assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+    assert_eq!(pair.backend.active_writers(), owners);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert!(pair.backend.active_writers().is_empty());
+    assert_eq!(unsafe { sqlite::sqlite3_close(writer) }, sqlite::SQLITE_OK);
+}
+
+#[test]
+fn backup_wal_source_rollback_restarts_even_when_committed_contents_are_unchanged() {
+    for query in [
+        "BEGIN; UPDATE t SET v=43 WHERE rowid=-7; ROLLBACK",
+        "BEGIN; UPDATE t SET v=v WHERE rowid=-7; ROLLBACK",
+        "BEGIN; CREATE TABLE discarded(v); ROLLBACK",
+        "SAVEPOINT s; UPDATE t SET v=43 WHERE rowid=-7; ROLLBACK TO s; RELEASE s",
+    ] {
+        let pair = Pair::new(false);
+        let pages = scalar(pair.source, c"PRAGMA page_count");
+        let backup = BackupHandle::new(&pair);
+        assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+        execute(pair.source, query);
+        assert_eq!(backup.counters(), (pages - 2, pages));
+        assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+        assert_eq!(backup.counters(), (pages, pages), "{query}");
+        assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+        assert_eq!(backup.counters(), (pages - 1, pages));
+        assert_eq!(backup.step(-1), sqlite::SQLITE_DONE);
+        assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+        assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 51);
+    }
+}
+
+#[test]
+fn backup_wal_source_rollbacks_without_writes_preserve_progress() {
+    for query in [
+        "BEGIN; ROLLBACK",
+        "BEGIN; SELECT * FROM t; ROLLBACK",
+        "BEGIN IMMEDIATE; ROLLBACK",
+        "BEGIN; UPDATE t SET v=43 WHERE 0; ROLLBACK",
+    ] {
+        let pair = Pair::new(false);
+        let pages = scalar(pair.source, c"PRAGMA page_count");
+        let backup = BackupHandle::new(&pair);
+        assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+        execute(pair.source, query);
+        assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+        assert_eq!(backup.counters(), (pages - 2, pages), "{query}");
+        assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+        assert_eq!(backup.counters(), (pages - 3, pages));
+        assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    }
+}
+
+#[test]
+fn backup_wal_rollback_invalidates_progress_across_later_local_commits() {
+    let pair = Pair::new(false);
+    let pages = scalar(pair.source, c"PRAGMA page_count");
+    let backup = BackupHandle::new(&pair);
+    assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+    execute(pair.source, "UPDATE t SET v=43 WHERE rowid=-7; BEGIN; UPDATE t SET v=99 WHERE rowid=-7; ROLLBACK; UPDATE t SET v=10 WHERE rowid=1007");
+    assert_eq!(backup.counters(), (pages - 2, pages));
+    assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages, pages));
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 1, pages));
+    assert_eq!(backup.step(1), sqlite::SQLITE_OK);
+    assert_eq!(backup.counters(), (pages - 2, pages));
+    backup.complete_after_model_conflict(pair.destination);
+    assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+    assert_eq!(scalar(pair.destination, c"SELECT sum(v) FROM t"), 53);
+}
+
+#[test]
+fn backup_wal_statement_rollback_distinguishes_full_abort_and_commit() {
+    for mode in [
+        "commit",
+        "abort",
+        "conflict-rollback",
+        "no-write",
+        "nested-savepoint",
+    ] {
+        let pair = Pair::new(false);
+        let pages = scalar(pair.source, c"PRAGMA page_count");
+        let backup = BackupHandle::new(&pair);
+        assert_eq!(backup.step(2), sqlite::SQLITE_OK);
+        execute(pair.source, "BEGIN");
+        let restart = match mode {
+            "no-write" => {
+                assert_eq!(
+                    exec(pair.source, "INSERT INTO t(v) VALUES(9)"),
+                    sqlite::SQLITE_CONSTRAINT
+                );
+                execute(pair.source, "ROLLBACK");
+                false
+            }
+            "conflict-rollback" => {
+                assert_eq!(
+                    exec(pair.source, "INSERT OR ROLLBACK INTO t(v) VALUES(8),(9)"),
+                    sqlite::SQLITE_CONSTRAINT
+                );
+                true
+            }
+            "nested-savepoint" => {
+                execute(pair.source, "SAVEPOINT s; UPDATE t SET v=43 WHERE rowid=-7; ROLLBACK TO s; RELEASE s; COMMIT");
+                false
+            }
+            _ => {
+                assert_eq!(
+                    exec(pair.source, "INSERT INTO t(v) VALUES(8),(9)"),
+                    sqlite::SQLITE_CONSTRAINT
+                );
+                execute(
+                    pair.source,
+                    if mode == "commit" {
+                        "COMMIT"
+                    } else {
+                        "ROLLBACK"
+                    },
+                );
+                mode == "abort"
+            }
+        };
+        assert_eq!(backup.step(0), sqlite::SQLITE_OK);
+        assert_eq!(
+            backup.counters(),
+            (if restart { pages } else { pages - 2 }, pages),
+            "{mode}"
+        );
+        assert_eq!(backup.finish(), sqlite::SQLITE_OK);
+        assert_eq!(scalar(pair.source, c"SELECT sum(v) FROM t"), 51);
+        assert_eq!(scalar(pair.destination, c"SELECT x FROM old"), 99);
+    }
 }
 
 #[test]

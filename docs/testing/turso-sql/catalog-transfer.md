@@ -198,3 +198,45 @@ when committed contents are unchanged. The current adapter needs an explicit
 restart notification for this case. Inherited source views, native/TEMP endpoints,
 bounded large-record I/O and deserialization also remain open. Mainline was fetched
 and remains an ancestor at `5f36c3724663a60540a3df29ffc55f6249da082b`.
+
+## Source rollback and destination writer ownership
+
+Patch 0145 gives change observers an explicit restart result. A WAL rollback
+after storage writes invalidates progress even when the snapshot identity is
+unchanged. The notification survives later local commits until the next backup
+step consumes it. Each backup has its own observation state. Rewinding the
+savepoint that started a transaction now uses a separate provider callback;
+ordinary savepoint rollback keeps its previous behavior.
+
+The pinned SQLite reference runs 28 cases on persistent sources without forced
+cache spilling. Its results distinguish these events:
+
+| Source event | WAL | Rollback journal |
+| --- | --- | --- |
+| Empty/read-only rollback | Continue | Continue |
+| Full rollback after writes | Restart | Continue |
+| Rewind the transaction-start savepoint | Restart | Continue |
+| Nested savepoint or statement undo followed by commit | Continue | Continue |
+
+The initial mock test retained two copied pages after a WAL rollback instead of
+restarting. A second failing-before test found that restart released the original
+destination writer and acquired a new one. Restart now cancels the import inside
+the existing destination attempt, retaining its reservation. This applies to both
+rollback notifications and external source changes. The model test checks the
+actual writer identity across both events, then verifies release on cancellation.
+
+All 26 backup model cases pass in 1.08 seconds after compilation. Source commits
+still cause the model's documented store-wide validation conflict at destination
+commit; the relevant cases explicitly check Busy, unchanged destination data and
+successful retry. Four native histories complete without this artificial conflict,
+covering both journal policies, local/external source changes, cancellation,
+writer exclusion, integrity and reopen. The affected component run passes 104
+SQL/C API tests and strict owned lint. Current compiled sources match both the
+passing component and native manifests.
+
+The installed 145-patch frontend reconstructs commit
+`71a08d297356baf46ca5a69ff82f79bd673dcf2a`, tree
+`4aae5d9b0cb3b2ee113f16eae4941ea5917afdb0`. Mainline was fetched and remains an
+ancestor at `5f36c3724663a60540a3df29ffc55f6249da082b`. Retained-source provenance,
+native/TEMP endpoints, bounded I/O, async/allocation failure and deserialization
+remain open; this checkpoint does not establish full SQLite compatibility.

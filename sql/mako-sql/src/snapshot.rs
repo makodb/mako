@@ -3,7 +3,7 @@ use super::{ReadStamp, Session, Source, State, View};
 use crate::kv::{kv_error, Failure};
 use mako_kv::{CatalogPublication, CatalogSnapshot};
 use std::sync::{Arc, Mutex};
-use turso_core::storage::logical::{CatalogChanges, SnapshotIdentity};
+use turso_core::storage::logical::{CatalogChange, CatalogChanges, SnapshotIdentity};
 
 #[derive(PartialEq, Eq)]
 enum Key {
@@ -65,15 +65,37 @@ impl Session {
 #[derive(Default)]
 pub(super) struct Changes {
     // One chain per live backup, bounded independently of the commit count.
-    chain: Mutex<Option<(CatalogSnapshot, CatalogSnapshot)>>,
+    history: Mutex<History>,
+}
+#[derive(Default)]
+struct History {
+    chain: Option<(CatalogSnapshot, CatalogSnapshot)>,
+    restart: bool,
+}
+impl Changes {
+    pub(super) fn restart(&self) {
+        let mut history = self.history.lock().expect("backup changes");
+        history.chain = None;
+        history.restart = true;
+    }
 }
 pub(super) struct Tracker {
     pub backend: Arc<dyn mako_kv::Backend>,
     pub changes: Arc<Changes>,
 }
 impl CatalogChanges for Tracker {
-    fn advance(&mut self, previous: &dyn SnapshotIdentity, current: &dyn SnapshotIdentity) -> bool {
-        let chain = self.changes.chain.lock().expect("backup changes").take();
+    fn advance(
+        &mut self,
+        previous: &dyn SnapshotIdentity,
+        current: &dyn SnapshotIdentity,
+    ) -> CatalogChange {
+        let history = std::mem::take(&mut *self.changes.history.lock().expect("backup changes"));
+        if history.restart {
+            return CatalogChange::Restart;
+        }
+        if previous.same(current) {
+            return CatalogChange::Unchanged;
+        }
         let token = |snapshot: &dyn SnapshotIdentity| {
             let snapshot = (snapshot as &dyn std::any::Any).downcast_ref::<Snapshot>()?;
             if !Arc::ptr_eq(&snapshot.backend, &self.backend) {
@@ -84,11 +106,13 @@ impl CatalogChanges for Tracker {
                 Key::Retained(_) => None,
             }
         };
-        match (chain, token(previous), token(current)) {
-            (Some((before, after)), Some(previous), Some(current)) => {
-                before == previous && after == current
+        match (history.chain, token(previous), token(current)) {
+            (Some((before, after)), Some(previous), Some(current))
+                if before == previous && after == current =>
+            {
+                CatalogChange::Local
             }
-            _ => false,
+            _ => CatalogChange::Restart,
         }
     }
 }
@@ -112,8 +136,11 @@ impl Publication {
                 .map(|after| (receipt.base().clone(), after))
         });
         for observer in self.observers {
-            let mut chain = observer.chain.lock().expect("backup changes");
-            *chain = match (&*chain, &link) {
+            let mut history = observer.history.lock().expect("backup changes");
+            if history.restart {
+                continue;
+            }
+            history.chain = match (&history.chain, &link) {
                 (Some((first, previous)), Some((before, after))) if previous == before => {
                     Some((first.clone(), after.clone()))
                 }
@@ -121,6 +148,34 @@ impl Publication {
             };
         }
     }
+}
+
+/// WAL rollback invalidates backup progress even if the final values match the
+/// captured image. Keep this separate from publication identity and do not
+/// notify backups of other catalogs or transactions that never wrote storage.
+pub(super) fn rollback_observers(state: &State) -> Vec<Arc<Changes>> {
+    let Source::Active(writer) = &state.source else {
+        return Vec::new();
+    };
+    state
+        .catalogs
+        .values()
+        .filter(|catalog| {
+            catalog.sql_write
+                && catalog.journal.effective.unwrap_or(catalog.journal.cached)
+                    == super::JournalPolicy::Wal
+                && catalog
+                    .alias
+                    .as_ref()
+                    .is_some_and(|alias| writer.is_modified(Some(alias)))
+        })
+        .flat_map(|catalog| {
+            catalog
+                .observers
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+        })
+        .collect()
 }
 
 pub(super) fn track_publications(state: &mut State) -> turso_core::Result<Vec<Publication>> {

@@ -201,3 +201,73 @@ fn rollback_backup_waits_for_destination_readers_and_releases_exclusion_on_cance
     assert_eq!(integers(&reader, "SELECT x FROM old"), [vec![99]]);
     reader.execute("INSERT INTO old VALUES(7)").unwrap();
 }
+
+#[test]
+fn wal_source_rollback_restart_preserves_destination_ownership() {
+    source_rollback_policy(mako_sql::JournalPolicy::Wal);
+}
+
+#[test]
+fn rollback_journal_source_undo_preserves_backup_progress() {
+    source_rollback_policy(mako_sql::JournalPolicy::Rollback);
+}
+
+fn source_rollback_policy(policy: mako_sql::JournalPolicy) {
+    let backend = Arc::new(support::Cluster::new_sql());
+    let source_db = Database::new(backend.clone(), 1, [127; 16]);
+    let destination_db = Database::new(backend, 1, [128; 16]);
+    source_db.initialize_with_policy(policy).unwrap();
+    destination_db.initialize().unwrap();
+    let source = source_db.connect().unwrap();
+    let destination = destination_db.connect().unwrap();
+    source.execute("CREATE TABLE t(v INTEGER UNIQUE,b BLOB); INSERT INTO t VALUES(42,zeroblob(20000)),(9,x'00')").unwrap();
+    destination
+        .execute("CREATE TABLE old(x); INSERT INTO old VALUES(99)")
+        .unwrap();
+    let writer = destination_db.connect().unwrap();
+    let pages = integers(&source, "PRAGMA page_count")[0][0] as u32;
+    for (mode, statement) in [
+        ("empty", "BEGIN IMMEDIATE; ROLLBACK"),
+        ("full", "BEGIN; UPDATE t SET v=43 WHERE v=42; ROLLBACK"),
+        (
+            "outer",
+            "SAVEPOINT s; UPDATE t SET v=43 WHERE v=42; ROLLBACK TO s; RELEASE s",
+        ),
+    ] {
+        let mut backup = Backup::new(
+            destination.frontend().clone(),
+            "main",
+            source.frontend().clone(),
+            "main",
+        )
+        .unwrap();
+        assert!(matches!(backup.step(2).unwrap(), BackupStep::More));
+        source.execute(statement).unwrap();
+        assert_eq!(backup.remaining(), pages - 2);
+        assert!(matches!(backup.step(0).unwrap(), BackupStep::More));
+        let remaining = if policy == mako_sql::JournalPolicy::Wal && mode != "empty" {
+            pages
+        } else {
+            pages - 2
+        };
+        assert_eq!(backup.remaining(), remaining, "{mode}");
+        assert!(matches!(
+            writer.execute("INSERT INTO old VALUES(1)"),
+            Err(turso_core::LimboError::Busy)
+        ));
+        assert!(matches!(backup.step(1).unwrap(), BackupStep::More));
+        assert_eq!(backup.remaining(), remaining - 1);
+        if mode == "outer" {
+            assert!(matches!(backup.step(-1).unwrap(), BackupStep::Done));
+            backup.finish().unwrap();
+            assert_eq!(integers(&destination, "SELECT sum(v) FROM t"), [vec![51]]);
+            assert_eq!(
+                query(&destination, "PRAGMA integrity_check"),
+                [vec![json!("ok")]]
+            );
+        } else {
+            backup.finish().unwrap();
+            assert_eq!(integers(&destination, "SELECT x FROM old"), [vec![99]]);
+        }
+    }
+}

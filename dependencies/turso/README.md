@@ -474,3 +474,9 @@ optional change observer requires a continuous chain of snapshot identities.
 The backup refreshes copied records without releasing destination ownership;
 foreign changes restart the import. Source WAL rollback notification and retained
 source provenance remain open, along with native/TEMP endpoints and bounded I/O.
+
+Patch 0145 adds explicit backup restart notifications and distinguishes rewind
+of a transaction-start savepoint from ordinary savepoint undo. Source restarts
+cancel the import inside the existing destination transaction. The 145-patch
+series reconstructs `71a08d297356baf46ca5a69ff82f79bd673dcf2a`. The production
+adapter passes 26 backup model cases and four native histories at this checkpoint.

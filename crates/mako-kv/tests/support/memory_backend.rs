@@ -45,6 +45,13 @@ struct Claim {
 }
 
 impl MemoryBackend {
+    /// Test observation of live writer ownership, without changing admission.
+    #[allow(dead_code, reason = "Used by backup ownership tests.")]
+    pub fn active_writers(&self) -> Vec<(TransactionId, SqlScope)> {
+        self.0.lock().unwrap().claims.iter()
+            .map(|((id, _), claim)| (*id, claim.scope.clone()))
+            .collect()
+    }
     pub fn new(sql_tables: impl IntoIterator<Item = u64>) -> Self {
         Self(Arc::new(Mutex::new(State {
             sql_tables: sql_tables.into_iter().collect(),

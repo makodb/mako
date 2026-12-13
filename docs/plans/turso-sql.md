@@ -163,8 +163,16 @@ The native check caught a physical/scoped counter mismatch; the corrected provid
 passes both local-update and publication-identity histories. See the same evidence
 page for the model checks and the retained failed histories.
 
-Compatibility remains partial. Next implement source WAL rollback notification
-and retained-source provenance, then native/TEMP endpoints and deserialization.
+Patch 0145 adds source WAL rollback notifications, including rollback to the
+savepoint that started the transaction. Empty/read-only rollbacks and nested
+savepoint undo retain progress. Source-triggered restarts now keep the original
+destination writer; a failing-before ownership test exposed its earlier release.
+The 28-case SQLite oracle, 26 backup model tests, 104 affected component tests,
+strict owned lint and four fresh native histories pass. The native cases cover
+both WAL and rollback-journal sources, local/external changes and reopen.
+
+Compatibility remains partial. Next implement retained-source provenance, then
+native/TEMP endpoints and deserialization.
 Large records are buffered and staged
 as complete records; copied-byte budgets do not bound all storage I/O yet.
 Provider allocation counts are not physical SQLite page counts. Async retries,

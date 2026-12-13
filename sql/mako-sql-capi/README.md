@@ -43,8 +43,9 @@ commit outcomes remain fenced. The
 [backup checkpoint](../../docs/testing/turso-sql/catalog-transfer.md#incremental-logical-backup-checkpoint)
 records the tests and limits. Certified commits through the source connection
 refresh copied records and preserve progress. External writes still restart.
-WAL rollback notification, inherited source views, native/TEMP endpoints and
-deserialization still need work.
+Source WAL rollback and transaction-start savepoint rewind restart copying at
+the next step. Source restarts retain the destination writer reservation.
+Inherited source views, native/TEMP endpoints and deserialization still need work.
 
 The C API remains incomplete. The symbol inventory records its audit revision;
 selected native passes do not imply that `ci/sql.sh capi` is fully passing.

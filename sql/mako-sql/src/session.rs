@@ -804,6 +804,36 @@ impl Session {
             sql_error(e)
         })
     }
+    fn rollback_to_mark(&self, mark: u64, transaction_start: bool) -> Result<()> {
+        let mut state = self.lock_state()?;
+        state.healthy()?;
+        state.no_import()?;
+        state.advance()?;
+        let i = state
+            .marks
+            .iter()
+            .position(|(id, _)| *id == mark)
+            .ok_or_else(|| LimboError::InternalError("SQL savepoint missing".into()))?;
+        let rollback_observers = if transaction_start {
+            snapshot::rollback_observers(&state)
+        } else {
+            Vec::new()
+        };
+        let token = state.marks[i].1;
+        if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
+            s.session.rollback_to(token).map_err(kv_error)?;
+        }
+        for catalog in self.registered_catalogs(&state) {
+            if state.catalog(catalog.catalog_id).format.materialized {
+                catalog.materialize_current_format(&mut state)?;
+            }
+        }
+        state.marks.truncate(i + 1);
+        for observer in rollback_observers {
+            observer.restart();
+        }
+        Ok(())
+    }
     fn finish(&self, commit: bool, keep: bool) -> Result<()> {
         let mut state = self.lock_state()?;
         state.healthy()?;
@@ -864,6 +894,7 @@ impl Session {
         } else {
             Vec::new()
         };
+        let rollback_observers = snapshot::rollback_observers(&state);
         state.active_import = None;
         let source = std::mem::take(&mut state.source);
         let result = match source {
@@ -896,6 +927,11 @@ impl Session {
         };
         for publication in publications {
             publication.complete(publish && result.is_ok());
+        }
+        if !publish || result.is_err() {
+            for observer in rollback_observers {
+                observer.restart();
+            }
         }
         state.marks.clear();
         let empty = matches!(state.source, Source::Empty);
@@ -1219,26 +1255,10 @@ impl logical::Session for Session {
         Ok(())
     }
     fn rollback_to(&self, mark: u64) -> Result<()> {
-        let mut state = self.lock_state()?;
-        state.healthy()?;
-        state.no_import()?;
-        state.advance()?;
-        let i = state
-            .marks
-            .iter()
-            .position(|(id, _)| *id == mark)
-            .ok_or_else(|| LimboError::InternalError("SQL savepoint missing".into()))?;
-        let token = state.marks[i].1;
-        if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
-            s.session.rollback_to(token).map_err(kv_error)?;
-        }
-        for catalog in self.registered_catalogs(&state) {
-            if state.catalog(catalog.catalog_id).format.materialized {
-                catalog.materialize_current_format(&mut state)?;
-            }
-        }
-        state.marks.truncate(i + 1);
-        Ok(())
+        self.rollback_to_mark(mark, false)
+    }
+    fn rollback_to_start(&self, mark: u64) -> Result<()> {
+        self.rollback_to_mark(mark, true)
     }
     fn commit(&self, keep_read_view: bool) -> IOResultOr<()> {
         Ok(IOResult::Done(self.finish(true, keep_read_view)?))
