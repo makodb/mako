@@ -1,8 +1,8 @@
 //! Read-only collection statistics over active native records and SST ranges.
+use super::backend::DiskUsage;
 use super::*;
 use crate::collection_stats::Request;
 use std::sync::TryLockError;
-use sto_rocksdb::DiskUsage;
 
 impl Store {
     pub(crate) fn collection_stats(
@@ -10,6 +10,7 @@ impl Store {
         worker: &mut Worker,
         request: &Request,
     ) -> Result<Document> {
+        self.database.check_worker(worker)?;
         request.check_deadline()?;
         let guard = loop {
             match self.gate.try_lock() {

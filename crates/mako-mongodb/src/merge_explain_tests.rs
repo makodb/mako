@@ -27,9 +27,13 @@ fn canonical_reply(mut value: Document) -> String {
         .collect()
 }
 
-fn replay(fixture: &str, explain: bool) {
+fn replay(fixture: &str, explain: bool, memory: bool) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path()).unwrap();
+    let store = if memory {
+        Store::in_memory().unwrap()
+    } else {
+        Store::open(directory.path()).unwrap()
+    };
     let engine = Engine::new(store);
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
@@ -84,10 +88,36 @@ fn replay(fixture: &str, explain: bool) {
 
 #[test]
 fn merged_find_preserves_reference_branch_ties_and_pagination() {
-    replay(include_str!("../tests/fixtures/merge_explain.hex"), false);
+    replay(
+        include_str!("../tests/fixtures/merge_explain.hex"),
+        false,
+        false,
+    );
 }
 
 #[test]
 fn merged_explain_matches_reference_plans_and_branch_work() {
-    replay(include_str!("../tests/fixtures/merge_explain.hex"), true);
+    replay(
+        include_str!("../tests/fixtures/merge_explain.hex"),
+        true,
+        false,
+    );
+}
+
+#[test]
+fn merged_find_in_memory_matches_reference() {
+    replay(
+        include_str!("../tests/fixtures/merge_explain.hex"),
+        false,
+        true,
+    );
+}
+
+#[test]
+fn merged_explain_in_memory_matches_reference() {
+    replay(
+        include_str!("../tests/fixtures/merge_explain.hex"),
+        true,
+        true,
+    );
 }

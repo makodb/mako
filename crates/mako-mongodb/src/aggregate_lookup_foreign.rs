@@ -17,7 +17,7 @@ pub(super) struct Execution {
     done: bool,
     cache: Vec<Value>,
     cache_bytes: usize,
-    read_snapshot: Option<sto_rocksdb::ReadSnapshot>,
+    read_snapshot: Option<crate::storage::backend::ReadSnapshot>,
     selected_index: Option<String>,
 }
 

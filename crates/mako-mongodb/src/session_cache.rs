@@ -1,5 +1,6 @@
 //! Recent session activity is flushed independently from durable TTL expiration.
 //! Cache and cursor locks are never held during storage work.
+use crate::storage::Worker;
 use crate::{
     error::{Error, Result},
     session::Id,
@@ -16,7 +17,6 @@ use std::{
         Arc, Mutex,
     },
 };
-use sto_rocksdb::Worker;
 
 #[derive(Default)]
 struct State {

@@ -1,7 +1,7 @@
 //! Stream active database namespaces without retaining a transaction read set.
+use super::backend::DiskUsage;
 use super::*;
 use crate::database_listing::Request;
-use sto_rocksdb::DiskUsage;
 
 impl Store {
     pub(crate) fn list_databases(

@@ -2,13 +2,13 @@
 //! records, so balancing never rewrites a large identifier or document pointer.
 //! Secondary entries hold a compact locator and key ordinal. Long comparisons
 //! regenerate the key from the document while preserving the identifier format.
+use crate::storage::backend::Transaction;
 use crate::{
     error::{Error, Result},
     ordered_key,
 };
 use bson::{doc, oid::ObjectId, Bson, Document};
 use std::cmp::Ordering;
-use sto_rocksdb::Transaction;
 
 mod unique;
 

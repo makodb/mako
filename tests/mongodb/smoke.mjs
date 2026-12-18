@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { Decimal128, Long, MongoClient, ServerApiVersion } from 'mongodb';
+
+for (const stable of [false, true]) {
+  const client = new MongoClient(`mongodb://${process.argv[2]}`, {
+    directConnection: true,
+    retryWrites: false,
+    serverSelectionTimeoutMS: 5000,
+    ...(stable ? { serverApi: { version: ServerApiVersion.v1, strict: true } } : {}),
+  });
+  try {
+    await client.connect();
+    const collection = client.db('storage_smoke').collection(stable ? 'node_stable' : 'node_plain');
+    await collection.createIndex({ k: 1 }, { unique: true });
+    await collection.insertMany([
+      { _id: 1, k: 'a', n: 2, wide: Long.fromString('9007199254740993'), decimal: Decimal128.fromString('1.25') },
+      { _id: 2, k: 'b', n: 3 },
+    ]);
+    const row = await collection.findOne({ _id: 1 }, { promoteLongs: false });
+    assert.equal(row.wide.toString(), '9007199254740993');
+    assert.equal(row.decimal.toString(), '1.25');
+    assert.deepEqual((await collection.find().sort({ _id: 1 }).batchSize(1).toArray()).map(row => row._id), [1, 2]);
+    await assert.rejects(collection.insertOne({ _id: 3, k: 'a' }), error => error.code === 11000);
+    assert.equal((await collection.updateOne({ _id: 1 }, { $inc: { n: 1 } })).modifiedCount, 1);
+    assert.deepEqual(await collection.aggregate([{ $group: { _id: null, total: { $sum: '$n' } } }]).toArray(), [{ _id: null, total: 6 }]);
+  } finally {
+    await client.close();
+  }
+}
+console.log(JSON.stringify({ node_scenarios: 2 }));

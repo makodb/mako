@@ -111,8 +111,9 @@ Mako operation has actually completed.
 
 Use `scripts/test_mongodb.sh focused FILTER` through the container wrapper for
 each edit. This runs matching library tests, including saved reference fixtures,
-without provisioning drivers or starting servers. Run `native` at a checkpoint
-and `full` at a compatibility milestone. The no-argument invocation retains the
+without provisioning drivers or starting servers. Run `native` and the small
+driver `smoke` suite at checkpoints, and `full` at compatibility milestones.
+The no-argument invocation retains the
 full suite for existing callers. Reuse Cargo's target directory and captured
 reference results; recapture only when the reference version or cases change.
 
@@ -132,19 +133,32 @@ in the compatibility inventory before the final audit.
 
 The repository has `LocalEngine`, `EngineDb`, and `EngineTransaction` contracts in
 `mako-engine-api`, plus an in-memory implementation in `mako-engine-sto`.
-The MongoDB adapter currently uses concrete `sto-rocksdb::Database`, `Worker`,
-`Transaction`, and `ReadSnapshot` types instead. The existing facade's value and
-transaction bounds also differ, so it is not a drop-in test backend. The
+The existing facade's value and transaction bounds differ from the document
+store's limits, so it is not a drop-in test backend. The
 `MemBlobs` fake used by cache tests does not replace this MongoDB storage path.
 
-The next storage task is a narrow adapter below document execution, with real
-STO/RocksDB and in-memory implementations. Cover point reads/writes, ordered
-range scans, read-your-writes, stable snapshots, atomic commit, rollback, and
-conflict behavior. Run the same storage contract tests on both implementations
-and replay command fixtures through both. Keep parsing, BSON, queries, updates,
-and command dispatch shared; canned command replies would test the fake instead
-of compatibility. Validate durability and distributed behavior with the real
-backend. Implement and measure this substitution before claiming a speedup.
+The MongoDB adapter now uses handles in `storage/backend.rs` below document
+execution, with real STO/RocksDB and in-memory implementations. The memory
+backend is compiled for unit tests or the explicit `test-memory` feature.
+`Store::in_memory()` selects it; the server continues to open durable storage.
+Versioned memory rows and snapshot leases avoid copying the whole database per
+transaction. Commits validate point observations and scan generations before
+publishing all staged writes. Retained snapshots may outlive their workers.
+
+Run the same storage contract tests on both implementations and replay command
+fixtures through both. Parsing, BSON, queries, updates, indexes, and command
+dispatch stay shared. The memory backend cannot establish durability, crash
+recovery, replication, or physical storage correctness. Its disk usage is zero,
+filesystem capacity is unavailable, and durable checkpoints are rejected.
+The storage checkpoint passed 449 native tests, including nine shared backend
+tests, strict Clippy with and without `test-memory`, two PyMongo scenarios,
+two Node driver scenarios and durable reopen. One sequential run of 1,944
+finds and 1,944 explains took 15.68 seconds in memory and 18.38 seconds on
+STO/RocksDB after compilation. These timings apply to this fixture only.
+
+The preceding full differential run on `2fc3b47ae` passed 2,049,281 Python
+checks and 98 Node scenarios against the pinned reference. That run predates
+the storage adapter.
 
 ## References
 

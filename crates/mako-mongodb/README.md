@@ -35,15 +35,38 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_
 # At a checkpoint: native tests, formatting, Clippy, and build.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
 
+# With drivers provisioned: small PyMongo/Node and durable-reopen checks.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh smoke
+
 # At a compatibility milestone: include live differential and driver suites.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh full
 ```
 
 The no-argument wrapper still runs the full suite. Focused mode rejects filters
 that match no tests. Captured reference fixtures execute the real command code
-in process against local STO/RocksDB. They need neither a Mako cluster nor a
-running MongoDB reference server, but they are not an in-memory storage mock.
+in process. They need neither a Mako cluster nor a running MongoDB reference
+server. Real-storage variants still exercise local STO/RocksDB.
 Reuse the same target directory to avoid rebuilding dependencies.
+
+The storage adapter also has an in-memory test backend. `Store::in_memory()`
+runs the same command, query, update, and index implementation with versioned
+memory records. It is available to unit tests and to external test harnesses
+that enable the `test-memory` Cargo feature. The server always opens real
+STO/RocksDB storage.
+
+```sh
+# Transaction, scan, and snapshot contracts against both backends.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused backend_contract
+
+# Captured command fixtures using only the in-memory backend.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused in_memory_matches_reference
+```
+
+The memory backend enforces atomic writes, rollback, read-your-writes, point
+and range conflicts, ordered scans, and retained snapshots. It has no durable
+checkpoints or filesystem capacity; physical disk usage is zero. Keep restart,
+crash, replication, and physical storage tests on the real backend. Tests opt in
+explicitly, so existing storage tests continue to exercise STO/RocksDB.
 
 The wrapper accepts `MAKO_CONTAINER_ENGINE`, `MAKO_DOCKER_IMAGE`,
 `MAKO_MONGODB_TARGET_DIR`, and `MAKO_MONGODB_CARGO_HOME` overrides. For an existing

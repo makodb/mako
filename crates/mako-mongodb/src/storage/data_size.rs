@@ -17,6 +17,7 @@ impl Store {
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
             }
         };
+        self.database.check_worker(worker)?;
         let mut transaction = worker.begin_snapshot_read()?;
         drop(guard);
         let result = self.read_data_size(&mut transaction, request, started);

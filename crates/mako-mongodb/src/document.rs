@@ -7,6 +7,7 @@ use crate::hint::{Hint, ScanOrder};
 use crate::projection::Projection;
 use crate::query::Query;
 use crate::sort::{Sort, Sorted, Sorter};
+use crate::storage::Worker;
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
@@ -14,7 +15,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use sto_rocksdb::Worker;
 
 #[path = "document_explain.rs"]
 mod explain;

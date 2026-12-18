@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "MongoDB 8.0 client protocol and document operations over Mako"
 
+[features]
+# Explicit opt-in for external test harnesses. Never selected by the server.
+test-memory = []
+
 [dependencies]
 base64 = "=0.22.1"
 bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }

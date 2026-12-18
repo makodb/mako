@@ -1,7 +1,7 @@
 //! Logical statistics stream stored BSON; physical sizes sample native SSTs.
+use super::backend::DiskUsage;
 use super::*;
 use crate::database_stats::Request;
-use sto_rocksdb::DiskUsage;
 
 #[derive(Default)]
 struct Statistics {

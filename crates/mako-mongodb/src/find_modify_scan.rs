@@ -1,11 +1,11 @@
 use super::*;
+use crate::storage::Worker;
 use crate::{
     hint::ScanOrder,
     index_scan::Step,
     secondary_scan::Index,
     storage::{DocumentTransaction, Scan},
 };
-use sto_rocksdb::Worker;
 
 impl Prepared<'_> {
     pub fn execute(&mut self, store: &Store, worker: &mut Worker) -> Result<Applied> {

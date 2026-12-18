@@ -1,8 +1,8 @@
 use super::*;
+use crate::storage::Worker;
 use crate::{find_modify::Write, storage::Store, update::Update};
 use bson::{doc, Bson};
 use std::sync::Arc;
-use sto_rocksdb::Worker;
 
 struct Fixture {
     store: Arc<Store>,

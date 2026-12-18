@@ -3,11 +3,13 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | native | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | native | smoke | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
   native          Run formatting, native tests, Clippy, and the server build.
+  smoke           Build and run small PyMongo/Node and durable-reopen checks.
+                  Requires drivers already provisioned by the full suite.
   full            Also run the live differential and driver suites (default).
 
 Run through scripts/mongodb_container.sh. Use focused mode while editing;
@@ -24,7 +26,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  native|full)
+  native|smoke|full)
     if [ "$#" -gt 1 ]; then
       usage >&2
       exit 2
@@ -46,6 +48,11 @@ if [ "$mode" = focused ]; then
     exit 2
   fi
   exec cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "$2"
+fi
+
+if [ "$mode" = smoke ]; then
+  cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
+  exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/smoke.py
 fi
 
 cargo fmt --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-decimal -p sto-rocksdb -p mrx-rocks -- --check

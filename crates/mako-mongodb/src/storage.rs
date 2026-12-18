@@ -1,4 +1,4 @@
-//! Local, durable document storage using Mako's native STO/RocksDB engine.
+//! Document storage over the local backend transaction contract.
 //! Writes serialize through native certification and application. Read-only
 //! commands retain committed native snapshots while releasing the write gate.
 use crate::{
@@ -18,9 +18,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use sto_rocksdb::{
-    BlockLayout, Command, Database, Position, RequestId, Transaction, Worker, MAX_KEY_BYTES,
-};
+use sto_rocksdb::MAX_KEY_BYTES;
+
+pub(crate) mod backend;
+pub use backend::Worker;
+use backend::{Database, Transaction};
 
 mod cleanup;
 mod collection_stats;
@@ -47,8 +49,6 @@ mod snapshot_read;
 pub(crate) mod ttl;
 mod views;
 
-const TABLE: &str = "mako.mongodb.v1";
-const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
 const RECORD_GENERATION_KIND: u8 = 7;
 const RECORD_LOCATOR_ID_KIND: u8 = 8;
 pub(crate) const RECORD_LOCATOR_KIND: u8 = 9;
@@ -62,7 +62,7 @@ pub(crate) struct UpdateStep {
 }
 
 pub struct Store {
-    database: Arc<Database>,
+    database: Database,
     table: u64,
     // An opened, empty database survives until dropDatabase or server restart.
     // This runtime catalog distinguishes rename's missing-database diagnostic.
@@ -73,16 +73,19 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>> {
-        let database = Database::open_with_layout(path, 1, true, BlockLayout::LargeValues)?;
-        if database.lookup_table(TABLE)?.is_none() {
-            let index = next_index(&database)?;
-            let command = Command::create_table(1, request(index), TABLE.to_owned())?.encode()?;
-            database.apply(Position { index, term: 1 }, &command)?;
-        }
-        let table = database
-            .lookup_table(TABLE)?
-            .ok_or_else(|| Error::new(1, "InternalError", "missing document storage table"))?
-            .id;
+        let (database, table) = Database::open(path)?;
+        Self::from_backend(database, table)
+    }
+
+    /// In-memory storage for command tests. This has no crash durability,
+    /// filesystem statistics, or replication and is never used by the server.
+    #[cfg(any(test, feature = "test-memory"))]
+    pub fn in_memory() -> Result<Arc<Self>> {
+        let (database, table) = Database::in_memory();
+        Self::from_backend(database, table)
+    }
+
+    fn from_backend(database: Database, table: u64) -> Result<Arc<Self>> {
         let store = Arc::new(Self {
             database,
             table,
@@ -167,8 +170,8 @@ impl Store {
         worker: &mut Worker,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
+        self.database.check_worker(worker)?;
         let mut open_databases = self.lock_gate()?;
-        let index = next_index(&self.database)?;
         let (result, cache_invalidations, database_changes) = {
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
@@ -198,21 +201,7 @@ impl Store {
                 database_changes,
                 ..
             } = transaction;
-            let mut prepared = inner.prepare(request(index))?;
-            prepared.certify()?;
-            if prepared.is_read_only() {
-                prepared.complete_read_only()?;
-            } else {
-                let bytes = prepared.take_bytes()?;
-                prepared.mark_submitted()?;
-                prepared.mark_committed()?;
-                if let Err(error) = self.database.apply(Position { index, term: 1 }, &bytes) {
-                    let _ = prepared.mark_apply_failed();
-                    return Err(error.into());
-                }
-                prepared.complete_applied()?;
-            }
-            drop(prepared);
+            inner.commit()?;
             (result, cache_invalidations, database_changes)
         };
         if !cache_invalidations.is_empty() {
@@ -262,6 +251,7 @@ impl Store {
         worker: &mut Worker,
         operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
     ) -> Result<T> {
+        self.database.check_worker(worker)?;
         // Catalog presence and plan-cache epoch correspond to the same native
         // position. Release this gate before running any query expressions.
         let (inner, open_databases, cache_epoch) = {
@@ -272,7 +262,6 @@ impl Store {
                 self.cache_epoch()?,
             )
         };
-        let index = inner.position().index;
         let (result, opened) = {
             let mut transaction = DocumentTransaction {
                 inner,
@@ -303,10 +292,7 @@ impl Store {
                 let epoch = transaction.database_epoch(&name)?;
                 opened.push((name, epoch));
             }
-            let mut prepared = transaction.inner.prepare(request(index))?;
-            prepared.certify()?;
-            prepared.complete_read_only()?;
-            drop(prepared);
+            transaction.inner.complete_read_only()?;
             (result, opened)
         };
         // A first read after restart remembers the opened database. Do not
@@ -329,29 +315,12 @@ impl Store {
                     names.push(name);
                 }
             }
-            let mut prepared = current.prepare(request(index))?;
-            prepared.certify()?;
-            prepared.complete_read_only()?;
+            current.complete_read_only()?;
             for name in names {
                 open.insert(name);
             }
         }
         Ok(result)
-    }
-}
-
-fn next_index(database: &Database) -> Result<u64> {
-    database
-        .applied()?
-        .index
-        .checked_add(1)
-        .ok_or_else(|| Error::new(1, "InternalError", "storage position exhausted"))
-}
-
-fn request(index: u64) -> RequestId {
-    RequestId {
-        client: LOCAL_CLIENT,
-        sequence: index,
     }
 }
 
@@ -364,10 +333,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
         }
     };
     crate::session_cache::check_interrupt()?;
-    let index = transaction.position().index;
-    let mut prepared = transaction.prepare(request(index))?;
-    prepared.certify()?;
-    prepared.complete_read_only()?;
+    transaction.complete_read_only()?;
     Ok(result)
 }
 
@@ -384,13 +350,13 @@ pub struct DocumentTransaction<'worker> {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn capture_read_snapshot(&mut self) -> Result<sto_rocksdb::ReadSnapshot> {
+    pub(crate) fn capture_read_snapshot(&mut self) -> Result<backend::ReadSnapshot> {
         self.inner.capture_read_snapshot().map_err(Into::into)
     }
 
     pub(crate) fn with_read_snapshot<T>(
         &mut self,
-        snapshot: &sto_rocksdb::ReadSnapshot,
+        snapshot: &backend::ReadSnapshot,
         operation: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
         let previous = self.inner.replace_read_snapshot(Some(snapshot.clone()))?;
