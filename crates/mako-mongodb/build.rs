@@ -63,10 +63,27 @@ fn build_metadata() {
         .ok()
         .or_else(|| {
             let mut revision = command("git", &["rev-parse", "HEAD"])?;
-            match command(
+            // During iteration a change in this crate already proves the
+            // worktree is dirty. Scanning every submodule can dominate a
+            // focused rebuild, especially over a network filesystem.
+            let status = command(
                 "git",
-                &["status", "--porcelain", "--untracked-files=normal"],
-            ) {
+                &[
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=normal",
+                    "--",
+                    ".",
+                ],
+            )
+            .filter(|local| !local.is_empty())
+            .or_else(|| {
+                command(
+                    "git",
+                    &["status", "--porcelain", "--untracked-files=normal"],
+                )
+            });
+            match status {
                 Some(status) if status.is_empty() => (),
                 Some(_) => revision.push_str("-dirty"),
                 None => revision.push_str("-unverified"),

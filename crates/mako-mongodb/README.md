@@ -17,6 +17,11 @@ pipeline. Duplicates are retained. Use a final `$sort` for deterministic
 ordering. The [inventory](../../tests/mongodb/compatibility.json) tracks
 unsupported branch stages and remaining validation and execution gaps.
 
+`$redact` supports `$$KEEP`, `$$PRUNE` and `$$DESCEND` for filtering entire
+documents or nested content. A rule can compare fields on the current object
+with the original input through `$$ROOT`. Arrays retain their nesting when
+embedded documents are removed.
+
 BSON field names, string payloads and accepted legacy text values retain their
 original bytes in the server's BSON representation. Targeted tests cover reads,
 writes, indexes, expression values, spills and restart. Generic Serde conversion
@@ -75,8 +80,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused backend_contra
 # Captured command fixtures using only the in-memory backend.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused in_memory_matches_reference
 
-# Replay the $unionWith cursor fixture on both backends.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused union_with_tests
+# Replay the $unionWith and $redact cursor fixtures on both backends.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused aggregation_replay_tests
 ```
 
 The memory backend enforces atomic writes, rollback, read-your-writes, point

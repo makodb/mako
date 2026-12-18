@@ -74,8 +74,11 @@ use reference::Reference;
 mod quantiles;
 #[path = "expression_random.rs"]
 mod random;
+#[path = "expression_redact.rs"]
+mod redact;
 #[path = "expression_regex.rs"]
 mod regex;
+pub(crate) use redact::Redact;
 #[path = "expression_replace.rs"]
 mod replace;
 #[path = "expression_round.rs"]

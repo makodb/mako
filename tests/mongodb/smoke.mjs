@@ -28,6 +28,12 @@ for (const stable of [false, true]) {
       { $project: { _id: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(combined.map(row => row._id).sort(), [1, 2, 2]);
+    const redacted = await collection.aggregate([
+      { $set: { parts: [{ visible: true }, { visible: false }] } },
+      { $redact: { $cond: [{ $eq: ['$visible', false] }, '$$PRUNE', '$$DESCEND'] } },
+      { $project: { _id: 0, parts: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(redacted, [{ parts: [{ visible: true }] }, { parts: [{ visible: true }] }]);
   } finally {
     await client.close();
   }

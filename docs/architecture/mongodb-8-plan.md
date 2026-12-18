@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty aggregate stages, including `$unionWith` and outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-one aggregate stages, including `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -187,6 +187,28 @@ increment remains pending. The inventory tracks 20 partial
 and 27 pending aggregation stages. View and cursor lifetime, resource limits,
 validation order, nonbinary collations, distributed execution and unsupported
 branch stages still need work.
+
+## Aggregation checkpoint for `$redact`
+
+The stage evaluates the rule at each visited document, rebinding `$$CURRENT`
+while retaining `$$ROOT`. `$$KEEP` shares the original subtree, `$$PRUNE`
+drops it, and `$$DESCEND` traverses objects and nested arrays with an explicit
+stack. The rule variables are scoped to one stage. Dependency analysis
+preserves the full input because a field reference may be evaluated at any
+level. Lookup cache placement accounts for randomness in the rule.
+
+Both backends passed 167 BSON fixture cases, and an additional unit test
+traversed 2,048 computed array levels. The pinned server reproduced the
+fixture with SHA-256
+`ddf084c3dae08765245b85c6c87229f127c5dea4eced9796481886d2670f1e1f`.
+Live comparisons passed 167 redaction, 134 union, 492 facet and 693 lookup
+pipeline cases. All 454 native tests, formatting, strict Clippy, PyMongo and
+Node smoke checks and durable reopen passed.
+The inventory now records 21 partial and 26 pending stages. Predicate
+movement, large result handling, collation and distributed behavior remain
+open. Two subsequent probes found a union branch could lose its pipeline
+when a preceding lookup is split into a separate cursor. They are outside
+the 134 passing cases and need regression coverage.
 
 ## References
 

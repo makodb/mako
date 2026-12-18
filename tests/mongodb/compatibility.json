@@ -80,6 +80,8 @@
         "tests/mongodb/aggregate_cases.py",
         "tests/mongodb/union_with_cases.py",
         "crates/mako-mongodb/src/aggregate_union.rs",
+        "tests/mongodb/redact_cases.py",
+        "crates/mako-mongodb/src/expression_redact.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/aggregate.rs",
@@ -8390,8 +8392,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rankfusion/"
     },
     "$redact": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/redact/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/redact/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_redact.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/redact.hex",
+        "tests/mongodb/redact_cases.py",
+        "tests/mongodb/smoke.mjs"
+      ],
+      "gaps": [
+        "Safe predicate movement across redaction, index selection, and explain.",
+        "Remaining expressions, nonbinary collation, raw BSON and validation precedence.",
+        "Resource accounting for large computed inputs, cancellation and distributed execution."
+      ]
     },
     "$replaceRoot": {
       "status": "partial",
@@ -8562,7 +8576,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unionwith/",
       "evidence": [
         "crates/mako-mongodb/src/aggregate_union.rs",
-        "crates/mako-mongodb/src/union_with_tests.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/union_with.hex",
         "tests/mongodb/union_with_cases.py",
         "tests/mongodb/smoke.mjs"

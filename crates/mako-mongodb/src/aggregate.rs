@@ -85,6 +85,7 @@ pub(crate) struct Pipeline {
 enum Stage {
     Transform(Box<Transform>),
     Match(Query),
+    Redact(Box<crate::expression::Redact>),
     Skip(u64),
     Limit(u64),
     Count { field: bson::FieldName, count: u64 },
@@ -462,6 +463,12 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                Some("$redact") => {
+                    parsed_classic = true;
+                    Stage::Redact(Box::new(crate::expression::Redact::parse(
+                        operand, context,
+                    )?))
+                }
                 Some("$unionWith") => {
                     parsed_classic = true;
                     Stage::Union(Box::new(union_with::Union::parse(
@@ -755,6 +762,7 @@ impl Pipeline {
                 Stage::Group(group) => group.optimize().map_err(optimization_error)?,
                 Stage::Facet(facet) => facet.optimize().map_err(optimization_error)?,
                 Stage::Union(union) => union.optimize().map_err(optimization_error)?,
+                Stage::Redact(redact) => redact.optimize().map_err(optimization_error)?,
                 Stage::Match(query) => {
                     query.optimize().map_err(optimization_error)?;
                     elided_query_classic |= query.match_all() && query.parsed_classic_group();
@@ -827,9 +835,11 @@ impl Pipeline {
                     native_count |= !classic;
                     classic = true;
                 }
-                Stage::Unwind(_) | Stage::LookupCache | Stage::Facet(_) | Stage::Union(_) => {
-                    classic = true
-                }
+                Stage::Unwind(_)
+                | Stage::LookupCache
+                | Stage::Facet(_)
+                | Stage::Union(_)
+                | Stage::Redact(_) => classic = true,
             }
         }
         let mut source_order = hint.order()?;
@@ -1173,6 +1183,10 @@ impl Pipeline {
                 // The left input passes through unchanged. Only its exhaustion
                 // starts the right stream, including when the left was empty.
                 Stage::Union(_) => (),
+                Stage::Redact(redact) => match redact.apply(&value)? {
+                    Some(output) => value = output,
+                    None => return Ok(None),
+                },
                 Stage::Lookup(lookup) => {
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")

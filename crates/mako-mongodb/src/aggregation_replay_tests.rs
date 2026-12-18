@@ -1,9 +1,11 @@
 use super::*;
 
-fn replay(store: Arc<Store>) {
+const UNION: &str = include_str!("../tests/fixtures/union_with.hex");
+const REDACT: &str = include_str!("../tests/fixtures/redact.hex");
+
+fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
-    let fixture = include_str!("../tests/fixtures/union_with.hex");
     let mut differences = Vec::new();
     for line in fixture.lines() {
         let bytes = line
@@ -63,7 +65,7 @@ fn replay(store: Arc<Store>) {
         }
         assert!(engine.cursors.lock().unwrap().active.is_empty(), "{case}");
     }
-    assert_eq!(fixture.lines().count(), 134);
+    assert_eq!(fixture.lines().count(), count);
     assert!(
         differences.is_empty(),
         "{} differences: {}",
@@ -89,13 +91,26 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
 
 #[test]
 fn union_with_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap()));
+    on_worker(|| replay(Store::in_memory().unwrap(), UNION, 134));
 }
 
 #[test]
 fn union_with_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
-        replay(Store::open(directory.path()).unwrap());
+        replay(Store::open(directory.path()).unwrap(), UNION, 134);
+    });
+}
+
+#[test]
+fn redact_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), REDACT, 167));
+}
+
+#[test]
+fn redact_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), REDACT, 167);
     });
 }

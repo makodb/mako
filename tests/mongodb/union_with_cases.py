@@ -1,8 +1,7 @@
 """Replayable $unionWith differential, including changes between cursor pages."""
 from itertools import product
 
-from bson import BSON
-from pymongo.errors import OperationFailure
+from aggregation_replay import aggregate, capture_pipeline, compare_pipeline
 
 
 DATABASE = "union_with_probe"
@@ -10,10 +9,6 @@ DATABASE = "union_with_probe"
 
 def union(spec):
     return {"$unionWith": spec}
-
-
-def aggregate(pipeline, batch=101, source="left", **options):
-    return {"aggregate": source, "pipeline": pipeline, "cursor": {"batchSize": batch}, **options}
 
 
 def cases():
@@ -86,27 +81,6 @@ def cases():
             {"drop": f"tmp{batch}"}, {"insert": f"tmp{batch}", "documents": [{"_id": 9}]}]
 
 
-def run(db, command, between):
-    batches = []
-    rows = []
-    try:
-        cursor = db.command(command)["cursor"]
-        rows.extend(cursor["firstBatch"])
-        batches.append(len(rows))
-        for change in between:
-            db.command(change)
-        api = {key: command[key] for key in ("apiVersion", "apiStrict") if key in command}
-        while cursor["id"]:
-            cursor = db.command({"getMore": cursor["id"], "collection": cursor["ns"].split(".", 1)[1],
-                                 "batchSize": 2, **api})["cursor"]
-            rows.extend(cursor["nextBatch"])
-            batches.append(len(cursor["nextBatch"]))
-        return {"ok": 1.0, "batches": batches, "rows": rows}
-    except OperationFailure as error:
-        return {key: error.details[key] for key in ("ok", "code", "codeName", "errmsg") if key in error.details} | {
-            "batches": batches, "rows": rows}
-
-
 def capture(address, client):
     setup = [
         {"dropDatabase": 1},
@@ -115,21 +89,8 @@ def capture(address, client):
         {"create": "view", "viewOn": "right", "pipeline": [{"$match": {"n": {"$gte": 3}}}]},
         *[{"insert": f"tmp{batch}", "documents": [{"_id": i} for i in (20, 21, 22)]} for batch in (2, 3, 4)],
     ]
-    records = []
-    with client(address) as connection:
-        db = connection[DATABASE]
-        for command in setup:
-            db.command(command)
-        for name, command, between in cases():
-            expected = run(db, command, between)
-            records.append({"case": name, "setup": [{**item, "$db": DATABASE} for item in setup] if not records else [],
-                            "command": {**command, "$db": DATABASE},
-                            "between": [{**item, "$db": DATABASE} for item in between], "expected": expected})
-    return records
+    return capture_pipeline(address, client, DATABASE, setup, cases())
 
 
 def union_with(addresses, client):
-    actual, reference = [capture(address, client) for address in addresses]
-    for left, right in zip(actual, reference, strict=True):
-        assert BSON.encode(left) == BSON.encode(right), (left, right)
-    return len(reference)
+    return compare_pipeline(addresses, client, capture)
