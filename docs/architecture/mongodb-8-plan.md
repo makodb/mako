@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-two aggregate stages, including `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-three aggregate stages, including `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -262,6 +262,29 @@ The live suites covered GridFS, metadata, sampling, union, redaction,
 documents, facets, lookup and sorting. Full milestone validation remains
 pending. The inventory has four partial projection operators and 152
 partial expressions, with one expression pending.
+
+## Collection statistics in aggregation
+
+The first-stage `$collStats` source returns namespace, host and local time.
+It reads counts and scaled storage statistics from the same snapshots as
+the `collStats` command. A count-only request skips physical size and
+index calculations. A zero initial batch defers the read until getMore.
+Regression cases cover create and drop behavior, views, option validation,
+downstream pipelines and strict Stable API requests.
+
+Two captures against MongoDB 8.0.38 produced the same 139-case fixture
+with SHA-256 `efb4c6d4359ec0ae7195c4fc7863347fa406e15bdcac48c9e48fd6f153b0f01b`.
+Both the in-memory and native backends passed the replay. The live runner
+compares portable fields and checks storage totals separately on each server.
+It passed 1,114 comparisons across the stage, the command, `$documents`,
+`$unionWith` and GridFS. Four driver smoke scenarios and durable reopen
+passed with the same running executable. Formatting, 462 native tests,
+strict Clippy and the server build passed. The full driver run at this
+checkpoint targets 2,049,897 Python checks and 98 Node scenarios.
+
+The inventory has 23 partial stages and 24 pending. Query execution and
+latency counters, nested sources, lock contention, engine-specific fields
+and distributed statistics remain open.
 
 ## References
 

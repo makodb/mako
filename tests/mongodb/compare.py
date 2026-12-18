@@ -8,14 +8,15 @@ import socket
 import subprocess
 import tempfile
 
-from integration import (aggregate_sort_cases, client, documents_source_cases, facet_stage_cases,
-                         gridfs_cases, index_merge_explain, lookup_envelopes, lookup_pipelines,
+from integration import (aggregate_sort_cases, client, coll_stats_stage_cases, collection_stats,
+                         documents_source_cases, facet_stage_cases, gridfs_cases, index_merge_explain, lookup_envelopes, lookup_pipelines,
                          mako_server, metadata_cases, process, redact_cases, sample_cases,
                          union_with, wait_ready)
 
 
 SUITES = {suite.__name__: suite for suite in (
-    aggregate_sort_cases, documents_source_cases, facet_stage_cases, gridfs_cases,
+    aggregate_sort_cases, coll_stats_stage_cases, collection_stats, documents_source_cases,
+    facet_stage_cases, gridfs_cases,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     sample_cases, union_with,
 )}

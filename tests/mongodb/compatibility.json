@@ -84,6 +84,8 @@
         "crates/mako-mongodb/src/expression_redact.rs",
         "tests/mongodb/sample_cases.py",
         "crates/mako-mongodb/src/aggregate_sample.rs",
+        "tests/mongodb/coll_stats_stage_cases.py",
+        "crates/mako-mongodb/src/collection_stats_stage.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/aggregate.rs",
@@ -8018,8 +8020,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changestreamsplitlargeevent/"
     },
     "$collStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/collstats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/collstats/",
+      "evidence": [
+        "crates/mako-mongodb/src/collection_stats_stage.rs",
+        "crates/mako-mongodb/src/storage/collection_stats.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/coll_stats_stage.hex",
+        "tests/mongodb/coll_stats_stage_cases.py",
+        "tests/mongodb/smoke.mjs"
+      ],
+      "gaps": [
+        "Latency histograms and query execution counters are unsupported.",
+        "Count scans a snapshot. Physical size fields report native storage usage. Engine-specific statistics, lock contention, view and catalog races still need coverage.",
+        "Nested sources, full option and raw BSON validation, time series, cancellation and distributed behavior."
+      ]
     },
     "$count": {
       "status": "partial",

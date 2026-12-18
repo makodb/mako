@@ -120,7 +120,8 @@ enum CursorSource {
     },
     Documents {
         pipeline: Box<crate::aggregate::Pipeline>,
-        input_pending: bool,
+        input: Option<crate::expression_value::Value>,
+        stats: Option<crate::collection_stats::Stage>,
     },
     Operations {
         pipeline: Box<crate::aggregate::Pipeline>,
@@ -170,12 +171,11 @@ impl Cursor {
         first: bool,
     ) -> Result<(Vec<Document>, bool)> {
         if let CursorSource::Documents {
-            pipeline,
-            input_pending,
+            pipeline, input, ..
         } = &mut self.source
         {
             return pipeline
-                .page_document_source(tx, &self.database, batch_size, input_pending)
+                .page_document_source(tx, &self.database, batch_size, input)
                 .map_err(|error| {
                     error.with_executor_context(if self.diagnostic.is_new() {
                         "PlanExecutor error during aggregation"
@@ -1767,27 +1767,48 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
-        if collection.is_none()
+        let allow_disk = command.get_bool("allowDiskUse").unwrap_or(true);
+        let single_source = if values
+            .iter()
+            .any(|stage| stage.as_document().unwrap().contains_key("$collStats"))
+        {
+            let (stats, tail) = crate::collection_stats::Stage::parse(values)?;
+            let collection = collection.ok_or_else(|| {
+                Error::new(
+                    73,
+                    "InvalidNamespace",
+                    "{aggregate: 1} is not valid for '$collStats'; a collection is required.",
+                )
+            })?;
+            crate::collection_stats::validate_namespace(database, collection)?;
+            let pipeline = crate::aggregate::Pipeline::parse_external(tail, &context, allow_disk)?;
+            Some((collection, pipeline, Some(stats)))
+        } else if collection.is_none()
             && values
                 .iter()
                 .any(|stage| stage.as_document().unwrap().contains_key("$documents"))
         {
-            let mut pipeline = crate::aggregate::Pipeline::parse_document_source(
-                values,
-                &context,
-                command.get_bool("allowDiskUse").unwrap_or(true),
-            )?;
-            pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+            let pipeline =
+                crate::aggregate::Pipeline::parse_document_source(values, &context, allow_disk)?;
+            Some(("$cmd.aggregate", pipeline, None))
+        } else {
+            None
+        };
+        if let Some((namespace, mut pipeline, stats)) = single_source {
+            pipeline.set_api_strict(context.api_strict());
             let mut cursor = Cursor {
                 diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
                 database: database.into(),
-                collection: "$cmd.aggregate".into(),
+                collection: namespace.into(),
                 api: command::ApiParameters::from_validated(command),
                 session: crate::session::Metadata::parse(command)?.id,
                 generation: None,
                 source: CursorSource::Documents {
                     pipeline: Box::new(pipeline),
-                    input_pending: true,
+                    input: stats
+                        .is_none()
+                        .then(|| crate::expression_value::Value::object(Vec::new())),
+                    stats,
                 },
                 remaining: None,
                 skip: 0,
@@ -2349,6 +2370,36 @@ impl Context {
             // Idle time between requests does not consume the cursor's budget.
             // Expiration before entering the executor has no executor context.
             crate::session_cache::check_interrupt()?;
+        }
+        // Open a statistics snapshot only on demand. In particular a batch
+        // size of zero permits catalog changes before the first getMore.
+        if let CursorSource::Documents {
+            pipeline,
+            input,
+            stats,
+        } = &mut cursor.source
+        {
+            if batch_size > 0 && pipeline.needs_input() {
+                if let Some(stage) = stats.take() {
+                    *input = Some(
+                        stage
+                            .read(
+                                &self.engine.store,
+                                &mut self.worker,
+                                &cursor.database,
+                                &cursor.collection,
+                            )
+                            .map_err(|error| {
+                                // Even view validation happens inside the running stage.
+                                error.with_context(if cursor.diagnostic.is_new() {
+                                    "PlanExecutor error during aggregation"
+                                } else {
+                                    "Executor error during getMore"
+                                })
+                            })?,
+                    );
+                }
+            }
         }
         if let CursorSource::Operations { pipeline, source } = &mut cursor.source {
             return pipeline

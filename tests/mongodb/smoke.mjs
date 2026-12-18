@@ -41,6 +41,11 @@ for (const stable of [false, true]) {
     assert.equal(sample.length, 1);
     assert.ok([1, 2].includes(sample[0]._id));
     assert.ok(sample[0].key >= 0 && sample[0].key < 1);
+    const stats = await collection.aggregate([
+      { $collStats: { count: {}, storageStats: {} } },
+      { $project: { count: 1, indexes: '$storageStats.nindexes' } },
+    ]).toArray();
+    assert.deepEqual(stats, [{ count: 2, indexes: 2 }]);
   } finally {
     await client.close();
   }

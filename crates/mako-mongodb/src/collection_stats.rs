@@ -8,12 +8,24 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::time::Instant;
 
+#[path = "collection_stats_stage.rs"]
+mod stage;
+pub(crate) use stage::Stage;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Detail {
+    Command,
+    Storage,
+    Count,
+}
+
 pub(crate) struct Request {
     pub database: String,
     pub collection: String,
     pub scale: i32,
     pub wait_for_lock: bool,
     pub help: bool,
+    pub detail: Detail,
     deadline: Option<Instant>,
 }
 
@@ -62,21 +74,11 @@ impl Request {
             )?;
             match key.as_str() {
                 Some("scale") if !matches!(value, Bson::Null | Bson::Undefined) => {
-                    let number = crate::key::numeric_i64(value)?.ok_or_else(|| {
-                        wrong_types("collStats.scale", value, "int, decimal, long, double")
-                    })?;
-                    scale = number.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-                    if scale < 1 {
-                        return Err(Error::bad_value(format!("BSON field 'scale' value must be >= 1, actual value '{scale}'")));
-                    }
+                    scale = parse_scale(value, "collStats.scale", "int, decimal, long, double")?;
                 }
-                Some("verbose") | Some("numericOnly") | Some("waitForLock") => {
-                    let flag = value.as_bool().ok_or_else(|| Error::new(
-                        14, "TypeMismatch", format!("Field '{key}' should be a boolean value, but found: {}", bson_type_name(value))
-                    ))?;
+                Some("verbose" | "numericOnly" | "waitForLock") => {
+                    let flag = parse_flag(key, value)?;
                     if key == "waitForLock" { wait_for_lock = flag; }
-                    // verbose/numericOnly select storage-engine custom statistics.
-                    // Mako currently exposes only the common numeric counters.
                 }
                 Some("validationLevel") => match value {
                     Bson::Null | Bson::Undefined => (),
@@ -98,29 +100,7 @@ impl Request {
                 ))
             }
         };
-        if collection.contains('\0') {
-            return Err(namespace_error(
-                "namespaces cannot have embedded null characters",
-            ));
-        }
-        if collection.starts_with('.') {
-            return Err(namespace_error(format!(
-                "Collection names cannot start with '.': {collection}"
-            )));
-        }
-        if collection.is_empty()
-            || database.is_empty()
-            || database.chars().any(|c| " /\\\"\0".contains(c))
-        {
-            let name = if collection.is_empty() {
-                database.to_owned()
-            } else {
-                format!("{database}.{collection}")
-            };
-            return Err(namespace_error(format!(
-                "Invalid namespace specified: {name}"
-            )));
-        }
+        validate_namespace(database, collection)?;
         crate::session::validate(command)?;
         let help = crate::distinct::help_requested(command)?;
         let deadline = if help {
@@ -143,6 +123,7 @@ impl Request {
             scale,
             wait_for_lock,
             help,
+            detail: Detail::Command,
             deadline,
         })
     }
@@ -154,6 +135,57 @@ impl Request {
     pub fn check_deadline(&self) -> Result<()> {
         read_metadata::check_deadline(self.deadline)
     }
+}
+
+fn parse_flag(key: &bson::FieldName, value: &Bson) -> Result<bool> {
+    value.as_bool().ok_or_else(|| {
+        Error::new(
+            14,
+            "TypeMismatch",
+            format!(
+                "Field '{key}' should be a boolean value, but found: {}",
+                bson_type_name(value)
+            ),
+        )
+    })
+}
+
+fn parse_scale(value: &Bson, path: &str, types: &str) -> Result<i32> {
+    let number = crate::key::numeric_i64(value)?.ok_or_else(|| wrong_types(path, value, types))?;
+    let scale = number.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    if scale < 1 {
+        return Err(Error::bad_value(format!(
+            "BSON field 'scale' value must be >= 1, actual value '{scale}'"
+        )));
+    }
+    Ok(scale)
+}
+
+pub(crate) fn validate_namespace(database: &str, collection: &str) -> Result<()> {
+    if collection.contains('\0') {
+        return Err(namespace_error(
+            "namespaces cannot have embedded null characters",
+        ));
+    }
+    if collection.starts_with('.') {
+        return Err(namespace_error(format!(
+            "Collection names cannot start with '.': {collection}"
+        )));
+    }
+    if collection.is_empty()
+        || database.is_empty()
+        || database.chars().any(|c| " /\\\"\0".contains(c))
+    {
+        let name = if collection.is_empty() {
+            database.to_owned()
+        } else {
+            format!("{database}.{collection}")
+        };
+        return Err(namespace_error(format!(
+            "Invalid namespace specified: {name}"
+        )));
+    }
+    Ok(())
 }
 
 fn namespace_error(message: impl Into<String>) -> Error {

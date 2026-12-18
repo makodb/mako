@@ -24,19 +24,19 @@ impl Pipeline {
         Ok((rows.documents(), more))
     }
 
+    pub(crate) fn needs_input(&self) -> bool {
+        !self.source_done && !self.done
+    }
+
     pub fn page_document_source(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         limit: usize,
-        input_pending: &mut bool,
+        input: &mut Option<Value>,
     ) -> Result<(Vec<Document>, bool)> {
-        let (rows, more) = self.page_external_mode(
-            limit,
-            || Ok(std::mem::take(input_pending).then(|| Value::object(Vec::new()))),
-            Some((tx, database)),
-            false,
-        )?;
+        let (rows, more) =
+            self.page_external_mode(limit, || Ok(input.take()), Some((tx, database)), false)?;
         Ok((rows.documents(), more))
     }
 

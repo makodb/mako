@@ -1,7 +1,7 @@
 //! Read-only collection statistics over active native records and SST ranges.
 use super::backend::DiskUsage;
 use super::*;
-use crate::collection_stats::Request;
+use crate::collection_stats::{Detail, Request};
 use std::sync::TryLockError;
 
 impl Store {
@@ -60,13 +60,23 @@ impl Store {
             .map(|bytes| Collection::decode(&bytes))
             .transpose()?;
         let Some(metadata) = metadata.filter(|metadata| metadata.database_epoch == epoch) else {
+            if !matches!(request.detail, Detail::Command) {
+                let field = if matches!(request.detail, Detail::Storage) {
+                    "storageStats"
+                } else {
+                    "count"
+                };
+                return Err(Error::new(26, "NamespaceNotFound", format!(
+                    "Unable to retrieve {field} in $collStats stage :: caused by :: Collection [{}] not found.",
+                    request.namespace()
+                )));
+            }
             return Ok(
                 doc! {"ns": request.namespace(), "size": 0, "count": 0, "numOrphanDocs": 0,
                 "storageSize": 0, "totalSize": 0, "nindexes": 0, "totalIndexSize": 0,
                 "indexDetails": {}, "indexSizes": {}, "scaleFactor": request.scale, "ok": 1.0},
             );
         };
-        let usage = self.database.disk_usage(self.table)?;
         let mut count = 0_u64;
         let mut size = 0_u64;
         let mut failure = None;
@@ -93,6 +103,10 @@ impl Store {
         if let Some(error) = failure {
             return Err(error);
         }
+        if matches!(request.detail, Detail::Count) {
+            return Ok(doc! {"count": number(count)?});
+        }
+        let usage = self.database.disk_usage(self.table)?;
         let scale = request.scale as u64;
         let mut result = doc! {"ns": request.namespace(), "size": number(size / scale)?, "count": number(count)?};
         if let Some(average) = size.checked_div(count) {
