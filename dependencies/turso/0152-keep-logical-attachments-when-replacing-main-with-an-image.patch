@@ -1,0 +1,641 @@
+From 2dd48e905d3637d606ce6e0dc724fab45848d82c Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Fri, 18 Dec 2026 23:05:13 +0000
+Subject: [PATCH] core: keep logical attachments when replacing main with an
+ image
+
+A private main pager needs its own locks and savepoints while the existing provider still coordinates durable attached catalogs. Release the former main membership, prepare image capacity before publication and honor the provider failure fence on direct serialization.
+---
+ bindings/c/src/lib.rs                | 11 +++++--
+ core/attach.rs                       |  2 +-
+ core/connection.rs                   | 46 ++++++++++++++------------
+ core/connection/images.rs            | 49 ++++++++++++++++------------
+ core/connection/logical.rs           |  6 ++--
+ core/connection/logical_attach.rs    |  5 ++-
+ core/connection/table_metadata.rs    |  2 +-
+ core/database.rs                     |  2 +-
+ core/statement.rs                    |  2 +-
+ core/stats.rs                        |  2 +-
+ core/storage/logical.rs              |  8 +++++
+ core/translate/vacuum.rs             | 10 +++---
+ core/vdbe/execute.rs                 | 37 ++++++++++++++++-----
+ core/vdbe/mod.rs                     |  8 ++---
+ docs/sql-reference/compatibility.mdx | 15 ++++++---
+ 15 files changed, 129 insertions(+), 76 deletions(-)
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 87833ebb4..57369e62e 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1196,7 +1196,7 @@ pub unsafe extern "C" fn sqlite3_db_filename(
+         if !name.to_bytes().eq_ignore_ascii_case(b"main") {
+             if let (Some(connection), Ok(name)) = (inner.connection(), name.to_str()) {
+                 if let Ok(id) = connection.get_database_id_by_name(name) {
+-                    if connection.database_image(id).is_some() {
++                    if let Ok(Some(_)) = connection.database_image(id) {
+                         return c"".as_ptr();
+                     }
+                 }
+@@ -1931,8 +1931,13 @@ pub unsafe extern "C" fn sqlite3_serialize(
+     if database == turso_core::TEMP_DB_ID && !connection.has_temp_database() {
+         return std::ptr::null_mut();
+     }
+-    if let Some(owner) = connection.database_image(database) {
+-        return deserialize::serialize(owner, size, flags);
++    match connection.database_image(database) {
++        Ok(Some(owner)) => return deserialize::serialize(owner, size, flags),
++        Ok(None) => {}
++        Err(error) => {
++            set_db_err(&mut (*db).inner.lock().unwrap(), error);
++            return std::ptr::null_mut();
++        }
+     }
+     match connection.serialize(schema) {
+         Ok(image) => {
+diff --git a/core/attach.rs b/core/attach.rs
+index db4acf47c..cf06620f6 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -649,7 +649,7 @@ impl Connection {
+                     };
+                 }
+                 AttachDatabaseState::Publish { alias, db, pager } => {
+-                    self.has_non_main_pagers.store(true, Ordering::Release);
++                    self.has_secondary_pagers.store(true, Ordering::Release);
+                     let database_id = self
+                         .attached_databases
+                         .write()
+diff --git a/core/connection.rs b/core/connection.rs
+index d1d2801e6..36bfcfefd 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -525,10 +525,10 @@ pub struct Connection {
+     /// The namespace names that a name without a namespace is looked up
+     /// through, in order. None means main, then the other databases by id.
+     pub(super) search_path: RwLock<Option<Vec<String>>>,
+-    /// Set before the first temp or attached database is installed and
+-    /// never cleared, so the statement paths that visit the non-main pagers
+-    /// can skip the catalog locks while no such pager can exist.
+-    pub(super) has_non_main_pagers: AtomicBool,
++    /// Set when installing a pager whose locks are managed separately
++    /// from the transaction owner. Never cleared, allowing the common
++    /// single-pager path to skip the catalog locks.
++    pub(super) has_secondary_pagers: AtomicBool,
+     pub(super) query_only: AtomicBool,
+     pub(super) recursive_triggers: AtomicBool,
+     pub(crate) cursor_pins: Arc<crate::vdbe::cursor_pins::CursorPins>,
+@@ -778,7 +778,7 @@ impl Drop for Connection {
+             }
+ 
+             // Also release WAL locks on all attached database pagers
+-            self.with_all_attached_pagers_with_index(|attached_pagers| {
++            self.with_secondary_pagers(|attached_pagers| {
+                 for (_, attached_pager) in attached_pagers {
+                     if let Some(wal) = &attached_pager.wal {
+                         if wal.holds_write_lock() {
+@@ -996,7 +996,7 @@ impl Connection {
+         let temp_db = self.create_temp_database()?;
+         let mut guard = self.temp.database.write();
+         if guard.is_none() {
+-            self.has_non_main_pagers.store(true, Ordering::Release);
++            self.has_secondary_pagers.store(true, Ordering::Release);
+             *guard = Some(temp_db);
+         }
+         Ok(())
+@@ -1371,7 +1371,7 @@ impl Connection {
+         if application_schema && !eager_schema_refresh && !cached_logical_format {
+             self.initialize_sqlite_schema()?;
+         }
+-        if self.logical_session.is_some()
++        if self.logical_session.main().is_some()
+             && (needs_schema || eager_schema_refresh || origin != StatementOrigin::Root)
+             && !cached_logical_format
+             && (eager_schema_refresh || !self.logical_schema_initialized.load(Ordering::SeqCst))
+@@ -1689,7 +1689,7 @@ impl Connection {
+     /// This function must be called outside of any transaction because internally it will start transaction session by itself.
+     /// In multi-process mode, this is the only way to discover schema changes made by other processes.
+     pub fn maybe_reparse_schema(self: &Arc<Connection>) -> Result<()> {
+-        if self.logical_session.is_some() {
++        if self.logical_session.main().is_some() {
+             return self.refresh_logical_schema(false, true);
+         }
+         self.reparse_idle_native_schema(false, true)
+@@ -1818,7 +1818,7 @@ impl Connection {
+     }
+ 
+     fn force_reparse_schema_inner(self: &Arc<Connection>, publish: bool) -> Result<()> {
+-        if self.logical_session.is_some() {
++        if self.logical_session.main().is_some() {
+             return self.refresh_logical_schema(true, publish);
+         }
+         if self.get_tx_state() != TransactionState::None {
+@@ -1922,7 +1922,7 @@ impl Connection {
+     }
+ 
+     pub(crate) fn read_current_schema_cookie(&self) -> Result<u32> {
+-        if self.logical_session.is_some() {
++        if self.logical_session.main().is_some() {
+             return self
+                 .db
+                 .io
+@@ -1945,7 +1945,7 @@ impl Connection {
+     /// while reading page 1. Idempotent across re-entry.
+     pub(crate) fn read_current_schema_cookie_nonblock(&self) -> crate::types::IOResultOr<u32> {
+         use crate::types::IOResult;
+-        if let Some(session) = self.logical_session.as_ref() {
++        if let Some(session) = self.logical_session.main() {
+             let cookie = crate::return_if_io!(
+                 session.read_cookie(crate::storage::logical::Cookie::SchemaVersion)
+             );
+@@ -2304,7 +2304,7 @@ impl Connection {
+         // Logical storage checks the cookie in this connection's Mako view.
+         // Numeric cookie order does not identify a newer committed schema:
+         // assignments can decrease it, and DDL can wrap it to zero.
+-        if self.logical_session.is_some()
++        if self.logical_session.main().is_some()
+             || self.schema_reparse_in_progress()
+             || self.limits.is_lowered(crate::limits::Limit::SqlLength)
+         {
+@@ -2422,7 +2422,7 @@ impl Connection {
+                 self.refresh_native_attached_schema(id)?;
+             }
+         }
+-        if self.logical_session.is_some() {
++        if self.logical_session.main().is_some() {
+             return Ok(());
+         }
+         let in_snapshot_without_ddl = matches!(
+@@ -3239,7 +3239,7 @@ impl Connection {
+     /// SQL-visible main database format geometry, supplied by the logical
+     /// provider when user data does not use native pages.
+     pub fn get_sql_page_size(&self) -> Result<PageSize> {
+-        if let Some(session) = self.logical_session.as_ref() {
++        if let Some(session) = self.logical_session.main() {
+             return PageSize::new(session.page_size(None)?).ok_or_else(|| {
+                 crate::LimboError::Corrupt("invalid logical page-size metadata".into())
+             });
+@@ -3863,27 +3863,31 @@ impl Connection {
+         self.attached_database_names()
+     }
+ 
+-    /// Invoke `f` with a slice of all non-main database (index, pager) pairs
+-    /// (temp + attached).The internal locks are released before `f` runs, which also
++    /// Visit pagers with independent lock state. These include TEMP, native
++    /// attachments and a private main image under a logical transaction owner.
++    /// The internal locks are released before `f` runs, which also
+     /// makes it safe for `f` to call back into the connection (e.g. `mv_store_for_db`,
+     /// which re-reads the attached-database catalog).
+     #[inline(always)]
+-    pub(crate) fn with_all_attached_pagers_with_index<F, R>(&self, f: F) -> R
++    pub(crate) fn with_secondary_pagers<F, R>(&self, f: F) -> R
+     where
+         F: FnOnce(&[(usize, Arc<Pager>)]) -> R,
+     {
+-        return if !self.has_non_main_pagers.load(Ordering::Acquire) {
++        return if !self.has_secondary_pagers.load(Ordering::Acquire) {
+             f(&[])
+         } else {
+-            attach_all_pagers_cold(self, f)
++            visit_secondary_pagers_cold(self, f)
+         };
+ 
+         #[inline(never)]
+-        fn attach_all_pagers_cold<F, R>(conn: &Connection, f: F) -> R
++        fn visit_secondary_pagers_cold<F, R>(conn: &Connection, f: F) -> R
+         where
+             F: FnOnce(&[(usize, Arc<Pager>)]) -> R,
+         {
+             let mut pagers: SmallVec<[(usize, Arc<Pager>); 8]> = SmallVec::new();
++            if conn.coordinated_image() {
++                pagers.push((MAIN_DB_ID, conn.get_pager()));
++            }
+             if let Some(temp_db) = conn.temp.database.read().as_ref() {
+                 pagers.push((crate::TEMP_DB_ID, temp_db.pager.clone()));
+             }
+@@ -5780,7 +5784,7 @@ impl Connection {
+     /// their connection-local schema caches.  MVCC-enabled attached databases
+     /// are skipped — those are handled by `rollback_attached_mvcc_txs`.
+     pub(crate) fn rollback_attached_wal_txns(&self) {
+-        self.with_all_attached_pagers_with_index(|pagers| {
++        self.with_secondary_pagers(|pagers| {
+             // Record indices of WAL-mode entries so we can batch the schema
+             // removal under a single write lock and avoid calling
+             // `mv_store_for_db` more than once per entry.
+diff --git a/core/connection/images.rs b/core/connection/images.rs
+index 35c94111b..b9f90f199 100644
+--- a/core/connection/images.rs
++++ b/core/connection/images.rs
+@@ -24,7 +24,13 @@ impl MainStorage {
+         self.private.get().is_some()
+     }
+ 
++    /// Coordinator for all registered catalogs, including those that remain
++    /// attached when main becomes a private SQLite image.
+     pub(crate) fn as_ref(&self) -> Option<&Arc<dyn Session>> {
++        self.logical.as_ref()
++    }
++
++    pub(crate) fn main(&self) -> Option<&Arc<dyn Session>> {
+         if self.replaced() {
+             None
+         } else {
+@@ -42,6 +48,13 @@ impl MainStorage {
+ }
+ 
+ impl Connection {
++    /// With a provider, the connection state tracks the whole transaction.
++    /// The private main pager must acquire and finish its own locks just like
++    /// the TEMP pager, even when a logical attachment was accessed first.
++    pub(crate) fn coordinated_image(&self) -> bool {
++        self.logical_session.is_some() && self.logical_session.replaced()
++    }
++
+     pub(crate) fn main_database(&self) -> Arc<Database> {
+         self.logical_session
+             .private
+@@ -49,18 +62,24 @@ impl Connection {
+             .map_or_else(|| self.db.clone(), ArcSwap::load_full)
+     }
+ 
+-    pub fn database_image(&self, id: usize) -> Option<Arc<dyn DatabaseImage>> {
++    pub fn database_image(&self, id: usize) -> Result<Option<Arc<dyn DatabaseImage>>> {
+         if id == TEMP_DB_ID {
+-            return None;
++            return Ok(None);
++        }
++        let image = self.get_pager_from_database_index(&id)?.image_owner();
++        if image.is_some() {
++            // A NOCOPY request must observe the same failure fence as SQL
++            // and ordinary image export after an uncertain durable commit.
++            self.check_logical_connection()?;
+         }
+-        self.get_pager_from_database_index(&id).ok()?.image_owner()
++        Ok(image)
+     }
+ 
+     pub(crate) fn prepare_attached_images(&self) -> Result<()> {
+-        if !self.has_non_main_pagers.load(Ordering::Acquire) {
++        if !self.has_secondary_pagers.load(Ordering::Acquire) {
+             return Ok(());
+         }
+-        self.with_all_attached_pagers_with_index(|pagers| {
++        self.with_secondary_pagers(|pagers| {
+             for (_, pager) in pagers {
+                 if pager.image.get().is_some() {
+                     pager.prepare_image_commit()?;
+@@ -92,24 +111,12 @@ impl Connection {
+         {
+             return Err(LimboError::Busy);
+         }
+-        if id == MAIN_DB_ID
+-            && self
+-                .attached_databases
+-                .read()
+-                .index_to_data
+-                .values()
+-                .any(|entry| entry.logical.is_some())
+-        {
+-            return Err(LimboError::InvalidArgument(
+-                "cannot replace main with active logical attachments".into(),
+-            ));
+-        }
+         let (db, pager) = self.open_image(image)?;
+         let schema = db.clone_schema();
+         if id == MAIN_DB_ID {
+-            if let Some(session) = self.logical_session.as_ref() {
+-                session.rollback(false)?;
+-                self.private_attachments_only.store(true, Ordering::Release);
++            if let Some(session) = self.logical_session.main() {
++                session.release_main()?;
++                self.has_secondary_pagers.store(true, Ordering::Release);
+             }
+             self.logical_session
+                 .private
+@@ -144,7 +151,7 @@ impl Connection {
+             entry.rolled_back_schema.lock().take();
+             entry.install_read_schema(schema);
+             // A logical attachment had no private pager to commit or unlock.
+-            self.has_non_main_pagers.store(true, Ordering::Release);
++            self.has_secondary_pagers.store(true, Ordering::Release);
+             drop(attached);
+             self.database_schemas.write().remove(&id);
+         }
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index eb005e445..a736f0586 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -57,7 +57,7 @@ impl Connection {
+         match database_id {
+             crate::MAIN_DB_ID => self
+                 .logical_session
+-                .as_ref()
++                .main()
+                 .map(|session| session.clone() as Arc<dyn crate::storage::logical::Catalog>),
+             crate::TEMP_DB_ID => None,
+             _ => self
+@@ -91,7 +91,7 @@ impl Connection {
+     /// probe would acquire a SQL reader just to inspect connection metadata.
+     /// Check the provider even for EXPLAIN so a fenced connection stays failed.
+     pub(crate) fn prepare_cached_logical_format(&self, cmd: &crate::ast::Cmd) -> Result<bool> {
+-        let Some(session) = self.logical_session.as_ref() else {
++        let Some(session) = self.logical_session.main() else {
+             return Ok(false);
+         };
+         let (crate::ast::Cmd::Stmt(stmt)
+@@ -214,7 +214,7 @@ impl Connection {
+         }
+     }
+ 
+-    pub(super) fn save_logical_schema(&self) {
++    pub(crate) fn save_logical_schema(&self) {
+         let mut saved = self.logical_saved_schema.lock();
+         if saved.is_none() {
+             let snapshot = LogicalSchemaSnapshot::capture(self);
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index 85e870937..04ad50e11 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -193,7 +193,10 @@ impl Connection {
+     /// Retry failed schema lookup without changing any data snapshot. The
+     /// provider selects each catalog's existing view or an independent probe.
+     pub(crate) fn refresh_logical_schemas_for_lookup(&self) -> Result<bool> {
+-        let mut ids = vec![crate::MAIN_DB_ID];
++        let mut ids = Vec::new();
++        if self.logical_session.main().is_some() {
++            ids.push(crate::MAIN_DB_ID);
++        }
+         ids.extend(
+             self.attached_databases
+                 .read()
+diff --git a/core/connection/table_metadata.rs b/core/connection/table_metadata.rs
+index 167761ec4..042e71c84 100644
+--- a/core/connection/table_metadata.rs
++++ b/core/connection/table_metadata.rs
+@@ -73,7 +73,7 @@ impl Connection {
+                     "malformed database schema (sqlite_master) - string or blob too big".into(),
+                 ));
+             }
+-            if self.logical_session.is_some() {
++            if self.logical_session.main().is_some() {
+                 if self.get_tx_state() == TransactionState::None {
+                     self.refresh_logical_schema(true, true)?;
+                 } else {
+diff --git a/core/database.rs b/core/database.rs
+index 3a0d1f74a..afda33d3e 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3167,7 +3167,7 @@ impl Database {
+             attached_databases: RwLock::new(DatabaseCatalog::new()),
+             qualifiers: crate::Qualifiers::default(),
+             search_path: RwLock::new(None),
+-            has_non_main_pagers: AtomicBool::new(false),
++            has_secondary_pagers: AtomicBool::new(false),
+             query_only: AtomicBool::new(false),
+             recursive_triggers: AtomicBool::new(false),
+             cursor_pins: Arc::new(crate::vdbe::cursor_pins::CursorPins::default()),
+diff --git a/core/statement.rs b/core/statement.rs
+index 75ab74af4..72f601da4 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1345,7 +1345,7 @@ impl Statement {
+         // before reparsing. This must clear both pager locks and MVCC tx ids;
+         // otherwise the retried statement can stack a fresh snapshot on top of
+         // leaked transaction state from the failed attempt.
+-        let attached_leaked = conn.with_all_attached_pagers_with_index(|pagers| {
++        let attached_leaked = conn.with_secondary_pagers(|pagers| {
+             pagers
+                 .iter()
+                 .any(|(_, pager)| pager.holds_write_lock() || pager.holds_read_lock())
+diff --git a/core/stats.rs b/core/stats.rs
+index 9bd6a21c5..217a15a82 100644
+--- a/core/stats.rs
++++ b/core/stats.rs
+@@ -175,7 +175,7 @@ fn refresh_analyze_stats_nonblock_inner(
+             RefreshAnalyzeStatsState::Start => {
+                 // Logical databases keep rows in the provider and never initialize
+                 // the native pager. Their catalog determines whether stats exist.
+-                if (conn.logical_session.is_none() && !conn.is_db_initialized())
++                if (conn.logical_session.main().is_none() && !conn.is_db_initialized())
+                     || conn.is_nested_stmt()
+                 {
+                     return Ok(IOResult::Done(()));
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 191bac194..75e9fe08a 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -457,6 +457,14 @@ pub trait Session: Catalog {
+         Ok(())
+     }
+ 
++    /// Relinquish an idle main catalog before replacing it with a private
++    /// image. Keep attachment handles and their transaction owner alive.
++    /// Providers with catalog-wide reservations must exclude the old main
++    /// from subsequent reservations and release its idle membership.
++    fn release_main(&self) -> Result<()> {
++        self.rollback(false)
++    }
++
+     /// Prepare committed schema and idle membership for an exact configured
+     /// catalog name. Unknown persistent names must never fall back to file I/O.
+     fn prepare_attachment(&self, _name: &str) -> Result<Box<dyn Attachment>> {
+diff --git a/core/translate/vacuum.rs b/core/translate/vacuum.rs
+index 672be7914..ba2c6aa73 100644
+--- a/core/translate/vacuum.rs
++++ b/core/translate/vacuum.rs
+@@ -87,11 +87,11 @@ pub fn translate_vacuum(
+             Ok(())
+         }
+         None => {
+-            if connection.logical_session.is_some() {
+-                let db = connection.get_database_id_by_name(&schema_name)?;
+-                if db == TEMP_DB_ID {
+-                    return Ok(());
+-                }
++            let db = connection.get_database_id_by_name(&schema_name)?;
++            if db == TEMP_DB_ID && connection.logical_session.is_some() {
++                return Ok(());
++            }
++            if connection.logical_catalog(db).is_some() {
+                 let cookie = resolver.with_schema(db, |schema| schema.schema_version);
+                 program.begin_write_on_database(db, cookie)?;
+                 let roots = resolver.with_schema(db, |schema| {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index cc1c94ab6..0ddbef950 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -4036,7 +4036,7 @@ pub fn halt(
+             && connection.get_auto_commit()
+             && state.mv_store(connection).is_none()
+             && (connection.get_tx_state() != TransactionState::None
+-                || connection.with_all_attached_pagers_with_index(|pagers| {
++                || connection.with_secondary_pagers(|pagers| {
+                     pagers.iter().any(|(_, pager)| pager.holds_read_lock())
+                 }));
+         index_method_abort_statement_all(state);
+@@ -4928,7 +4928,7 @@ fn open_connection_named_savepoints_for_db(
+ }
+ 
+ fn load_active_non_main_wal_headers_for_named_savepoint(conn: &Connection) -> IOResultOr<()> {
+-    conn.with_all_attached_pagers_with_index(|pagers| {
++    conn.with_secondary_pagers(|pagers| {
+         for (db_id, pager) in pagers {
+             if conn.mv_store_for_db(*db_id).is_some() || !pager.holds_read_lock() {
+                 continue;
+@@ -4952,7 +4952,7 @@ fn mirror_named_savepoint_to_active_non_main_databases(
+     conn: &Connection,
+     op: SavepointMirror<'_>,
+ ) -> Result<()> {
+-    conn.with_all_attached_pagers_with_index(|pagers| {
++    conn.with_secondary_pagers(|pagers| {
+         for (db_id, pager) in pagers {
+             let db_id = *db_id;
+             if let Some(mv_store) = conn.mv_store_for_db(db_id) {
+@@ -5076,7 +5076,8 @@ pub fn op_transaction_inner(
+     // Get the MvStore for the specific database (main or attached).
+     let mv_store = mv_store_for_db(connection, state, *db);
+     let is_main_db = *db == crate::MAIN_DB_ID;
+-    let is_secondary_db = !is_main_db && !is_logical;
++    let coordinated_image = is_main_db && connection.coordinated_image();
++    let is_secondary_db = (!is_main_db && !is_logical) || coordinated_image;
+     loop {
+         match *state.active_op_state.transaction() {
+             OpTransactionState::CheckAccess => {
+@@ -5627,6 +5628,22 @@ pub fn op_transaction_inner(
+             // Can only read header if page 1 has been allocated already
+             // begin_write_tx that happens, but not begin_read_tx
+             OpTransactionState::CheckSchemaCookie => {
++                if coordinated_image && !connection.is_nested_stmt() {
++                    // The pager lock is local. Promote the transaction owner
++                    // only after acquiring it, without opening the former main.
++                    connection.save_logical_schema();
++                    let tx = connection.get_tx_state();
++                    if !matches!(tx, TransactionState::Write { .. }) {
++                        if write {
++                            connection.set_tx_state(TransactionState::Write {
++                                schema_did_change: false,
++                            });
++                        } else if tx.no_btree_tx_open() {
++                            connection.set_tx_state(TransactionState::Read);
++                        }
++                    }
++                    connection.materialize_logical_savepoints()?;
++                }
+                 if !program.checks_schema {
+                     *state.active_op_state.transaction() = OpTransactionState::BeginStatement;
+                     continue;
+@@ -5698,7 +5715,7 @@ pub fn op_transaction_inner(
+                             .native_statement_schemas
+                             .insert(*db, connection.native_statement_schema(*db));
+                     }
+-                    if is_main_db || is_logical {
++                    if !is_secondary_db {
+                         let res = state.begin_statement(
+                             connection,
+                             &pager,
+@@ -6092,7 +6109,7 @@ pub fn op_auto_commit(
+         // a previous transaction can be matched by a future ROLLBACK TO and
+         // undo unrelated pages. See fuzz regression in
+         // `named_savepoint_differential_fuzz`.
+-        conn.with_all_attached_pagers_with_index(|pagers| -> Result<()> {
++        conn.with_secondary_pagers(|pagers| -> Result<()> {
+             for (_, attached_pager) in pagers {
+                 attached_pager.clear_savepoints()?;
+             }
+@@ -6159,7 +6176,9 @@ pub fn op_savepoint(
+ 
+     match *op {
+         SavepointOp::Begin => {
+-            if conn.logical_session.is_some() && conn.get_tx_state() != TransactionState::None {
++            if conn.logical_session.main().is_some()
++                && conn.get_tx_state() != TransactionState::None
++            {
+                 return_if_io!(state, conn.begin_logical(false));
+             }
+             // Mirroring mutates several pager savepoint stacks and therefore
+@@ -6472,7 +6491,7 @@ pub fn op_savepoint(
+             // have been rolled back. Next header read repopulates them from
+             // the restored on-disk pages — which now match the in-memory
+             // snapshot we just installed.
+-            conn.with_all_attached_pagers_with_index(|pagers| {
++            conn.with_secondary_pagers(|pagers| {
+                 for (_db_id, attached_pager) in pagers {
+                     attached_pager.set_schema_cookie(None);
+                 }
+@@ -17692,7 +17711,7 @@ pub fn op_open_ephemeral(
+             }
+             // Ephemeral tables always use the main DB's page size (db index 0)
+             // regardless of which database triggered the ephemeral allocation.
+-            let page_size = if connection.logical_session.is_some() {
++            let page_size = if connection.logical_session.main().is_some() {
+                 // Execution buffers have a local page layout independent of
+                 // the logical backend's persistent records.
+                 PageSize::default()
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index cac5377a4..34062fce5 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -2013,7 +2013,7 @@ impl ProgramState {
+         // like SQLite keeps it on the Btree handle (Btree.inTrans), and the
+         // transaction is shared by every statement on the connection.
+         let attached_txn_open = || {
+-            connection.with_all_attached_pagers_with_index(|pagers| {
++            connection.with_secondary_pagers(|pagers| {
+                 pagers
+                     .iter()
+                     .any(|(_, pager)| pager.holds_read_lock() || pager.holds_write_lock())
+@@ -3801,7 +3801,7 @@ impl Program {
+             // bailing out. Defer these checks to here so the common case
+             // (active main transaction) doesn't pay for the lock reads.
+             let has_attached_mv_tx = connection.next_attached_mv_tx().is_some();
+-            let has_attached_wal_tx = connection.with_all_attached_pagers_with_index(|pagers| {
++            let has_attached_wal_tx = connection.with_secondary_pagers(|pagers| {
+                 pagers.iter().any(|(_, pager)| pager.holds_read_lock())
+             });
+             if !has_attached_mv_tx && !has_attached_wal_tx {
+@@ -4233,7 +4233,7 @@ impl Program {
+     /// from the statement that acquired the attached write lock.
+     /// On IO yield, already-committed pagers are skipped on re-entry via holds_write_lock().
+     fn end_attached_write_txns(&self, connection: &Connection, rollback: bool) -> IOResultOr<()> {
+-        connection.with_all_attached_pagers_with_index(|pagers| {
++        connection.with_secondary_pagers(|pagers| {
+             for (db_id, attached_pager) in pagers {
+                 let db_id = *db_id;
+                 // MVCC-enabled attached DBs are committed in commit_txn_mvcc phase 2
+@@ -4301,7 +4301,7 @@ impl Program {
+ 
+     /// End read transactions on all attached databases that had transactions started.
+     fn end_attached_read_txns(&self, connection: &Connection) {
+-        connection.with_all_attached_pagers_with_index(|pagers| {
++        connection.with_secondary_pagers(|pagers| {
+             pagers.iter().for_each(|(db_id, attached_pager)| {
+                 if connection.mv_store_for_db(*db_id).is_some() {
+                     // MVCC-enabled attached DBs don't use WAL read transactions, so skip.
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index d45b72dbb..cef1e5253 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -275,10 +275,17 @@ READONLY rejects writes. Committed changes update the buffer, and
+ `sqlite3_serialize` with NOCOPY returns its current address. Growth may move
+ the allocation. A fixed buffer that cannot hold the commit returns SQLITE_FULL.
+ 
+-The implementation stages a whole image for each write transaction. Replacing
+-main while logical attachments remain connected is unsupported. Release those
+-attachments first. Malformed images, active transactions, native MVCC and
+-allocation failures still require broader compatibility testing.
++Replacing an idle main database preserves the transaction owner of its
++logical attachments. A provider with shared reservations must implement
++`Session::release_main` to relinquish the original catalog while retaining
++the configured attachment names. Transactions can still update both a private
++image and a provider catalog. The image capacity check runs before durable
++publication. An uncertain provider decision fences both SQL access and
++serialization until the connection is discarded.
++
++The implementation stages a whole image for each write transaction.
++Malformed images, active transactions, native MVCC and allocation failures
++still require broader compatibility testing.
+ 
+ ## Online backup
+ 
+-- 
+2.43.0
+

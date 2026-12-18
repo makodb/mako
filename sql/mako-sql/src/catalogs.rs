@@ -7,9 +7,9 @@ impl Session {
         state
             .catalogs
             .iter()
-            .map(|(id, catalog)| {
-                let binding = catalog.binding.expect("registered catalog definition");
-                Self {
+            .filter_map(|(id, catalog)| {
+                let binding = catalog.binding?;
+                Some(Self {
                     database: Database {
                         backend: self.database.backend.clone(),
                         table: binding.table,
@@ -19,7 +19,7 @@ impl Session {
                     state: self.state.clone(),
                     catalog_id: *id,
                     readonly: self.readonly,
-                }
+                })
             })
             .collect()
     }

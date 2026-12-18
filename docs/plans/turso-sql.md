@@ -238,10 +238,20 @@ cover 11 mock-backed cases, eight fresh native histories across both engines
 and public C/C++ consumers. The maintained frontend reconstructs commit
 `cc48853060b273fc3342a686f3cdd22cc6436940`, tree
 `f2af893979521c2024b6531930f08305c1f4960e`. The [C API inventory](../testing/turso-sql/c-api-symbols.md)
-still finds 138 missing functions and three missing globals. Next, exercise
-replacing main with an active registered attachment. Keep the Mako session
-available for the unaffected catalog, and verify commit, rollback and recovery
-before allowing this combination.
+still finds 138 missing functions and three missing globals.
+
+Patch 0152 retains configured Mako attachments when an idle main catalog is
+replaced by a private image. [Mixed transaction tests](../testing/turso-sql/deserialization.md#registered-attachments-after-main-replacement)
+cover writer reservations, statement and transaction rollback, savepoints,
+lost replies and a restart of both participants. Six fresh cases pass per
+engine. The frontend reconstructs commit
+`2dd48e905d3637d606ce6e0dc724fab45848d82c`, tree
+`cb1c882b943721e8cdea1b7aec83701729926623`. Mainline remains current at
+`a265ba514ee41fbb06e44e810f2631162b1a0ab1`. Next, exercise a connection
+opened directly as `:memory:` or temporary. Resolve a registered persistent
+ATTACH through the provider, retain its outcome authority and reject unknown
+names without creating local files. Test a second attachment on the same
+backend and reject attempts to mix independent transaction owners.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Persistent attachments from private

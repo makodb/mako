@@ -504,3 +504,193 @@ fn deserialize_private_schema_changes_cannot_reach_shared_memory_peers() {
     assert_eq!(unsafe { sqlite::sqlite3_close(next) }, sqlite::SQLITE_OK);
     assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
 }
+
+#[test]
+fn deserialize_main_keeps_registered_attachment_through_recovery() {
+    let (backend, database) = database();
+    let attached = Database::new(backend.clone(), 1, [32; 16]);
+    attached.initialize().unwrap();
+    let mut registration = register(c"model-image-coordinator", database).unwrap();
+    registration
+        .configure_attachment("persisted", &attached)
+        .unwrap();
+    let db = open(c"model-image-coordinator", sqlite::SQLITE_OPEN_READWRITE);
+    execute(db,"CREATE TABLE t(x); INSERT INTO t VALUES(99); ATTACH 'persisted' AS aux; CREATE TABLE aux.t(x UNIQUE); INSERT INTO aux.t VALUES(40)");
+    let statement = prepare(db, c"SELECT main.t.x + aux.t.x FROM main.t, aux.t");
+    let mut image = sqlite_image();
+    let size = image.len();
+    image.resize(32768, 0);
+    assert_eq!(replace(db, None, &mut image, size, 0), sqlite::SQLITE_OK);
+    unsafe {
+        assert_eq!(sqlite::sqlite3_step(statement), sqlite::SQLITE_ROW);
+        assert_eq!(sqlite::sqlite3_column_int(statement, 0), 47);
+        assert_eq!(sqlite::sqlite3_finalize(statement), sqlite::SQLITE_OK);
+    }
+    execute(
+        db,
+        "BEGIN; UPDATE main.t SET x=9; UPDATE aux.t SET x=41; ROLLBACK",
+    );
+    assert_eq!(scalar(db, c"SELECT x FROM main.t"), 7);
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 40);
+    execute(db,"BEGIN; UPDATE aux.t SET x=42; UPDATE main.t SET x=8; SAVEPOINT s; UPDATE aux.t SET x=43; UPDATE main.t SET x=10; ROLLBACK TO s; RELEASE s; COMMIT");
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 42);
+    assert_eq!(scalar(db, c"SELECT x FROM main.t"), 8);
+    execute(db,"BEGIN; CREATE TABLE main.scratch(v); CREATE TABLE aux.kept(v); INSERT INTO aux.kept SELECT x FROM main.t; COMMIT");
+    execute(
+        db,
+        "BEGIN; CREATE TABLE main.undone(v); DROP TABLE aux.kept; ROLLBACK",
+    );
+    assert_eq!(
+        scalar(
+            db,
+            c"SELECT count(*) FROM main.sqlite_schema WHERE name='undone'"
+        ),
+        0
+    );
+    assert_eq!(scalar(db, c"SELECT v FROM aux.kept"), 8);
+    execute(db, "DETACH aux; ATTACH 'persisted' AS aux");
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 42);
+    let mut length = -1;
+    unsafe {
+        assert!(!sqlite::sqlite3_serialize(db, c"main".as_ptr(), &mut length, 1).is_null());
+        assert_eq!(sqlite::sqlite3_close(db), sqlite::SQLITE_OK);
+    }
+    serialization::check_sqlite(
+        &image[..length as usize],
+        "SELECT x FROM t; SELECT count(*) FROM scratch; PRAGMA integrity_check",
+        "8\n0\nok",
+    );
+    drop(registration);
+    drop(attached);
+    let backend = reopen_image_backend(backend);
+    for (namespace, expected) in [(31, 99), (32, 42)] {
+        let db = Database::new(backend.clone(), 1, [namespace; 16]);
+        let registration = register(c"image-recovered", db).unwrap();
+        let handle = open(c"image-recovered", sqlite::SQLITE_OPEN_READWRITE);
+        assert_eq!(scalar(handle, c"SELECT x FROM t"), expected);
+        assert_eq!(
+            scalar(
+                handle,
+                c"SELECT count(*) FROM sqlite_schema WHERE name='scratch'"
+            ),
+            0
+        );
+        if namespace == 32 {
+            assert_eq!(scalar(handle, c"SELECT v FROM kept"), 8);
+        }
+        assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
+        drop(registration);
+    }
+}
+
+#[test]
+fn deserialize_main_capacity_error_preserves_registered_attachment() {
+    let (backend, database) = database();
+    let attached = Database::new(backend, 1, [33; 16]);
+    attached.initialize().unwrap();
+    let mut registration = register(c"model-main-full", database).unwrap();
+    registration
+        .configure_attachment("persisted", &attached)
+        .unwrap();
+    let db = open(c"model-main-full", sqlite::SQLITE_OPEN_READWRITE);
+    execute(
+        db,
+        "ATTACH 'persisted' AS aux; CREATE TABLE aux.t(x UNIQUE); INSERT INTO aux.t VALUES(22)",
+    );
+    let mut image = sqlite_image();
+    let size = image.len();
+    assert_eq!(replace(db, None, &mut image, size, 0), sqlite::SQLITE_OK);
+    execute(
+        db,
+        "BEGIN; UPDATE aux.t SET x=23; INSERT INTO main.t VALUES(zeroblob(20000))",
+    );
+    assert_eq!(exec(db, "COMMIT"), sqlite::SQLITE_FULL);
+    assert_eq!(unsafe { sqlite::sqlite3_get_autocommit(db) }, 1);
+    assert_eq!(scalar(db, c"SELECT count(*) FROM main.t"), 1);
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 22);
+    execute(db,"BEGIN; SAVEPOINT s; UPDATE main.t SET x=10; UPDATE aux.t SET x=24; ROLLBACK TO s; RELEASE s; COMMIT");
+    assert_eq!(scalar(db, c"SELECT x FROM main.t"), 7);
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 22);
+    execute(db, "BEGIN; UPDATE main.t SET x=11; UPDATE aux.t SET x=25");
+    assert_eq!(
+        exec(db, "INSERT INTO main.t(rowid,x) VALUES(2,12),(1,13)"),
+        sqlite::SQLITE_CONSTRAINT
+    );
+    assert_eq!(scalar(db, c"SELECT count(*) FROM main.t"), 1);
+    assert_eq!(scalar(db, c"SELECT x FROM main.t"), 11);
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 25);
+    execute(db, "ROLLBACK; UPDATE aux.t SET x=25");
+    assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
+    serialization::check_sqlite(&image, "SELECT x FROM t; PRAGMA integrity_check", "7\nok");
+}
+
+#[test]
+fn deserialize_main_reserves_only_connected_catalogs() {
+    let (backend, database) = database();
+    let attached = Database::new(backend, 1, [34; 16]);
+    attached.initialize().unwrap();
+    let mut registration = register(c"model-image-locks", database).unwrap();
+    registration
+        .configure_attachment("persisted", &attached)
+        .unwrap();
+    let _other_registration = register(c"model-image-aux", attached).unwrap();
+    let db = open(c"model-image-locks", sqlite::SQLITE_OPEN_READWRITE);
+    let original = open(c"model-image-locks", sqlite::SQLITE_OPEN_READWRITE);
+    let other = open(c"model-image-aux", sqlite::SQLITE_OPEN_READWRITE);
+    let mut image = sqlite_image();
+    let size = image.len();
+    assert_eq!(replace(db, None, &mut image, size, 0), sqlite::SQLITE_OK);
+    execute(db, "ATTACH 'persisted' AS aux; CREATE TABLE aux.t(x)");
+    execute(original, "BEGIN IMMEDIATE");
+    execute(db, "BEGIN IMMEDIATE");
+    assert_eq!(exec(other, "BEGIN IMMEDIATE"), sqlite::SQLITE_BUSY);
+    execute(db, "ROLLBACK");
+    execute(other, "BEGIN IMMEDIATE; ROLLBACK");
+    execute(original, "ROLLBACK");
+    for handle in [db, original, other] {
+        assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
+    }
+}
+
+pub(super) fn mixed_unknown_commit(
+    database: Database,
+    attached: Database,
+    lose_reply: impl FnOnce(),
+) {
+    let mut registration = register(c"model-image-unknown", database).unwrap();
+    registration
+        .configure_attachment("persisted", &attached)
+        .unwrap();
+    let db = open(c"model-image-unknown", sqlite::SQLITE_OPEN_READWRITE);
+    execute(
+        db,
+        "ATTACH 'persisted' AS aux; CREATE TABLE aux.t(x); INSERT INTO aux.t VALUES(10)",
+    );
+    let mut image = sqlite_image();
+    let size = image.len();
+    assert_eq!(replace(db, None, &mut image, size, 0), sqlite::SQLITE_OK);
+    execute(db, "BEGIN; UPDATE main.t SET x=8; UPDATE aux.t SET x=x+1");
+    let commit = prepare(db, c"COMMIT");
+    lose_reply();
+    unsafe {
+        assert_eq!(sqlite::sqlite3_step(commit), sqlite::SQLITE_IOERR);
+        let error = mako_sql_capi::storage_error(&*db).unwrap();
+        assert_eq!(error.kind(), mako_kv::ErrorKind::UnknownCommit);
+        let id = error.transaction_id().unwrap();
+        assert_eq!(mako_sql_capi::resolve(&*db, id).unwrap(), Outcome::Commit);
+        assert_eq!(sqlite::sqlite3_step(commit), sqlite::SQLITE_IOERR);
+        assert_eq!(sqlite::sqlite3_finalize(commit), sqlite::SQLITE_IOERR);
+        assert_eq!(exec(db, "SELECT x FROM main.t"), sqlite::SQLITE_IOERR);
+        assert_eq!(exec(db, "UPDATE aux.t SET x=x+1"), sqlite::SQLITE_IOERR);
+        let mut len = 0;
+        assert!(sqlite::sqlite3_serialize(db, c"main".as_ptr(), &mut len, 1).is_null());
+        assert_eq!(len, -1);
+        assert_eq!(sqlite::sqlite3_errcode(db), sqlite::SQLITE_IOERR);
+        assert_eq!(sqlite::sqlite3_close(db), sqlite::SQLITE_OK);
+    }
+    serialization::check_sqlite(&image, "SELECT x FROM t; PRAGMA integrity_check", "7\nok");
+    let peer = open(c"model-image-unknown", sqlite::SQLITE_OPEN_READWRITE);
+    execute(peer, "ATTACH 'persisted' AS aux");
+    assert_eq!(scalar(peer, c"SELECT x FROM aux.t"), 11);
+    assert_eq!(unsafe { sqlite::sqlite3_close(peer) }, sqlite::SQLITE_OK);
+}

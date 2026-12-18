@@ -3,12 +3,12 @@
 mod attachment_config;
 #[path = "support/c_fixtures.rs"]
 mod c_fixtures;
-#[path = "support/serialize_model.rs"]
-mod serialization;
 #[path = "support/deserialize_model.rs"]
 mod deserialization;
 #[path = "support/private_open_model.rs"]
 mod private_open;
+#[path = "support/serialize_model.rs"]
+mod serialization;
 #[path = "support/text16.rs"]
 mod text16;
 #[path = "support/text64.rs"]
@@ -70,6 +70,12 @@ impl Backend for support::Cluster {
 #[test]
 fn child_node() {
     support::child_node();
+}
+
+fn reopen_image_backend(backend: Arc<support::Cluster>) -> Arc<support::Cluster> {
+    let cluster =
+        Arc::try_unwrap(backend).unwrap_or_else(|_| panic!("image retained a Mako owner"));
+    Arc::new(cluster.reopen())
 }
 
 fn database() -> (Arc<support::Cluster>, Database) {
@@ -817,4 +823,17 @@ fn run_c_application(suite: Option<&str>, expected_count: usize, marker: &str) {
         value["pass"].as_bool() == Some(true) || value["pass"].as_i64() == Some(1)
     }));
     assert!(stdout.contains(marker));
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn deserialize_mixed_unknown_commit() {
+    let (backend, database) = database();
+    let attached = Database::new(backend.clone(), 1, [35; 16]);
+    attached.initialize().unwrap();
+    deserialization::mixed_unknown_commit(
+        database,
+        attached,
+        mako_kv::runtime::drop_next_commit_reply,
+    );
 }

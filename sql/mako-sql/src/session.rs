@@ -1193,6 +1193,17 @@ impl logical::Session for Session {
         self.lock_state()?.healthy()
     }
 
+    fn release_main(&self) -> Result<()> {
+        self.finish(false, false)?;
+        let mut state = self.lock_state()?;
+        // Keep the session handle valid for coordinating attached catalogs.
+        // Drop the old main membership and exclude it from BEGIN IMMEDIATE.
+        state
+            .catalogs
+            .insert(self.catalog_id, CatalogState::default());
+        Ok(())
+    }
+
     fn prepare_attachment(&self, name: &str) -> Result<Box<dyn logical::Attachment>> {
         self.prepare_catalog_attachment(name)
     }

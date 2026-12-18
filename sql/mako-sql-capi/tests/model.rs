@@ -22,6 +22,10 @@ mod private_open;
 #[path = "support/deserialize_model.rs"]
 mod deserialization;
 
+fn reopen_image_backend(backend: Arc<MemoryBackend>) -> Arc<MemoryBackend> {
+    backend
+}
+
 fn database() -> (Arc<MemoryBackend>, Database) {
     let backend = Arc::new(MemoryBackend::new([1]));
     let database = Database::new(backend.clone(), 1, [31; 16]);
@@ -327,4 +331,12 @@ fn unknown_commit_keeps_c_api_fenced_after_resolution() {
     let fresh = open(c"model-capi-unknown", sqlite::SQLITE_OPEN_READWRITE);
     assert_eq!(scalar(fresh, c"SELECT n FROM t"), 1);
     assert_eq!(unsafe { sqlite::sqlite3_close(fresh) }, sqlite::SQLITE_OK);
+}
+
+#[test]
+fn deserialize_mixed_unknown_commit() {
+    let (backend, database) = database();
+    let attached = Database::new(backend.clone(), 1, [35; 16]);
+    attached.initialize().unwrap();
+    deserialization::mixed_unknown_commit(database, attached, || backend.lose_next_commit_reply());
 }
