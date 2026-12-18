@@ -32,6 +32,8 @@ struct State {
     decisions: BTreeMap<TransactionId, Outcome>,
     claims: BTreeMap<(TransactionId, u64), Claim>,
     lose_commit_reply: bool,
+    fail_reader_exclusion: bool,
+    lose_rollback_reply: bool,
     unavailable: Vec<&'static str>,
 }
 #[derive(Clone, Default)]
@@ -61,6 +63,8 @@ impl MemoryBackend {
             decisions: BTreeMap::new(),
             claims: BTreeMap::new(),
             lose_commit_reply: false,
+            fail_reader_exclusion: false,
+            lose_rollback_reply: false,
             unavailable: Vec::new(),
         })))
     }
@@ -70,6 +74,16 @@ impl MemoryBackend {
     )]
     pub fn lose_next_commit_reply(&self) {
         self.0.lock().unwrap().lose_commit_reply = true;
+    }
+    /// Fail the next attempted exclusion before granting any lock. The
+    /// default model still rejects requests for actual reader exclusion.
+    #[allow(dead_code, reason = "Used by SQL precommit tests.")]
+    pub fn fail_next_reader_exclusion(&self) {
+        self.0.lock().unwrap().fail_reader_exclusion = true;
+    }
+    #[allow(dead_code, reason = "Used by SQL precommit tests.")]
+    pub fn lose_next_rollback_reply(&self) {
+        self.0.lock().unwrap().lose_rollback_reply = true;
     }
     /// A fixture must not count an unavailable provider contract as a SQL error.
     #[allow(dead_code, reason = "Used by the external C fixture consumer.")]
@@ -340,12 +354,15 @@ impl Attempt {
         state.decisions.insert(self.id, outcome);
         state.claims.retain(|(id, _), _| *id != self.id);
         self.finished = true;
-        let lost = outcome == Outcome::Commit && std::mem::take(&mut state.lose_commit_reply);
-        let completed = if lost {
-            Err(
-                Error::new(ErrorKind::UnknownCommit, "injected lost commit reply")
-                    .with_transaction(self.id),
-            )
+        let lost = if outcome == Outcome::Commit && std::mem::take(&mut state.lose_commit_reply) {
+            Some("injected lost commit reply")
+        } else if !commit && std::mem::take(&mut state.lose_rollback_reply) {
+            Some("injected lost rollback reply")
+        } else {
+            None
+        };
+        let completed = if let Some(message) = lost {
+            Err(Error::new(ErrorKind::UnknownCommit, message).with_transaction(self.id))
         } else {
             Ok(outcome)
         };
@@ -439,6 +456,10 @@ impl Session for Attempt {
         self.exclude_readers()
     }
     fn exclude_alias_readers(&mut self, _: &CatalogAlias) -> Result<ReaderExclusion> {
+        if std::mem::take(&mut self.backend.0.lock().unwrap().fail_reader_exclusion) {
+            return Err(Error::new(ErrorKind::IOError, "injected reader exclusion failure")
+                .with_transaction(self.id));
+        }
         Err(self
             .backend
             .unsupported("catalog alias reader exclusion is unsupported"))

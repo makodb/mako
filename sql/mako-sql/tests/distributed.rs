@@ -369,6 +369,83 @@ fn resolve_original(db: &Database, id: mako_kv::TransactionId, expected: mako_kv
 
 #[test]
 #[cfg(feature = "test-hooks")]
+fn sql_index_owner_lost_before_commit_leaves_no_partial_changes() {
+    use mako_kv::{ErrorKind, Outcome};
+    let (mut cluster, db, table, index) = split_index_cluster();
+    let (writer_db, last_id) = cluster.observed_database();
+    let writer = writer_db.connect().unwrap();
+    writer.execute("BEGIN EXCLUSIVE; UPDATE t SET k='never', v=v+1 WHERE id=1; CREATE TABLE discarded(v); INSERT INTO discarded VALUES('never')").unwrap();
+    let id = last_id();
+    assert_eq!(id.coordinator, 0);
+    assert!(cluster
+        .backend
+        .test_transaction_entry(id)
+        .unwrap()
+        .is_none());
+    cluster.peer.crash();
+    let sql = writer.execute("COMMIT").unwrap_err();
+    let error = writer.last_storage_error().unwrap();
+    assert_eq!(sql.sqlite_result_code(), 10);
+    let mako_sql::LimboError::LogicalCleanupFailure { operation, cleanup } = sql else {
+        panic!("expected I/O and cleanup failures, got {sql:?}");
+    };
+    assert!(operation.to_string().contains("IOError"), "{operation}");
+    assert!(cleanup.to_string().contains("UnknownCommit"), "{cleanup}");
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    // The failed attempt could not establish ordinary rollback with the
+    // missing owner. Only the saved abort can authorize lane reuse.
+    let saved = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert_eq!(saved.decision, Some(Outcome::Abort));
+    assert!(saved.transaction.members.iter().any(|m| m.owner == 1));
+    writer.execute("SELECT 1").unwrap_err();
+    assert_eq!(last_id(), id);
+    cluster.restart_peer();
+    resolve_original(&db, id, Outcome::Abort);
+    let peer = cluster.peer.ok(json!({"command":"participant","id":id}));
+    assert_eq!(peer["id"], json!(id));
+    assert_eq!(peer["prepared"], false);
+    assert_eq!(peer["outcome"], "Abort");
+    writer.execute("SELECT 1").unwrap_err();
+    assert_eq!(
+        writer.last_storage_error().unwrap().transaction_id(),
+        Some(id)
+    );
+    assert_eq!(last_id(), id);
+    drop(writer);
+    assert_recovered_routes(&mut cluster, table, index);
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='k001'"),
+        vec![vec![json!(1), json!(10)]]
+    );
+    assert!(query(&fresh, "SELECT id FROM t WHERE k='never'").is_empty());
+    assert!(query(
+        &fresh,
+        "SELECT name FROM sqlite_schema WHERE name='discarded'"
+    )
+    .is_empty());
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT id,v FROM t INDEXED BY t_k WHERE k='k001'"})
+        )["rows"],
+        json!([[1, 10]])
+    );
+    fresh
+        .execute("BEGIN EXCLUSIVE; UPDATE t SET k='later',v=v+2 WHERE id=1; COMMIT")
+        .unwrap();
+    resolve_original(&db, id, Outcome::Abort);
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='later'"),
+        vec![vec![json!(1), json!(12)]]
+    );
+    compare_scans(&fresh);
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
 fn sql_index_participant_crash_before_prepare_aborts_all_changes() {
     use mako_kv::{ErrorKind, Outcome};
     let (mut cluster, db, table, index) = split_index_cluster();

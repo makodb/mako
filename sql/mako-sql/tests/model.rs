@@ -218,3 +218,60 @@ fn serialization_initializes_an_empty_native_image() {
         .execute("CREATE TABLE t(x); INSERT INTO t VALUES(42)")
         .unwrap();
 }
+
+#[test]
+fn precommit_io_failure_releases_writer_and_preserves_cleanup_outcome() {
+    use mako_kv::{ErrorKind, Outcome};
+    for lost_cleanup in [false, true] {
+        let backend = Arc::new(MemoryBackend::new([1]));
+        let db = Database::new(backend.clone(), 1, [77; 16]);
+        db.initialize_with_policy(mako_sql::JournalPolicy::Rollback)
+            .unwrap();
+        let conn = db.connect().unwrap();
+        let idle = conn.get_tx_state();
+        conn.execute("BEGIN; CREATE TABLE discarded(x); INSERT INTO discarded VALUES(6)")
+            .unwrap();
+        let claims = backend.active_writers();
+        assert_eq!(claims.len(), 1);
+        let id = claims[0].0;
+        backend.fail_next_reader_exclusion();
+        if lost_cleanup {
+            backend.lose_next_rollback_reply();
+        }
+        let sql = conn.execute("COMMIT").unwrap_err();
+        assert_eq!(sql.sqlite_result_code(), 10);
+        assert!(
+            sql.to_string()
+                .contains("injected reader exclusion failure"),
+            "{sql}"
+        );
+        let error = conn.last_storage_error().unwrap();
+        assert_eq!(error.transaction_id(), Some(id));
+        assert!(backend.active_writers().is_empty());
+        assert_eq!(db.resolve(id).unwrap(), Outcome::Abort);
+        if lost_cleanup {
+            assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+            assert!(sql.to_string().contains("lost rollback reply"), "{sql}");
+            conn.execute("SELECT 1").unwrap_err();
+            assert_eq!(
+                conn.last_storage_error().unwrap().transaction_id(),
+                Some(id)
+            );
+        } else {
+            assert_eq!(error.kind(), ErrorKind::IOError);
+            assert!(conn.get_auto_commit());
+            assert_eq!(conn.get_tx_state(), idle);
+            conn.execute("BEGIN; CREATE TABLE discarded(x); ROLLBACK")
+                .unwrap();
+        }
+        let fresh = db.connect().unwrap();
+        assert_eq!(
+            integers(
+                &fresh,
+                "SELECT count(*) FROM sqlite_schema WHERE name='discarded'"
+            ),
+            [vec![0]]
+        );
+        assert!(backend.unavailable_contracts().is_empty());
+    }
+}

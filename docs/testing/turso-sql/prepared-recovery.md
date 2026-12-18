@@ -161,3 +161,45 @@ installation and export activation after all acknowledgements. Strict Clippy
 passed for the distributed test and runtime library. The earlier nine-case
 run predates this additional test. The [before-prepare manifest](before-prepare-logs.sha256)
 records both schedules, the initial failure and retained fixture hashes.
+
+## Transport loss before SQL COMMIT
+
+The index owner dies after the writer stages a row, a unique key and a
+catalog change. There is no coordinator journal entry yet. On the initial
+Masstree run, COMMIT returned SQLite I/O error 10 and left the writer active.
+The two frontend regressions reproduced the problem without running Mako.
+
+Patch 0155 rolls back the whole logical transaction if commit admission
+reports an I/O error. This includes an outer RELEASE. The busy retry path
+and recovery after submission keep their existing behavior. With confirmed
+cleanup, autocommit resumes, temporary and persistent schema changes disappear
+and the connection can write again.
+
+If rollback also fails, the error retains both causes. On the next Masstree
+run the test expected a plain I/O error, but the coordinator had recorded
+Abort and lost contact with the remote participant. The test now requires
+both the original I/O failure and UnknownCommit for cleanup, with the same
+transaction ID. The old handle must refuse even a constant SELECT before
+and after resolution. After restart the remote journal shows Abort with no
+prepared rows. Both processors find the original key and value. No marker
+table appears. A new write survives a repeated resolution of the old ID.
+Integrity checks and forward and reverse index scans agree with the table.
+
+The shared in-memory KV backend now injects reader exclusion failure and
+a lost rollback reply independently. Run the adapter test in the prepared
+container with `SQL_BUILD_DIR=/build bash ci/sql.sh dev precommit_io_failure`.
+The test took 0.03 seconds after compilation. It checks writer ownership,
+transaction identity and both cleanup outcomes. The frontend model initially
+let a constant SELECT bypass failed cleanup, then blocked explicit rollback
+after the simulated fault cleared. The final model permits that rollback and
+continues to reject data access until cleanup succeeds.
+
+All 259 frontend logical tests, 152 SQL and C API component tests and four
+selected frontend binding tests passed. Strict lint passed. Both engines
+passed the three index failure schedules in fresh processes. The RocksDB,
+component and lint runs preceded the final frontend test-only correction.
+Masstree and the logical suite ran after it. The
+[manifest](early-index-loss-logs.sha256) includes failed attempts, guarded
+runs and the retained fixture inventory. The frontend commit is
+`8599f5942e4c93acd5c7f09c431f037ceca35146` and the series reconstructs tree
+`9518a54092715a698566d6b0e94d7e3039c15cc6`.

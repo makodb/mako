@@ -153,3 +153,4 @@
 0152-keep-logical-attachments-when-replacing-main-with-an-image.patch
 0153-resolve-logical-attachments-on-private-connections.patch
 0154-apply-original-open-flags-to-attachment-uris.patch
+0155-roll-back-transaction-on-logical-commit-admission-io-errors.patch
