@@ -621,7 +621,7 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
     })
 }
 
-fn is_expression(document: &Document) -> bool {
+pub(crate) fn is_expression(document: &Document) -> bool {
     !(document.contains_key("$ref") && document.contains_key("$id"))
         && document
             .keys()

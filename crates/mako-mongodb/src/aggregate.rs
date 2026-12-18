@@ -22,6 +22,8 @@ mod diagnostic;
 mod external;
 #[path = "aggregate_facet.rs"]
 mod facet;
+#[path = "aggregate_graph_lookup.rs"]
+mod graph_lookup;
 #[path = "aggregate_group.rs"]
 mod grouping;
 #[path = "aggregate_lookup.rs"]
@@ -96,6 +98,7 @@ enum Stage {
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
     Lookup(Box<lookup::Lookup>),
+    GraphLookup(Box<graph_lookup::GraphLookup>),
     Union(Box<union_with::Union>),
     Facet(Box<facet::Facet>),
     LookupCache,
@@ -482,6 +485,12 @@ impl Pipeline {
                         operand, context, allow_disk,
                     )?))
                 }
+                Some("$graphLookup") => {
+                    parsed_classic = true;
+                    Stage::GraphLookup(Box::new(graph_lookup::GraphLookup::parse(
+                        operand, context, allow_disk,
+                    )?))
+                }
                 Some("$lookup") => Stage::Lookup(Box::new(lookup::Lookup::parse(
                     operand, context, allow_disk,
                 )?)),
@@ -843,6 +852,7 @@ impl Pipeline {
                     classic = true;
                 }
                 Stage::Unwind(_)
+                | Stage::GraphLookup(_)
                 | Stage::LookupCache
                 | Stage::Facet(_)
                 | Stage::Union(_)
@@ -1134,6 +1144,7 @@ impl Pipeline {
                         Stage::Sort(sort) | Stage::Sample(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
                         Stage::Lookup(lookup) => lookup.clear(),
+                        Stage::GraphLookup(graph) => graph.clear(),
                         Stage::Facet(facet) => facet.clear(),
                         Stage::Union(union) => union.clear(),
                         _ => (),
@@ -1210,6 +1221,12 @@ impl Pipeline {
                     Some(output) => value = output.with_rand_val(value.rand_val()),
                     None => return Ok(None),
                 },
+                Stage::GraphLookup(graph) => {
+                    let (tx, database) = storage.as_mut().ok_or_else(|| {
+                        Error::unsupported("$graphLookup requires an aggregation storage context")
+                    })?;
+                    value = graph.apply(&value, tx, database)?;
+                }
                 Stage::Lookup(lookup) => {
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")
@@ -1659,6 +1676,7 @@ impl Pipeline {
                     facet.finish(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }
                 Stage::Lookup(lookup) => lookup.clear(),
+                Stage::GraphLookup(graph) => graph.clear(),
                 Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().complete(),
                 _ => (),
             }

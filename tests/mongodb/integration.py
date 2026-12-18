@@ -101,6 +101,7 @@ from sample_cases import sample_cases
 from metadata_cases import metadata_cases
 from gridfs_cases import gridfs_cases
 from coll_stats_stage_cases import coll_stats_stage_cases
+from graph_lookup_cases import graph_lookup
 from date_part_parse_order_cases import date_part_parse_orders
 from date_from_parts_value_cases import date_from_parts_values
 from date_from_parts_parser_cases import date_from_parts_parser
@@ -1064,6 +1065,7 @@ def main():
                     metadata_checks = metadata_cases(addresses, client)
                     gridfs_checks = gridfs_cases(addresses, client)
                     stats_stage_checks = coll_stats_stage_cases(addresses, client)
+                    graph_checks = graph_lookup(addresses, client)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
@@ -2023,6 +2025,7 @@ def main():
                               "python_metadata_cases": metadata_checks,
                               "python_gridfs_cases": gridfs_checks,
                               "python_coll_stats_stage_cases": stats_stage_checks,
+                              "python_graph_lookup_cases": graph_checks,
                               "python_array_access_diagnostic_cases": array_diagnostic_checks,
                               "python_secondary_explain_error_cases": secondary_explain_error_checks,
                               "python_multikey_explain_cases": multikey_explain_checks,

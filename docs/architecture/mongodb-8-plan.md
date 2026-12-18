@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-three aggregate stages, including `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-four aggregate stages, including `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -285,6 +285,34 @@ checkpoint targets 2,049,897 Python checks and 98 Node scenarios.
 The inventory has 23 partial stages and 24 pending. Query execution and
 latency counters, nested sources, lock contention, engine-specific fields
 and distributed statistics remain open.
+
+## Recursive foreign joins
+
+`$graphLookup` searches one depth at a time. It keeps a set of visited
+document IDs for each input so a cycle terminates and a document reached by
+several paths gets the shortest distance. A positive match cache belongs
+to the cursor. Its entries contain the original document, so depth fields
+from one root cannot leak into another. If an array matches one requested
+key, other keys in that array still require their own search.
+
+In the first 134-case capture, only a foreign collection drop between pages
+disagreed. Ten additional replacement cases showed that prior matches may
+remain visible after the drop while previously unseen keys and misses see
+the replacement. After adding the cache, all 144 cases passed in memory
+and on Mako. Two MongoDB 8.0.38 captures produced the same fixture SHA-256
+`9d6a32e4cfae446c13181ca4b26329ff2bf43b8c965ea851cddaa943ec7b19e9`.
+
+The live run passed 4,355 comparisons across graph traversal, union, facets,
+lookup, documents and collection statistics. Both drivers passed ordinary
+and strict API smoke scenarios and durable reopen. Formatting, 466 native
+tests, strict Clippy and the build passed. Tests sort graph results
+explicitly when several orders are possible. The inventory tracks 24 partial
+and 23 pending aggregation stages. Cache eviction policy, large frontiers,
+fusion with unwind, collation and distributed behavior remain open.
+
+The full integration run for `5133b2329` started on a separate copy of the
+server, fixtures and driver suites. It covers the collection statistics
+checkpoint. Recursive joins are scheduled for the next full run.
 
 ## References
 

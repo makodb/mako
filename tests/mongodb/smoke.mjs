@@ -46,6 +46,18 @@ for (const stable of [false, true]) {
       { $project: { count: 1, indexes: '$storageStats.nindexes' } },
     ]).toArray();
     assert.deepEqual(stats, [{ count: 2, indexes: 2 }]);
+    const edges = client.db('storage_smoke').collection(stable ? 'edges_stable' : 'edges_plain');
+    await edges.insertMany([{ _id: 1, next: [2, 3] }, { _id: 2, next: 3 }, { _id: 3, next: 1 }]);
+    const paths = await collection.aggregate([
+      { $graphLookup: { from: edges.collectionName, startWith: '$_id', connectToField: '_id',
+                        connectFromField: 'next', depthField: 'depth', as: 'links' } },
+      { $unwind: '$links' },
+      { $sort: { _id: 1, 'links._id': 1 } },
+      { $project: { _id: 1, target: '$links._id', depth: '$links.depth' } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(paths.map(p => [p._id, p.target, p.depth]), [
+      [1, 1, 0], [1, 2, 1], [1, 3, 1], [2, 1, 2], [2, 2, 0], [2, 3, 1],
+    ]);
   } finally {
     await client.close();
   }

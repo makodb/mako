@@ -32,6 +32,11 @@ time. Request `count: {}` for a snapshot count or `storageStats: { scale: 1 }`
 for collection and index sizes. Physical sizes reflect Mako storage.
 Latency and query execution counters remain unsupported.
 
+`$graphLookup` follows scalar or array links across a collection or view.
+Use `restrictSearchWithMatch` to filter the traversal, `maxDepth` to bound
+it and `depthField` to record the distance starting at zero. Each input
+visits a given foreign `_id` once. Use `$sortArray` to order the results.
+
 BSON field names, string payloads and accepted legacy text values retain their
 original bytes in the server's BSON representation. Targeted tests cover reads,
 writes, indexes, expression values, spills and restart. Generic Serde conversion

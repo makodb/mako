@@ -54,7 +54,7 @@ fn element(name: &FieldName, value: &Bson) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn field_path(path: &[u8]) -> Result<Vec<FieldName>> {
+pub(super) fn field_path(path: &[u8]) -> Result<Vec<FieldName>> {
     crate::expression::field_path(path).map_err(|error| {
         if error.code != 16411 {
             return error;
@@ -310,6 +310,7 @@ impl Lookup {
                 }
                 super::Stage::Match(query) => query.dependencies(&mut dependencies),
                 super::Stage::Redact(redact) => dependencies.random |= redact.uses_random(),
+                super::Stage::GraphLookup(graph) => dependencies.random |= graph.uses_random(),
                 super::Stage::Sample(_) => dependencies.random = true,
                 super::Stage::Group(group) => group.dependencies(&mut dependencies),
                 super::Stage::Lookup(lookup) => {
@@ -421,6 +422,9 @@ impl Lookup {
                         }
                         super::Stage::Match(query) => query.dependencies(&mut dependencies),
                         super::Stage::Redact(redact) => dependencies.random |= redact.uses_random(),
+                        super::Stage::GraphLookup(graph) => {
+                            dependencies.random |= graph.uses_random()
+                        }
                         super::Stage::Sample(_) => dependencies.random = true,
                         super::Stage::Group(group) => group.dependencies(&mut dependencies),
                         super::Stage::Lookup(lookup) => {
@@ -500,7 +504,7 @@ impl Lookup {
     }
 }
 
-fn collect(value: &Value, path: &[FieldName], output: &mut Vec<Value>) {
+pub(super) fn collect(value: &Value, path: &[FieldName], output: &mut Vec<Value>) {
     let Some((field, rest)) = path.split_first() else {
         match value.data() {
             Data::Array(values) => output.extend(values.iter().cloned()),
@@ -535,7 +539,7 @@ fn collect(value: &Value, path: &[FieldName], output: &mut Vec<Value>) {
     }
 }
 
-fn write(input: &Value, path: &[FieldName], replacement: Value) -> Value {
+pub(super) fn write(input: &Value, path: &[FieldName], replacement: Value) -> Value {
     let empty = Value::object(Vec::new());
     let input = if input.fields().is_some() {
         input

@@ -103,6 +103,11 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 dependencies.random = true;
                 false
             }
+            Stage::GraphLookup(graph) => {
+                dependencies.whole = true;
+                dependencies.random |= graph.uses_random();
+                false
+            }
             Stage::Redact(redact) => {
                 // CURRENT can read the same path at any nesting level.
                 dependencies.whole = true;

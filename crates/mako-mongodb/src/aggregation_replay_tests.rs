@@ -5,6 +5,7 @@ const REDACT: &str = include_str!("../tests/fixtures/redact.hex");
 const SAMPLE: &str = include_str!("../tests/fixtures/sample.hex");
 const METADATA: &str = include_str!("../tests/fixtures/metadata.hex");
 const STATS: &str = include_str!("../tests/fixtures/coll_stats_stage.hex");
+const GRAPH: &str = include_str!("../tests/fixtures/graph_lookup.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
@@ -90,6 +91,19 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn graph_lookup_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GRAPH, 144));
+}
+
+#[test]
+fn graph_lookup_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), GRAPH, 144);
+    });
 }
 
 #[test]
