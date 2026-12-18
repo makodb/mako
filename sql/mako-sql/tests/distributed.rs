@@ -323,11 +323,10 @@ fn sql_saved_commit_finishes_after_coordinator_dies_with_a_prepared_participant(
     );
 }
 
-#[test]
 #[cfg(feature = "test-hooks")]
-fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {
-    use mako_kv::{ErrorKind, Outcome};
+fn split_index_cluster() -> (Cluster, Database, u64, u64) {
     let mut cluster = Cluster::new();
+    // Rollback mode keeps the observed writer ID independent of WAL membership.
     cluster
         .database()
         .initialize_with_policy(mako_sql::JournalPolicy::Rollback)
@@ -339,7 +338,123 @@ fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {
     assert_eq!(owner(&tree_prefix(table)), 0);
     assert_eq!(owner(&tree_prefix(index)), 1);
 
-    // Rollback mode keeps the observed writer ID independent of WAL membership.
+    (cluster, db, table, index)
+}
+
+#[cfg(feature = "test-hooks")]
+fn resolve_original(db: &Database, id: mako_kv::TransactionId, expected: mako_kv::Outcome) {
+    use mako_kv::ErrorKind;
+    // The coordinator's recovery worker may already be resolving this lane.
+    // Only the original coordinator can resolve the ID. Never resubmit SQL.
+    wait(|| match db.resolve(id) {
+        Ok(outcome) => {
+            assert_eq!(outcome, expected);
+            true
+        }
+        Err(error) => {
+            assert!(
+                matches!(
+                    error.kind(),
+                    ErrorKind::Busy | ErrorKind::TryAgain | ErrorKind::UnknownCommit
+                ),
+                "{error}"
+            );
+            if error.kind() == ErrorKind::UnknownCommit || error.transaction_id().is_some() {
+                assert_eq!(error.transaction_id(), Some(id));
+            }
+            false
+        }
+    });
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_index_participant_crash_before_prepare_aborts_all_changes() {
+    use mako_kv::{ErrorKind, Outcome};
+    let (mut cluster, db, table, index) = split_index_cluster();
+    let (writer_db, last_id) = cluster.observed_database();
+    let writer = writer_db.connect().unwrap();
+    writer.execute("BEGIN EXCLUSIVE; UPDATE t SET k='unprepared', v=v+1 WHERE id=1; CREATE TABLE discarded(v); INSERT INTO discarded VALUES('never')").unwrap();
+    let id = last_id();
+    assert_eq!(id.coordinator, 0);
+    let pause = mako_runtime::client::completion_pause::before_prepare(id).unwrap();
+    let commit = std::thread::spawn(move || {
+        let result = writer.execute("COMMIT");
+        (result, writer)
+    });
+    pause.wait(std::time::Duration::from_secs(10)).unwrap();
+    let registered = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert!(registered.begun);
+    assert!(registered.decision.is_none());
+    assert!(registered.participant.is_none());
+    assert_eq!(
+        registered
+            .transaction
+            .members
+            .iter()
+            .map(|m| m.owner)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    cluster.peer.crash();
+    pause.resume();
+    let (result, writer) = commit.join().unwrap();
+    result.unwrap_err();
+    let error = writer.last_storage_error().unwrap();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit, "{error}");
+    assert_eq!(error.transaction_id(), Some(id));
+    cluster.restart_peer();
+    resolve_original(&db, id, Outcome::Abort);
+    let saved = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert_eq!(saved.decision, Some(Outcome::Abort));
+    let peer = cluster.peer.ok(json!({"command":"participant","id":id}));
+    assert_eq!(peer["id"], json!(id));
+    assert_eq!(peer["prepared"], false);
+    assert_eq!(peer["outcome"], "Abort");
+    writer.execute("SELECT 1").unwrap_err();
+    assert_eq!(last_id(), id);
+    assert_eq!(
+        writer.last_storage_error().unwrap().transaction_id(),
+        Some(id)
+    );
+    drop(writer);
+
+    assert_recovered_routes(&mut cluster, table, index);
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='k001'"),
+        vec![vec![json!(1), json!(10)]]
+    );
+    assert!(query(&fresh, "SELECT id FROM t WHERE k='unprepared'").is_empty());
+    assert!(query(
+        &fresh,
+        "SELECT name FROM sqlite_schema WHERE name='discarded'"
+    )
+    .is_empty());
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT id,v FROM t INDEXED BY t_k WHERE k='k001'"})
+        )["rows"],
+        json!([[1, 10]])
+    );
+    fresh
+        .execute("UPDATE t SET k='next',v=v+2 WHERE id=1")
+        .unwrap();
+    resolve_original(&db, id, Outcome::Abort);
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='next'"),
+        vec![vec![json!(1), json!(12)]]
+    );
+    compare_scans(&fresh);
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {
+    use mako_kv::{ErrorKind, Outcome};
+    let (mut cluster, db, table, index) = split_index_cluster();
     let (writer_db, last_id) = cluster.observed_database();
     let writer = writer_db.connect().unwrap();
     writer.execute("BEGIN; UPDATE t SET k='delivered', v=v+1 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('once')").unwrap();
@@ -383,31 +498,8 @@ fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {
     assert_eq!(last_id(), id);
 
     cluster.restart_peer();
-    // The coordinator's recovery worker may already be resolving this lane.
-    // Only the original coordinator can resolve the ID. Never resubmit SQL.
-    let resolve = || {
-        wait(|| match db.resolve(id) {
-            Ok(outcome) => {
-                assert_eq!(outcome, Outcome::Commit);
-                true
-            }
-            Err(error) => {
-                assert!(
-                    matches!(
-                        error.kind(),
-                        ErrorKind::Busy | ErrorKind::TryAgain | ErrorKind::UnknownCommit
-                    ),
-                    "{error}"
-                );
-                if error.kind() == ErrorKind::UnknownCommit || error.transaction_id().is_some() {
-                    assert_eq!(error.transaction_id(), Some(id));
-                }
-                false
-            }
-        });
-    };
-    resolve();
-    resolve();
+    resolve_original(&db, id, Outcome::Commit);
+    resolve_original(&db, id, Outcome::Commit);
     let peer = cluster.peer.ok(json!({"command":"participant","id":id}));
     assert_eq!(peer["id"], json!(id));
     assert_eq!(peer["outcome"], "Commit");
@@ -438,7 +530,7 @@ fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {
         json!([[1, 11]])
     );
     fresh.execute("UPDATE t SET v=v+1 WHERE id=1").unwrap();
-    resolve();
+    resolve_original(&db, id, Outcome::Commit);
     assert_eq!(
         query(&fresh, "SELECT v FROM t WHERE id=1"),
         vec![vec![json!(12)]]

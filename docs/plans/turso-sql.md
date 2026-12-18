@@ -269,9 +269,17 @@ The [prepared index recovery test](../testing/turso-sql/prepared-recovery.md#cra
 kills a participant while it holds prepared index changes. The surviving
 coordinator resolves the original transaction. Both processors observe the
 same committed row and the index passes integrity checks. All nine distributed
-target cases pass per engine. Next, crash that index owner before the writer
-requests COMMIT. Check the abort outcome, original index and row, absence of
-the new schema and success of a later independent write.
+target cases pass per engine.
+
+The [before-prepare checkpoint](../testing/turso-sql/prepared-recovery.md#crash-before-the-first-prepare)
+adds a test-only pause after registration. Both engines recover Abort if
+the index participant dies there, and Commit if it dies after the decision
+and local installation. Four shared KV checks pass per engine. Mainline
+remains current at `a265ba514`. Next, isolate the earlier transport error
+observed when the index processor died before SQL COMMIT started. Verify
+the error code, transaction state and cleanup on that path independently of
+the registered transaction tests. Interrupted migration and active cursor
+failures remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
@@ -2314,8 +2322,9 @@ qualifies a coordinator crash after durable Commit with one participant
 installed and another prepared. It also fixes stale transaction routing on
 cold restart after a completed move. The remote index participant can also
 recover from a crash after the coordinator saves Commit and applies local
-changes. Pre-prepare crashes, interrupted SQL migration and active cursor
-failure histories remain open.
+changes. Losing the index owner after durable registration and before
+the first prepare recovers Abort. Earlier transport loss, interrupted
+SQL migration and active cursor failure histories remain open.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -2785,7 +2794,7 @@ and phase 5's recovery exit checks.
 | 2 Shared transaction contract | In progress | Remaining statement/cursor lifecycle, cancellation and application API mapping |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | In progress | Pre-prepare crashes, interrupted SQL migration and active cursor failures |
+| 5 Distributed recovery | In progress | Transport loss before registration, interrupted SQL migration and active cursor failures |
 | 6 Compatibility | In progress | Full Mako corpus, unsupported fixture forms and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 

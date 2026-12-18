@@ -81,8 +81,9 @@ native SQL, CLI, Turso core/model/corpus and physical sanitizer campaigns were
 not repeated for this routing change. This covers one coordinator crash during
 partial commit installation and a cold restart after a completed migration.
 The following checkpoint covers loss of a remote prepared participant.
-Crashes before prepare, interrupted SQL migration, active cursor partitions
-and cancellation, and full SQLite compatibility still need further work.
+The final section covers a crash before the first prepare. Interrupted SQL
+migration, active cursor partitions and cancellation, and full SQLite
+compatibility still need further work.
 
 ## Crash of the prepared index participant
 
@@ -132,3 +133,31 @@ its own command transcript. The inventory includes the before and after
 journal observations and hashes of the durable files. The implementation
 uses frontend tree `03df998580077e774df36d8356f07350beea7198` from
 Mako commit `8096b5e52`. The mainline fetch found no new commits.
+
+## Crash before the first prepare
+
+The first attempt killed the index owner before issuing SQL COMMIT. SQL
+returned a transport I/O error with the writer's ID. That schedule did
+not establish that the coordinator had registered a distributed transaction.
+It remains a separate case for error handling and cleanup.
+
+For a precise boundary, the runtime's existing test hook now supports a
+second pause. It fires for one exact transaction after the coordinator saves
+the registration and before any prepare request. The test verifies the two
+members, no decision and no local participant record. It kills the index
+owner and resumes commit. The hook is compiled only with `test-hooks`.
+
+SQL reports UnknownCommit with the original ID. After restart the coordinator
+resolves Abort and both journals agree. The index participant has no prepared
+rows. The original connection remains fenced. Fresh connections on both
+processors read the old key and value. The new table is absent. Integrity
+and forward and reverse index checks pass before and after an independent
+write. Resolving the original abort again preserves that write.
+
+On each engine the new abort case and the previous commit case passed in
+fresh processes with the updated hook. Four shared KV histories per engine
+covered lost registration, failure before prepare, reads during partial
+installation and export activation after all acknowledgements. Strict Clippy
+passed for the distributed test and runtime library. The earlier nine-case
+run predates this additional test. The [before-prepare manifest](before-prepare-logs.sha256)
+records both schedules, the initial failure and retained fixture hashes.

@@ -1279,6 +1279,8 @@ impl Effects for NativeEffects<'_> {
         #[cfg(feature = "test-hooks")]
         registration_reply::after(transaction.id)?;
         self.registered = true;
+        #[cfg(feature = "test-hooks")]
+        completion_pause::registered(transaction.id)?;
         Ok(transaction)
     }
     fn prepare(&mut self, member: usize, transaction: &journal::Transaction) -> Result<()> {
@@ -1391,9 +1393,15 @@ pub mod completion_pause {
         time::Duration,
     };
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Point {
+        Registered,
+        Applied(u32),
+    }
+
     struct Hook {
         id: TransactionId,
-        owner: u32,
+        point: Point,
         reached: mpsc::SyncSender<()>,
         release: mpsc::Receiver<()>,
     }
@@ -1401,13 +1409,20 @@ pub mod completion_pause {
 
     pub struct Pause {
         id: TransactionId,
-        owner: u32,
+        point: Point,
         reached: mpsc::Receiver<()>,
         release: mpsc::SyncSender<()>,
     }
     /// Pause this exact attempt after the owner's saved Commit is installed and
     /// acknowledged. Other participants have prepared, but need not be complete.
     pub fn arm(id: TransactionId, owner: u32) -> Result<Pause> {
+        arm_at(id, Point::Applied(owner))
+    }
+    /// Stop after durable registration, before issuing the first prepare.
+    pub fn before_prepare(id: TransactionId) -> Result<Pause> {
+        arm_at(id, Point::Registered)
+    }
+    fn arm_at(id: TransactionId, point: Point) -> Result<Pause> {
         let mut slot = HOOK.lock().expect("completion test hook");
         if slot.is_some() {
             return Err(Error::new(
@@ -1419,13 +1434,13 @@ pub mod completion_pause {
         let (release_tx, release_rx) = mpsc::sync_channel(1);
         *slot = Some(Hook {
             id,
-            owner,
+            point,
             reached: reached_tx,
             release: release_rx,
         });
         Ok(Pause {
             id,
-            owner,
+            point,
             reached: reached_rx,
             release: release_tx,
         })
@@ -1445,7 +1460,7 @@ pub mod completion_pause {
             let mut slot = HOOK.lock().expect("completion test hook");
             if slot
                 .as_ref()
-                .is_some_and(|hook| hook.id == self.id && hook.owner == self.owner)
+                .is_some_and(|hook| hook.id == self.id && hook.point == self.point)
             {
                 slot.take();
             }
@@ -1457,11 +1472,17 @@ pub mod completion_pause {
         if outcome != Outcome::Commit {
             return Ok(());
         }
+        reach(id, Point::Applied(owner))
+    }
+    pub(super) fn registered(id: TransactionId) -> Result<()> {
+        reach(id, Point::Registered)
+    }
+    fn reach(id: TransactionId, point: Point) -> Result<()> {
         let hook = {
             let mut slot = HOOK.lock().expect("completion test hook");
             if slot
                 .as_ref()
-                .is_some_and(|hook| hook.id == id && hook.owner == owner)
+                .is_some_and(|hook| hook.id == id && hook.point == point)
             {
                 slot.take()
             } else {
