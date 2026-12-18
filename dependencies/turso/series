@@ -152,3 +152,4 @@
 0151-declare-primary-sqlite-result-codes.patch
 0152-keep-logical-attachments-when-replacing-main-with-an-image.patch
 0153-resolve-logical-attachments-on-private-connections.patch
+0154-apply-original-open-flags-to-attachment-uris.patch

@@ -195,23 +195,34 @@ impl Database {
         writer.session.commit().map_err(backend_error)
     }
     pub fn connect(&self) -> std::result::Result<Connection, OpenError> {
-        self.connect_access(false)
+        self.connect_access(false, false)
     }
     /// Open an immutable read-only SQL connection to an initialized namespace.
     /// SQL cannot turn this permission off with PRAGMA query_only.
     pub fn connect_readonly(&self) -> std::result::Result<Connection, OpenError> {
-        self.connect_access(true)
+        self.connect_access(true, true)
     }
-    fn connect_access(&self, readonly: bool) -> std::result::Result<Connection, OpenError> {
+    /// Restrict only main when a URI narrows a read-write SQLite open.
+    /// Configured attachments retain the caller's original permissions.
+    pub fn connect_readonly_main(&self) -> std::result::Result<Connection, OpenError> {
+        self.connect_access(true, false)
+    }
+    fn connect_access(
+        &self,
+        readonly: bool,
+        attachments_readonly: bool,
+    ) -> std::result::Result<Connection, OpenError> {
         // Turso loads the logical schema lazily. Capture format metadata now
         // so an idle connection keeps its opening value until real SQL access.
         let format = self.read_format().map_err(OpenError::from_storage)?;
         let session = Arc::new(Session {
             database: self.clone(),
             state: Arc::new(Mutex::new(State {
+                attachments_readonly,
                 catalogs: BTreeMap::from([(
                     0,
                     CatalogState {
+                        readonly,
                         binding: Some(CatalogBinding {
                             table: self.table,
                             catalog: self.catalog,
@@ -324,6 +335,7 @@ impl RollbackMode {
 }
 #[derive(Default)]
 struct CatalogState {
+    readonly: bool,
     observers: Vec<std::sync::Weak<snapshot::Changes>>,
     binding: Option<CatalogBinding>,
     alias: Option<mako_kv::CatalogAlias>,
@@ -336,6 +348,7 @@ struct CatalogState {
 }
 #[derive(Default)]
 struct State {
+    attachments_readonly: bool,
     begun: bool,
     active_import: Option<u64>,
     catalogs: BTreeMap<u64, CatalogState>,
@@ -1206,7 +1219,11 @@ impl logical::Session for Session {
     }
 
     fn prepare_attachment(&self, name: &str) -> Result<Box<dyn logical::Attachment>> {
-        self.prepare_catalog_attachment(name)
+        self.prepare_catalog_attachment(name, false)
+    }
+
+    fn prepare_readonly_attachment(&self, name: &str) -> Result<Box<dyn logical::Attachment>> {
+        self.prepare_catalog_attachment(name, true)
     }
 
     fn reserve(&self, mode: ReservationMode) -> Result<()> {
@@ -1215,7 +1232,7 @@ impl logical::Session for Session {
         state.no_import()?;
         let catalogs = self.registered_catalogs(&state);
         for catalog in catalogs {
-            if self.readonly {
+            if catalog.readonly {
                 state.begun = true;
                 catalog.capture(&mut state)?;
             } else {

@@ -11,6 +11,7 @@ impl AttachmentOwner {
         Self(Arc::new(Session {
             database,
             state: Arc::new(Mutex::new(State {
+                attachments_readonly: readonly,
                 catalogs: BTreeMap::from([(0, CatalogState::default())]),
                 ..State::default()
             })),
@@ -27,7 +28,11 @@ impl AttachmentOwner {
         self.0.state.lock().expect("SQL session").last_error.clone()
     }
 
-    pub fn prepare(&self, database: &Database) -> Result<logical::PrivateAttachment> {
+    pub fn prepare(
+        &self,
+        database: &Database,
+        readonly: bool,
+    ) -> Result<logical::PrivateAttachment> {
         if !Arc::ptr_eq(&self.0.database.backend, &database.backend) {
             return Err(LimboError::InvalidArgument(
                 "attached catalogs must share the original backend handle".into(),
@@ -39,7 +44,7 @@ impl AttachmentOwner {
         };
         Ok(logical::PrivateAttachment {
             owner: self.0.clone(),
-            pending: self.0.prepare_binding(binding),
+            pending: self.0.prepare_binding(binding, readonly),
         })
     }
 }
@@ -85,7 +90,7 @@ impl logical::Attachment for PendingAttachment {
             },
             state: self.owner.state.clone(),
             catalog_id: id,
-            readonly: self.owner.readonly,
+            readonly: self.catalog.readonly,
         });
         state.next_catalog = id;
         state.catalogs.insert(id, self.catalog);
@@ -97,6 +102,7 @@ impl Session {
     pub(super) fn prepare_catalog_attachment(
         &self,
         name: &str,
+        readonly: bool,
     ) -> Result<Box<dyn logical::Attachment>> {
         let binding = self
             .database
@@ -106,17 +112,22 @@ impl Session {
             .ok_or_else(|| {
                 LimboError::InvalidArgument(format!("unknown configured SQL catalog: {name}"))
             })?;
-        self.prepare_binding(binding)
+        self.prepare_binding(binding, readonly)
     }
 
-    fn prepare_binding(&self, binding: CatalogBinding) -> Result<Box<dyn logical::Attachment>> {
-        {
+    fn prepare_binding(
+        &self,
+        binding: CatalogBinding,
+        readonly: bool,
+    ) -> Result<Box<dyn logical::Attachment>> {
+        let readonly = {
             let mut state = self.lock_state()?;
             state.healthy()?;
             if state.catalogs.len() >= MAX_CATALOG_HANDLES {
                 return Err(LimboError::TooBig);
             }
-        }
+            readonly || state.attachments_readonly
+        };
         let database = Database {
             backend: self.database.backend.clone(),
             table: binding.table,
@@ -166,9 +177,10 @@ impl Session {
             schema: logical::AttachmentSchema {
                 cookie,
                 records,
-                readonly: self.readonly,
+                readonly,
             },
             catalog: CatalogState {
+                readonly,
                 binding: Some(binding),
                 format,
                 journal: JournalState {

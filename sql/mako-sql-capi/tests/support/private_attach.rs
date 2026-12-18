@@ -189,3 +189,139 @@ fn private_attach_statement_keeps_original_registration() {
         assert_eq!(sqlite::sqlite3_finalize(statement), sqlite::SQLITE_OK);
     }
 }
+
+const URI: i32 = RW | sqlite::SQLITE_OPEN_URI;
+
+fn check_access(db: *mut sqlite::sqlite3, alias: &CStr, name: &CStr, readonly: i32) {
+    unsafe {
+        assert_eq!(sqlite::sqlite3_db_readonly(db, alias.as_ptr()), readonly);
+        let filename = sqlite::sqlite3_db_filename(db, alias.as_ptr());
+        assert!(!filename.is_null());
+        assert_eq!(CStr::from_ptr(filename), name);
+    }
+}
+
+#[test]
+fn attach_uri_modes_are_per_catalog() {
+    let (backend, first) = database();
+    let second = Database::new(backend, 1, [89; 16]);
+    second.initialize().unwrap();
+    let _first = register(c"uri-first", first).unwrap();
+    let _second = register(c"uri-second", second).unwrap();
+    let seed = open(c"uri-first", RW);
+    execute(seed, "CREATE TABLE t(x); INSERT INTO t VALUES(8)");
+    let db = open(c":memory:", URI);
+    execute(db, "ATTACH 'file:uri-%66irst?mode=rw&mode=ro#tail' AS a; ATTACH 'file:uri-second?mode=rw' AS b");
+    check_access(db, c"A", c"uri-first", 1);
+    check_access(db, c"b", c"uri-second", 0);
+    execute(
+        db,
+        "BEGIN IMMEDIATE; CREATE TABLE b.t(x); INSERT INTO b.t SELECT x FROM a.t; COMMIT",
+    );
+    assert_eq!(exec(db, "UPDATE a.t SET x=42"), sqlite::SQLITE_READONLY);
+    assert_eq!(exec(db, "CREATE TABLE a.nope(x)"), sqlite::SQLITE_READONLY);
+    execute(db, "UPDATE b.t SET x=x+1");
+    assert_eq!(scalar(db, c"SELECT x FROM b.t"), 9);
+    assert_eq!(scalar(seed, c"SELECT x FROM t"), 8);
+    execute(db, "DETACH a; ATTACH 'uri-first' AS a");
+    check_access(db, c"a", c"uri-first", 0);
+    execute(db, "UPDATE a.t SET x=3");
+    assert_eq!(scalar(seed, c"SELECT x FROM t"), 3);
+    for handle in [db, seed] {
+        assert_eq!(unsafe { sqlite::sqlite3_close(handle) }, sqlite::SQLITE_OK);
+    }
+}
+
+#[test]
+fn attach_uri_respects_open_flags_and_configured_names() {
+    let (backend, main) = database();
+    let target = Database::new(backend, 1, [92; 16]);
+    target.initialize().unwrap();
+    let mut registration = register(c"uri-config", main).unwrap();
+    registration
+        .configure_attachment("allowed", &target)
+        .unwrap();
+    let _target = register(c"uri-unlisted", target).unwrap();
+    let db = open(c"file:uri-config?mode=ro", URI);
+    check_access(db, c"main", c"uri-config", 1);
+    assert_eq!(
+        exec(db, "ATTACH 'file:uri-unlisted?mode=rw' AS aux"),
+        sqlite::SQLITE_ERROR
+    );
+    execute(db,"ATTACH 'file:%61llowed?mode=rwc' AS aux; CREATE TABLE aux.t(x); INSERT INTO aux.t VALUES(2)");
+    check_access(db, c"aux", c"allowed", 0);
+    assert_eq!(
+        exec(db, "CREATE TABLE main.bad(x)"),
+        sqlite::SQLITE_READONLY
+    );
+    assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
+    for (flags, mode) in [
+        (sqlite::SQLITE_OPEN_READONLY, "rw"),
+        (sqlite::SQLITE_OPEN_READWRITE, "rwc"),
+    ] {
+        let db = open(c"uri-config", flags | sqlite::SQLITE_OPEN_URI);
+        assert_eq!(
+            exec(db, &format!("ATTACH 'file:allowed?mode={mode}' AS aux")),
+            sqlite::SQLITE_ERROR
+        );
+        execute(db, "ATTACH 'file:allowed?mode=ro' AS aux");
+        check_access(db, c"aux", c"allowed", 1);
+        assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 2);
+        assert_eq!(exec(db, "DELETE FROM aux.t"), sqlite::SQLITE_READONLY);
+        assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
+    }
+}
+
+#[test]
+fn attach_uri_private_memory_and_invalid_names() {
+    let (_, database) = database();
+    let _catalog = register(c"uri-shadow", database).unwrap();
+    let plain = open(c":memory:", RW);
+    assert_eq!(
+        exec(plain, "ATTACH 'file:uri-shadow?mode=rw' AS aux"),
+        sqlite::SQLITE_ERROR
+    );
+    assert_eq!(unsafe { sqlite::sqlite3_close(plain) }, sqlite::SQLITE_OK);
+    let db = open(c"", URI);
+    for path in [
+        "file:uri-shadow?mode=bad",
+        "file:uri-shadow?cache=bogus",
+        "file:uri-shadow?vfs=bad",
+        "file://foreign/uri-shadow",
+        "file:uri-shadow?mode=ro&mode=rw",
+        "file:missing?mode=rwc",
+    ] {
+        assert_eq!(
+            exec(db, &format!("ATTACH '{path}' AS aux")),
+            sqlite::SQLITE_ERROR
+        );
+    }
+    execute(db,"ATTACH 'file:uri-shadow?mode=memory&cache=private' AS aux; CREATE TABLE aux.t(x); INSERT INTO aux.t VALUES(11)");
+    check_access(db, c"aux", c"", 0);
+    execute(db, "ATTACH 'file:uri-shadow?mode=ro' AS real");
+    check_access(db, c"real", c"uri-shadow", 1);
+    assert_eq!(
+        scalar(
+            db,
+            c"SELECT count(*) FROM real.sqlite_schema WHERE name='t'"
+        ),
+        0
+    );
+    assert_eq!(scalar(db, c"SELECT x FROM aux.t"), 11);
+    assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
+
+    let db = open(
+        c":memory:",
+        sqlite::SQLITE_OPEN_READONLY | sqlite::SQLITE_OPEN_URI,
+    );
+    execute(db, "ATTACH 'file:uri-shadow?mode=memory' AS scratch; CREATE TABLE scratch.t(x); INSERT INTO scratch.t VALUES(3)");
+    check_access(db, c"scratch", c"", 0);
+    execute(db, "ATTACH 'uri-shadow' AS aux");
+    check_access(db, c"aux", c"uri-shadow", 1);
+    assert_eq!(
+        scalar(db, c"SELECT count(*) FROM aux.sqlite_schema WHERE name='t'"),
+        0
+    );
+    assert_eq!(exec(db, "CREATE TABLE aux.bad(x)"), sqlite::SQLITE_READONLY);
+    assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
+}

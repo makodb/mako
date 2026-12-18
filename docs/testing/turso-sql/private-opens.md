@@ -18,9 +18,9 @@ sqlite3_db_filename and PRAGMA database_list report an empty filename.
 close_v2 retains the file through outstanding statements; finalization removes
 the file and sidecars. URI memory instances share by decoded name only when
 shared cache is selected, and disappear after their final owner closes.
-Private connections may attach private memory databases. Persistent attachments
-from those connections are rejected before native I/O, pending integration with
-the external catalog provider.
+At this checkpoint private connections could attach private memory databases.
+Patch 0153 added [registered attachments](private-attachments.md). Patch 0154
+added [URI handling](private-attachments.md#uri-access-modes).
 
 Six C API tests cover private isolation and access modes, registration-free
 opens, URI catalog lookup and error diagnostics, named-memory and zombie-handle
@@ -52,9 +52,7 @@ The 149-patch series reconstructs commit
 `f8c79f5f51159a669212124be2c6f4ffdaa3ca3f`. Mainline was fetched and is already
 included at `5f36c3724663a60540a3df29ffc55f6249da082b`.
 
-This checkpoint does not close full SQLite compatibility. Persistent attachments
-from private connections, native shared-cache table locking, journal-mode parity,
-URI options interpreted by a VFS, custom VFS selection and allocation failures
-remain open. Deserialization must replace only the selected connection's image,
-retain its application state and honor buffer ownership; it must not overwrite
-a shared Mako catalog. Continue the full compatibility and recovery plan.
+Native shared-cache table locking, journal-mode parity, URI options interpreted
+by a VFS, custom VFS selection and allocation failures remain open. The
+[deserialization checkpoint](deserialization.md) covers connection-local images
+and buffer ownership.

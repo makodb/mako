@@ -18,7 +18,7 @@ impl Session {
                     },
                     state: self.state.clone(),
                     catalog_id: *id,
-                    readonly: self.readonly,
+                    readonly: catalog.readonly,
                 })
             })
             .collect()

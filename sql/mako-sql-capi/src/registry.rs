@@ -149,7 +149,7 @@ fn attach(
     let authority = context.get_or_init(|| {
         Arc::new(Context::Attached(mako_sql::AttachmentOwner::new(
             (*database).clone(),
-            readonly,
+            false,
         )))
     });
     let Some(Context::Attached(owner)) = authority.downcast_ref::<Context>() else {
@@ -157,7 +157,7 @@ fn attach(
             "invalid attachment owner".into(),
         ));
     };
-    owner.prepare(&database)
+    owner.prepare(&database, readonly)
 }
 
 fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, OpenError> {
@@ -190,8 +190,10 @@ fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, 
             "SQL catalog name is not registered",
         );
     };
-    let connection = if options.flags & sqlite::SQLITE_OPEN_READONLY != 0 {
+    let connection = if flags & sqlite::SQLITE_OPEN_READONLY != 0 {
         database.connect_readonly()
+    } else if options.flags & sqlite::SQLITE_OPEN_READONLY != 0 {
+        database.connect_readonly_main()
     } else {
         database.connect()
     };

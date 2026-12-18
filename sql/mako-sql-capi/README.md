@@ -141,8 +141,15 @@ exact UTF-8 name. The first resolved catalog selects the Mako backend for
 the lifetime of the connection. Other attachments must share that backend.
 A removed name cannot be looked up again until registered. Already attached
 databases and outstanding statements retain their original handles.
-Read-only private opens grant read-only access to the registered catalog.
 Unknown persistent names cannot create a local file.
+
+With `SQLITE_OPEN_URI`, `ATTACH 'file:orders?mode=ro' AS history` looks up
+`orders` and restricts writes to that attachment. The original open flags set
+the access limit for attachments. A read-only open restricts every persistent
+catalog. Opening `file:orders?mode=ro` with read-write flags restricts main
+alone. `sqlite3_db_filename` reports the decoded catalog name for an attachment
+and an empty name for private storage. URI `mode=memory` selects private
+storage. Sharing a named memory attachment across connections is still open.
 
 Connections opened directly on a registered Mako catalog continue to use
 the attachment names configured for that registration. Private connections

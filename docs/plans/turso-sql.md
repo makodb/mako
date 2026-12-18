@@ -255,9 +255,17 @@ one backend. Seven mock tests and eight fresh cases per engine passed,
 including a two-participant restart. The frontend reconstructs commit
 `d0ce46f425453c1ef6d36bcca6c05091c9b5d6fe`, tree
 `2d4a5e7d2dce8e60026889a617845cf4f7c6a78f`. A fresh fetch found no
-newer mainline commits. Next, compare URI attachment handling with pinned
-SQLite, including decoded names, access limits and independent read-only
-and writable catalogs on one connection.
+newer mainline commits.
+
+Patch 0154 implements [URI attachment access modes](../testing/turso-sql/private-attachments.md#uri-access-modes).
+The original open flags limit each ATTACH. A URI can narrow access to
+one catalog while other catalogs stay writable. Per engine, 11 C API
+cases and 13 adapter tests passed in fresh processes. The frontend
+reconstructs commit `2663bebbf493b89534875e86dbbc6cd77fde3782`, tree
+`03df998580077e774df36d8356f07350beea7198`. Mainline remains current at
+`a265ba514`. Next, exercise a participant crash with a prepared index
+and a durable decision on the surviving coordinator. Verify the lost
+reply, recovery and original transaction resolution without SQL replay.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

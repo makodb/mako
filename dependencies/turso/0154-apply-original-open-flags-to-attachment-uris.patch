@@ -1,0 +1,337 @@
+From 2663bebbf493b89534875e86dbbc6cd77fde3782 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Fri, 18 Dec 2026 23:32:43 +0000
+Subject: [PATCH] capi: apply original open flags to attachment URIs
+
+Resolve file URIs before selecting external storage so access restrictions stay local to each catalog. Retain the decoded filename through detach and reject a writable binding when read-only access was requested.
+---
+ bindings/c/src/external_storage.rs   |  6 ++++
+ bindings/c/src/lib.rs                |  6 ++--
+ bindings/c/src/open_options.rs       | 27 ++++++++++++++++-
+ core/attach.rs                       | 15 ++++++++--
+ core/connection/images.rs            | 13 +++++++-
+ core/connection/logical_attach.rs    | 44 +++++++++++++++++++++++-----
+ core/database.rs                     |  1 +
+ core/storage/logical.rs              | 14 ++++++++-
+ docs/sql-reference/compatibility.mdx | 13 ++++++--
+ 9 files changed, 121 insertions(+), 18 deletions(-)
+
+diff --git a/bindings/c/src/external_storage.rs b/bindings/c/src/external_storage.rs
+index 5e4071658..1a11b44a3 100644
+--- a/bindings/c/src/external_storage.rs
++++ b/bindings/c/src/external_storage.rs
+@@ -133,6 +133,12 @@ unsafe fn open(
+     };
+     match result {
+         Ok(handle) => {
++            if let Some(connection) = handle.inner.lock().unwrap().connection() {
++                let decoder = Box::new(move |path: &str| OpenOptions::attachment(path, flags));
++                if let Err(error) = connection.set_attachment_decoder(decoder) {
++                    return OpenError::new(SQLITE_ERROR, error.to_string()).publish(db_out);
++                }
++            }
+             *db_out = handle.into_raw();
+             SQLITE_OK
+         }
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index b17d796ea..7b4b5adb7 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1196,9 +1196,9 @@ pub unsafe extern "C" fn sqlite3_db_filename(
+         if !name.to_bytes().eq_ignore_ascii_case(b"main") {
+             if let (Some(connection), Ok(name)) = (inner.connection(), name.to_str()) {
+                 if let Ok(id) = connection.get_database_id_by_name(name) {
+-                    if let Ok(Some(_)) = connection.database_image(id) {
+-                        return c"".as_ptr();
+-                    }
++                    return connection
++                        .with_attachment_filename(id, CStr::as_ptr)
++                        .unwrap_or(std::ptr::null());
+                 }
+             }
+             return std::ptr::null();
+diff --git a/bindings/c/src/open_options.rs b/bindings/c/src/open_options.rs
+index 16a4a7a3e..a8262f701 100644
+--- a/bindings/c/src/open_options.rs
++++ b/bindings/c/src/open_options.rs
+@@ -166,6 +166,31 @@ impl OpenOptions {
+         })
+     }
+ 
++    // SQLite parses ATTACH against sqlite3_open_v2's original access
++    // flags, even when main was narrowed by its own URI query.
++    pub(super) fn attachment(path: &str, flags: i32) -> turso_core::Result<(String, bool)> {
++        let name = CString::new(path)
++            .map_err(|_| LimboError::InvalidArgument("attachment name contains NUL".into()))?;
++        let options = Self::parse(&name, flags, None)
++            .map_err(|error| LimboError::InvalidArgument(error.message))?;
++        if let Some(vfs) = options.vfs {
++            return Err(LimboError::InvalidArgument(format!(
++                "no such vfs: {}",
++                vfs.to_string_lossy()
++            )));
++        }
++        let readonly = options.flags & SQLITE_OPEN_READONLY != 0;
++        let name = if options.flags & SQLITE_OPEN_MEMORY != 0 {
++            ":memory:".to_owned()
++        } else {
++            options
++                .filename
++                .into_string()
++                .map_err(|_| LimboError::InvalidArgument("non-UTF-8 attachment name".into()))?
++        };
++        Ok((name, readonly))
++    }
++
+     /// Returns None for persistent names. The caller must resolve those names
+     /// through its own storage provider; this never opens a caller-named file.
+     pub fn open_private(&self) -> Result<Option<sqlite3>, OpenError> {
+@@ -227,7 +252,7 @@ impl OpenOptions {
+             )?;
+             let handle = sqlite3::new(db.io.clone(), db, connection.clone(), CString::default());
+             let context = handle.inner.lock().unwrap().external_context.clone();
+-            connection.set_private_attachment_provider(Box::new(move |name| {
++            connection.set_private_attachment_provider(Box::new(move |name, readonly| {
+                 let attach = super::FACTORY
+                     .get()
+                     .and_then(|pair| pair.1)
+diff --git a/core/attach.rs b/core/attach.rs
+index 86f969103..3dc01c7b8 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -460,12 +460,21 @@ impl Connection {
+         }
+         let restricted = self.private_attachments_only.load(Ordering::Relaxed);
+         let external = restricted || self.logical_session.is_some();
++        let decoded = if external {
++            self.logical_session.decoder.get().map(|decode| decode(path)).transpose()?
++        } else {
++            None
++        };
++        let (path, readonly) = match &decoded {
++            Some((name, readonly)) => (name.as_str(), *readonly),
++            None => (path, external && self.is_readonly(MAIN_DB_ID)),
++        };
+         let private = external && matches!(path, ":memory:" | "");
+         if external && !private {
+             if !matches!(state, AttachDatabaseState::Start) {
+                 return Err(LimboError::InternalError("logical attachment already completed".into()).into());
+             }
+-            self.attach_logical_database(path, alias)?;
++            self.attach_logical_database(path, alias, readonly)?;
+             *state = AttachDatabaseState::Done;
+             return Ok(IOResult::Done(()));
+         }
+@@ -514,8 +523,8 @@ impl Connection {
+                         self.db.io.clone()
+                     };
+                     let mut main_db_flags = self.db.open_flags;
+-                    if private && self.is_readonly(MAIN_DB_ID) {
+-                        main_db_flags |= crate::OpenFlags::ReadOnly;
++                    if private {
++                        main_db_flags.set(crate::OpenFlags::ReadOnly, readonly);
+                     }
+                     // Both forms are connection-private. An empty name has a
+                     // distinct SQL journal policy but needs no durable file.
+diff --git a/core/connection/images.rs b/core/connection/images.rs
+index 5835c3a41..c59b8c996 100644
+--- a/core/connection/images.rs
++++ b/core/connection/images.rs
+@@ -1,5 +1,5 @@
+ use super::Connection;
+-use crate::storage::logical::{AttachmentProvider, Session};
++use crate::storage::logical::{AttachmentDecoder, AttachmentProvider, Session};
+ use crate::sync::{atomic::Ordering, Arc};
+ use crate::{Database, DatabaseImage, LimboError, Result, MAIN_DB_ID, TEMP_DB_ID};
+ use arc_swap::ArcSwap;
+@@ -9,6 +9,7 @@ use std::sync::OnceLock;
+ /// only this connection's main binding, never the shared Database object.
+ pub(crate) struct MainStorage {
+     logical: Option<Arc<dyn Session>>,
++    pub(crate) decoder: OnceLock<Box<AttachmentDecoder>>,
+     pub(super) provider: OnceLock<Box<AttachmentProvider>>,
+     pub(super) attached_owner: OnceLock<Arc<dyn Session>>,
+     private: OnceLock<ArcSwap<Database>>,
+@@ -18,6 +19,7 @@ impl MainStorage {
+     pub(crate) fn new(logical: Option<Arc<dyn Session>>) -> Self {
+         Self {
+             logical,
++            decoder: OnceLock::new(),
+             provider: OnceLock::new(),
+             attached_owner: OnceLock::new(),
+             private: OnceLock::new(),
+@@ -52,6 +54,15 @@ impl MainStorage {
+ }
+ 
+ impl Connection {
++    /// Install before publishing the C handle. Native filesystem connections
++    /// continue to interpret their own paths.
++    pub fn set_attachment_decoder(&self, decoder: Box<AttachmentDecoder>) -> Result<()> {
++        self.logical_session
++            .decoder
++            .set(decoder)
++            .map_err(|_| LimboError::InvalidArgument("attachment decoder already installed".into()))
++    }
++
+     /// Supply the resolver for private opens. Persistent paths never reach
+     /// the native ATTACH implementation on these connections.
+     pub fn set_private_attachment_provider(&self, provider: Box<AttachmentProvider>) -> Result<()> {
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index 8971dc52f..b94976863 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -113,8 +113,28 @@ impl Connection {
+         result
+     }
+ 
++    /// The C filename pointer stays valid while the catalog is attached.
++    pub fn with_attachment_filename<R>(
++        &self,
++        id: usize,
++        read: impl FnOnce(&std::ffi::CStr) -> R,
++    ) -> Option<R> {
++        let catalog = self.attached_databases.read();
++        let entry = catalog.index_to_data.get(&id)?;
++        if let Some(logical) = &entry.logical {
++            Some(read(&logical.filename))
++        } else {
++            entry.private.as_ref().map(|_| read(c""))
++        }
++    }
++
+     #[cfg(feature = "fs")]
+-    pub(crate) fn attach_logical_database(&self, name: &str, alias: &str) -> Result<()> {
++    pub(crate) fn attach_logical_database(
++        &self,
++        name: &str,
++        alias: &str,
++        requested_readonly: bool,
++    ) -> Result<()> {
+         if self.is_closed() {
+             return Err(LimboError::InternalError("Connection closed".into()));
+         }
+@@ -126,8 +146,10 @@ impl Connection {
+                 "database {alias} is already in use"
+             )));
+         }
++        let filename = std::ffi::CString::new(name)
++            .map_err(|_| LimboError::InvalidArgument("attachment name contains NUL".into()))?;
+         let pending = if let Some(provider) = self.logical_session.provider.get() {
+-            let prepared = provider(name)?;
++            let prepared = provider(name, requested_readonly)?;
+             let owner = self.logical_session.attached_owner.get_or_init(|| {
+                 // Main remains a pager. The new coordinator takes ownership
+                 // of completion, including locks acquired before ATTACH.
+@@ -141,18 +163,25 @@ impl Connection {
+             }
+             prepared.pending?
+         } else {
+-            self.logical_session
+-                .as_ref()
+-                .ok_or_else(|| LimboError::InvalidArgument(
++            let session = self.logical_session.as_ref().ok_or_else(|| {
++                LimboError::InvalidArgument(
+                     "persistent attachments require an external catalog connection".into(),
+-                ))?
+-                .prepare_attachment(name)?
++                )
++            })?;
++            if requested_readonly {
++                session.prepare_readonly_attachment(name)?
++            } else {
++                session.prepare_attachment(name)?
++            }
+         };
+         let AttachmentSchema {
+             cookie,
+             records,
+             readonly,
+         } = pending.schema();
++        if requested_readonly && !*readonly {
++            return Err(LimboError::ReadOnly);
++        }
+         let db = Database::open(
+             Arc::new(MemoryIO::new()),
+             ":memory:",
+@@ -177,6 +206,7 @@ impl Connection {
+             db,
+             pager,
+             LogicalCatalog {
++                filename,
+                 storage,
+                 readonly,
+                 cursor_epoch: Arc::new(AtomicU64::new(0)),
+diff --git a/core/database.rs b/core/database.rs
+index afda33d3e..255b87ab1 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -4287,6 +4287,7 @@ fn journal_mode_mvcc_pragma() -> ast::Stmt {
+ }
+ 
+ pub(crate) struct LogicalCatalog {
++    pub(crate) filename: std::ffi::CString,
+     pub(crate) storage: Arc<dyn crate::storage::logical::Catalog>,
+     pub(crate) readonly: bool,
+     pub(crate) cursor_epoch: Arc<AtomicU64>,
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 9b4b38c12..aae9449b6 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -451,7 +451,11 @@ pub struct PrivateAttachment {
+     pub pending: Result<Box<dyn Attachment>>,
+ }
+ 
+-pub type AttachmentProvider = dyn Fn(&str) -> Result<PrivateAttachment> + Send + Sync;
++pub type AttachmentProvider = dyn Fn(&str, bool) -> Result<PrivateAttachment> + Send + Sync;
++
++/// Resolve an external ATTACH path and its read-only bit using the original
++/// connection flags. The empty name and :memory: select private pagers.
++pub type AttachmentDecoder = dyn Fn(&str) -> Result<(String, bool)> + Send + Sync;
+ 
+ /// One connection-wide owner for the main catalog and every attached catalog.
+ /// Savepoints, writer reservation and completion cover the entire transaction.
+@@ -482,6 +486,14 @@ pub trait Session: Catalog {
+         ))
+     }
+ 
++    /// A URI may restrict an individual attachment independently of main.
++    /// Providers that cannot enforce the restriction must fail before publish.
++    fn prepare_readonly_attachment(&self, _name: &str) -> Result<Box<dyn Attachment>> {
++        Err(crate::LimboError::InvalidArgument(
++            "read-only ATTACH is not implemented for logical storage".into(),
++        ))
++    }
++
+     /// Acquire explicit writer ownership in the current transaction. This call
+     /// completes without an I/O yield, so dropping a suspended BEGIN cannot
+     /// strand an unacknowledged promotion of an existing writer. Contention
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 93ade800e..ebc8db1ed 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -368,11 +368,20 @@ TEMP writes. Private connections can attach private memory databases.
+ An embedding can install a persistent catalog resolver with
+ `external_storage::install_with_attachments`. The binding looks up the resolver
+ when ATTACH executes, including on handles opened before installation.
+-The resolver receives the original access mode and a connection-local context
+-for retaining diagnostics. It must return the same transaction owner on
++The resolver receives the decoded name, the attachment's read-only flag and
++a connection-local context for retaining diagnostics. It must return the same transaction owner on
+ subsequent resolutions. Without a resolver, persistent attachments fail
+ without opening files.
+ 
++With SQLITE_OPEN_URI, ATTACH decodes file URIs using the original open
++flags. A mode restriction on the main URI applies to main alone. A read-only
++attachment can coexist with writable catalogs. The provider must enforce the
++requested access mode on each attached catalog. Configured sessions use
++`Session::prepare_readonly_attachment` for restricted opens. The C filename query reports
++the decoded provider name or an empty string for private attachments.
++URI mode=memory selects a private pager. Shared named memory across ATTACH
++and open is still incomplete.
++
+ Compatibility remains partial. Native shared-cache table locking, journal-mode
+ parity, URI options interpreted by a VFS, custom VFS selection and allocation
+ failures require further work. Private main and TEMP contents remain local
+-- 
+2.43.0
+
