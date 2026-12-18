@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 #[path = "document_explain.rs"]
 mod explain;
+#[path = "document_out.rs"]
+mod out;
 #[path = "document_views.rs"]
 mod views;
 
@@ -117,9 +119,11 @@ enum CursorSource {
     Aggregate {
         pipeline: Box<crate::aggregate::Pipeline>,
         collection: String,
+        output: Option<Box<out::Target>>,
     },
     Documents {
         pipeline: Box<crate::aggregate::Pipeline>,
+        output: Option<Box<out::Target>>,
         input: Option<crate::expression_value::Value>,
         stats: Option<crate::collection_stats::Stage>,
     },
@@ -187,6 +191,7 @@ impl Cursor {
         if let CursorSource::Aggregate {
             pipeline,
             collection,
+            ..
         } = &mut self.source
         {
             return pipeline
@@ -1548,6 +1553,7 @@ impl Context {
                 "cursor",
                 "explain",
                 "allowDiskUse",
+                "bypassDocumentValidation",
                 "hint",
                 "let",
                 "collation",
@@ -1573,6 +1579,7 @@ impl Context {
         let empty = Document::new();
         let mut values = None;
         let mut batch_size = None;
+        let mut bypass_validation = false;
         let mut hint = Hint::None;
         let mut variables = &empty;
         let mut collation = None;
@@ -1596,6 +1603,14 @@ impl Context {
                     if !matches!(value, Bson::Boolean(_)) {
                         return Err(type_error(field, "boolean"));
                     }
+                }
+                Some("bypassDocumentValidation") => {
+                    bypass_validation = crate::write_concern::safe_bool(
+                        "aggregate.bypassDocumentValidation",
+                        value,
+                        "int, bool, decimal, long, double",
+                    )?
+                    .unwrap_or(false);
                 }
                 Some("cursor") => {
                     let options = value.as_document().ok_or_else(|| {
@@ -1655,9 +1670,17 @@ impl Context {
             }
         };
         crate::pipeline_stage::validate_envelope(values)?;
+        let (output, values) = out::Target::split(values, database, bypass_validation)?;
+        if output.is_some() && operation_source {
+            return Err(Error::unsupported(
+                "$out after $currentOp is not implemented",
+            ));
+        }
         if !operation_source {
             crate::read_metadata::collection_concern(command, "aggregate", raw)?;
-            if command.contains_key("writeConcern") {
+            if output.is_some() {
+                crate::write_concern::parse(command)?;
+            } else if command.contains_key("writeConcern") {
                 return Err(Error::unsupported(
                     "aggregate option writeConcern is not implemented",
                 ));
@@ -1809,6 +1832,7 @@ impl Context {
                 generation: None,
                 source: CursorSource::Documents {
                     pipeline: Box::new(pipeline),
+                    output,
                     input: stats
                         .is_none()
                         .then(|| crate::expression_value::Value::object(Vec::new())),
@@ -1846,6 +1870,7 @@ impl Context {
             source: CursorSource::Aggregate {
                 pipeline: Box::new(pipeline),
                 collection: collection.into(),
+                output,
             },
             remaining: None,
             skip: 0,
@@ -1853,13 +1878,12 @@ impl Context {
             touched: Instant::now(),
         };
         let (batch, more) = self
-            .engine
-            .store
-            .read_transaction(&mut self.worker, |tx| {
+            .aggregate_page(&mut cursor, batch_size, true, |cursor, tx| {
                 let (source, mut expanded) = tx.resolve_view(database, collection)?;
                 let CursorSource::Aggregate {
                     pipeline,
                     collection: physical,
+                    ..
                 } = &mut cursor.source
                 else {
                     unreachable!()
@@ -1876,20 +1900,14 @@ impl Context {
                 }
                 *physical = source;
                 cursor.generation = tx.collection_generation(database, physical)?;
-                pipeline.resolve_hint(
-                    tx,
-                    database,
-                    physical,
-                    &hint,
-                    cursor.generation.is_some(),
-                )?;
-                cursor.data_page(tx, batch_size, true)
+                pipeline.resolve_hint(tx, database, physical, &hint, cursor.generation.is_some())
             })
             .map_err(|error| {
                 error.with_plan_context(|| {
                     let CursorSource::Aggregate {
                         pipeline,
                         collection: physical,
+                        ..
                     } = &mut cursor.source
                     else {
                         unreachable!()
@@ -2381,6 +2399,7 @@ impl Context {
             pipeline,
             input,
             stats,
+            ..
         } = &mut cursor.source
         {
             if batch_size > 0 && pipeline.needs_input() {
@@ -2418,6 +2437,10 @@ impl Context {
         }
         if let CursorSource::Catalog { snapshot } = &mut cursor.source {
             return snapshot.page(batch_size);
+        }
+        if cursor.output_target().is_some() {
+            let first = cursor.diagnostic.is_new();
+            return self.aggregate_page(cursor, batch_size, first, |_, _| Ok(()));
         }
         self.engine.store.read_transaction(&mut self.worker, |tx| {
             cursor.data_page(tx, batch_size, false)

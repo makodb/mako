@@ -37,6 +37,12 @@ Use `restrictSearchWithMatch` to filter the traversal, `maxDepth` to bound
 it and `depthField` to record the distance starting at zero. Each input
 visits a given foreign `_id` once. Use `$sortArray` to order the results.
 
+A terminal `$out` replaces an ordinary collection in the same or another
+database. The source is read into an anonymous BSON file. The destination's
+indexes and validation options apply to the replacement. Publication uses
+one native write transaction, which limits the practical size of a job and
+can delay other writes. Use an explicit sort when reading back the results.
+
 GridFS clients can exchange files between PyMongo and Node. The legacy
 `filemd5` command reads indexed chunks in sequence and returns `numChunks`
 and `md5`. It supports custom bucket roots. Strict Stable API v1 rejects

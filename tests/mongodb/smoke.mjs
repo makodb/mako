@@ -58,6 +58,16 @@ for (const stable of [false, true]) {
     assert.deepEqual(paths.map(p => [p._id, p.target, p.depth]), [
       [1, 1, 0], [1, 2, 1], [1, 3, 1], [2, 1, 2], [2, 2, 0], [2, 3, 1],
     ]);
+    const output = client.db('storage_smoke').collection(stable ? 'out_stable' : 'out_plain');
+    await output.createIndex({ k: 1 }, { unique: true });
+    await output.insertOne({ _id: 10, k: 'old' });
+    await collection.aggregate([{ $project: { k: 1 } }, { $out: output.collectionName }]).toArray();
+    const published = [{ _id: 1, k: 'a' }, { _id: 2, k: 'b' }];
+    assert.deepEqual(await output.find().sort({ _id: 1 }).toArray(), published);
+    await assert.rejects(collection.aggregate([
+      { $set: { k: 'duplicate' } }, { $out: output.collectionName },
+    ]).toArray(), error => error.code === 11000);
+    assert.deepEqual(await output.find().sort({ _id: 1 }).toArray(), published);
   } finally {
     await client.close();
   }

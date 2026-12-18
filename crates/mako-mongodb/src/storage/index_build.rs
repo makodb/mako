@@ -208,6 +208,100 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn output_catalog(
+        &mut self,
+        database: &str,
+        target: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        if target.contains('$') {
+            return Err(Error::new(
+                20,
+                "IllegalOperation",
+                format!("error with target namespace: Invalid collection name: {target}"),
+            ));
+        }
+        self.metadata(database, target, false)?
+            .as_ref()
+            .map(Collection::encode)
+            .transpose()
+    }
+
+    /// Create an empty replacement with new identifiers and the target's
+    /// validation options and indexes. The enclosing transaction publishes
+    /// it only after every output document has passed validation.
+    pub(crate) fn start_output(
+        &mut self,
+        database: &str,
+        target: &str,
+        original: Option<Vec<u8>>,
+    ) -> Result<String> {
+        let destination = self.metadata(database, target, false)?;
+        if destination.as_ref().map(Collection::encode).transpose()? != original {
+            return Err(Error::new(
+                125,
+                "CommandFailed",
+                "$out target collection or indexes changed during aggregation",
+            ));
+        }
+        let temporary = format!("tmp.agg_out.{}", Uuid::new());
+        if self.metadata(database, &temporary, false)?.is_some() {
+            return Err(Error::new(
+                48,
+                "NamespaceExists",
+                "temporary output collection already exists",
+            ));
+        }
+        let mut metadata = self
+            .metadata(database, &temporary, true)?
+            .expect("new output collection");
+        if let Some(destination) = destination {
+            if destination
+                .indexes
+                .iter()
+                .any(|index| index.build.is_some())
+            {
+                return Err(Error::new(
+                    12587,
+                    "BackgroundOperationInProgressForNamespace",
+                    "an index build is currently running for the collection",
+                ));
+            }
+            metadata.options = destination.options;
+            self.inner.put(
+                self.table,
+                &catalog_key(database, &temporary)?,
+                &metadata.encode()?,
+            )?;
+            let specs: Vec<_> = destination
+                .indexes
+                .into_iter()
+                .map(|index| index.spec)
+                .collect();
+            if !specs.is_empty() {
+                let started = self.start_indexes(database, &temporary, &specs)?;
+                if !started.builds.is_empty() {
+                    return Err(Error::new(
+                        1,
+                        "InternalError",
+                        "unexpected nonempty staging collection",
+                    ));
+                }
+            }
+        }
+        Ok(temporary)
+    }
+
+    pub(crate) fn insert_output(
+        &mut self,
+        database: &str,
+        collection: &str,
+        row: &Document,
+    ) -> Result<()> {
+        let prepared = crate::insert::prepare(row, &self.clock, false)?;
+        self.insert_prepared(database, collection, &prepared)?;
+        Ok(())
+    }
+
     fn start_indexes(
         &mut self,
         database: &str,

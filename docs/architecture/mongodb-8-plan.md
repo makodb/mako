@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-four aggregate stages, including `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-five aggregate stages, including `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -337,6 +337,40 @@ Validation passed formatting, 468 native tests, strict Clippy, the server
 build, 858 live checks, four driver smoke scenarios and durable reopen.
 The selected suites include exact command discovery, Node diagnostics,
 cross-driver file checksums, strict API rejection and recursive joins.
+
+## Atomic collection replacement with $out
+
+A terminal `$out` writes an ordinary collection by name or by database and
+collection. The first positive batch drains a read snapshot to an anonymous
+BSON file. This lets native streaming reads finish before any writes are
+staged and supports reading from the destination itself. Closing a zero-batch
+cursor before getMore leaves the destination alone.
+
+One write transaction checks that the destination catalog is unchanged,
+creates a temporary collection, recreates the indexes and validation
+options, inserts the rows and renames the replacement. A duplicate key or
+validation failure rolls back the transaction. Large jobs need temporary
+disk space and a sufficiently large write transaction. Contention, crash
+boundaries, precise error precedence, time series, capped and sharded
+collections need more work.
+
+The first implementation staged a collection too early for native snapshot
+reads. After separating the phases, three readbacks differed in physical
+order. Tests now request an explicit readback sort and verify which rows
+survive a descending sort followed by a limit. Mako's natural order still
+depends on physical document keys.
+
+Two MongoDB 8.0.38 captures produced an identical 118-case fixture with
+SHA-256 `e64c77ef3baceb095a123a9b90951c24cf380f3101f875cd6879516bb34d3984`.
+Both backends passed the replay. Six additional live cases checked cursor
+cancellation, unique and primary key failures, validator rejection, atomic
+replacement and explicit validation bypass. The selected run passed 904
+comparisons. Both drivers passed ordinary and strict smoke scenarios.
+Reopening Mako preserved the published documents and unique index.
+All 471 native tests passed. After removing a redundant expression flagged
+by Clippy, formatting, strict linting, the build, both output replays,
+the 124 live output comparisons and driver smoke checks passed again.
+The inventory now has 25 partial stages and 22 pending.
 
 ## References
 

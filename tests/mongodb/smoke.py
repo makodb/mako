@@ -55,7 +55,7 @@ def main():
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
             shutil.copyfile(Path(__file__).with_suffix(".mjs"), node_script)
             node = subprocess.run([paths["node"], str(node_script), address], check=True,
-                                  capture_output=True, text=True)
+                                  stdout=subprocess.PIPE, text=True)
             node_result = json.loads(node.stdout)
             assert node_result == {"node_scenarios": 2}
         with (results / "restart.log").open("w") as log, mako_server(binary, data, log) as (address, reopened):
@@ -67,6 +67,10 @@ def main():
                     assert collection.find_one({"_id": 1}) == {"_id": 1, "k": "a", "n": 3, **value}
                 assert connection.storage_smoke.node_plain.count_documents({}) == 2
                 assert connection.storage_smoke.node_stable.count_documents({}) == 2
+                for name in ("out_plain", "out_stable"):
+                    collection = connection.storage_smoke[name]
+                    assert list(collection.find().sort("_id")) == [{"_id": 1, "k": "a"}, {"_id": 2, "k": "b"}]
+                    assert collection.index_information()["k_1"]["unique"]
     result = {"python_scenarios": 2, **node_result, "durable_restart": True,
               "binary_sha256": digest}
     record.write_text(json.dumps(result, indent=2) + "\n")
