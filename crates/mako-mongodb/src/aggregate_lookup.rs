@@ -310,6 +310,7 @@ impl Lookup {
                 }
                 super::Stage::Match(query) => query.dependencies(&mut dependencies),
                 super::Stage::Redact(redact) => dependencies.random |= redact.uses_random(),
+                super::Stage::Sample(_) => dependencies.random = true,
                 super::Stage::Group(group) => group.dependencies(&mut dependencies),
                 super::Stage::Lookup(lookup) => {
                     for (_, expression) in &mut lookup.bindings {
@@ -420,6 +421,7 @@ impl Lookup {
                         }
                         super::Stage::Match(query) => query.dependencies(&mut dependencies),
                         super::Stage::Redact(redact) => dependencies.random |= redact.uses_random(),
+                        super::Stage::Sample(_) => dependencies.random = true,
                         super::Stage::Group(group) => group.dependencies(&mut dependencies),
                         super::Stage::Lookup(lookup) => {
                             for (_, expression) in &mut lookup.bindings {

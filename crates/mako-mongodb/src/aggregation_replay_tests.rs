@@ -2,6 +2,7 @@ use super::*;
 
 const UNION: &str = include_str!("../tests/fixtures/union_with.hex");
 const REDACT: &str = include_str!("../tests/fixtures/redact.hex");
+const SAMPLE: &str = include_str!("../tests/fixtures/sample.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
@@ -91,14 +92,14 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
 
 #[test]
 fn union_with_reference_in_memory() {
-    on_worker(|| replay(Store::in_memory().unwrap(), UNION, 134));
+    on_worker(|| replay(Store::in_memory().unwrap(), UNION, 136));
 }
 
 #[test]
 fn union_with_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
-        replay(Store::open(directory.path()).unwrap(), UNION, 134);
+        replay(Store::open(directory.path()).unwrap(), UNION, 136);
     });
 }
 
@@ -112,5 +113,18 @@ fn redact_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
         replay(Store::open(directory.path()).unwrap(), REDACT, 167);
+    });
+}
+
+#[test]
+fn sample_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), SAMPLE, 82));
+}
+
+#[test]
+fn sample_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), SAMPLE, 82);
     });
 }

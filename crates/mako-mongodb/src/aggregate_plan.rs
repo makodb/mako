@@ -99,6 +99,10 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 false
             }
             Stage::Count { .. } => true,
+            Stage::Sample(_) => {
+                dependencies.random = true;
+                false
+            }
             Stage::Redact(redact) => {
                 // CURRENT can read the same path at any nesting level.
                 dependencies.whole = true;

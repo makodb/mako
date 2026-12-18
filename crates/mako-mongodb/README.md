@@ -22,6 +22,10 @@ documents or nested content. A rule can compare fields on the current object
 with the original input through `$$ROOT`. Arrays retain their nesting when
 embedded documents are removed.
 
+`$sample` selects rows without replacement using random sort keys. It honors
+`allowDiskUse` through the aggregation sorter. Small samples still scan the
+input collection.
+
 BSON field names, string payloads and accepted legacy text values retain their
 original bytes in the server's BSON representation. Targeted tests cover reads,
 writes, indexes, expression values, spills and restart. Generic Serde conversion
@@ -80,7 +84,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused backend_contra
 # Captured command fixtures using only the in-memory backend.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused in_memory_matches_reference
 
-# Replay the $unionWith and $redact cursor fixtures on both backends.
+# Replay aggregation cursor fixtures on both backends.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused aggregation_replay_tests
 ```
 

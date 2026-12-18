@@ -96,6 +96,7 @@ from index_secondary_explain_error_cases import index_secondary_explain_error
 from index_merge_explain_cases import index_merge_explain
 from union_with_cases import union_with
 from redact_cases import redact_cases
+from sample_cases import sample_cases
 from date_part_parse_order_cases import date_part_parse_orders
 from date_from_parts_value_cases import date_from_parts_values
 from date_from_parts_parser_cases import date_from_parts_parser
@@ -1051,6 +1052,7 @@ def main():
                     merge_explain_checks = index_merge_explain(addresses, client)
                     union_with_checks = union_with(addresses, client)
                     redact_checks = redact_cases(addresses, client)
+                    sample_checks = sample_cases(addresses, client)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
@@ -2006,6 +2008,7 @@ def main():
                               "python_merge_explain_cases": merge_explain_checks,
                               "python_union_with_cases": union_with_checks,
                               "python_redact_cases": redact_checks,
+                              "python_sample_cases": sample_checks,
                               "python_array_access_diagnostic_cases": array_diagnostic_checks,
                               "python_secondary_explain_error_cases": secondary_explain_error_checks,
                               "python_multikey_explain_cases": multikey_explain_checks,

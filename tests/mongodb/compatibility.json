@@ -82,6 +82,8 @@
         "crates/mako-mongodb/src/aggregate_union.rs",
         "tests/mongodb/redact_cases.py",
         "crates/mako-mongodb/src/expression_redact.rs",
+        "tests/mongodb/sample_cases.py",
+        "crates/mako-mongodb/src/aggregate_sample.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/aggregate.rs",
@@ -8466,8 +8468,19 @@
       ]
     },
     "$sample": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_sample.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/sample.hex",
+        "tests/mongodb/sample_cases.py",
+        "tests/mongodb/smoke.mjs"
+      ],
+      "gaps": [
+        "First-stage random cursor optimization, metadata propagation for randVal, optimizer rewrites and explain.",
+        "Audit large-input memory thresholds, spill errors, raw BSON, nested cache behavior and distributed sampling."
+      ]
     },
     "$search": {
       "status": "pending",

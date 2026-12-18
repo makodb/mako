@@ -138,6 +138,11 @@ impl Union {
     }
 
     pub(super) fn optimize(&mut self) -> Result<()> {
+        // Splitting a native lookup prefix plans the residual pipeline again.
+        // The first pass has already moved the parsed branch into its cursor.
+        if self.pipeline.is_some() {
+            return Ok(());
+        }
         self.pipeline = Some(Box::new(Pipeline::from_stages(
             std::mem::take(&mut self.parsed),
             &Hint::None,

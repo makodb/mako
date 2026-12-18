@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-one aggregate stages, including `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-two aggregate stages, including `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -209,6 +209,30 @@ movement, large result handling, collation and distributed behavior remain
 open. Two subsequent probes found a union branch could lose its pipeline
 when a preceding lookup is split into a separate cursor. They are outside
 the 134 passing cases and need regression coverage.
+
+## Aggregation checkpoint for `$sample` and lookup followed by union
+
+When the planner separates a basic lookup from its remaining stages, a
+second optimization pass now reuses the prepared union branch. Both failing
+probes from the previous checkpoint pass. The expanded union fixture covers
+136 cases and has SHA-256
+`3d3c50987cf84138cbc833c154214cf108b16ffb6464916799d70e998fee5029`.
+
+`$sample` assigns independent random keys to input rows and uses the existing
+bounded sort and spill implementation. A zero sample skips upstream reads
+and permits downstream sources to run. A sample in a lookup pipeline prevents
+reuse of that sample for later input rows. The 82 deterministic cases were
+captured twice from 8.0.38 with identical results and fixture SHA-256
+`58f6f770a402d11fd9c006609afba2ee1af5254ed1d6fff63e1fd8306ad1b8c1`.
+Thirty live randomized cases check each original BSON document, membership,
+uniqueness, count and cursor boundaries. A lookup check verifies resampling.
+
+All 385 fixture cases passed on both storage backends and a forced spill
+preserved sampled values. Selected live suites passed 4,351 comparisons,
+including 113 sample cases. All four driver smoke scenarios and reopen passed.
+The inventory tracks 22 partial stages and 25 pending. A random storage
+cursor for small first-stage samples, random metadata, optimizer behavior
+and distributed sampling remain open.
 
 ## References
 

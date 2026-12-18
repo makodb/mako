@@ -34,6 +34,9 @@ for (const stable of [false, true]) {
       { $project: { _id: 0, parts: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(redacted, [{ parts: [{ visible: true }] }, { parts: [{ visible: true }] }]);
+    const sample = await collection.aggregate([{ $sample: { size: 1 } }], { batchSize: 1 }).toArray();
+    assert.equal(sample.length, 1);
+    assert.ok([1, 2].includes(sample[0]._id));
   } finally {
     await client.close();
   }

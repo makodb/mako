@@ -10,13 +10,13 @@ import subprocess
 import tempfile
 
 from integration import (client, documents_source_cases, facet_stage_cases, index_merge_explain,
-                         lookup_envelopes, lookup_pipelines, mako_server, process, redact_cases, union_with,
-                         wait_ready)
+                         lookup_envelopes, lookup_pipelines, mako_server, process, redact_cases,
+                         sample_cases, union_with, wait_ready)
 
 
 SUITES = {suite.__name__: suite for suite in (
     documents_source_cases, facet_stage_cases, index_merge_explain, lookup_envelopes,
-    lookup_pipelines, redact_cases, union_with,
+    lookup_pipelines, redact_cases, sample_cases, union_with,
 )}
 
 

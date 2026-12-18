@@ -30,6 +30,8 @@ mod lookup;
 mod lookup_trial;
 #[path = "aggregate_plan.rs"]
 mod plan;
+#[path = "aggregate_sample.rs"]
+mod sample;
 #[path = "aggregate_secondary.rs"]
 mod secondary;
 #[path = "aggregate_sort.rs"]
@@ -86,6 +88,7 @@ enum Stage {
     Transform(Box<Transform>),
     Match(Query),
     Redact(Box<crate::expression::Redact>),
+    Sample(Box<sorting::Sorting>),
     Skip(u64),
     Limit(u64),
     Count { field: bson::FieldName, count: u64 },
@@ -463,6 +466,10 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                Some("$sample") => {
+                    parsed_classic = true;
+                    Stage::Sample(Box::new(sample::parse(operand, allow_disk)?))
+                }
                 Some("$redact") => {
                     parsed_classic = true;
                     Stage::Redact(Box::new(crate::expression::Redact::parse(
@@ -839,6 +846,7 @@ impl Pipeline {
                 | Stage::LookupCache
                 | Stage::Facet(_)
                 | Stage::Union(_)
+                | Stage::Sample(_)
                 | Stage::Redact(_) => classic = true,
             }
         }
@@ -1048,6 +1056,16 @@ impl Pipeline {
         if replaying {
             pipeline.close_source(0);
         }
+        // A zero-sized sample never requests an input. Downstream stages
+        // still finish normally, including a union with a nonempty branch.
+        if let Some(zero) = pipeline
+            .stages
+            .iter()
+            .rposition(|stage| matches!(stage, Stage::Sample(sort) if sort.top == Some(0)))
+        {
+            pipeline.close_source(zero + 1);
+            return Ok(pipeline);
+        }
         if collection_source {
             pipeline.split_lookup_prefix()
         } else {
@@ -1113,7 +1131,7 @@ impl Pipeline {
                 for stage in &mut self.stages[..=cutoff] {
                     match stage {
                         Stage::Unwind(unwind) => unwind.clear(),
-                        Stage::Sort(sort) => sort.clear(),
+                        Stage::Sort(sort) | Stage::Sample(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
                         Stage::Lookup(lookup) => lookup.clear(),
                         Stage::Facet(facet) => facet.clear(),
@@ -1143,6 +1161,7 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::Facet(facet) => facet.next(),
+                Stage::Sample(sort) => sort.next()?,
                 Stage::Union(union) => {
                     union.next(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }
@@ -1183,6 +1202,10 @@ impl Pipeline {
                 // The left input passes through unchanged. Only its exhaustion
                 // starts the right stream, including when the left was empty.
                 Stage::Union(_) => (),
+                Stage::Sample(sort) => {
+                    sample::push(sort, value)?;
+                    return Ok(None);
+                }
                 Stage::Redact(redact) => match redact.apply(&value)? {
                     Some(output) => value = output,
                     None => return Ok(None),
@@ -1627,7 +1650,7 @@ impl Pipeline {
             let index = self.finish;
             self.finish += 1;
             match &mut self.stages[index] {
-                Stage::Sort(sort) => sort.finish()?,
+                Stage::Sort(sort) | Stage::Sample(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
                 Stage::Union(union) => {
                     union.start(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?

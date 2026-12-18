@@ -59,6 +59,10 @@ def cases():
         ("branch-lookup", [union({"coll": "view", "pipeline": [
             {"$lookup": {"from": "left", "localField": "n", "foreignField": "n", "as": "rows"}}]})]),
         ("lookup-first", [{"$lookup": {"from": "right", "localField": "n", "foreignField": "n", "as": "rows"}}, right]),
+        ("lookup-filtered-union", [{"$lookup": {"from": "right", "localField": "n", "foreignField": "n", "as": "rows"}},
+                                   union({"coll": "right", "pipeline": [{"$limit": 1}]})]),
+        ("lookup-union-documents", [{"$lookup": {"from": "right", "localField": "n", "foreignField": "n", "as": "rows"}},
+                                    union(documents)]),
         ("union-first", [right, {"$lookup": {"from": "right", "localField": "n", "foreignField": "n", "as": "rows"}}]),
         ("fold-error", [union({"coll": "right", "pipeline": [{"$set": {"a": {"$divide": [1, 0]}}}]}), {"$limit": 1}]),
         ("late-error", [union("")]),
