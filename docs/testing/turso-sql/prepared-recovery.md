@@ -80,7 +80,55 @@ No engine, wire/journal format, commit algorithm or Turso code changes. Full
 native SQL, CLI, Turso core/model/corpus and physical sanitizer campaigns were
 not repeated for this routing change. This covers one coordinator crash during
 partial commit installation and a cold restart after a completed migration.
-Crashes before prepare, prepared participant loss, interrupted SQL migration,
-active cursor partitions/cancellation, attachments and complete SQLite
-compatibility remain open. Next, run the upstream SQL corpus through Mako's
-backend; the existing 23,360-pass corpus result uses native Turso storage.
+The following checkpoint covers loss of a remote prepared participant.
+Crashes before prepare, interrupted SQL migration, active cursor partitions
+and cancellation, and full SQLite compatibility still need further work.
+
+## Crash of the prepared index participant
+
+The coordinator on owner 0 stays up. Owner 0 holds the table and catalog.
+Owner 1 holds the unique index. The new test changes a row and its unique key,
+creates a marker table and inserts one marker in the same SQL transaction.
+The test pauses the coordinator after it saves Commit and applies the local
+participant's changes. It checks both members in the saved decision. Before
+killing owner 1, the test reads its journal in the child process and confirms
+the same ID has prepared rows and no outcome.
+
+With owner 1 down, the original COMMIT returns an unknown outcome. Restart
+uses the same peer directory. The coordinator resolves the original ID twice
+and the restarted participant reports Commit. The old SQL handle still
+rejects statements without capturing a new transaction. A fresh connection
+checks integrity, compares forward and reverse index scans with the base table
+and finds exactly one marker and one increment. The restarted processor reads
+the same row through the index. Resolving the original ID after a subsequent
+increment leaves that later change intact.
+
+The first RocksDB run reached the crash, then encountered Busy during the
+first resolution. Background recovery can claim the same coordinator lane.
+The test now allows bounded retries of resolution on the original coordinator
+for Busy, TryAgain or UnknownCommit. It checks any returned ID, requires one
+for UnknownCommit, and never retries the SQL body. The participant's own
+journal supplies independent evidence of completion.
+
+The change is confined to the distributed test and its process fixture.
+It uses the existing completion pause, transaction journal and real runtime.
+The KV mock does not model crash recovery.
+
+Both RocksDB and Masstree passed all nine distributed target cases,
+including the child entry point, in fresh processes. Strict Clippy passed
+on the distributed target. To run the suite inside the prepared build
+container, select `rocksdb` or `masstree` for `MAKO_KV_HISTORY_ENGINE`
+and run the following command.
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+  --package mako-sql --features test-hooks,masstree-engine \
+  --test distributed --timeout 180
+```
+
+The [manifest](prepared-index-logs.sha256) records the guarded commands,
+source hashes and fixture inventory. Each retained process directory has
+its own command transcript. The inventory includes the before and after
+journal observations and hashes of the durable files. The implementation
+uses frontend tree `03df998580077e774df36d8356f07350beea7198` from
+Mako commit `8096b5e52`. The mainline fetch found no new commits.

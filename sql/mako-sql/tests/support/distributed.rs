@@ -228,6 +228,19 @@ pub fn child() {
                     "kind":format!("{:?}",error.kind()),"id":error.transaction_id()}),
             },
             #[cfg(feature = "test-hooks")]
+            "participant" => {
+                let id = serde_json::from_value(request["id"].clone()).unwrap();
+                let entry = observed
+                    .runtime
+                    .test_transaction_entry(id)
+                    .unwrap()
+                    .unwrap();
+                let participant = entry.participant.unwrap();
+                json!({"ok":true, "id":entry.transaction.id,
+                    "prepared":participant.rows.is_some(),
+                    "outcome":participant.outcome.map(|o|format!("{o:?}"))})
+            }
+            #[cfg(feature = "test-hooks")]
             "route" => {
                 let key: Vec<u8> = serde_json::from_value(request["key"].clone()).unwrap();
                 let runtime = mako_sharding::runtime::runtime();
@@ -500,6 +513,16 @@ impl Cluster {
         peer.ready();
         self.peer = peer;
     }
+    #[cfg(feature = "test-hooks")]
+    pub fn observed_database(&self) -> (Database, impl Fn() -> mako_kv::TransactionId) {
+        let observed = Arc::new(Observed {
+            runtime: self.backend.clone(),
+            ids: std::sync::Mutex::new(Vec::new()),
+        });
+        let db = Database::new(observed.clone(), 1, NAMESPACE);
+        (db, move || *observed.ids.lock().unwrap().last().unwrap())
+    }
+
     pub fn database(&self) -> Database {
         Database::new(self.backend.clone(), 1, NAMESPACE)
     }

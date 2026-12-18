@@ -323,6 +323,132 @@ fn sql_saved_commit_finishes_after_coordinator_dies_with_a_prepared_participant(
     );
 }
 
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {
+    use mako_kv::{ErrorKind, Outcome};
+    let mut cluster = Cluster::new();
+    cluster
+        .database()
+        .initialize_with_policy(mako_sql::JournalPolicy::Rollback)
+        .unwrap();
+    let (db, seed_connection, index) = seed(&cluster);
+    let table = root(&seed_connection, "t");
+    drop(seed_connection);
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    assert_eq!(owner(&tree_prefix(table)), 0);
+    assert_eq!(owner(&tree_prefix(index)), 1);
+
+    // Rollback mode keeps the observed writer ID independent of WAL membership.
+    let (writer_db, last_id) = cluster.observed_database();
+    let writer = writer_db.connect().unwrap();
+    writer.execute("BEGIN; UPDATE t SET k='delivered', v=v+1 WHERE id=1; CREATE TABLE marker(v); INSERT INTO marker VALUES('once')").unwrap();
+    let id = last_id();
+    assert_eq!(id.coordinator, 0);
+    let pause = mako_runtime::client::completion_pause::arm(id, 0).unwrap();
+    let commit = std::thread::spawn(move || {
+        let result = writer.execute("COMMIT");
+        (result, writer)
+    });
+    pause.wait(std::time::Duration::from_secs(10)).unwrap();
+    let installed = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert_eq!(installed.decision, Some(Outcome::Commit));
+    assert_eq!(
+        installed.participant.unwrap().outcome,
+        Some(Outcome::Commit)
+    );
+    assert_eq!(
+        installed
+            .transaction
+            .members
+            .iter()
+            .map(|m| m.owner)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let peer = cluster.peer.ok(json!({"command":"participant","id":id}));
+    assert_eq!(peer["id"], json!(id));
+    assert_eq!(peer["prepared"], true);
+    assert!(peer["outcome"].is_null());
+    cluster.peer.crash();
+    pause.resume();
+
+    let (result, writer) = commit.join().unwrap();
+    result.unwrap_err();
+    let error = writer.last_storage_error().unwrap();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    eprintln!("prepared participant lost delivery of {id:?}: {error}");
+    writer.execute("SELECT 1").unwrap_err();
+    assert_eq!(last_id(), id);
+
+    cluster.restart_peer();
+    // The coordinator's recovery worker may already be resolving this lane.
+    // Only the original coordinator can resolve the ID. Never resubmit SQL.
+    let resolve = || {
+        wait(|| match db.resolve(id) {
+            Ok(outcome) => {
+                assert_eq!(outcome, Outcome::Commit);
+                true
+            }
+            Err(error) => {
+                assert!(
+                    matches!(
+                        error.kind(),
+                        ErrorKind::Busy | ErrorKind::TryAgain | ErrorKind::UnknownCommit
+                    ),
+                    "{error}"
+                );
+                if error.kind() == ErrorKind::UnknownCommit || error.transaction_id().is_some() {
+                    assert_eq!(error.transaction_id(), Some(id));
+                }
+                false
+            }
+        });
+    };
+    resolve();
+    resolve();
+    let peer = cluster.peer.ok(json!({"command":"participant","id":id}));
+    assert_eq!(peer["id"], json!(id));
+    assert_eq!(peer["outcome"], "Commit");
+    assert_recovered_routes(&mut cluster, table, index);
+    writer.execute("SELECT 1").unwrap_err();
+    assert_eq!(
+        writer.last_storage_error().unwrap().transaction_id(),
+        Some(id)
+    );
+    assert_eq!(last_id(), id);
+    drop(writer);
+
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    assert_eq!(
+        query(&fresh, "SELECT id,v FROM t WHERE k='delivered'"),
+        vec![vec![json!(1), json!(11)]]
+    );
+    assert_eq!(
+        query(&fresh, "SELECT v FROM marker"),
+        vec![vec![json!("once")]]
+    );
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT id,v FROM t INDEXED BY t_k WHERE k='delivered'"})
+        )["rows"],
+        json!([[1, 11]])
+    );
+    fresh.execute("UPDATE t SET v=v+1 WHERE id=1").unwrap();
+    resolve();
+    assert_eq!(
+        query(&fresh, "SELECT v FROM t WHERE id=1"),
+        vec![vec![json!(12)]]
+    );
+    assert_eq!(
+        query(&fresh, "SELECT count(*) FROM marker"),
+        vec![vec![json!(1)]]
+    );
+}
+
 #[cfg(feature = "test-hooks")]
 fn assert_recovered_routes(cluster: &mut Cluster, table: u64, index: u64) {
     for key in [tree_prefix(table), tree_prefix(index)] {
