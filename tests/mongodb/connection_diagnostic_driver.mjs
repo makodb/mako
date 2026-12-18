@@ -46,9 +46,9 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 41 : 40);
+                listing.commands.refreshLogicalSessionCacheNow ? 42 : 41);
         }
-        result.push(['find','listCommands','getMore','ping'].map(name=>listing.commands[name]));
+        result.push(['find','filemd5','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         let observedAddress;
         for (const database of ['admin','sample','other']) {
             const reply=await client.db(database).command({whatsmyuri:1},{session});

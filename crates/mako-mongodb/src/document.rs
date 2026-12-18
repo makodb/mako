@@ -717,6 +717,7 @@ impl Context {
                 | "dbstats"
                 | "collStats"
                 | "collstats"
+                | "filemd5"
                 | "dataSize"
                 | "datasize"
                 | "listIndexes"
@@ -733,7 +734,7 @@ impl Context {
             name,
             "find" | "aggregate" | "count" | "distinct" | "getMore"
         );
-        let prepared_metadata = collection_read || name == "planCacheClear";
+        let prepared_metadata = collection_read || matches!(name, "planCacheClear" | "filemd5");
         let prepared = if prepared_metadata {
             let parse = || {
                 let fields = match raw {
@@ -743,7 +744,7 @@ impl Context {
                     )?,
                     None => crate::request_fields::Fields::borrowed(command),
                 };
-                if name == "planCacheClear" {
+                if matches!(name, "planCacheClear" | "filemd5") {
                     crate::request_metadata::parse_legacy(&fields)
                 } else {
                     crate::request_metadata::parse(&fields)
@@ -877,6 +878,9 @@ impl Context {
             "find" => self.find(command, raw, None),
             "count" => self.count(command, raw),
             "distinct" => self.distinct(command, raw),
+            "filemd5" => {
+                crate::filemd5::execute(&self.engine.store, &mut self.worker, command, raw)
+            }
             "aggregate" => self.aggregate(command, raw),
             "getMore" => self.get_more(command, raw),
             "killCursors" => self.kill_cursors(command),

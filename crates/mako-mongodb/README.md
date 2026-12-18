@@ -37,6 +37,11 @@ Use `restrictSearchWithMatch` to filter the traversal, `maxDepth` to bound
 it and `depthField` to record the distance starting at zero. Each input
 visits a given foreign `_id` once. Use `$sortArray` to order the results.
 
+GridFS clients can exchange files between PyMongo and Node. The legacy
+`filemd5` command reads indexed chunks in sequence and returns `numChunks`
+and `md5`. It supports custom bucket roots. Strict Stable API v1 rejects
+the command. Sharded partial checksums remain unsupported.
+
 BSON field names, string payloads and accepted legacy text values retain their
 original bytes in the server's BSON representation. Targeted tests cover reads,
 writes, indexes, expression values, spills and restart. Generic Serde conversion
@@ -61,8 +66,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_
 # Compare selected driver suites against the pinned MongoDB and Mako servers.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
 
-# Exchange GridFS streams between PyMongo and Node on both servers.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare gridfs_cases
+# Exchange GridFS streams and check legacy checksums and command discovery.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare gridfs_cases filemd5_cases node_discovery
 
 # At a checkpoint: native tests, formatting, Clippy, and build.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
@@ -1134,8 +1139,10 @@ standard deviation retain their reduction boundaries. Decimal128 conversion
 preserves canonical NaN payloads in quantile and standard-deviation expressions.
 
 Each accepted connection owns its STO worker. Connection threads reserve
-8 MiB stacks for nested BSON decoding and response construction; the listener
-limits active connections to 32 by default. Clean idle sockets remain usable
+8 MiB stacks for nested BSON decoding and response construction. The listener
+allows 128 active connections by default to accommodate concurrent GridFS
+uploads. Set `--maxConns 32` to restore the previous limit. Raising the limit
+increases potential memory and worker use. Clean idle sockets remain usable
 before and between messages. A 60-second I/O timeout bounds a stalled partial
 frame or blocked response write. Server shutdown closes live sockets
 before joining workers. Cursors belong to the shared server registry so a driver

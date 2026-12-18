@@ -5,9 +5,7 @@ use crate::{
 };
 use bson::{Bson, RawLegacy};
 
-#[path = "expression_hash_md5.rs"]
-mod md5;
-use md5::Md5;
+use crate::md5::Md5;
 
 pub(crate) fn key(value: &Bson) -> Result<Bson> {
     let mut digest = Md5::new();

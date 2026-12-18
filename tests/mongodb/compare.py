@@ -4,20 +4,32 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
 
 from integration import (aggregate_sort_cases, client, coll_stats_stage_cases, collection_stats,
-                         documents_source_cases, facet_stage_cases, graph_lookup, gridfs_cases,
-                         index_merge_explain, lookup_envelopes, lookup_pipelines,
+                         documents_source_cases, facet_stage_cases, filemd5_cases, graph_lookup,
+                         gridfs_cases, index_merge_explain, list_commands_envelopes,
+                         list_commands_wire, lookup_envelopes, lookup_pipelines,
                          mako_server, metadata_cases, process, redact_cases, sample_cases,
                          union_with, wait_ready)
 
 
+def node_discovery(addresses, client):
+    paths = json.loads((Path(os.environ["CARGO_TARGET_DIR"]) / "mongo-tools/paths.json").read_text())
+    with tempfile.TemporaryDirectory(dir=paths["node_project"]) as directory:
+        script = Path(directory) / "connection_diagnostic_driver.mjs"
+        shutil.copyfile(Path(__file__).with_name(script.name), script)
+        subprocess.run([paths["node"], str(script), json.dumps(addresses)], check=True, timeout=90)
+    return 1
+
+
 SUITES = {suite.__name__: suite for suite in (
     aggregate_sort_cases, coll_stats_stage_cases, collection_stats, documents_source_cases,
-    facet_stage_cases, graph_lookup, gridfs_cases,
+    facet_stage_cases, filemd5_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
+    list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     sample_cases, union_with,
 )}

@@ -33,6 +33,7 @@ mod explain;
 mod explain_work;
 mod expression;
 mod expression_value;
+mod filemd5;
 mod find_modify;
 mod hint;
 mod identifier_index;
@@ -47,6 +48,8 @@ mod index_spec;
 mod insert;
 mod key;
 mod legacy_value;
+#[path = "expression_hash_md5.rs"]
+mod md5;
 mod merge_slots;
 mod n_accumulator;
 mod n_selection;

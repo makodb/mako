@@ -1,5 +1,5 @@
-//! Streaming MD5 for MongoDB's persisted hashed-key representation.
-//! This digest is a compatibility format, not a security primitive.
+//! Streaming MD5 for persisted MongoDB hashed keys and GridFS file checksums.
+//! Use this digest only for format compatibility.
 pub(crate) struct Md5 {
     state: [u32; 4],
     length: u64,

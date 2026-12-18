@@ -314,6 +314,30 @@ The full integration run for `5133b2329` started on a separate copy of the
 server, fixtures and driver suites. It covers the collection statistics
 checkpoint. Recursive joins are scheduled for the next full run.
 
+## GridFS checksums and connection limits
+
+`filemd5` computes a checksum over ordered chunk payloads from one storage
+snapshot. It reuses the streaming digest for persisted hashed keys. Missing
+files return the empty digest. Gaps, duplicate chunk numbers and malformed
+payloads return command errors. Strict Stable API v1 rejects this legacy
+command. Sharded partial checksums and full option, index and resource
+coverage remain open. The inventory now has 41 partial commands and 119 pending.
+
+Both storage backends passed the 58-case fixture, captured twice from
+MongoDB 8.0.38 with SHA-256
+`83fb1384e5e55b5acd499db7b93c98779c511cae662ade984a2399ea71a4c48b`.
+The 65,539-byte GridFS exchange initially exhausted the 32-connection
+listener when Node issued concurrent chunk writes while PyMongo was
+connected. With the default raised to 128, both the default driver pool
+and an eight-connection pool passed. The `--maxConns` option controls the
+limit. A one-slot test verified refusal of excess sockets and slot reuse.
+Larger limits increase potential stack reservations and STO worker demand.
+
+Validation passed formatting, 468 native tests, strict Clippy, the server
+build, 858 live checks, four driver smoke scenarios and durable reopen.
+The selected suites include exact command discovery, Node diagnostics,
+cross-driver file checksums, strict API rejection and recursive joins.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

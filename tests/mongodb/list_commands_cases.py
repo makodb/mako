@@ -9,7 +9,7 @@ from transaction_generic_wire_cases import exchange
 NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
     'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
     'dataSize', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
-    'endSessions', 'explain', 'find', 'findAndModify', 'getMore', 'hello', 'insert', 'isMaster',
+    'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getMore', 'hello', 'insert', 'isMaster',
     'killCursors', 'killOp', 'killSessions', 'listCollections', 'listCommands', 'listDatabases',
     'listIndexes', 'ping', 'planCacheClear', 'refreshSessions', 'renameCollection',
     'startSession', 'update', 'whatsmyuri'])

@@ -32,7 +32,7 @@ def upload(db, sizes):
     assert any(spec["key"] == [("files_id", 1), ("n", 1)] and spec.get("unique") for spec in indexes.values())
 
 
-def receive(db, sizes):
+def receive(db, sizes, stable):
     bucket = GridFSBucket(db)
     results = []
     for length in sizes:
@@ -48,6 +48,12 @@ def receive(db, sizes):
                 assert reader.read(40) == data[989:1029]
         with bucket.open_download_stream_by_name(f"renamed-{length}") as reader:
             assert reader.read() == data
+        if not stable:
+            assert db.command({"filemd5": key, "root": "fs"}) == {
+                "numChunks": (length + 996) // 997,
+                "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(),
+                "ok": 1.0,
+            }
         results.append(hashlib.sha256(data).hexdigest())
         bucket.delete(key)
         assert db.fs.chunks.count_documents({"files_id": key}) == 0
@@ -63,7 +69,7 @@ def receive(db, sizes):
 
 def gridfs_cases(addresses, client):
     paths = json.loads((Path(os.environ["CARGO_TARGET_DIR"]) / "mongo-tools/paths.json").read_text())
-    sizes = [0, 1, 996, 997, 998, 1023, 1024, 1025, 2048, 8193]
+    sizes = [0, 1, 996, 997, 998, 1023, 1024, 1025, 2048, 8193, 65539]
     with tempfile.TemporaryDirectory(dir=paths["node_project"]) as temporary:
         script = Path(temporary) / "gridfs_exchange.mjs"
         shutil.copyfile(Path(__file__).with_name(script.name), script)
@@ -77,6 +83,6 @@ def gridfs_cases(addresses, client):
                     upload(db, sizes)
                     subprocess.run([paths["node"], str(script), address, json.dumps(sizes), json.dumps(stable)],
                                    check=True, timeout=60)
-                    results.append(receive(db, sizes))
+                    results.append(receive(db, sizes, stable))
             assert results[0] == results[1]
     return 2 * len(sizes)

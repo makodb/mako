@@ -23,7 +23,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            max_connections: 32,
+            // A single driver pool can open 100 sockets in parallel for a
+            // chunked upload. Leave room for monitors and a second client.
+            max_connections: 128,
             io_timeout: Duration::from_secs(60),
             engine: None,
         }

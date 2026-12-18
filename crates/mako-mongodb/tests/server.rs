@@ -51,6 +51,7 @@ fn tcp_endpoint_handles_requests_and_shutdown_interrupts_partial_input() {
     let stop = shutdown.clone();
     let directory = tempfile::tempdir().unwrap();
     let config = server::Config {
+        max_connections: 1,
         engine: Some(Engine::new(Store::open(directory.path()).unwrap())),
         ..Default::default()
     };
@@ -80,6 +81,13 @@ fn tcp_endpoint_handles_requests_and_shutdown_interrupts_partial_input() {
             .unwrap(),
         1.0
     );
+    // The first socket is active. The listener must reject a second
+    // connection even while the first is idle between commands.
+    let mut excess = TcpStream::connect(address).unwrap();
+    excess
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    assert!(matches!(excess.read(&mut [0; 1]), Ok(0)));
     stream.write_all(&[24, 0]).unwrap();
     shutdown.store(true, Ordering::Release);
     thread.join().unwrap();

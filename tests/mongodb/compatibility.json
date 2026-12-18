@@ -1963,8 +1963,22 @@
       ]
     },
     "filemd5": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/filemd5/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/filemd5/",
+      "evidence": [
+        "crates/mako-mongodb/src/filemd5.rs",
+        "crates/mako-mongodb/src/expression_hash_md5.rs",
+        "crates/mako-mongodb/tests/fixtures/filemd5.hex",
+        "tests/mongodb/filemd5_cases.py",
+        "tests/mongodb/gridfs_cases.py",
+        "tests/mongodb/gridfs_exchange.mjs",
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Distributed partial checksums, shard state and multi-shard routing are unsupported.",
+        "Index selection for partial, multikey, sparse and hashed indexes, malformed chunks, unusual BSON identifiers, raw command options, timeouts and concurrent changes require further coverage."
+      ]
     },
     "find": {
       "status": "partial",

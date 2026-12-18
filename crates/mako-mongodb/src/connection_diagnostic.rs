@@ -225,7 +225,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 40);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 41);
                     assert_eq!(actual.len(), 2);
                 }
             } else {
@@ -242,7 +242,7 @@ mod tests {
         let ordinary = execute(&request, None, false, "listCommands", false).unwrap();
         let mut testing = execute(&request, None, false, "listCommands", true).unwrap();
         let commands = testing.get_document_mut("commands").unwrap();
-        assert_eq!(commands.len(), 41);
+        assert_eq!(commands.len(), 42);
         assert!(commands.remove("refreshLogicalSessionCacheNow").is_some());
         assert_eq!(ordinary, testing);
     }
