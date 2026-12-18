@@ -14,7 +14,7 @@ mod session;
 mod sqlite;
 
 pub use mako_sql_storage::JournalPolicy;
-pub use session::{Connection, Database, OpenError};
+pub use session::{AttachmentOwner, Connection, Database, OpenError};
 pub use turso_core::{LimboError, Numeric, Statement, StepResult, Value};
 
 #[cfg(all(test, feature = "test-hooks"))]

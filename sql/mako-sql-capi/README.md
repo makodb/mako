@@ -135,9 +135,20 @@ the [step-error evidence](../../docs/testing/turso-sql/c-api-step-errors.md).
 All 178 observations pass on both native Mako engines. Text-encoding
 preferences, function flags and aggregate/window callbacks were incomplete at that checkpoint.
 
-Compatibility is incomplete. This first implementation accepts exact registered
-persistent names. URI/private opens, C-side
-attachment configuration and the complete SQLite C API inventory remain open.
+Private memory and temporary connections resolve persistent `ATTACH` names
+against the live registry, including names registered after open. Use the
+exact UTF-8 name. The first resolved catalog selects the Mako backend for
+the lifetime of the connection. Other attachments must share that backend.
+A removed name cannot be looked up again until registered. Already attached
+databases and outstanding statements retain their original handles.
+Read-only private opens grant read-only access to the registered catalog.
+Unknown persistent names cannot create a local file.
+
+Connections opened directly on a registered Mako catalog continue to use
+the attachment names configured for that registration. Private connections
+do not inherit those names from a catalog they attach. See the
+[C API inventory](../../docs/testing/turso-sql/c-api-symbols.md) for remaining
+compatibility work.
 The six native process cases, strict Clippy, production dependency checks and
 C/C++ header checks pass on both engines. Packaging and the wider SQL/application
 compatibility gates remain open. The repository's SQL plan retains the full target.

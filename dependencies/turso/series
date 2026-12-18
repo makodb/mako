@@ -151,3 +151,4 @@
 0150-support-connection-local-sqlite-database-images.patch
 0151-declare-primary-sqlite-result-codes.patch
 0152-keep-logical-attachments-when-replacing-main-with-an-image.patch
+0153-resolve-logical-attachments-on-private-connections.patch

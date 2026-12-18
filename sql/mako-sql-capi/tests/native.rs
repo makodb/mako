@@ -5,6 +5,9 @@ mod attachment_config;
 mod c_fixtures;
 #[path = "support/deserialize_model.rs"]
 mod deserialization;
+#[path = "support/private_attach.rs"]
+mod private_attach;
+
 #[path = "support/private_open_model.rs"]
 mod private_open;
 #[path = "support/serialize_model.rs"]
@@ -72,9 +75,13 @@ fn child_node() {
     support::child_node();
 }
 
-fn reopen_image_backend(backend: Arc<support::Cluster>) -> Arc<support::Cluster> {
+fn two_catalog_backend() -> Arc<support::Cluster> {
+    Arc::new(support::Cluster::new_sql_tables())
+}
+
+fn reopen_sql_backend(backend: Arc<support::Cluster>) -> Arc<support::Cluster> {
     let cluster =
-        Arc::try_unwrap(backend).unwrap_or_else(|_| panic!("image retained a Mako owner"));
+        Arc::try_unwrap(backend).unwrap_or_else(|_| panic!("SQL handle retained a Mako owner"));
     Arc::new(cluster.reopen())
 }
 
@@ -836,4 +843,11 @@ fn deserialize_mixed_unknown_commit() {
         attached,
         mako_kv::runtime::drop_next_commit_reply,
     );
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn private_attach_unknown_commit() {
+    let (_, database) = database();
+    private_attach::unknown_commit(database, mako_kv::runtime::drop_next_commit_reply);
 }

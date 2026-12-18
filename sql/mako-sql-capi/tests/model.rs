@@ -16,13 +16,20 @@ mod serialization;
 #[path = "support/backup_model.rs"]
 mod backup;
 
+#[path = "support/private_attach.rs"]
+mod private_attach;
+
 #[path = "support/private_open_model.rs"]
 mod private_open;
 
 #[path = "support/deserialize_model.rs"]
 mod deserialization;
 
-fn reopen_image_backend(backend: Arc<MemoryBackend>) -> Arc<MemoryBackend> {
+fn two_catalog_backend() -> Arc<MemoryBackend> {
+    Arc::new(MemoryBackend::new([1, 2]))
+}
+
+fn reopen_sql_backend(backend: Arc<MemoryBackend>) -> Arc<MemoryBackend> {
     backend
 }
 
@@ -339,4 +346,33 @@ fn deserialize_mixed_unknown_commit() {
     let attached = Database::new(backend.clone(), 1, [35; 16]);
     attached.initialize().unwrap();
     deserialization::mixed_unknown_commit(database, attached, || backend.lose_next_commit_reply());
+}
+
+#[test]
+fn private_attach_unknown_commit() {
+    let (backend, database) = database();
+    private_attach::unknown_commit(database, || backend.lose_next_commit_reply());
+}
+
+#[test]
+fn private_attach_rejects_independent_transactions() {
+    let (_, first) = database();
+    let (_, second) = database();
+    let _first = register(c"private-attach-a", first).unwrap();
+    let _second = register(c"private-attach-b", second).unwrap();
+    let db = open(
+        c":memory:",
+        sqlite::SQLITE_OPEN_READWRITE | sqlite::SQLITE_OPEN_CREATE,
+    );
+    execute(
+        db,
+        "ATTACH 'private-attach-a' AS a; CREATE TABLE a.t(x); BEGIN; INSERT INTO a.t VALUES(3)",
+    );
+    assert_eq!(
+        exec(db, "ATTACH 'private-attach-b' AS b"),
+        sqlite::SQLITE_ERROR
+    );
+    execute(db, "COMMIT");
+    assert_eq!(scalar(db, c"SELECT x FROM a.t"), 3);
+    assert_eq!(unsafe { sqlite::sqlite3_close(db) }, sqlite::SQLITE_OK);
 }

@@ -8,8 +8,8 @@
 //! Persistent opens accept registered names and decoded URI names. Private
 //! memory and temporary opens use local execution storage, including before
 //! registration. Failed opens return closable diagnostic handles that retain
-//! any original Mako outcome authority. Persistent attachments from private
-//! connections remain unsupported; they never fall back to local files.
+//! any original Mako outcome authority. Private connections resolve persistent
+//! ATTACH names through the registry and share a single Mako transaction owner.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod ffi;
@@ -28,6 +28,7 @@ enum Context {
         connection: Connection,
         database: Database,
     },
+    Attached(mako_sql::AttachmentOwner),
     Failed(OpenFailure),
 }
 
@@ -35,6 +36,7 @@ impl Context {
     fn storage_error(&self) -> Option<Error> {
         match self {
             Self::Connected { connection, .. } => connection.last_storage_error(),
+            Self::Attached(owner) => owner.last_storage_error(),
             Self::Failed(failure) => failure.storage.clone(),
         }
     }
@@ -42,6 +44,7 @@ impl Context {
     fn database(&self) -> Option<&Database> {
         match self {
             Self::Connected { database, .. } => Some(database),
+            Self::Attached(owner) => Some(owner.database()),
             Self::Failed(failure) => failure.database.as_ref(),
         }
     }

@@ -2,6 +2,48 @@
 use super::*;
 use mako_sql_storage::{Record, Seek};
 
+/// Persistent transaction authority for a connection whose main database
+/// uses private storage. It never enrolls the first attached catalog as main.
+pub struct AttachmentOwner(Arc<Session>);
+
+impl AttachmentOwner {
+    pub fn new(database: Database, readonly: bool) -> Self {
+        Self(Arc::new(Session {
+            database,
+            state: Arc::new(Mutex::new(State {
+                catalogs: BTreeMap::from([(0, CatalogState::default())]),
+                ..State::default()
+            })),
+            catalog_id: 0,
+            readonly,
+        }))
+    }
+
+    pub fn database(&self) -> &Database {
+        &self.0.database
+    }
+
+    pub fn last_storage_error(&self) -> Option<mako_kv::Error> {
+        self.0.state.lock().expect("SQL session").last_error.clone()
+    }
+
+    pub fn prepare(&self, database: &Database) -> Result<logical::PrivateAttachment> {
+        if !Arc::ptr_eq(&self.0.database.backend, &database.backend) {
+            return Err(LimboError::InvalidArgument(
+                "attached catalogs must share the original backend handle".into(),
+            ));
+        }
+        let binding = CatalogBinding {
+            table: database.table,
+            catalog: database.catalog,
+        };
+        Ok(logical::PrivateAttachment {
+            owner: self.0.clone(),
+            pending: self.0.prepare_binding(binding),
+        })
+    }
+}
+
 const MAX_CATALOG_HANDLES: usize = 128;
 const MAX_SCHEMA_RECORDS: usize = 65_536;
 const MAX_SCHEMA_BYTES: usize = 64 * 1024 * 1024;
@@ -56,13 +98,6 @@ impl Session {
         &self,
         name: &str,
     ) -> Result<Box<dyn logical::Attachment>> {
-        {
-            let mut state = self.lock_state()?;
-            state.healthy()?;
-            if state.catalogs.len() >= MAX_CATALOG_HANDLES {
-                return Err(LimboError::TooBig);
-            }
-        }
         let binding = self
             .database
             .catalog_names
@@ -71,6 +106,17 @@ impl Session {
             .ok_or_else(|| {
                 LimboError::InvalidArgument(format!("unknown configured SQL catalog: {name}"))
             })?;
+        self.prepare_binding(binding)
+    }
+
+    fn prepare_binding(&self, binding: CatalogBinding) -> Result<Box<dyn logical::Attachment>> {
+        {
+            let mut state = self.lock_state()?;
+            state.healthy()?;
+            if state.catalogs.len() >= MAX_CATALOG_HANDLES {
+                return Err(LimboError::TooBig);
+            }
+        }
         let database = Database {
             backend: self.database.backend.clone(),
             table: binding.table,

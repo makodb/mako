@@ -562,7 +562,7 @@ fn deserialize_main_keeps_registered_attachment_through_recovery() {
     );
     drop(registration);
     drop(attached);
-    let backend = reopen_image_backend(backend);
+    let backend = reopen_sql_backend(backend);
     for (namespace, expected) in [(31, 99), (32, 42)] {
         let db = Database::new(backend.clone(), 1, [namespace; 16]);
         let registration = register(c"image-recovered", db).unwrap();

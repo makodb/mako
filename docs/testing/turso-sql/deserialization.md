@@ -114,8 +114,8 @@ tree `cb1c882b943721e8cdea1b7aec83701729926623`.
 
 ## Remaining limits
 
-Connections opened directly as private databases still lack a Mako owner
-for persistent attachments. Active transactions, savepoint admission during
+[Private opens can now attach registered catalogs](private-attachments.md).
+Active transactions, savepoint admission during
 replacement, unrelated backups, malformed input,
 native MVCC, memory exhaustion and crash behavior need further qualification.
 Image commits currently copy the entire database. The public API continues

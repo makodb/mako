@@ -63,7 +63,9 @@ pub fn register(name: &CStr, database: Database) -> mako_kv::Result<Registration
     if name.is_empty() || name == b":memory:" || name.starts_with(b"file:") {
         return Err(Error::invalid("private or URI catalog name is reserved"));
     }
-    if !*INSTALLED.get_or_init(|| sqlite::external_storage::install(open).is_ok()) {
+    if !*INSTALLED
+        .get_or_init(|| sqlite::external_storage::install_with_attachments(open, attach).is_ok())
+    {
         return Err(Error::invalid("another SQLite open provider is installed"));
     }
     let mut catalogs = CATALOGS.lock().expect("SQL catalog registry");
@@ -126,6 +128,38 @@ fn reject(code: i32, message: &str) -> Result<sqlite::sqlite3, OpenError> {
         database: None,
     }))
 }
+fn lookup(name: &[u8]) -> Option<Arc<Database>> {
+    CATALOGS
+        .lock()
+        .expect("SQL catalog registry")
+        .get(name)
+        .and_then(Weak::upgrade)
+}
+
+fn attach(
+    name: &str,
+    readonly: bool,
+    context: &sqlite::external_storage::AttachmentContext,
+) -> Result<sqlite::external_storage::PrivateAttachment, mako_sql::LimboError> {
+    let database = lookup(name.as_bytes()).ok_or_else(|| {
+        mako_sql::LimboError::InvalidArgument(format!("unknown registered SQL catalog: {name}"))
+    })?;
+    // Keep outcome authority through failure and unregister, without holding
+    // the registry lock while acquiring provider membership or reading schema.
+    let authority = context.get_or_init(|| {
+        Arc::new(Context::Attached(mako_sql::AttachmentOwner::new(
+            (*database).clone(),
+            readonly,
+        )))
+    });
+    let Some(Context::Attached(owner)) = authority.downcast_ref::<Context>() else {
+        return Err(mako_sql::LimboError::InvalidArgument(
+            "invalid attachment owner".into(),
+        ));
+    };
+    owner.prepare(&database)
+}
+
 fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, OpenError> {
     OPEN_FAILURE.with(|slot| *slot.borrow_mut() = None);
     let diagnostic = |error: OpenError| {
@@ -149,11 +183,7 @@ fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, 
     let name = options.filename.as_c_str();
     // Release the registry lock before any storage call. An open that has
     // already captured the binding may finish after registration is dropped.
-    let database = CATALOGS
-        .lock()
-        .expect("SQL catalog registry")
-        .get(name.to_bytes())
-        .and_then(Weak::upgrade);
+    let database = lookup(name.to_bytes());
     let Some(database) = database else {
         return reject(
             sqlite::SQLITE_CANTOPEN,

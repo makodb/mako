@@ -247,15 +247,20 @@ lost replies and a restart of both participants. Six fresh cases pass per
 engine. The frontend reconstructs commit
 `2dd48e905d3637d606ce6e0dc724fab45848d82c`, tree
 `cb1c882b943721e8cdea1b7aec83701729926623`. Mainline remains current at
-`a265ba514ee41fbb06e44e810f2631162b1a0ab1`. Next, exercise a connection
-opened directly as `:memory:` or temporary. Resolve a registered persistent
-ATTACH through the provider, retain its outcome authority and reject unknown
-names without creating local files. Test a second attachment on the same
-backend and reject attempts to mix independent transaction owners.
+`a265ba514ee41fbb06e44e810f2631162b1a0ab1`.
+
+Patch 0153 resolves [registered attachments on private connections](../testing/turso-sql/private-attachments.md)
+at ATTACH time. A private main pager coordinates writes across catalogs on
+one backend. Seven mock tests and eight fresh cases per engine passed,
+including a two-participant restart. The frontend reconstructs commit
+`d0ce46f425453c1ef6d36bcca6c05091c9b5d6fe`, tree
+`2d4a5e7d2dce8e60026889a617845cf4f7c6a78f`. A fresh fetch found no
+newer mainline commits. Next, compare URI attachment handling with pinned
+SQLite, including decoded names, access limits and independent read-only
+and writable catalogs on one connection.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
-physical allocation. Persistent attachments from private
-connections, shared-cache table locking and remaining URI/VFS behavior are open.
+physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
 Native file-source changes currently restart even for local
 commits; preserving their progress and native MVCC sources remain open.
 Large records are buffered and staged

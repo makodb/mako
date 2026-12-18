@@ -1,5 +1,6 @@
 #[path = "attachment.rs"]
 mod attachment;
+pub use attachment::AttachmentOwner;
 #[path = "blob.rs"]
 mod blob;
 pub(crate) use blob::BlobPin;
