@@ -2731,3 +2731,7 @@ mod array_access_diagnostic_tests;
 #[cfg(test)]
 #[path = "merge_explain_tests.rs"]
 mod merge_explain_tests;
+
+#[cfg(test)]
+#[path = "union_with_tests.rs"]
+mod union_with_tests;

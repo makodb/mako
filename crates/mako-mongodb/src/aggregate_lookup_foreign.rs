@@ -288,13 +288,8 @@ impl Lookup {
             false
         };
 
-        if streaming && pipeline.query_plan {
-            // A classic foreign cursor buffers the source query independently
-            // of the lookup's one-result lookahead.
-            let mut parent = Pipeline::from_stages(Vec::new(), &Hint::None, false, 0)?;
-            parent.source_batch_count = pipeline.source_batch_count;
-            parent.source_prefix = Some(Box::new(pipeline));
-            pipeline = parent;
+        if streaming {
+            pipeline = pipeline.buffered_query()?;
         }
         Ok(Foreign::Pipeline(Box::new(Execution {
             pipeline,

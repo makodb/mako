@@ -94,6 +94,7 @@ from array_arity_cases import array_arities
 from array_access_diagnostic_cases import array_access_diagnostics
 from index_secondary_explain_error_cases import index_secondary_explain_error
 from index_merge_explain_cases import index_merge_explain
+from union_with_cases import union_with
 from date_part_parse_order_cases import date_part_parse_orders
 from date_from_parts_value_cases import date_from_parts_values
 from date_from_parts_parser_cases import date_from_parts_parser
@@ -691,6 +692,22 @@ def wait_ready(address, child):
     raise RuntimeError(f"server at {address} did not become ready: {last_error}")
 
 
+@contextmanager
+def mako_server(binary, data, log):
+    with process([str(binary), "--dbpath", str(data), "--bind", "127.0.0.1:0"],
+                 stdout=subprocess.PIPE, stderr=log, text=True) as child:
+        with selectors.DefaultSelector() as selector:
+            selector.register(child.stdout, selectors.EVENT_READ)
+            if not selector.select(timeout=30):
+                raise RuntimeError("Mako did not report its listen address")
+        line = child.stdout.readline().strip()
+        if not line.startswith("MAKO_MONGODB_LISTEN="):
+            raise RuntimeError(f"unexpected server output: {line}")
+        address = line.split("=", 1)[1]
+        wait_ready(address, child)
+        yield address
+
+
 def outcome(connection, command):
     try:
         result = connection.admin.command(command)
@@ -1031,6 +1048,7 @@ def main():
                     array_diagnostic_checks = array_access_diagnostics(addresses, client)
                     secondary_explain_error_checks = index_secondary_explain_error(addresses, client)
                     merge_explain_checks = index_merge_explain(addresses, client)
+                    union_with_checks = union_with(addresses, client)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
@@ -1984,6 +2002,7 @@ def main():
                               "python_projection_cases": projections,
                               "python_explain_cases": explain_count,
                               "python_merge_explain_cases": merge_explain_checks,
+                              "python_union_with_cases": union_with_checks,
                               "python_array_access_diagnostic_cases": array_diagnostic_checks,
                               "python_secondary_explain_error_cases": secondary_explain_error_checks,
                               "python_multikey_explain_cases": multikey_explain_checks,

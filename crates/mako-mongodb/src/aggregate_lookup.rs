@@ -214,7 +214,8 @@ impl Lookup {
         if let Some(foreign) = foreign {
             field_path(foreign)?;
         }
-        let mut validation = context.clone();
+        let child = context.subpipeline()?;
+        let mut validation = child.clone();
         let mut bindings = Vec::new();
         let mut binding_ids = Vec::new();
         if let Some(variables) = variables {
@@ -333,7 +334,7 @@ impl Lookup {
             pipeline,
             documents,
             bindings,
-            context: context.without_local_tracking(),
+            context: child.without_local_tracking(),
             allow_disk,
             cacheable,
             prefix_cache,

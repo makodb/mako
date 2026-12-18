@@ -24,6 +24,7 @@ pub(crate) struct Context {
     query: bool,
     validator: bool,
     foreign_pipeline: bool,
+    subpipeline_depth: u8,
     api_strict: bool,
     database: Option<String>,
     local_reads: Vec<Arc<LocalReads>>,
@@ -53,6 +54,7 @@ impl Default for Context {
             query: false,
             validator: false,
             foreign_pipeline: false,
+            subpipeline_depth: 0,
             api_strict: false,
             database: None,
             local_reads: Vec::new(),
@@ -69,6 +71,19 @@ impl Context {
 
     pub(crate) fn is_validator(&self) -> bool {
         self.validator
+    }
+
+    pub(crate) fn subpipeline(&self) -> Result<Self> {
+        if self.subpipeline_depth >= 20 {
+            return Err(Error::new(
+                232,
+                "MaxSubPipelineDepthExceeded",
+                "Maximum number of nested sub-pipelines exceeded. Limit is 20",
+            ));
+        }
+        let mut context = self.clone();
+        context.subpipeline_depth += 1;
+        Ok(context)
     }
 
     pub(crate) fn for_lookup_pipeline(&self) -> Self {

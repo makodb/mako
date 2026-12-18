@@ -36,6 +36,8 @@ mod secondary;
 mod sorting;
 #[path = "aggregate_source.rs"]
 mod source;
+#[path = "aggregate_union.rs"]
+mod union_with;
 #[path = "aggregate_unwind.rs"]
 mod unwind;
 
@@ -90,6 +92,7 @@ enum Stage {
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
     Lookup(Box<lookup::Lookup>),
+    Union(Box<union_with::Union>),
     Facet(Box<facet::Facet>),
     LookupCache,
 }
@@ -99,6 +102,7 @@ impl Stage {
         match self {
             Self::Facet(_) => false,
             Self::Lookup(lookup) => lookup.allowed_inside_facet(),
+            Self::Union(union) => union.allowed_inside_facet(),
             _ => true,
         }
     }
@@ -458,6 +462,12 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                Some("$unionWith") => {
+                    parsed_classic = true;
+                    Stage::Union(Box::new(union_with::Union::parse(
+                        operand, context, allow_disk,
+                    )?))
+                }
                 Some("$lookup") => Stage::Lookup(Box::new(lookup::Lookup::parse(
                     operand, context, allow_disk,
                 )?)),
@@ -744,6 +754,7 @@ impl Pipeline {
                 Stage::Transform(transform) => transform.optimize().map_err(optimization_error)?,
                 Stage::Group(group) => group.optimize().map_err(optimization_error)?,
                 Stage::Facet(facet) => facet.optimize().map_err(optimization_error)?,
+                Stage::Union(union) => union.optimize().map_err(optimization_error)?,
                 Stage::Match(query) => {
                     query.optimize().map_err(optimization_error)?;
                     elided_query_classic |= query.match_all() && query.parsed_classic_group();
@@ -816,7 +827,9 @@ impl Pipeline {
                     native_count |= !classic;
                     classic = true;
                 }
-                Stage::Unwind(_) | Stage::LookupCache | Stage::Facet(_) => classic = true,
+                Stage::Unwind(_) | Stage::LookupCache | Stage::Facet(_) | Stage::Union(_) => {
+                    classic = true
+                }
             }
         }
         let mut source_order = hint.order()?;
@@ -1094,6 +1107,7 @@ impl Pipeline {
                         Stage::Group(group) => group.clear(),
                         Stage::Lookup(lookup) => lookup.clear(),
                         Stage::Facet(facet) => facet.clear(),
+                        Stage::Union(union) => union.clear(),
                         _ => (),
                     }
                 }
@@ -1119,6 +1133,9 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::Facet(facet) => facet.next(),
+                Stage::Union(union) => {
+                    union.next(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
+                }
                 Stage::Sort(sort) if index >= self.source_end => sort.next()?,
                 Stage::LookupCache => {
                     crate::session_cache::check_interrupt()?;
@@ -1153,6 +1170,9 @@ impl Pipeline {
             }
             match stage {
                 Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().record(&value),
+                // The left input passes through unchanged. Only its exhaustion
+                // starts the right stream, including when the left was empty.
+                Stage::Union(_) => (),
                 Stage::Lookup(lookup) => {
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$lookup requires an aggregation storage context")
@@ -1364,6 +1384,18 @@ impl Pipeline {
     ) -> Result<(Vec<Document>, bool)> {
         let (rows, more) = self.page_mode(tx, database, collection, generation, limit, false)?;
         Ok((rows.documents(), more))
+    }
+
+    // A classic foreign cursor buffers its query independently of the
+    // consumer's one-row page. Already fetched rows survive catalog changes.
+    fn buffered_query(self) -> Result<Self> {
+        if !self.query_plan {
+            return Ok(self);
+        }
+        let mut parent = Self::from_stages(Vec::new(), &Hint::None, false, 0)?;
+        parent.source_batch_count = self.source_batch_count;
+        parent.source_prefix = Some(Box::new(self));
+        Ok(parent)
     }
 
     fn page_values(
@@ -1583,6 +1615,9 @@ impl Pipeline {
             match &mut self.stages[index] {
                 Stage::Sort(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
+                Stage::Union(union) => {
+                    union.start(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
+                }
                 Stage::Facet(facet) => {
                     facet.finish(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }

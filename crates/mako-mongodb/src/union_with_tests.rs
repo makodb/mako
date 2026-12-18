@@ -1,0 +1,101 @@
+use super::*;
+
+fn replay(store: Arc<Store>) {
+    let engine = Engine::new(store);
+    let mut context = Context::new(Arc::clone(&engine)).unwrap();
+    let fixture = include_str!("../tests/fixtures/union_with.hex");
+    let mut differences = Vec::new();
+    for line in fixture.lines() {
+        let bytes = line
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect::<Vec<_>>();
+        let row = crate::codec::decode(&bytes).unwrap();
+        let case = row.get_str("case").unwrap();
+        for item in row.get_array("setup").unwrap() {
+            let reply = context.execute(item.as_document().unwrap(), 1);
+            assert_eq!(reply.get_f64("ok"), Ok(1.0), "{item:?}: {reply:?}");
+        }
+        let command = row.get_document("command").unwrap();
+        let mut reply = context.execute(command, 1);
+        let mut rows = Vec::new();
+        let mut batches = Vec::new();
+        let mut batch = "firstBatch";
+        while let Ok(cursor) = reply.get_document("cursor") {
+            let page = cursor.get_array(batch).unwrap();
+            rows.extend_from_slice(page);
+            batches.push(page.len() as i32);
+            if batch == "firstBatch" {
+                for item in row.get_array("between").unwrap() {
+                    let changed = context.execute(item.as_document().unwrap(), 1);
+                    assert_eq!(changed.get_f64("ok"), Ok(1.0), "{item:?}: {changed:?}");
+                }
+            }
+            let id = cursor.get_i64("id").unwrap();
+            if id == 0 {
+                break;
+            }
+            let (db, collection) = cursor.get_str("ns").unwrap().split_once('.').unwrap();
+            let mut get_more =
+                bson::doc! {"getMore":id,"collection":collection,"batchSize":2,"$db":db};
+            for key in ["apiVersion", "apiStrict"] {
+                if let Some(value) = command.get(key) {
+                    get_more.insert(key, value.clone());
+                }
+            }
+            reply = context.execute(&get_more, 1);
+            batch = "nextBatch";
+        }
+        let mut actual = bson::doc! { "ok":reply.get_f64("ok").unwrap() };
+        if reply.get_f64("ok") != Ok(1.0) {
+            for key in ["code", "codeName", "errmsg"] {
+                if let Some(value) = reply.get(key) {
+                    actual.insert(key, value.clone());
+                }
+            }
+        }
+        actual.insert("batches", batches);
+        actual.insert("rows", rows);
+        let expected = row.get_document("expected").unwrap();
+        if crate::codec::encode(&actual).unwrap() != crate::codec::encode(expected).unwrap() {
+            differences.push(format!("{case}: {actual:?} expected {expected:?}"));
+        }
+        assert!(engine.cursors.lock().unwrap().active.is_empty(), "{case}");
+    }
+    assert_eq!(fixture.lines().count(), 134);
+    assert!(
+        differences.is_empty(),
+        "{} differences: {}",
+        differences.len(),
+        differences
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+// Exercise the 20-level boundary on a stack matching the server workers.
+fn on_worker(run: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn union_with_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap()));
+}
+
+#[test]
+fn union_with_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap());
+    });
+}

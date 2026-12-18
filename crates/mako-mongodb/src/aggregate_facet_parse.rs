@@ -104,7 +104,7 @@ fn envelopes(stages: &[Bson]) -> Result<()> {
             for (_, branch) in shape(operand)? {
                 envelopes(&branch)?;
             }
-        } else if name == "$lookup" {
+        } else if name == "$lookup" || name == "$unionWith" {
             if let Some(branch) = operand
                 .as_document()
                 .and_then(|spec| spec.get_array("pipeline").ok())

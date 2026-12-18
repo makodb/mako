@@ -11,6 +11,12 @@ operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
 
+`$unionWith` can append a collection, a view, or a pipeline starting with
+`$documents`. The branch streams through the same cursor as the original
+pipeline. Duplicates are retained. Use a final `$sort` for deterministic
+ordering. The [inventory](../../tests/mongodb/compatibility.json) tracks
+unsupported branch stages and remaining validation and execution gaps.
+
 BSON field names, string payloads and accepted legacy text values retain their
 original bytes in the server's BSON representation. Targeted tests cover reads,
 writes, indexes, expression values, spills and restart. Generic Serde conversion
@@ -32,6 +38,9 @@ and pip. Tests run inside the container, as required by `CLAUDE.md`:
 # While editing: select a test module or test name.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_tests
 
+# Compare selected PyMongo suites against the pinned MongoDB and Mako servers.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
+
 # At a checkpoint: native tests, formatting, Clippy, and build.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
 
@@ -48,6 +57,11 @@ in process. They need neither a Mako cluster nor a running MongoDB reference
 server. Real-storage variants still exercise local STO/RocksDB.
 Reuse the same target directory to avoid rebuilding dependencies.
 
+After provisioning with the full suite, `compare` starts both servers in
+temporary directories and runs only the named suites. Use `compare --help`
+for available names. The result in `$CARGO_TARGET_DIR/mongodb-compare/result.json`
+records the server binary hash, reference version and numbers of comparisons.
+
 The storage adapter also has an in-memory test backend. `Store::in_memory()`
 runs the same command, query, update, and index implementation with versioned
 memory records. It is available to unit tests and to external test harnesses
@@ -60,6 +74,9 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused backend_contra
 
 # Captured command fixtures using only the in-memory backend.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused in_memory_matches_reference
+
+# Replay the $unionWith cursor fixture on both backends.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused union_with_tests
 ```
 
 The memory backend enforces atomic writes, rollback, read-your-writes, point

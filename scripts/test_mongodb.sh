@@ -3,10 +3,12 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | native | smoke | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | compare SUITE... | native | smoke | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
+  compare SUITE   Run selected PyMongo suites against Mako and MongoDB 8.0.
+                  Requires the reference server and drivers from the full suite.
   native          Run formatting, native tests, Clippy, and the server build.
   smoke           Build and run small PyMongo/Node and durable-reopen checks.
                   Requires drivers already provisioned by the full suite.
@@ -22,6 +24,12 @@ case "$mode" in
   -h|--help) usage; exit 0 ;;
   focused)
     if [ "$#" -ne 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+      usage >&2
+      exit 2
+    fi
+    ;;
+  compare)
+    if [ "$#" -lt 2 ]; then
       usage >&2
       exit 2
     fi
@@ -42,16 +50,22 @@ fi
 
 if [ "$mode" = focused ]; then
   # A misspelled filter must not produce a successful zero-test run.
-  selected=$(cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "$2" -- --list)
-  if [[ "$selected" != *": test"* ]]; then
+  output=$(mktemp)
+  trap 'rm -f "$output"' EXIT
+  cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "$2" | tee "$output"
+  if ! grep -Eq '^running [1-9][0-9]* tests?$' "$output"; then
     echo "No MongoDB library tests match: $2" >&2
     exit 2
   fi
-  exec cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "$2"
+  exit 0
 fi
 
-if [ "$mode" = smoke ]; then
+if [ "$mode" = smoke ] || [ "$mode" = compare ]; then
   cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
+  if [ "$mode" = compare ]; then
+    shift
+    exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/compare.py "$@"
+  fi
   exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/smoke.py
 fi
 

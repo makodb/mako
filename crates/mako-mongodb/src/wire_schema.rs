@@ -191,8 +191,10 @@ fn pipeline_documents(
     }
     for stage in child_documents(pipeline)? {
         query_field(stage, "$match", result, depth + 1)?;
-        if let Ok(lookup) = stage.get_document("$lookup") {
-            pipeline_field(lookup, "pipeline", result, depth + 2)?;
+        for name in ["$lookup", "$unionWith"] {
+            if let Ok(branch) = stage.get_document(name) {
+                pipeline_field(branch, "pipeline", result, depth + 2)?;
+            }
         }
         if let Ok(facets) = stage.get_document("$facet") {
             for element in facets.iter_elements() {

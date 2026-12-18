@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Run selected live PyMongo comparisons in disposable local databases."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+
+from integration import (client, documents_source_cases, facet_stage_cases, index_merge_explain,
+                         lookup_envelopes, lookup_pipelines, mako_server, process, union_with,
+                         wait_ready)
+
+
+SUITES = {suite.__name__: suite for suite in (
+    documents_source_cases, facet_stage_cases, index_merge_explain, lookup_envelopes,
+    lookup_pipelines, union_with,
+)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("suites", choices=sorted(SUITES), nargs="+")
+    args = parser.parse_args()
+    if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
+        raise RuntimeError("live comparisons require a container")
+    target = Path(os.environ["CARGO_TARGET_DIR"])
+    binary = target / "debug/mako-mongodb"
+    paths = json.loads((target / "mongo-tools/paths.json").read_text())
+    results = target / "mongodb-compare"
+    results.mkdir(exist_ok=True)
+    record = results / "result.json"
+    record.unlink(missing_ok=True)
+    counts = {}
+    with tempfile.TemporaryDirectory(prefix="mongodb-compare-") as temporary:
+        data = Path(temporary) / "mongo"
+        data.mkdir()
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        reference = f"127.0.0.1:{port}"
+        with (results / "mongo.log").open("w") as reference_log, (results / "mako.log").open("w") as mako_log:
+            with process([paths["mongod"], "--dbpath", str(data), "--bind_ip", "127.0.0.1",
+                          "--port", str(port), "--nounixsocket"], stdout=reference_log, stderr=subprocess.STDOUT) as child:
+                wait_ready(reference, child)
+                with client(reference) as connection:
+                    version = connection.server_info()["version"]
+                with mako_server(binary, Path(temporary) / "mako", mako_log) as address:
+                    for name in dict.fromkeys(args.suites):
+                        counts[name] = SUITES[name]([address, reference], client)
+                        if not counts[name]:
+                            raise AssertionError(f"{name} ran no checks")
+                        print(f"{name} passed {counts[name]} comparisons", flush=True)
+    with binary.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    result = {"reference_version": version, "binary_sha256": digest, "checks": counts}
+    record.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    main()

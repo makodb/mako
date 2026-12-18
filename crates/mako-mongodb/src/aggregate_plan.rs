@@ -122,7 +122,7 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 dependencies.whole = true;
                 false
             }
-            Stage::Skip(_) | Stage::Limit(_) => false,
+            Stage::Skip(_) | Stage::Limit(_) | Stage::Union(_) => false,
         };
         if exhaustive {
             break;

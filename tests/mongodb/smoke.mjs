@@ -23,6 +23,11 @@ for (const stable of [false, true]) {
     await assert.rejects(collection.insertOne({ _id: 3, k: 'a' }), error => error.code === 11000);
     assert.equal((await collection.updateOne({ _id: 1 }, { $inc: { n: 1 } })).modifiedCount, 1);
     assert.deepEqual(await collection.aggregate([{ $group: { _id: null, total: { $sum: '$n' } } }]).toArray(), [{ _id: null, total: 6 }]);
+    const combined = await collection.aggregate([
+      { $unionWith: { coll: collection.collectionName, pipeline: [{ $match: { k: 'b' } }] } },
+      { $project: { _id: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(combined.map(row => row._id).sort(), [1, 2, 2]);
   } finally {
     await client.close();
   }

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Small real-driver and durable-reopen checkpoint; no reference server needed."""
-from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
-import selectors
 import shutil
 import subprocess
 import tempfile
@@ -14,7 +12,7 @@ from bson import Binary, Decimal128, Int64
 from pymongo.errors import DuplicateKeyError
 from pymongo.server_api import ServerApi
 
-from integration import client, process, wait_ready
+from integration import client, mako_server
 
 
 def main():
@@ -28,26 +26,11 @@ def main():
     record = results / "result.json"
     record.unlink(missing_ok=True)
 
-    @contextmanager
-    def server(data, log):
-        with process([str(binary), "--dbpath", str(data), "--bind", "127.0.0.1:0"],
-                     stdout=subprocess.PIPE, stderr=log, text=True) as child:
-            with selectors.DefaultSelector() as selector:
-                selector.register(child.stdout, selectors.EVENT_READ)
-                if not selector.select(timeout=30):
-                    raise RuntimeError("Mako did not report its listen address")
-            line = child.stdout.readline().strip()
-            if not line.startswith("MAKO_MONGODB_LISTEN="):
-                raise RuntimeError(f"unexpected server output: {line}")
-            address = line.split("=", 1)[1]
-            wait_ready(address, child)
-            yield address
-
     value = {"wide": Int64(9007199254740993), "decimal": Decimal128("1.25"),
              "binary": Binary(b"\x00\xff", 128)}
     with tempfile.TemporaryDirectory(prefix="mongodb-smoke-") as temporary:
         data = Path(temporary) / "mako"
-        with (results / "server.log").open("w") as log, server(data, log) as address:
+        with (results / "server.log").open("w") as log, mako_server(binary, data, log) as address:
             for stable in (False, True):
                 options = {"server_api": ServerApi("1", strict=True)} if stable else {}
                 with client(address, **options) as connection:
@@ -65,13 +48,18 @@ def main():
                         raise AssertionError("unique index accepted duplicate")
                     assert collection.update_one({"_id": 1}, {"$inc": {"n": 1}}).modified_count == 1
                     assert list(collection.aggregate([{"$group": {"_id": None, "total": {"$sum": "$n"}}}])) == [{"_id": None, "total": 6}]
+                    combined = collection.aggregate([
+                        {"$unionWith": {"pipeline": [{"$documents": [{"n": 4}, {"n": 4}]}]}},
+                        {"$project": {"_id": 0, "n": 1}},
+                    ], batchSize=1)
+                    assert sorted(row["n"] for row in combined) == [3, 3, 4, 4]
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
             shutil.copyfile(Path(__file__).with_suffix(".mjs"), node_script)
             node = subprocess.run([paths["node"], str(node_script), address], check=True,
                                   capture_output=True, text=True)
             node_result = json.loads(node.stdout)
             assert node_result == {"node_scenarios": 2}
-        with (results / "restart.log").open("w") as log, server(data, log) as address:
+        with (results / "restart.log").open("w") as log, mako_server(binary, data, log) as address:
             with client(address) as connection:
                 for stable in (False, True):
                     collection = connection.storage_smoke[f"python_{stable}"]
