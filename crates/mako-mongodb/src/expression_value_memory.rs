@@ -47,7 +47,12 @@ impl Value {
                         .map(|child| copies[&child.identity()].clone())
                         .collect(),
                 ),
-                Data::Object { fields, index } => Data::Object {
+                Data::Object {
+                    fields,
+                    index,
+                    rand_val,
+                } => Data::Object {
+                    rand_val: *rand_val,
                     fields: fields
                         .iter()
                         .map(|(name, child)| (name.clone(), copies[&child.identity()].clone()))
@@ -105,7 +110,12 @@ impl Value {
                         .map(|child| copies[&child.identity()].clone())
                         .collect(),
                 ),
-                Data::Object { fields, index } => Data::Object {
+                Data::Object {
+                    fields,
+                    index,
+                    rand_val,
+                } => Data::Object {
+                    rand_val: *rand_val,
                     fields: fields
                         .iter()
                         .map(|(name, child)| (name.clone(), copies[&child.identity()].clone()))

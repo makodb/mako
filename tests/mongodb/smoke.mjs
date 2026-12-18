@@ -34,9 +34,13 @@ for (const stable of [false, true]) {
       { $project: { _id: 0, parts: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(redacted, [{ parts: [{ visible: true }] }, { parts: [{ visible: true }] }]);
-    const sample = await collection.aggregate([{ $sample: { size: 1 } }], { batchSize: 1 }).toArray();
+    const sample = await collection.aggregate([
+      { $sample: { size: 1 } },
+      { $project: { key: { $meta: 'randVal' } } },
+    ], { batchSize: 1 }).toArray();
     assert.equal(sample.length, 1);
     assert.ok([1, 2].includes(sample[0]._id));
+    assert.ok(sample[0].key >= 0 && sample[0].key < 1);
   } finally {
     await client.close();
   }

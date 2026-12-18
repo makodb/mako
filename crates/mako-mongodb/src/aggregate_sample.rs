@@ -58,7 +58,11 @@ mod tests {
         }
         sorter.finish().unwrap();
         let mut seen = std::collections::HashSet::new();
-        while let Some(row) = sorter.next().unwrap() {
+        let mut previous = 1.0;
+        while let Some(row) = sorter.next_sample().unwrap() {
+            let key = row.rand_val().unwrap();
+            assert!((0.0..1.0).contains(&key) && key <= previous);
+            previous = key;
             let Bson::Document(doc) = row.materialize(1024).unwrap() else {
                 panic!()
             };

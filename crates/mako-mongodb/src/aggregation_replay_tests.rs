@@ -3,6 +3,7 @@ use super::*;
 const UNION: &str = include_str!("../tests/fixtures/union_with.hex");
 const REDACT: &str = include_str!("../tests/fixtures/redact.hex");
 const SAMPLE: &str = include_str!("../tests/fixtures/sample.hex");
+const METADATA: &str = include_str!("../tests/fixtures/metadata.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
@@ -126,5 +127,18 @@ fn sample_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
         replay(Store::open(directory.path()).unwrap(), SAMPLE, 82);
+    });
+}
+
+#[test]
+fn metadata_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), METADATA, 32));
+}
+
+#[test]
+fn metadata_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), METADATA, 32);
     });
 }

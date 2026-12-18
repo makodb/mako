@@ -25,6 +25,7 @@ pub(crate) mod storage;
 #[derive(Clone)]
 pub(crate) struct Value(Arc<Inner>);
 
+#[derive(Clone)]
 struct Inner {
     data: Data,
     bytes: usize,
@@ -71,6 +72,8 @@ pub(crate) enum Data {
     Object {
         fields: Vec<(bson::FieldName, Value)>,
         index: BTreeMap<bson::FieldName, usize>,
+        // Aggregation metadata belongs to a row, never its BSON fields.
+        rand_val: Option<f64>,
     },
 }
 
@@ -193,7 +196,7 @@ impl Value {
             .filter_map(|name| fields.remove(&name).map(|value| (name, value)))
             .collect();
         // Freezing a modified document clears its previous size snapshot.
-        Self::build_object(fields, budget)
+        Self::build_object(fields, budget).with_rand_val(self.rand_val())
     }
 
     fn build_object(mut fields: Vec<(bson::FieldName, Value)>, budget: Budget) -> Self {
@@ -218,7 +221,11 @@ impl Value {
         let source_bson = matches!(budget, Budget::Bson { .. });
         Self(Arc::new(Inner {
             has_missing: fields.iter().any(|(_, value)| value.has_missing_slots()),
-            data: Data::Object { fields, index },
+            data: Data::Object {
+                fields,
+                index,
+                rand_val: None,
+            },
             bytes,
             memory,
             depth,
@@ -322,6 +329,22 @@ impl Value {
     pub fn data(&self) -> &Data {
         &self.0.data
     }
+
+    pub(crate) fn rand_val(&self) -> Option<f64> {
+        match self.data() {
+            Data::Object { rand_val, .. } => *rand_val,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn with_rand_val(mut self, value: Option<f64>) -> Self {
+        if self.rand_val() != value {
+            if let Data::Object { rand_val, .. } = &mut Arc::make_mut(&mut self.0).data {
+                *rand_val = value;
+            }
+        }
+        self
+    }
     pub fn bytes(&self) -> usize {
         self.0.bytes
     }
@@ -354,7 +377,7 @@ impl Value {
 
     pub fn cache_field(&self, name: impl AsRef<[u8]>) {
         let name = name.as_ref();
-        if let Data::Object { index, fields } = self.data() {
+        if let Data::Object { index, fields, .. } = self.data() {
             if let Some(position) = index.get(name) {
                 if self.0.budget.cache(*position, name) {
                     fields[*position].1.enable_cursor_cache();
@@ -482,7 +505,7 @@ impl Value {
 
     pub fn get(&self, name: impl AsRef<[u8]>) -> Option<&Self> {
         let name = name.as_ref();
-        let Data::Object { fields, index } = self.data() else {
+        let Data::Object { fields, index, .. } = self.data() else {
             return None;
         };
         Some(&fields[*index.get(name)?].1)

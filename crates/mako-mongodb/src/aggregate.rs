@@ -1161,7 +1161,7 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::Facet(facet) => facet.next(),
-                Stage::Sample(sort) => sort.next()?,
+                Stage::Sample(sort) => sort.next_sample()?,
                 Stage::Union(union) => {
                     union.next(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }
@@ -1207,7 +1207,7 @@ impl Pipeline {
                     return Ok(None);
                 }
                 Stage::Redact(redact) => match redact.apply(&value)? {
-                    Some(output) => value = output,
+                    Some(output) => value = output.with_rand_val(value.rand_val()),
                     None => return Ok(None),
                 },
                 Stage::Lookup(lookup) => {
@@ -1246,7 +1246,7 @@ impl Pipeline {
                         // constructs its reference document and field cache.
                         value.enable_cursor_cache();
                     }
-                    value = transform.apply(&value)?;
+                    value = transform.apply(&value)?.with_rand_val(value.rand_val());
                 }
                 Stage::Match(query) => {
                     if !(index == 0 && self.source_match_in_branches) && !query.matches(&value)? {

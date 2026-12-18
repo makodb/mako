@@ -359,13 +359,7 @@ impl Parser {
                     Action::Element(matcher)
                 }
                 Bson::Document(document) if document.contains_key("$meta") => {
-                    if document.get_str("$meta") == Ok("textScore") {
-                        return Err(projection_error!(
-                            40218,
-                            "text score metadata is unavailable"
-                        ));
-                    }
-                    return Err(Error::unsupported("projection metadata is not implemented"));
+                    Action::Computed(Expression::parse(value, &self.context)?)
                 }
                 Bson::Document(document) if document.contains_key("$") => {
                     return Err(projection_error!(31325, "unknown projection expression $"));
@@ -401,6 +395,9 @@ impl Parser {
                 Action::Exclude => 0,
                 Action::Slice { .. } => 2,
                 Action::Element(_) => 3,
+                // A metadata projection alone retains the other fields and
+                // can be mixed with either inclusion or exclusion.
+                Action::Computed(Expression::RandVal) => 5,
                 Action::Computed(_) => 4,
             };
             // A path collision is reported before a conflicting projection mode.
@@ -431,6 +428,7 @@ impl Parser {
                 }
                 2 => self.slices = true,
                 3 => self.elements = true,
+                5 => (),
                 4 => {
                     if self.mode == Some(false) {
                         return Err(projection_error!(

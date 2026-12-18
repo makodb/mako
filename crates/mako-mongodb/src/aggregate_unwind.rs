@@ -264,7 +264,7 @@ fn write(input: &Value, path: &[bson::FieldName], replacement: Option<Value>) ->
         (None, Some(value)) => fields.push((path[0].clone(), value)),
         (None, None) => (),
     }
-    Value::object(fields)
+    Value::object(fields).with_rand_val(input.rand_val())
 }
 
 #[cfg(test)]

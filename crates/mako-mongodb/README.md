@@ -24,7 +24,8 @@ embedded documents are removed.
 
 `$sample` selects rows without replacement using random sort keys. It honors
 `allowDiskUse` through the aggregation sorter. Small samples still scan the
-input collection.
+input collection. Use `{ $meta: "randVal" }` in a following projection to read
+the sample key. An ordinary document field named `randVal` stays independent.
 
 BSON field names, string payloads and accepted legacy text values retain their
 original bytes in the server's BSON representation. Targeted tests cover reads,
@@ -47,8 +48,11 @@ and pip. Tests run inside the container, as required by `CLAUDE.md`:
 # While editing: select a test module or test name.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_tests
 
-# Compare selected PyMongo suites against the pinned MongoDB and Mako servers.
+# Compare selected driver suites against the pinned MongoDB and Mako servers.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
+
+# Exchange GridFS streams between PyMongo and Node on both servers.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare gridfs_cases
 
 # At a checkpoint: native tests, formatting, Clippy, and build.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh native

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run real drivers and compare supported behavior with pinned MongoDB 8.0."""
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -97,6 +98,8 @@ from index_merge_explain_cases import index_merge_explain
 from union_with_cases import union_with
 from redact_cases import redact_cases
 from sample_cases import sample_cases
+from metadata_cases import metadata_cases
+from gridfs_cases import gridfs_cases
 from date_part_parse_order_cases import date_part_parse_orders
 from date_from_parts_value_cases import date_from_parts_values
 from date_from_parts_parser_cases import date_from_parts_parser
@@ -707,7 +710,11 @@ def mako_server(binary, data, log):
             raise RuntimeError(f"unexpected server output: {line}")
         address = line.split("=", 1)[1]
         wait_ready(address, child)
-        yield address
+        # Cargo may replace the target path while a comparison is running.
+        # Record the executable actually mapped by this Linux container process.
+        with Path(f"/proc/{child.pid}/exe").open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        yield address, digest
 
 
 def outcome(connection, command):
@@ -1053,6 +1060,8 @@ def main():
                     union_with_checks = union_with(addresses, client)
                     redact_checks = redact_cases(addresses, client)
                     sample_checks = sample_cases(addresses, client)
+                    metadata_checks = metadata_cases(addresses, client)
+                    gridfs_checks = gridfs_cases(addresses, client)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
@@ -2009,6 +2018,8 @@ def main():
                               "python_union_with_cases": union_with_checks,
                               "python_redact_cases": redact_checks,
                               "python_sample_cases": sample_checks,
+                              "python_metadata_cases": metadata_checks,
+                              "python_gridfs_cases": gridfs_checks,
                               "python_array_access_diagnostic_cases": array_diagnostic_checks,
                               "python_secondary_explain_error_cases": secondary_explain_error_checks,
                               "python_multikey_explain_cases": multikey_explain_checks,

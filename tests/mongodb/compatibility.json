@@ -4367,8 +4367,17 @@
       ]
     },
     "$meta": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/meta/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/projection/meta/",
+      "evidence": [
+        "crates/mako-mongodb/src/projection.rs",
+        "tests/mongodb/metadata_cases.py",
+        "crates/mako-mongodb/tests/fixtures/metadata.hex"
+      ],
+      "gaps": [
+        "Only randVal absence and selected field validation are covered for find.",
+        "Remaining metadata fields, nested projection paths, planner behavior and errors."
+      ]
     },
     "$slice": {
       "status": "partial",
@@ -5960,8 +5969,21 @@
       ]
     },
     "$meta": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/",
+      "evidence": [
+        "crates/mako-mongodb/src/expression_random.rs",
+        "crates/mako-mongodb/src/expression_value.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/metadata.hex",
+        "tests/mongodb/metadata_cases.py",
+        "tests/mongodb/smoke.mjs"
+      ],
+      "gaps": [
+        "Remaining metadata fields including recordId, indexKey, sortKey, text score, geospatial and search metadata.",
+        "Audit Stable API restrictions, parse and execution error ordering, all propagation paths, ranked accumulators, storage plans and distributed operations."
+      ]
     },
     "$millisecond": {
       "status": "partial",
@@ -8478,7 +8500,7 @@
         "tests/mongodb/smoke.mjs"
       ],
       "gaps": [
-        "First-stage random cursor optimization, metadata propagation for randVal, optimizer rewrites and explain.",
+        "First-stage random cursor optimization, complete randVal propagation, optimizer rewrites and explain.",
         "Audit large-input memory thresholds, spill errors, raw BSON, nested cache behavior and distributed sampling."
       ]
     },

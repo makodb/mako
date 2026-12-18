@@ -110,8 +110,6 @@ impl Sorting {
                 };
                 has_metadata = true;
                 signature.push((vec!["\0meta".into(), name.into()], false));
-                // None of the implemented source stages produces randVal.
-                // Its missing value compares equal for every input row.
                 continue;
             }
             let direction = crate::key::numeric_i64(direction)?.ok_or_else(|| {
@@ -188,7 +186,16 @@ impl Sorting {
     }
 
     pub fn key(&self, row: &Value) -> Result<Vec<Value>> {
-        self.key_from_row(row, false)
+        let mut keys = self.key_from_row(row, false)?;
+        if self.has_metadata {
+            for (index, (path, _)) in self.signature.iter().enumerate() {
+                if path[0] == "\0meta" {
+                    let key = row.rand_val().map_or(Bson::Null, Bson::Double);
+                    keys.insert(index, Value::from_bson(key)?);
+                }
+            }
+        }
+        Ok(keys)
     }
 
     fn key_from_row(&self, row: &Value, ranked: bool) -> Result<Vec<Value>> {
@@ -291,8 +298,7 @@ impl Sorting {
 
     fn compare(&self, left: &Record, right: &Record) -> Result<Ordering> {
         crate::session_cache::check_interrupt()?;
-        for ((left, right), (_, ascending)) in
-            left.key.iter().zip(&right.key).zip(&self.pattern.fields)
+        for ((left, right), (_, ascending)) in left.key.iter().zip(&right.key).zip(&self.signature)
         {
             let order = if self.encoded_keys {
                 let (Data::Scalar(Bson::Binary(left)), Data::Scalar(Bson::Binary(right))) =
@@ -368,7 +374,9 @@ impl Sorting {
     fn spill(&mut self) -> Result<()> {
         let shared = self.shared_spill
             || self.rows.iter().any(|record| {
-                record.row.has_missing_slots() || record.key.iter().any(Value::has_missing_slots)
+                record.row.rand_val().is_some()
+                    || record.row.has_missing_slots()
+                    || record.key.iter().any(Value::has_missing_slots)
             });
         let mut writer = Writer::new(shared, !self.shared_spill)?;
         for row in self.rows.drain(..) {
@@ -446,7 +454,7 @@ impl Sorting {
         Ok(())
     }
 
-    pub fn next(&mut self) -> Result<Option<Value>> {
+    fn next_record(&mut self) -> Result<Option<Record>> {
         crate::session_cache::check_interrupt()?;
         let record = match &mut self.output {
             Some(Output::Memory(rows)) => rows.pop_front().inspect(|row| self.bytes -= row.bytes),
@@ -456,7 +464,20 @@ impl Sorting {
         if record.is_some() {
             self.returned += 1;
         }
-        Ok(record.map(|record| record.row))
+        Ok(record)
+    }
+
+    pub fn next(&mut self) -> Result<Option<Value>> {
+        Ok(self.next_record()?.map(|record| record.row))
+    }
+
+    pub(super) fn next_sample(&mut self) -> Result<Option<Value>> {
+        Ok(self.next_record()?.map(|record| {
+            let Data::Scalar(Bson::Double(key)) = record.key[0].data() else {
+                unreachable!("sample keys are random doubles");
+            };
+            record.row.with_rand_val(Some(*key))
+        }))
     }
 
     pub fn use_shared_spill(&mut self, memory_limit: usize) {
@@ -656,6 +677,39 @@ impl Run {
 mod tests {
     use super::*;
     use bson::{doc, Regex};
+
+    #[test]
+    fn random_metadata_survives_resort_and_mixed_spill_runs() {
+        let mut sort = Sorting::parse(
+            &Bson::Document(doc! {
+                "rank": {"$meta": "randVal"}, "_id": 1
+            }),
+            true,
+        )
+        .unwrap();
+        sort.memory_limit = 350;
+        let original = Value::from_document(doc! {"_id": 1, "randVal": "user"}).unwrap();
+        for index in 0..16 {
+            let row = original
+                .clone()
+                .with_rand_val((index >= 4).then_some(f64::from(index) / 16.0));
+            sort.push(row).unwrap();
+        }
+        assert!(original.rand_val().is_none());
+        sort.finish().unwrap();
+        for index in (0..16).rev() {
+            let row = sort.next().unwrap().unwrap();
+            assert_eq!(
+                row.rand_val(),
+                (index >= 4).then_some(f64::from(index) / 16.0)
+            );
+            assert_eq!(
+                row.materialize(1024).unwrap(),
+                original.materialize(1024).unwrap()
+            );
+        }
+        assert!(sort.next().unwrap().is_none());
+    }
 
     #[test]
     fn merging_bson_and_shared_runs_preserves_missing_array_positions() {

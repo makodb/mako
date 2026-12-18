@@ -32,6 +32,56 @@ pub(super) fn evaluate() -> Result<Value> {
     Value::from_bson(Bson::Double(rand::random::<f64>()))
 }
 
+pub(super) fn metadata(value: &Bson, strict: bool) -> Result<Expression> {
+    let name = value.as_string_bytes().ok_or_else(|| {
+        Error::new(
+            17307,
+            "Location17307",
+            "$meta only supports string arguments",
+        )
+    })?;
+    match name {
+        b"randVal" => Ok(Expression::RandVal),
+        b"textScore" | b"indexKey" | b"searchScore" | b"searchHighlights" if strict => {
+            Err(Error::new(
+                323,
+                "APIStrictError",
+                format!(
+                    "Provided apiStrict is true with an unstable meta field \"{}\"",
+                    String::from_utf8_lossy(name)
+                ),
+            ))
+        }
+        b"textScore" => Err(Error::new(
+            40218,
+            "Location40218",
+            "query requires text score metadata, but it is not available",
+        )),
+        b"geoNearDistance" => Err(Error::new(
+            40218,
+            "Location40218",
+            "query requires $geoNear distance metadata, but it is not available",
+        )),
+        b"recordId"
+        | b"indexKey"
+        | b"sortKey"
+        | b"geoNearPoint"
+        | b"searchScore"
+        | b"searchHighlights"
+        | b"searchScoreDetails"
+        | b"searchSequenceToken"
+        | b"vectorSearchScore"
+        | b"score"
+        | b"scoreDetails"
+        | b"stream" => Err(Error::unsupported("requested metadata is not implemented")),
+        _ => Err(Error::from_bytes(
+            17308,
+            "Location17308",
+            [b"Unsupported $meta field: ".as_slice(), name].concat(),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

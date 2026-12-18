@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Small real-driver and durable-reopen checkpoint; no reference server needed."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,7 +29,7 @@ def main():
              "binary": Binary(b"\x00\xff", 128)}
     with tempfile.TemporaryDirectory(prefix="mongodb-smoke-") as temporary:
         data = Path(temporary) / "mako"
-        with (results / "server.log").open("w") as log, mako_server(binary, data, log) as address:
+        with (results / "server.log").open("w") as log, mako_server(binary, data, log) as (address, digest):
             for stable in (False, True):
                 options = {"server_api": ServerApi("1", strict=True)} if stable else {}
                 with client(address, **options) as connection:
@@ -59,7 +58,8 @@ def main():
                                   capture_output=True, text=True)
             node_result = json.loads(node.stdout)
             assert node_result == {"node_scenarios": 2}
-        with (results / "restart.log").open("w") as log, mako_server(binary, data, log) as address:
+        with (results / "restart.log").open("w") as log, mako_server(binary, data, log) as (address, reopened):
+            assert reopened == digest, "server build changed between runs"
             with client(address) as connection:
                 for stable in (False, True):
                     collection = connection.storage_smoke[f"python_{stable}"]
@@ -68,7 +68,7 @@ def main():
                 assert connection.storage_smoke.node_plain.count_documents({}) == 2
                 assert connection.storage_smoke.node_stable.count_documents({}) == 2
     result = {"python_scenarios": 2, **node_result, "durable_restart": True,
-              "binary_sha256": hashlib.file_digest(binary.open("rb"), "sha256").hexdigest()}
+              "binary_sha256": digest}
     record.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result), flush=True)
 

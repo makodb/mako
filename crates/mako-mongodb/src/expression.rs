@@ -146,6 +146,7 @@ pub(crate) enum Expression {
     Inspect(inspection::Operator, Box<Expression>),
     HashedIndex(Box<Expression>),
     Random,
+    RandVal,
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
     Accumulator(accumulators::Function),
@@ -243,7 +244,7 @@ impl Expression {
             | Self::Cast(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
-            Self::HashedIndex(_) | Self::Random => true,
+            Self::HashedIndex(_) | Self::Random | Self::RandVal => true,
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
@@ -476,7 +477,11 @@ impl Expression {
             Self::Strings(function) => function.is_constant(),
             Self::StringPositions(function) => function.is_constant(),
             Self::Trim(function) => function.is_constant(),
-            Self::Replace(_) | Self::Regex(_) | Self::HashedIndex(_) | Self::Random => false,
+            Self::Replace(_)
+            | Self::Regex(_)
+            | Self::HashedIndex(_)
+            | Self::Random
+            | Self::RandVal => false,
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
@@ -650,6 +655,7 @@ impl Expression {
                             Self::ArrayFunction(arrays::Function::parse(operator, value, context)?),
                         ),
                         "$rand" => random::parse(value),
+                        "$meta" => random::metadata(value, context.api_strict()),
                         "$toHashedIndexKey" => {
                             Ok(Self::HashedIndex(Box::new(Self::parse(value, context)?)))
                         }
@@ -756,6 +762,11 @@ impl Expression {
             Self::DateTrunc(function) => Some(function.evaluate(root)?),
             Self::HashedIndex(operand) => Some(hashed_index::evaluate(operand.eval(root, None)?)?),
             Self::Random => Some(random::evaluate()?),
+            Self::RandVal => root
+                .root
+                .rand_val()
+                .map(|v| Value::from_bson(Bson::Double(v)))
+                .transpose()?,
             Self::Rounding(function) => Some(function.evaluate(root)?),
             Self::Quantile(quantile) => quantile.evaluate(root)?,
             Self::ArrayFunction(function) => function.evaluate(root)?,

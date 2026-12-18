@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-two aggregate stages, including `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 151 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-two aggregate stages, including `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support; aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented; remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -233,6 +233,35 @@ including 113 sample cases. All four driver smoke scenarios and reopen passed.
 The inventory tracks 22 partial stages and 25 pending. A random storage
 cursor for small first-stage samples, random metadata, optimizer behavior
 and distributed sampling remain open.
+
+## Random metadata and cross-driver GridFS checkpoint
+
+The sample sort key now travels as document metadata. An explicit
+`{ $meta: "randVal" }` expression reads it, and an ordinary BSON field of
+the same name stays independent. Regression tests cover sorting by the
+metadata, retaining it across shared and spilled rows, projections, root
+replacement, unwind, redaction, lookup and group boundaries. The 32-case
+MongoDB 8.0.38 fixture has SHA-256
+`acdfa59b166d9c4f75f882a0e23f81cc66e72c60dbe044a20398f089c003bd87`.
+Eight additional live cases check generated double values, order and
+equality as rows move through the pipeline. Other metadata types, ranked
+accumulators and full propagation and error audits remain open.
+
+`compare gridfs_cases` exercises ten payload sizes in ordinary and strict
+Stable API modes. PyMongo uploads and Node reads the original bytes, then
+Node uploads reversed bytes and PyMongo verifies them. The checks include
+range reads, metadata, chunk indexes, abort, rename and deletion. This uses
+driver GridFS APIs. The legacy `filemd5` command remains pending.
+
+Formatting, 460 native tests and strict Clippy passed. The final combined
+run passed 6,892 live comparisons against 8.0.38, four driver smoke
+scenarios and durable reopen. The live and restart runners verified the
+same running executable with SHA-256
+`c085dc1e04e401d41389d1b7bf07226a1c8fa4f56ef35885c67c42003a298e59`.
+The live suites covered GridFS, metadata, sampling, union, redaction,
+documents, facets, lookup and sorting. Full milestone validation remains
+pending. The inventory has four partial projection operators and 152
+partial expressions, with one expression pending.
 
 ## References
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Run selected live PyMongo comparisons in disposable local databases."""
+"""Run selected live driver comparisons in disposable local databases."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,14 +8,16 @@ import socket
 import subprocess
 import tempfile
 
-from integration import (client, documents_source_cases, facet_stage_cases, index_merge_explain,
-                         lookup_envelopes, lookup_pipelines, mako_server, process, redact_cases,
-                         sample_cases, union_with, wait_ready)
+from integration import (aggregate_sort_cases, client, documents_source_cases, facet_stage_cases,
+                         gridfs_cases, index_merge_explain, lookup_envelopes, lookup_pipelines,
+                         mako_server, metadata_cases, process, redact_cases, sample_cases,
+                         union_with, wait_ready)
 
 
 SUITES = {suite.__name__: suite for suite in (
-    documents_source_cases, facet_stage_cases, index_merge_explain, lookup_envelopes,
-    lookup_pipelines, redact_cases, sample_cases, union_with,
+    aggregate_sort_cases, documents_source_cases, facet_stage_cases, gridfs_cases,
+    index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
+    sample_cases, union_with,
 )}
 
 
@@ -47,14 +48,12 @@ def main():
                 wait_ready(reference, child)
                 with client(reference) as connection:
                     version = connection.server_info()["version"]
-                with mako_server(binary, Path(temporary) / "mako", mako_log) as address:
+                with mako_server(binary, Path(temporary) / "mako", mako_log) as (address, digest):
                     for name in dict.fromkeys(args.suites):
                         counts[name] = SUITES[name]([address, reference], client)
                         if not counts[name]:
                             raise AssertionError(f"{name} ran no checks")
                         print(f"{name} passed {counts[name]} comparisons", flush=True)
-    with binary.open("rb") as file:
-        digest = hashlib.file_digest(file, "sha256").hexdigest()
     result = {"reference_version": version, "binary_sha256": digest, "checks": counts}
     record.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result), flush=True)

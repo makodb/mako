@@ -102,6 +102,7 @@ impl Expression {
             Self::Compare(operator, values, _) => nary(operator.name(), values.as_slice())?,
             Self::Inspect(operator, value) => unary(operator.name(), value)?,
             Self::Random => object([("$rand", Value::object(Vec::new()))]),
+            Self::RandVal => object([("$meta", string("randVal")?)]),
             Self::HashedIndex(value) => {
                 object([("$toHashedIndexKey", value.serialize_for_plan()?)])
             }

@@ -209,6 +209,7 @@ impl Expression {
             | Self::MissingSearchMetadata(_)
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot
+            | Self::RandVal
             | Self::Random => (),
             Self::Array { values, .. } | Self::Slice(values) => {
                 for value in values {
