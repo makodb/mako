@@ -1,8 +1,9 @@
-//! Warehouse engine-handle selection, shared by the production FFI and Verus.
+//! Warehouse engine-handle selection, shared by the runtime and Verus.
 //!
-//! Handles are non-owning tokens supplied by the legacy engine opener. The FFI
-//! reads cached handles under a directory read lock; misses hold its write lock
-//! across recheck/open/register. Indexes live until engine shutdown.
+//! Handles are non-owning tokens supplied by the legacy engine opener. The
+//! runtime (`runtime.rs`) reads cached handles under a directory read lock;
+//! misses hold its write lock across recheck/open/register. Indexes live until
+//! engine shutdown.
 //! Local bytes are keyed by the physical participant, not just
 //! the warehouse. Proxies belong to the originating participant and are never
 //! entered in the engine's reverse physical-binding index. A proxy can follow
@@ -26,7 +27,7 @@ pub struct HandleKey {
 pub struct Selection {
     pub key: HandleKey,
     pub grant: Grant,
-    /// Zero asks the FFI to call the registered engine opener, not a fallback.
+    /// Zero asks the runtime to call the registered engine opener, not a fallback.
     pub handle: usize,
 }
 

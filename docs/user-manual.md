@@ -1,5 +1,14 @@
 # Mako User Manual
 
+> Out-of-date document. Large parts of this manual describe the retired C++
+> application: `dbtest`, `simpleTransaction`, `simpleTransactionRep`, Paxos and
+> the `make` build. Their sources and the `Makefile` are no longer in the tree.
+> `mako_bench` still parses many of the `dbtest` flags listed below; see
+> `mako_bench --help`. Where a passage below disagrees with this notice, the
+> passage is out of date. For the native Rust build and programs, see the
+> [repository README](../README.md), the
+> [development guide](developer/development.md) and [the book](mako-book.md).
+
 ## Table of Contents
 
 1. [What This Manual Covers](#what-this-manual-covers)
@@ -21,7 +30,8 @@
 
 ## What This Manual Covers
 
-This manual is a code-verified guide for running the current Mako repository.
+This manual was written for the C++ application, which is retired. It has not
+been fully reconciled with the native Rust tree.
 
 It was produced by reconciling the `docs/` folder with the implementation in:
 - `src/mako/`
@@ -36,7 +46,7 @@ It intentionally avoids treating roadmap/plan docs as already-shipped behavior.
 Implemented and usable today:
 - Local transaction tests (`simpleTransaction`)
 - Raft replication, the supported, tested and default engine, via runtime flag (`--replication=raft`) and `make mako-raft`
-- Paxos replication: **deprecated**. It is still built, but no test covers it any more and it runs only when a run selects it explicitly; a replicated run that names no type gets Raft (`src/deptran/paxos/DEPRECATED.md`)
+- Paxos replication: **removed**. It is no longer built: `src/deptran/paxos` is not in the tree, and `mako_bench` accepts only `--replication=raft`
 - Multi-shard execution, including single-process multi-shard mode (`--local-shards`)
 - CPU throttling flags in `dbtest` (`--cpu-limit`, `--throttle-cycle`)
 - RocksDB persistence path in replicated leader mode
@@ -288,7 +298,7 @@ owners. Use the same storage engine on every migration peer. For TPC-C, each
 owner opens the eleven governed tables for every warehouse before loading.
 The per-owner selector limit allows up to 18 warehouses across the cluster.
 Applications that use raw-key tables register each participating owner's
-physical index before bootstrap. C++ remains the default storage engine.
+physical index before bootstrap.
 See [Rust STO](architecture/rust-sto.md) for qualification status.
 
 The original Silo/NDB transaction engine is retired. `SiloRuntime` remains
@@ -379,8 +389,7 @@ Main commands:
 Notes:
 - `./docker_build.sh build` supports incremental rebuilds: it reuses a compatible `build_docker` cache and skips CMake reconfigure unless cache is missing/incompatible.
 - Docker build flows now persist Cargo registry/git caches in workspace directory `.cargo-docker` (`CARGO_HOME=/workspace/.cargo-docker`) so repeated `build`/`test`/`ci` runs do not re-download crates each time.
-- `./docker_build.sh build` compiles core runtime binaries: `dbtest`, `simpleTransaction`, `simpleTransactionRep`, and `continuousTransactions`.
-- It also compiles RocksDB quick-test binaries used by `ci-quick rocksdbTests`: `test_rocksdb_persistence`, `test_callback_demo`, `test_ordered_callbacks`, `test_partitioned_queues`, and `test_stress_partitioned_queues`.
+- `./docker_build.sh build` runs `ci/native_rust.sh compile`, which builds the native programs `mako_node`, `mako_manager`, `mako_bench`, `mako_transactions`, `mako_redis`, `mako_client` and `mako_admin`.
 - If you open `shell`/`create`/`enter`/`compose-up` before running `build`, in-container `BUILD_DIR=build_docker ./ci/ci.sh ...` commands can fail due to missing binaries.
   Run `./docker_build.sh build` first (or use `./docker_build.sh ci <test>` which builds and runs in one step).
 - `./docker_build.sh test` performs a focused Docker smoke test.

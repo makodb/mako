@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "c5a65510199e7833368b3f99b3ea716a0da15388b3420dca2d92ee85c0762b74",
+  "source_sha256": "33ab85487b5916658e01e51b08666c78355539d8fb8a0d54960a8b06309d3d48",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -97,14 +97,14 @@
     "mako-runtime": {
       "path": "crates/mako-runtime",
       "kind": "cargo",
-      "source": 21867,
-      "tests": 21302,
+      "source": 21871,
+      "tests": 21337,
       "proofs": 0,
       "auxiliary": 441,
       "generated": 0,
       "files": 132,
-      "lines": 44200,
-      "nloc": 43610,
+      "lines": 44240,
+      "nloc": 43649,
       "pub_hits": 378,
       "out": [
         "mako-sharding",
@@ -129,15 +129,15 @@
     "mako-sharding": {
       "path": "src/cluster",
       "kind": "cargo",
-      "source": 17466,
-      "tests": 2228,
+      "source": 16009,
+      "tests": 2608,
       "proofs": 13041,
       "auxiliary": 106,
       "generated": 0,
-      "files": 91,
-      "lines": 33708,
-      "nloc": 32841,
-      "pub_hits": 1089,
+      "files": 89,
+      "lines": 32614,
+      "nloc": 31764,
+      "pub_hits": 1020,
       "out": [],
       "in": [
         "mako-runtime"
@@ -369,13 +369,13 @@
       "path": "src/masstree",
       "kind": "support",
       "source": 24931,
-      "tests": 7983,
+      "tests": 7989,
       "proofs": 0,
       "auxiliary": 1023,
       "generated": 0,
       "files": 98,
-      "lines": 37974,
-      "nloc": 33937,
+      "lines": 37980,
+      "nloc": 33943,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -504,11 +504,11 @@
       "source": 0,
       "tests": 1483,
       "proofs": 0,
-      "auxiliary": 25503,
+      "auxiliary": 24563,
       "generated": 0,
-      "files": 271,
-      "lines": 29583,
-      "nloc": 26986,
+      "files": 254,
+      "lines": 28528,
+      "nloc": 26046,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -2810,70 +2810,6 @@
       "reason": "documentation/archived source copies"
     },
     {
-      "path": "third-party/lz4/Makefile",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/bench.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/bench.h",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/cmake/CMakeLists.txt",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/cmake/pack/CMakeLists.txt",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/fullbench.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/fuzzer.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4.h",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4_encoder.h",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4c.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4hc.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4hc.h",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/lz4hc_encoder.h",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/xxhash.c",
-      "reason": "external/vendored source"
-    },
-    {
-      "path": "third-party/lz4/xxhash.h",
-      "reason": "external/vendored source"
-    },
-    {
       "path": "third-party/rocksdb-rust/src/backup.rs",
       "reason": "external/vendored source"
     },
@@ -3299,7 +3235,7 @@
     {"path": "crates/mako-runtime/src/lib.rs", "component": "mako-runtime", "category": "source", "lines": 64, "nloc": 64, "pub_hits": 23},
     {"path": "crates/mako-runtime/src/local_call.rs", "component": "mako-runtime", "category": "source", "lines": 319, "nloc": 306, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/log/materialization.rs", "component": "mako-runtime", "category": "source", "lines": 171, "nloc": 170, "pub_hits": 4},
-    {"path": "crates/mako-runtime/src/log.rs", "component": "mako-runtime", "category": "source", "lines": 1079, "nloc": 1064, "pub_hits": 16},
+    {"path": "crates/mako-runtime/src/log.rs", "component": "mako-runtime", "category": "source", "lines": 1083, "nloc": 1068, "pub_hits": 16},
     {"path": "crates/mako-runtime/src/manager/inspection.rs", "component": "mako-runtime", "category": "source", "lines": 119, "nloc": 117, "pub_hits": 8},
     {"path": "crates/mako-runtime/src/manager/log.rs", "component": "mako-runtime", "category": "source", "lines": 565, "nloc": 563, "pub_hits": 10},
     {"path": "crates/mako-runtime/src/manager/operations.rs", "component": "mako-runtime", "category": "source", "lines": 79, "nloc": 78, "pub_hits": 3},
@@ -3353,7 +3289,7 @@
     {"path": "crates/mako-runtime/tests/process.rs", "component": "mako-runtime", "category": "tests", "lines": 601, "nloc": 595, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/reopen.rs", "component": "mako-runtime", "category": "tests", "lines": 164, "nloc": 164, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/replication.rs", "component": "mako-runtime", "category": "tests", "lines": 7, "nloc": 7, "pub_hits": 0},
-    {"path": "crates/mako-runtime/tests/rocks_local.rs", "component": "mako-runtime", "category": "tests", "lines": 307, "nloc": 303, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/rocks_local.rs", "component": "mako-runtime", "category": "tests", "lines": 343, "nloc": 338, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/rocks_replication.rs", "component": "mako-runtime", "category": "tests", "lines": 12, "nloc": 12, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/checkpoint_managed.rs", "component": "mako-runtime", "category": "tests", "lines": 250, "nloc": 246, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/gateway_contract.rs", "component": "mako-runtime", "category": "tests", "lines": 96, "nloc": 94, "pub_hits": 0},
@@ -3702,7 +3638,7 @@
     {"path": "scripts/ci/test_test_inventory.py", "component": "repository-tooling", "category": "tests", "lines": 29, "nloc": 25, "pub_hits": 0},
     {"path": "scripts/ci/test_weekly_performance.py", "component": "repository-tooling", "category": "tests", "lines": 17, "nloc": 15, "pub_hits": 0},
     {"path": "scripts/ci/weekly_performance.py", "component": "repository-tooling", "category": "auxiliary", "lines": 104, "nloc": 97, "pub_hits": 0},
-    {"path": "scripts/component_inventory.py", "component": "repository-tooling", "category": "auxiliary", "lines": 273, "nloc": 253, "pub_hits": 0},
+    {"path": "scripts/component_inventory.py", "component": "repository-tooling", "category": "auxiliary", "lines": 274, "nloc": 254, "pub_hits": 0},
     {"path": "scripts/csv_order_by_experiement_id.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 6, "nloc": 6, "pub_hits": 0},
     {"path": "scripts/del_latency.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 1, "nloc": 1, "pub_hits": 0},
     {"path": "scripts/deptran_gdb.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 23, "nloc": 17, "pub_hits": 0},
@@ -4017,19 +3953,17 @@
     {"path": "src/cluster/epoch_admission_tests.rs", "component": "mako-sharding", "category": "tests", "lines": 126, "nloc": 119, "pub_hits": 0},
     {"path": "src/cluster/examples/durable_recovery.rs", "component": "mako-sharding", "category": "auxiliary", "lines": 109, "nloc": 106, "pub_hits": 0},
     {"path": "src/cluster/execution_refinement.rs", "component": "mako-sharding", "category": "proofs", "lines": 487, "nloc": 473, "pub_hits": 0},
-    {"path": "src/cluster/ffi.rs", "component": "mako-sharding", "category": "source", "lines": 593, "nloc": 582, "pub_hits": 40},
-    {"path": "src/cluster/full_scan.rs", "component": "mako-sharding", "category": "source", "lines": 670, "nloc": 666, "pub_hits": 16},
+    {"path": "src/cluster/full_scan.rs", "component": "mako-sharding", "category": "tests", "lines": 382, "nloc": 380, "pub_hits": 0},
     {"path": "src/cluster/full_scan_core.rs", "component": "mako-sharding", "category": "source", "lines": 1102, "nloc": 1092, "pub_hits": 74},
     {"path": "src/cluster/full_scan_proofs.rs", "component": "mako-sharding", "category": "proofs", "lines": 1496, "nloc": 1448, "pub_hits": 0},
     {"path": "src/cluster/gateway.rs", "component": "mako-sharding", "category": "source", "lines": 691, "nloc": 683, "pub_hits": 57},
-    {"path": "src/cluster/gateway_ffi.rs", "component": "mako-sharding", "category": "source", "lines": 204, "nloc": 200, "pub_hits": 8},
     {"path": "src/cluster/ghost_log.rs", "component": "mako-sharding", "category": "proofs", "lines": 241, "nloc": 231, "pub_hits": 0},
     {"path": "src/cluster/ghost_log_proofs.rs", "component": "mako-sharding", "category": "proofs", "lines": 260, "nloc": 242, "pub_hits": 0},
-    {"path": "src/cluster/host.rs", "component": "mako-sharding", "category": "source", "lines": 200, "nloc": 198, "pub_hits": 32},
+    {"path": "src/cluster/host.rs", "component": "mako-sharding", "category": "source", "lines": 193, "nloc": 191, "pub_hits": 30},
     {"path": "src/cluster/lease_composition_proofs.rs", "component": "mako-sharding", "category": "proofs", "lines": 324, "nloc": 313, "pub_hits": 0},
     {"path": "src/cluster/leases.rs", "component": "mako-sharding", "category": "source", "lines": 1095, "nloc": 1018, "pub_hits": 60},
     {"path": "src/cluster/leases_proofs.rs", "component": "mako-sharding", "category": "proofs", "lines": 399, "nloc": 369, "pub_hits": 0},
-    {"path": "src/cluster/lib.rs", "component": "mako-sharding", "category": "source", "lines": 148, "nloc": 143, "pub_hits": 65},
+    {"path": "src/cluster/lib.rs", "component": "mako-sharding", "category": "source", "lines": 145, "nloc": 140, "pub_hits": 62},
     {"path": "src/cluster/manager.rs", "component": "mako-sharding", "category": "source", "lines": 680, "nloc": 678, "pub_hits": 10},
     {"path": "src/cluster/metadata.rs", "component": "mako-sharding", "category": "source", "lines": 185, "nloc": 180, "pub_hits": 9},
     {"path": "src/cluster/metadata_coordinator.rs", "component": "mako-sharding", "category": "source", "lines": 229, "nloc": 215, "pub_hits": 6},
@@ -4078,7 +4012,7 @@
     {"path": "src/cluster/transfer_proofs.rs", "component": "mako-sharding", "category": "proofs", "lines": 219, "nloc": 213, "pub_hits": 0},
     {"path": "src/cluster/transfer_tests.rs", "component": "mako-sharding", "category": "tests", "lines": 264, "nloc": 255, "pub_hits": 0},
     {"path": "src/cluster/types.rs", "component": "mako-sharding", "category": "source", "lines": 105, "nloc": 88, "pub_hits": 15},
-    {"path": "src/cluster/warehouse.rs", "component": "mako-sharding", "category": "source", "lines": 247, "nloc": 226, "pub_hits": 16},
+    {"path": "src/cluster/warehouse.rs", "component": "mako-sharding", "category": "source", "lines": 248, "nloc": 227, "pub_hits": 16},
     {"path": "src/cluster/wire.rs", "component": "mako-sharding", "category": "source", "lines": 232, "nloc": 227, "pub_hits": 37},
     {"path": "src/deptran/raft/core/src/append_refinement.rs", "component": "raft-core", "category": "proofs", "lines": 116, "nloc": 111, "pub_hits": 0},
     {"path": "src/deptran/raft/core/src/append_scan.rs", "component": "raft-core", "category": "source", "lines": 122, "nloc": 121, "pub_hits": 1},
@@ -4220,28 +4154,11 @@
     {"path": "src/mako/pxqueue.h", "component": "native-storage-support", "category": "source", "lines": 354, "nloc": 315, "pub_hits": 0},
     {"path": "src/mako/rcu.cc", "component": "native-storage-support", "category": "source", "lines": 489, "nloc": 452, "pub_hits": 0},
     {"path": "src/mako/rcu.h", "component": "native-storage-support", "category": "source", "lines": 433, "nloc": 362, "pub_hits": 0},
-    {"path": "src/mako/results/batch.py", "component": "repository-tooling", "category": "auxiliary", "lines": 31, "nloc": 28, "pub_hits": 0},
-    {"path": "src/mako/results/calb.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/calc.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/cald.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/cale.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/extractor.py", "component": "repository-tooling", "category": "auxiliary", "lines": 198, "nloc": 163, "pub_hits": 0},
-    {"path": "src/mako/results/osdi/tpcc-failures-4/extractor.py", "component": "repository-tooling", "category": "auxiliary", "lines": 197, "nloc": 162, "pub_hits": 0},
-    {"path": "src/mako/results/sosp/cala.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/sosp/calb.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/sosp/calc.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/sosp/cald.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/results/sosp/cale.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
     {"path": "src/mako/runtime/thread_registration.cc", "component": "native-storage-support", "category": "source", "lines": 31, "nloc": 28, "pub_hits": 0},
     {"path": "src/mako/runtime/thread_registration.hh", "component": "native-storage-support", "category": "source", "lines": 10, "nloc": 8, "pub_hits": 0},
     {"path": "src/mako/silo_runtime.cc", "component": "native-storage-support", "category": "source", "lines": 508, "nloc": 439, "pub_hits": 0},
     {"path": "src/mako/silo_runtime.h", "component": "native-storage-support", "category": "source", "lines": 289, "nloc": 242, "pub_hits": 0},
     {"path": "src/mako/silo_small_vector.h", "component": "native-storage-support", "category": "source", "lines": 669, "nloc": 574, "pub_hits": 0},
-    {"path": "src/mako/sosp/cala.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/sosp/calb.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/sosp/calc.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/sosp/cald.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
-    {"path": "src/mako/sosp/cale.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 45, "nloc": 42, "pub_hits": 0},
     {"path": "src/mako/spinlock.h", "component": "native-storage-support", "category": "source", "lines": 95, "nloc": 85, "pub_hits": 0},
     {"path": "src/mako/static_vector.h", "component": "native-storage-support", "category": "source", "lines": 407, "nloc": 339, "pub_hits": 0},
     {"path": "src/mako/storage/mtree_abi.cc", "component": "native-storage-support", "category": "source", "lines": 2804, "nloc": 2571, "pub_hits": 0},
@@ -4339,7 +4256,7 @@
     {"path": "src/masstree/tests/test_masstree_layered.cc", "component": "native-masstree", "category": "tests", "lines": 242, "nloc": 217, "pub_hits": 0},
     {"path": "src/masstree/tests/test_masstree_linearizability.cc", "component": "native-masstree", "category": "tests", "lines": 299, "nloc": 259, "pub_hits": 0},
     {"path": "src/masstree/tests/test_masstree_memory.cc", "component": "native-masstree", "category": "tests", "lines": 154, "nloc": 136, "pub_hits": 0},
-    {"path": "src/masstree/tests/test_masstree_multi_instance.cc", "component": "native-masstree", "category": "tests", "lines": 858, "nloc": 745, "pub_hits": 0},
+    {"path": "src/masstree/tests/test_masstree_multi_instance.cc", "component": "native-masstree", "category": "tests", "lines": 864, "nloc": 751, "pub_hits": 0},
     {"path": "src/masstree/tests/test_masstree_property.cc", "component": "native-masstree", "category": "tests", "lines": 241, "nloc": 208, "pub_hits": 0},
     {"path": "src/masstree/tests/test_masstree_soak.cc", "component": "native-masstree", "category": "tests", "lines": 173, "nloc": 151, "pub_hits": 0},
     {"path": "src/masstree/tests/test_std.h", "component": "native-masstree", "category": "tests", "lines": 17, "nloc": 16, "pub_hits": 0},

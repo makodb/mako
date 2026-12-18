@@ -590,6 +590,62 @@ these existing components while preserving the current application contracts.
   Nested storage documentation now describes the native application and
   current test targets. Stale comments about a C++ Raft/Paxos identity mirror
   were removed; the Raft protocol and SRPC regression logic are unchanged.
++ 2026-12-12, after completion: the sharding crate's C export layer is
+  removed. `mako-sharding` exported 57 C functions for the retired C++ host:
+  38 in `src/cluster/ffi.rs`, 6 in `gateway_ffi.rs` and 13 in a private module
+  of `full_scan.rs`. No source in the tree called them and none of the seven
+  programs contained the symbols. The two files, that module, the `staticlib`
+  crate type and `host::AdminRpc`/`admin_call` are gone. `full_scan.rs` keeps
+  its page-draining helper and ten scenarios and is compiled only for tests.
+  Verus therefore no longer compiles it; it held no verified item.
+  Logs are in `~/mako-archive/cleanup-round-2-evidence-20261212/`. All runs
+  used the build container on a host with a load of 26 to 47.
+  - `ci/upper.sh --cpus 32` passed on the base tree and on the final tree
+    with the same numbers: 29 sharding scenarios, 87 negative controls
+    rejected, and 1654 verified with 0 errors for production sharding. The
+    floor is 1654, so there is no slack. In the four-CPU form the gate ran
+    out of its 300 s deadline on this host, on the base tree and after the
+    change, at the same control; that form has no local pass. The hosted
+    four-CPU job took 180 s on `5f36c3724` and 213 s on `ad12db5ee`, which
+    have the base tree's sharding sources.
+  - `scripts/native_sharding_proof_sources.py` reaches 126 files; it reached
+    128 before.
+  - `mako-sharding` tests on the final tree: 62 in the default profile (69
+    before) and 24 in the protocol profile (24 before).
+  - Seven tests went with the code. Six tested the thread-local read cache
+    behind the C read handle (`ffi::read_cache_tests`). Their
+    `AdmissionSnapshot` assertions remain covered by
+    `src/cluster/epoch_admission_tests.rs` and by
+    `crates/mako-runtime/tests/migration.rs`, with one exception: no test
+    checks on a real `Node` that stop or a metadata fence refuses a new
+    `admission_view` while a held view stays usable. The deleted test checked
+    that against a mock. The seventh tested the C gateway request struct
+    (wire version 2; an unknown route must carry `NO_SNAPSHOT`); the Rust
+    gateway path builds the request directly and has no such struct.
+  - Two guards existed only in the C wrappers and had no test: the budget
+    check and error latch of `mako_scan_page_observe_max`, and the rejection
+    of a finished scan in `mako_full_scan_request`. The Rust runtime does
+    not use `Maximum`, and its client loop stops when the driver reports
+    done.
+  - The gates below ran after the removal and before the last two edits to
+    `src/cluster`, which changed one comment line each in `host.rs` and
+    `warehouse.rs`. `ci/native_rust.sh proofs`, `compile`, `quality`,
+    `workloads` and `audit` passed; `audit` needs the build directory inside
+    the checkout. `runtime` passed on the third run. Run 1 failed in
+    `admin::tests::lost_reply_never_reports_clean_abort_or_rebases`, which
+    has a 5 ms wall-clock deadline. Run 2 failed in
+    `replicated_shards_run_transaction_example` with "no healthy leader".
+    Neither path is touched by the change. These gates have no base run.
+    A deliberate compile error in `src/cluster/lib.rs` failed the compile
+    gate, so the builds were not stale.
+  - Not run locally: `components`, `storage`, `masstree_tx`, the full
+    `ci/replication.sh`, `srpc`, Miri, the Raft proofs, the sanitizer
+    workflow and `scripts/qualify_manager.py`.
+  - Left in place: `epoch_admission::complete_request`, which nothing calls
+    but which a negative control mutates, and public items that now have
+    callers only in tests or none (`Runtime::enabled`, `catalog_tpcc`,
+    `raw_proxy`, `route`, `replication_replay`, `warehouse_local`,
+    `Catalog::by_name`, `Node::quiesce`).
 
 ## Completion evidence
 

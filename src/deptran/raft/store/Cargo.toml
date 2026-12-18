@@ -4,8 +4,10 @@
 #
 # std only (no `rusty`, no kernel) except the RocksDB base behind the
 # `rocksdb` feature, which uses the maintained rocksdb crate; its tests are plain
-# `cargo test` either way. The shell (shell/disk.rs) supplies the payload
-# codec; everything here is generic over the payload type.
+# `cargo test` either way. The host (crates/raft-host/src/wire.rs) supplies the
+# payload codec. Records, the saved state, the record queue, the flusher and
+# open_store are generic over the payload type; the RocksDB journal stores the
+# encoded bytes.
 [package]
 name = "raft-store"
 version = "0.0.0"

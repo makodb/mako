@@ -44,8 +44,9 @@ pub mod warehouse;
 pub mod gateway;
 #[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod full_scan_core;
-#[cfg(any(feature = "protocol", verus_keep_ghost))]
-pub mod full_scan;
+// Unit scenarios over full_scan_core: tests only, never compiled by Verus.
+#[cfg(all(test, feature = "protocol", not(verus_keep_ghost)))]
+mod full_scan;
 #[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_kv;
 #[cfg(any(feature = "protocol", verus_keep_ghost))]
@@ -80,10 +81,6 @@ pub mod wire;
 pub mod runtime;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod manager;
-#[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
-pub mod ffi;
-#[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
-pub mod gateway_ffi;
 
 #[cfg(verus_keep_ghost)]
 #[path = "../../tla/mako/src/sharding_partition.rs"]

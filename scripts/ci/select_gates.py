@@ -31,9 +31,9 @@ def select(paths, event='pull_request'):
             gates['upper']=gates['extended']=True
         elif path.startswith(CONTRACTS):
             for name in ('upper','components','masstree_tx','replication','srpc','integration'): gates[name]=True
-        elif path.startswith(('src/cluster/runtime', 'src/cluster/host', 'src/cluster/ffi',
+        elif path.startswith(('src/cluster/runtime', 'src/cluster/host',
                               'src/cluster/wire', 'src/cluster/metadata', 'src/cluster/rocks_metadata',
-                              'src/cluster/gateway_ffi', 'src/cluster/lib.rs', 'src/cluster/Cargo.')):
+                              'src/cluster/lib.rs', 'src/cluster/Cargo.')):
             gates['upper']=gates['integration']=True
         elif path in ('scripts/upper_check.py', 'scripts/upper_protocol_proof.py'):
             gates['upper']=gates['raft_proofs']=True

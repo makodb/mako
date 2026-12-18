@@ -21,19 +21,19 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 28,121 | 48,848 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 31,039 | 64,015 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 31,043 | 64,054 |
 | RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,597 | 4,294 |
 | Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 8,452 | 44,317 |
-| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 18,360 | 33,735 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 16,903 | 32,658 |
 | Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
-| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,061 |
+| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,067 |
 | RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,702 | 79,126 |
-| **Total** | | 188,654 | 418,693 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,702 | 78,186 |
+| **Total** | | 187,201 | 416,721 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -224,8 +224,10 @@ local/integration suite; performance measurement stays weekly/manual.
 ## Supported storage paths
 
 Keep the distributed RocksDB transaction path, with optional Masstree acceleration.
-Both modes use the common OCC + 2PC protocol and local/Raft journal. Masstree
-checkpoints rows into RocksDB; recovery replays the committed gap from the log.
+Both modes use the common OCC + 2PC protocol and local/Raft journal. With
+Masstree, transactions run on a full in-memory committed image. Committed
+effects reach RocksDB in bounded batches, not only at checkpoints. Recovery
+replays the committed gap from the log.
 
 The standalone `mako-cache` and `mrx` engines, cache-only `mako-engine*` facades,
 `mrxdb` C API, `mtx` ABI, cache-only clock sequence, tools and CI entry points

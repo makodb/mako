@@ -52,8 +52,11 @@ third-party code. The dependency audit checks what executables actually link.
 
 The obsolete C++ launcher scripts have been removed. Familiar supported
 `examples/test_*.sh` entry points dispatch to `examples/run_native.py`.
-Historical result processors and data remain for reading old experiments;
-they do not start a supported application.
+Some historical result processors and data remain for reading old experiments
+(`src/mako/benchmarks`, `src/mako/plot.py`, `scripts/legacy/results_processor.py`);
+they do not start a supported application. The OSDI and SOSP run logs that
+were under `src/mako/results` and `src/mako/sosp` are kept in history at
+`f7183cf72`; see [`src/mako/README.md`](../../src/mako/README.md).
 
 ## Audit and test boundaries
 
