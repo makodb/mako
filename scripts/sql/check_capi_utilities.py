@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare sleep and reallocation through public C APIs without opening a DB."""
+"""Compare sleep, reallocation and private database images through public C APIs."""
 
 import argparse
 import ctypes
@@ -64,8 +64,9 @@ def main():
     fixtures = {
         "memory": frontend / "bindings/c/tests/sqlite3_memory_tests.c",
         "sleep": ROOT / "sql/mako-sql-capi/tests/c_sleep.c",
+        "image": ROOT / "sql/mako-sql-capi/tests/c_deserialize.c",
     }
-    paths = [pin_path, source, Path(__file__), *libraries.values(), *fixtures.values()]
+    paths = [pin_path, source, sqlite / "sqlite3", Path(__file__), *libraries.values(), *fixtures.values()]
     paths.extend(header / "sqlite3.h" for header in headers.values())
     inputs = {str(path): sha(path) for path in paths}
     output = args.output.resolve()
@@ -94,11 +95,18 @@ def main():
                        'int (*sleep_ms)(int) = sqlite3_sleep;\n'
                        'void *(*resize)(void *, int) = sqlite3_realloc;\n'
                        'void *(*resize64)(void *, sqlite3_uint64) = sqlite3_realloc64;\n')
+        image = output / "source.db"
+        run("create-image", [str(sqlite / "sqlite3"), str(image),
+            "CREATE TABLE t(x); INSERT INTO t VALUES(7); CREATE INDEX by_x ON t(x)"])
+        inputs[str(image)] = sha(image)
         for header_name, header in headers.items():
             for language, compiler, standard in [("c", args.cc, "c11"), ("c++", args.cxx, "c++17")]:
                 run(header_name + "-" + language + "-abi", [compiler, "-std=" + standard,
                     "-Wall", "-Wextra", "-Werror", "-x", language,
                     "-I" + str(header), "-fsyntax-only", str(abi)])
+                run(header_name + "-" + language + "-image-abi", [compiler, "-std=" + standard,
+                    "-Wall", "-Wextra", "-Werror", "-x", language,
+                    "-I" + str(header), "-fsyntax-only", str(fixtures["image"])])
         for library_name, library in libraries.items():
             for header_name, header in headers.items():
                 for fixture_name, fixture in fixtures.items():
@@ -113,10 +121,15 @@ def main():
                     command = [str(binary)]
                     if fixture_name == "memory":
                         command.append(str(library))
+                    elif fixture_name == "image":
+                        command.append(str(image))
                     text = run(label, command, timeout=30)
                     if fixture_name == "memory":
                         actual = text.splitlines()
                         expected = ["PASS " + name for name in MEMORY_CASES]
+                    elif fixture_name == "image":
+                        actual = text.splitlines()
+                        expected = ["PASS image-round-trip"]
                     else:
                         actual = [{k: v for k, v in json.loads(line).items() if k != "elapsed_ns"}
                                   for line in text.splitlines()]
@@ -130,12 +143,12 @@ def main():
     except Exception as exc:
         error = repr(exc)
     report = {"inputs_sha256": inputs, "results": results, "error": error,
-              "unique_scenarios": {"memory": len(MEMORY_CASES), "sleep": len(SLEEP_CASES)},
-              "scope": "Nine allocation and seven sleep scenarios against pinned SQLite and the supplied frontend, each compiled with both headers. C/C++ declaration checks. No database, global allocator configuration or full SQLite compatibility qualification."}
+              "unique_scenarios": {"memory": len(MEMORY_CASES), "sleep": len(SLEEP_CASES), "image": 1},
+              "scope": "Nine allocation cases, seven sleep cases and a private image round trip against pinned SQLite and the supplied frontend, each compiled with both headers. C/C++ declaration checks. No persistent catalog, global allocator configuration or full SQLite compatibility qualification."}
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     if error:
         raise SystemExit(error)
-    print("C utilities: 9 allocation and 7 sleep scenarios match SQLite with both headers")
+    print("C utilities: 9 allocation cases, 7 sleep cases and a database image round trip match SQLite with both headers")
 
 
 def sha(path):

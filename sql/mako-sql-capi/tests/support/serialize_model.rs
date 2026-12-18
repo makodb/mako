@@ -26,7 +26,7 @@ fn image(handle: *mut sqlite::sqlite3, schema: &CStr) -> Vec<u8> {
     bytes
 }
 
-fn check_sqlite(bytes: &[u8], sql: &str, expected: &str) {
+pub(super) fn check_sqlite(bytes: &[u8], sql: &str, expected: &str) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let directory = std::env::temp_dir().join(format!(
         "mako-serialize-{}-{}",

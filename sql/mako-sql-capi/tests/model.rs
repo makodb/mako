@@ -19,6 +19,9 @@ mod backup;
 #[path = "support/private_open_model.rs"]
 mod private_open;
 
+#[path = "support/deserialize_model.rs"]
+mod deserialization;
+
 fn database() -> (Arc<MemoryBackend>, Database) {
     let backend = Arc::new(MemoryBackend::new([1]));
     let database = Database::new(backend.clone(), 1, [31; 16]);

@@ -1,0 +1,64 @@
+From cc48853060b273fc3342a686f3cdd22cc6436940 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Fri, 18 Dec 2026 22:53:04 +0000
+Subject: [PATCH] capi: declare all primary SQLite result codes
+
+Allow C consumers to distinguish read-only images, exhausted buffers and malformed databases using the SQLite names already implemented in Rust.
+---
+ bindings/c/include/sqlite3.h | 30 +++++++++++++++++++-----------
+ 1 file changed, 19 insertions(+), 11 deletions(-)
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index c08ea6636..1beb36f4e 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -6,27 +6,35 @@
+ typedef unsigned long long sqlite3_uint64;
+ 
+ #define SQLITE_OK 0
+-
+ #define SQLITE_ERROR 1
+-
++#define SQLITE_INTERNAL 2
++#define SQLITE_PERM 3
+ #define SQLITE_ABORT 4
+-
+ #define SQLITE_BUSY 5
+-
++#define SQLITE_LOCKED 6
+ #define SQLITE_NOMEM 7
+-
++#define SQLITE_READONLY 8
+ #define SQLITE_INTERRUPT 9
+-
++#define SQLITE_IOERR 10
++#define SQLITE_CORRUPT 11
+ #define SQLITE_NOTFOUND 12
+-
++#define SQLITE_FULL 13
+ #define SQLITE_CANTOPEN 14
+-
++#define SQLITE_PROTOCOL 15
++#define SQLITE_EMPTY 16
++#define SQLITE_SCHEMA 17
++#define SQLITE_TOOBIG 18
+ #define SQLITE_CONSTRAINT 19
+-
++#define SQLITE_MISMATCH 20
+ #define SQLITE_MISUSE 21
+-
++#define SQLITE_NOLFS 22
++#define SQLITE_AUTH 23
++#define SQLITE_FORMAT 24
++#define SQLITE_RANGE 25
++#define SQLITE_NOTADB 26
++#define SQLITE_NOTICE 27
++#define SQLITE_WARNING 28
+ #define SQLITE_ROW 100
+-
+ #define SQLITE_DONE 101
+ 
+ #define SQLITE_ABORT_ROLLBACK (SQLITE_ABORT | (2 << 8))
+-- 
+2.43.0
+

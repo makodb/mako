@@ -15,7 +15,9 @@ The [serialization checkpoint](../testing/turso-sql/serialization.md)
 adds the correct `sqlite3_serialize` ABI and raw record export over the shared
 KV model. Nine API cases pass, including SQLite integrity checks of the output.
 Eight fresh serialization histories pass across RocksDB and Masstree.
-Backup, deserialization and final serialization qualification remain open.
+The [deserialization checkpoint](../testing/turso-sql/deserialization.md)
+adds connection-local images. Backup and both image APIs still need full
+qualification.
 
 Status: implementation active; phases 0 and 1 passed. Transaction, storage,
 recovery and compatibility closure remain in progress.
@@ -142,7 +144,7 @@ generation. Three model cases, the protocol codec case and two fresh native
 histories cover equivalence, publication, completed-reader release and participant
 restart. The native checks caught both use of a capture-only operation after
 confirmation and counter reuse across restart; both are corrected. The affected
-model selection passes 28 tests and strict KV lint. Mainline remains current at
+model selection passes 28 tests and strict KV lint. That checkpoint included mainline through
 `5f36c3724663a60540a3df29ffc55f6249da082b`.
 
 Patch 0143 integrates the logical `sqlite3_backup_*` API, resumable imports and
@@ -226,8 +228,23 @@ records reference cases and remaining limitations. The frontend reconstructs
 commit `5539be5322a17c2ff9e1feb904c49489846ae711`, tree
 `f8c79f5f51159a669212124be2c6f4ffdaa3ca3f`.
 
+After merging mainline `a265ba514` in `4a706d258`, the 126 component
+tests and two fresh RocksDB histories passed. The initial native build ran
+out of disk space before starting a test. The next fetch found no newer commits.
+
+Patches 0150 and 0151 implement connection-local database images, buffer
+ownership and primary result codes. The [image tests](../testing/turso-sql/deserialization.md)
+cover 11 mock-backed cases, eight fresh native histories across both engines
+and public C/C++ consumers. The maintained frontend reconstructs commit
+`cc48853060b273fc3342a686f3cdd22cc6436940`, tree
+`f2af893979521c2024b6531930f08305c1f4960e`. The [C API inventory](../testing/turso-sql/c-api-symbols.md)
+still finds 138 missing functions and three missing globals. Next, exercise
+replacing main with an active registered attachment. Keep the Mako session
+available for the unaffected catalog, and verify commit, rollback and recovery
+before allowing this combination.
+
 Compatibility remains partial. Codec-converting destinations still rebuild
-physical allocation. Deserialization, persistent attachments from private
+physical allocation. Persistent attachments from private
 connections, shared-cache table locking and remaining URI/VFS behavior are open.
 Native file-source changes currently restart even for local
 commits; preserving their progress and native MVCC sources remain open.
@@ -487,7 +504,7 @@ SQLite release/debug builds. The prototype now includes the qualified reader
 correction and passes all 519 C cases with 3,127 observations. Its broader
 core, corpus and native qualification remains open. The retained-reader
 qualification is recorded below.
-The pinned SQLite oracle is unchanged. The latest mainline fetch found
+The pinned SQLite oracle is unchanged. The mainline fetch for that checkpoint found
 `origin/mako-dev` at `5f36c3724663a60540a3df29ffc55f6249da082b`, already included in
 this branch.
 
