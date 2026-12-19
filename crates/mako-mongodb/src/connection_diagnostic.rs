@@ -122,6 +122,7 @@ fn build_info() -> Document {
             "target":env!("MAKO_MONGODB_BUILD_TARGET"),
             "rustc":env!("MAKO_MONGODB_BUILD_RUSTC"),
             "makoVersion":env!("CARGO_PKG_VERSION"),
+            "tlsLibrary":"rustls",
             "mongodbCompatibilityVersion":"8.0",
         },
         "bits":usize::BITS as i32,

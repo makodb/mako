@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 9] = [
     DISK,
     "disableLogicalSessionCacheRefresh",
     "enableTestCommands",
@@ -19,7 +19,17 @@ const NAMES: [&str; 7] = [
     "localLogicalSessionTimeoutMinutes",
     "logicalSessionRefreshMillis",
     "maxSessions",
+    "sslMode",
+    "tlsMode",
 ];
+
+fn runtime(name: &str) -> bool {
+    matches!(name, DISK | "sslMode" | "tlsMode")
+}
+
+fn startup(name: &str) -> bool {
+    !matches!(name, FCV | "sslMode" | "tlsMode")
+}
 
 pub(crate) fn help(name: &str) -> String {
     let mut text = if name == "getParameter" {
@@ -28,7 +38,7 @@ pub(crate) fn help(name: &str) -> String {
         "set administrative option(s)\n{ setParameter:1, <param>:<value> }\nsupported:\n".to_owned()
     };
     for parameter in NAMES {
-        if name == "getParameter" || parameter == DISK {
+        if name == "getParameter" || runtime(parameter) {
             text.push_str(&format!("  {parameter}\n"));
         }
     }
@@ -41,6 +51,7 @@ pub(crate) fn help(name: &str) -> String {
 }
 
 pub(crate) struct Parameters {
+    pub tls: crate::tls::Listener,
     pub sessions: Options,
     pub startup: Option<Document>,
     allow_disk: AtomicBool,
@@ -55,6 +66,7 @@ impl Default for Parameters {
 impl Parameters {
     pub fn new(sessions: Options, startup: Option<Document>, allow_disk: bool) -> Self {
         Self {
+            tls: crate::tls::Listener::default(),
             sessions,
             startup,
             allow_disk: AtomicBool::new(allow_disk),
@@ -105,8 +117,8 @@ impl Parameters {
         let mut reply = Document::new();
         for name in NAMES {
             if (!all && !command.contains_key(name))
-                || (set_at == Some("runtime") && name != DISK)
-                || (set_at.is_some() && name == FCV)
+                || (set_at == Some("runtime") && !runtime(name))
+                || (set_at == Some("startup") && !startup(name))
             {
                 continue;
             }
@@ -120,12 +132,13 @@ impl Parameters {
                     Bson::Int32(self.sessions.refresh_interval.as_millis() as i32)
                 }
                 "maxSessions" => Bson::Int32(self.sessions.maximum as i32),
+                "tlsMode" | "sslMode" => Bson::String(self.tls.mode(name).into()),
                 _ => unreachable!(),
             };
             if details {
                 reply.insert(
                     name,
-                    doc! {"value":value,"settableAtRuntime":name==DISK,"settableAtStartup":name!=FCV},
+                    doc! {"value":value,"settableAtRuntime":runtime(name),"settableAtStartup":startup(name)},
                 );
             } else {
                 reply.insert(name, value);
@@ -139,7 +152,9 @@ impl Parameters {
     }
 
     pub fn set(&self, fields: &Fields<'_>) -> Result<Document> {
-        let mut setting = None;
+        // Check all names and duplicates before applying values. MongoDB
+        // applies in key order and reports only the first previous value.
+        let mut settings = std::collections::BTreeMap::new();
         for field in fields.0.iter().skip(1) {
             let name = &field.name;
             if name
@@ -148,7 +163,7 @@ impl Parameters {
             {
                 continue;
             }
-            if name != DISK {
+            let Some(key) = name.as_str().filter(|key| runtime(key)) else {
                 if name.as_str().is_some_and(|name| NAMES.contains(&name)) {
                     return Err(Error::new(
                         20,
@@ -160,10 +175,10 @@ impl Parameters {
                     72, "InvalidOptions",
                     format!("attempted to set unrecognized parameter [{name}], use help:true to see options "),
                 ));
-            }
-            if let Some(old) = setting {
+            };
+            if let Some(old) = settings.insert(key, field.value.as_ref()) {
                 let mut message = format!(
-                    "attempted to set parameter [{DISK}] twice in the same setParameter command, once to value: ["
+                    "attempted to set parameter [{name}] twice in the same setParameter command, once to value: ["
                 ).into_bytes();
                 crate::bson_diagnostic::value(&mut message, old)?;
                 message.extend_from_slice(b"], and once to value: [");
@@ -171,18 +186,26 @@ impl Parameters {
                 message.push(b']');
                 return Err(Error::from_bytes(72, "InvalidOptions", message));
             }
-            setting = Some(field.value.as_ref());
         }
-        let value = setting.ok_or_else(|| {
+        let mut first = None;
+        for (key, value) in settings {
+            let result = match key {
+                DISK => {
+                    let enabled = crate::operation_command::truthy(value)?;
+                    let previous = self.allow_disk.swap(enabled, Ordering::Relaxed);
+                    doc! {"was":previous,"ok":1.0}
+                }
+                _ => self.tls.set(key, value)?,
+            };
+            first.get_or_insert(result);
+        }
+        first.ok_or_else(|| {
             Error::new(
                 72,
                 "InvalidOptions",
                 "no option found to set, use help:true to see options ",
             )
-        })?;
-        let enabled = crate::operation_command::truthy(value)?;
-        let previous = self.allow_disk.swap(enabled, Ordering::Relaxed);
-        Ok(doc! {"was":previous,"ok":1.0})
+        })
     }
 }
 

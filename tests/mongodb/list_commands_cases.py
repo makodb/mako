@@ -5,7 +5,7 @@ from connection_diagnostic_cases import requests
 from connection_diagnostic_wire_cases import requests as wire_requests
 from transaction_command_raw_cases import wire_command
 from transaction_generic_wire_cases import exchange
-from parameter_cases import DISK, NAMES as PARAMETERS
+from parameter_cases import NAMES as PARAMETERS, RUNTIME
 from replica_commands_cases import REPLICA
 from sharding_commands_cases import SHARDING
 
@@ -48,11 +48,11 @@ def normalize(encoded, reference, test_commands=False):
         text = commands[name]["help"]
         assert text.startswith(name[:3] + " administrative option(s)\n")
         supported = [line.strip() for line in text.split("supported:\n", 1)[1].splitlines() if line.startswith("  ")]
-        expected = PARAMETERS if name == "getParameter" else [DISK]
+        expected = PARAMETERS if name == "getParameter" else RUNTIME
         if reference:
             assert set(expected).issubset(supported)
         else:
-            assert supported == expected
+            assert supported == expected, (name, supported, expected)
         commands[name]["help"] = "<validated parameter help>"
     reply['commands'] = {name: commands[name] for name in names}
     return BSON.encode(reply).hex()

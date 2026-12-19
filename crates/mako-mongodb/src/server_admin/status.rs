@@ -116,6 +116,13 @@ pub(super) fn describe(
     if enabled("querySettings")? {
         result.insert("querySettings", doc! {"count":0,"size":0,"rejectCount":0});
     }
+    if enabled("security")? {
+        if let Some(engine) = engine {
+            if let Some(security) = engine.tls().status()? {
+                result.insert("security", security);
+            }
+        }
+    }
     if enabled("storageEngine")? {
         if let Some(engine) = &engine {
             let persistent = engine.persistent();

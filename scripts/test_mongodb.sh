@@ -102,6 +102,7 @@ fi
 
 security_tests() {
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/authorization_cases.py
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/tls_cases.py
 }
 
 if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ]; then

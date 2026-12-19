@@ -229,7 +229,7 @@ impl UserInfo<'_> {
     }
 }
 
-fn missing_user(name: &Name) -> Error {
+pub(super) fn missing_user(name: &Name) -> Error {
     Error::new(
         11,
         "UserNotFound",

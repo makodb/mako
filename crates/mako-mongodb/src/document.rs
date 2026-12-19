@@ -578,15 +578,17 @@ impl Engine {
     }
 
     pub fn with_startup(store: Arc<Store>, startup: crate::startup::Startup) -> Arc<Self> {
-        Self::configured(
-            store,
-            crate::parameters::Parameters::new(
-                startup.sessions,
-                Some(startup.response),
-                startup.allow_disk,
-            ),
-            startup.authorization,
-        )
+        let mut parameters = crate::parameters::Parameters::new(
+            startup.sessions,
+            Some(startup.response),
+            startup.allow_disk,
+        );
+        parameters.tls = startup.tls;
+        Self::configured(store, parameters, startup.authorization)
+    }
+
+    pub(crate) fn tls(&self) -> &crate::tls::Listener {
+        &self.parameters.tls
     }
 
     fn configured(

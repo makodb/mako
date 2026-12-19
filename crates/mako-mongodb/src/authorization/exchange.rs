@@ -29,6 +29,7 @@ pub(super) fn descriptor(name: &str) -> Document {
 #[derive(Default)]
 pub(super) struct Exchange<'a> {
     pub mechanism: Option<&'a str>,
+    pub user: Option<&'a str>,
     pub id: Option<i32>,
     pub payload: Zeroizing<Vec<u8>>,
     pub options: Option<&'a Document>,
@@ -80,8 +81,9 @@ impl<'a> Exchange<'a> {
                     }
                 }
                 Some("user") if name == "authenticate" => {
-                    if !f.is_null() && v.as_str().is_none() {
-                        return Err(wrong_type(&path(), v, "string"));
+                    if !f.is_null() {
+                        exchange.user =
+                            Some(v.as_str().ok_or_else(|| wrong_type(&path(), v, "string"))?);
                     }
                 }
                 Some("payload") if matches!(name, "saslStart" | "saslContinue") => {

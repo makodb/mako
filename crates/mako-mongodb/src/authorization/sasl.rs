@@ -26,6 +26,7 @@ enum Pending {
 #[derive(Default)]
 pub(crate) struct Connection {
     connection_id: Option<i64>,
+    certificate: Option<String>,
     endpoints: Endpoints,
     pending: Option<Pending>,
     login: Option<Login>,
@@ -40,6 +41,10 @@ impl Connection {
 
     pub(crate) fn socket(&mut self, peer: SocketAddr, local: SocketAddr) {
         self.endpoints = Endpoints::from_socket(peer, local);
+    }
+
+    pub(crate) fn certificate(&mut self, subject: Option<String>) {
+        self.certificate = subject;
     }
 
     pub(crate) fn begin(&mut self, id: i64) {
@@ -118,14 +123,51 @@ impl Connection {
             }
             "saslStart" => self.start(db, &exchange, backend)?,
             "saslContinue" => self.step(db, &exchange, backend)?,
-            // X.509 requires verified client certificate information.
-            _ => {
-                self.pending = None;
-                return Err(failure());
-            }
+            _ => self.x509(db, &exchange, backend)?,
         };
         result.insert("ok", 1.0);
         Ok(result)
+    }
+
+    fn x509(
+        &mut self,
+        db: &str,
+        exchange: &Exchange<'_>,
+        backend: Backend<'_>,
+    ) -> Result<Document> {
+        self.pending = None;
+        if exchange.mechanism != Some("MONGODB-X509") {
+            return Err(failure());
+        }
+        // The user field can constrain identity, never supply it.
+        let subject = self.certificate.as_deref().ok_or_else(failure)?;
+        if db != "$external" {
+            return Err(protocol(
+                "X.509 authentication must always use the $external database.",
+            ));
+        }
+        if exchange.user.is_some_and(|u| !u.is_empty() && u != subject) {
+            return Err(failure());
+        }
+        let name = Name::new(db, subject);
+        let (store, worker) = backend.ok_or_else(failure)?;
+        let login = store.read_transaction(worker, |tx| {
+            let user = tx.user(&name)?.ok_or_else(|| users::missing_user(&name))?;
+            let login = Login::of(&user)?;
+            if login.name != name
+                || user
+                    .get_document("credentials")
+                    .ok()
+                    .and_then(|c| c.get_bool("external").ok())
+                    != Some(true)
+            {
+                return Err(failure());
+            }
+            self.endpoints.authorize(tx, &user)?.ok_or_else(failure)?;
+            Ok(login)
+        })?;
+        self.install(login)?;
+        Ok(doc! {"dbname":db, "user":name.name})
     }
 
     fn start(
@@ -211,6 +253,11 @@ impl Connection {
             }
             _ => return Err(failure()),
         };
+        self.install(login)?;
+        Ok(exchange.reply(true, &signature))
+    }
+
+    fn install(&mut self, login: Login) -> Result<()> {
         if self
             .login
             .as_ref()
@@ -219,7 +266,7 @@ impl Connection {
             return Err(failure());
         }
         self.login = Some(login);
-        Ok(exchange.reply(true, &signature))
+        Ok(())
     }
 
     pub(crate) fn status(
@@ -279,7 +326,7 @@ impl Connection {
                     .map(Mechanism::name)
                     .filter(|n| credentials.contains_key(*n))
                     .collect();
-                if !methods.is_empty() {
+                if !methods.is_empty() || credentials.get_bool("external") == Ok(true) {
                     reply.insert("saslSupportedMechs", methods);
                 }
             }
@@ -292,12 +339,11 @@ impl Connection {
                 Error::bad_value("hello.speculativeAuthenticate must be a non-empty Object")
             })?;
             match first.as_str() {
-                Some("authenticate") => self.pending = None,
-                Some("saslStart") => {
+                Some(method @ ("authenticate" | "saslStart")) => {
                     // The nested request uses "db". Failure is advisory and
                     // drivers can retry with an explicit saslStart request.
                     self.pending = None;
-                    if let Ok(result) = self.speculate(spec, store, worker) {
+                    if let Ok(result) = self.speculate(method, spec, store, worker) {
                         reply.insert("speculativeAuthenticate", result);
                     }
                 }
@@ -315,25 +361,32 @@ impl Connection {
 
     fn speculate(
         &mut self,
+        method: &str,
         spec: &Document,
         store: &Store,
         worker: &mut Worker,
     ) -> Result<Document> {
         let mut body = spec.clone();
+        let default = if method == "authenticate" {
+            "$external"
+        } else {
+            "admin"
+        };
         let db = body
             .remove("db")
-            .unwrap_or_else(|| Bson::String("admin".into()));
+            .unwrap_or_else(|| Bson::String(default.into()));
         if db.as_str().is_none() || body.contains_key("$db") {
             return Err(failure());
         }
         body.insert("$db", db);
-        let req = Request::stable(&body, None, "saslStart")?;
-        let exchange = Exchange::parse(&req, "saslStart")?;
-        self.start(
-            body.get_str("$db").map_err(|_| failure())?,
-            &exchange,
-            Some((store, worker)),
-        )
+        let req = Request::stable(&body, None, method)?;
+        let exchange = Exchange::parse(&req, method)?;
+        let db = body.get_str("$db").map_err(|_| failure())?;
+        if method == "authenticate" {
+            self.x509(db, &exchange, Some((store, worker)))
+        } else {
+            self.start(db, &exchange, Some((store, worker)))
+        }
     }
 }
 

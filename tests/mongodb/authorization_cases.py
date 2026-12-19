@@ -239,14 +239,14 @@ def node(addr):
 
 
 @contextmanager
-def endpoint(binary, data, log, reference, extra=()):
+def endpoint(binary, data, log, reference, extra=(), ready=wait_ready):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     address = f"127.0.0.1:{port}"
     bind = ["--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket"] if reference else ["--bind", address]
     with process([str(binary), "--dbpath", str(data), *bind, "--auth", *extra], stdout=log, stderr=log) as child:
-        wait_ready(address, child)
+        ready(address, child)
         with open(f"/proc/{child.pid}/exe", "rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         yield address, digest

@@ -25,12 +25,14 @@ pcre2 = { version = "=0.2.11", path = "../../third-party/pcre2-0.2.11" }
 rand = "=0.9.5"
 ring = "0.17.14"
 rust-stemmers = "=1.2.0"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 s2rst = "=0.5.2"
 sha2 = "0.10"
 sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
 stringprep = "0.1.5"
 subtle = "2.6"
 tempfile = "3"
+x509-cert = { version = "0.2.5", default-features = false, features = ["std"] }
 zeroize = "1"
 
 [build-dependencies]

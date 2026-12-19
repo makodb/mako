@@ -178,7 +178,16 @@ impl Command {
                 }
                 registry.logs.rotate()?;
             }
-            "rotateCertificates" => registry.logs.certificates(message),
+            "rotateCertificates" => {
+                let rotated = if let Some((engine, _)) = backend {
+                    engine.tls().rotate()?
+                } else {
+                    false
+                };
+                registry
+                    .logs
+                    .certificates(message.or(rotated.then_some("TLS certificates rotated")));
+            }
             _ => unreachable!(),
         }
         Ok(doc! {"ok":1.0})

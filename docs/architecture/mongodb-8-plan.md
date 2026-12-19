@@ -51,7 +51,7 @@ or advertised wire version does not establish complete compatibility.
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. Aggregation command variables, ordinary query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
-| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM and role management, opt-in authorization. TLS and broader operational and privilege audits remain open. |
+| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database profiling, checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
@@ -1819,6 +1819,48 @@ UUID targets, access to system collections, view delegation, built-in and
 custom role combinations, check ordering, race conditions and distributed
 privileges still need wider comparisons. Error messages can be more compact
 or more heavily redacted than the reference. Keep authorization partial.
+
+## TLS transport and X.509 authentication
+
+The standalone listener accepts `--tlsMode`, `--tlsCertificateKeyFile`,
+`--tlsCAFile`, `--tlsCRLFile`, `--tlsDisabledProtocols` and
+`--tlsAllowConnectionsWithoutCertificates` plus corresponding legacy SSL
+flags. Transport defaults to disabled. TLS 1.2 and 1.3 use rustls with
+AWS-LC. An enabled listener requires server and CA files. A client must
+present a trusted certificate unless optional mode is explicit. A supplied
+certificate still has to validate. Only a verified peer subject may select
+the matching `$external` account. X.509 supports `authenticate`, speculation
+in hello, logout, origin restrictions and the same grant checks as SCRAM.
+
+Both mixed modes accept plaintext. A runtime change can promote allowTLS
+to preferTLS and then requireTLS, including through `sslMode`. The TLS-only
+listener never falls back to plaintext. `rotateCertificates` loads the
+replacement server certificate, matching private key, CA and optional
+revocation lists before replacing the active configuration. Existing
+connections keep their transport and certificate identity. The status
+command exposes the current server subject and expiry. A failed reload
+keeps the previous configuration active.
+
+The tests generate temporary key material in the container. They use
+PyMongo, Node and direct TLS sockets with MongoDB 8.0.38 and Mako. They
+check negotiation, SCRAM over compressed TLS connections, X.509 login
+and role enforcement, untrusted and revoked client certificates, mandatory
+and optional client certificates, renewal, failed reloads and restarts.
+All 30 TLS comparison rows, 415 authorization checks, 653 native checks
+and strict Clippy passed. The same binary passed 25,401 comparisons across 44
+additional suites and smoke tests with both drivers including a durable
+restart. The comparison now checks all three runtime names advertised
+by setParameter help at this checkpoint.
+
+System trust stores, password-protected private keys, OCSP, cluster
+authentication, uncommon distinguished names, certificate chains and
+error ordering need more coverage. Each PEM input is limited to 16 MiB.
+Disabling all supported protocol versions is rejected at startup. The
+`none` protocol setting cannot enable versions older than TLS 1.2. Timing,
+concurrency and resource behavior are still partial. See the MongoDB 8.0
+[transport settings](https://www.mongodb.com/docs/v8.0/reference/configuration-options/),
+[client certificate configuration](https://www.mongodb.com/docs/v8.0/tutorial/configure-x509-client-authentication/) and
+[rotation command](https://www.mongodb.com/docs/v8.0/reference/command/rotateCertificates/).
 
 ## References
 

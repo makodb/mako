@@ -2,7 +2,8 @@
 
 This crate implements a growing subset of the MongoDB 8.0 client API over Mako's
 native Rust STO/RocksDB storage. Full support is an active goal. The current
-server is a local development deployment. Clients can authenticate with SCRAM.
+server is a local development deployment. Clients can authenticate with SCRAM
+or with X.509 client certificates over TLS.
 Use `--auth` to enable access checks. The default permits anonymous access.
 Replication remains unsupported.
 
@@ -179,7 +180,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
 # With drivers provisioned: small PyMongo/Node and durable-reopen checks.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh smoke
 
-# Exercise role checks, user isolation and durable restart with both drivers.
+# Exercise role checks, isolation, TLS, certificate rotation and durable restart.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh security
 
 # At a compatibility milestone: include live differential and driver suites.
@@ -319,9 +320,42 @@ reads and writes, nested pipeline sources and outputs, role management,
 metadata visibility, cursor and logical session ownership and selected
 administrative actions. The listener denies unmapped commands and
 ambiguous ordered fields when access control is enabled. Some checks
-are stricter than MongoDB. The complete authorization audit, TLS and
+are stricter than MongoDB. The complete authorization audit and
 deployment hardening are unfinished. Keep development servers on a
 trusted network.
+
+### Test with TLS
+
+Run the server with an unencrypted PEM certificate chain and matching
+private key in the same file, plus CA certificates for verifying clients.
+Restrict access to the key file. A local example follows.
+
+```sh
+mako-mongodb --bind 127.0.0.1:27017 --dbpath /tmp/mako-mongodb --auth \
+  --tlsMode requireTLS --tlsCertificateKeyFile server.pem --tlsCAFile ca.pem
+```
+
+By default this requires a trusted client certificate. A client can then
+use SCRAM or authenticate against `$external` with `MONGODB-X509`. Create
+the external account with the subject of the client certificate as its
+username. The client-supplied name, when present, must match that subject.
+For simple names, obtain the subject with
+`openssl x509 -in client.pem -noout -subject -nameopt RFC2253` and omit
+the `subject=` prefix. To permit clients without a certificate, add
+`--tlsAllowConnectionsWithoutCertificates`. A presented certificate still
+has to validate. TLS and access control are separate startup choices.
+
+The listener supports TLS 1.2 and 1.3. `--tlsDisabledProtocols TLS1_2`
+restricts it to TLS 1.3. `--tlsCRLFile` loads PEM revocation lists.
+The mixed `allowTLS` and `preferTLS` modes also accept plaintext clients.
+Use `setParameter` to advance from `allowTLS` to `preferTLS`, then to
+`requireTLS`. Existing connections retain their transport. The corresponding
+`sslMode` values use the `SSL` suffix. TLS is disabled by default.
+
+System trust stores, encrypted keys, OCSP, cluster certificates, uncommon
+subject encodings and the full protocol and reload error matrix remain open.
+The `security` suite creates temporary keys and a CA with OpenSSL inside
+the test container and exercises PyMongo and Node against both servers.
 
 ## Implemented subset
 
@@ -429,8 +463,9 @@ trusted network.
   validates remote addresses without disconnecting incoming clients.
   `getLog` reports up to 1,024 recent listener events or startup warnings.
   `logRotate` flushes the inherited stream and records the rotation request.
-  `rotateCertificates` accepts the no-TLS case. File rotation and live TLS
-  certificate replacement require additional configuration and implementation.
+  `rotateCertificates` reloads the PEM files for future connections. A failed
+  reload leaves the active configuration in place. Existing connections
+  keep their session. With TLS disabled the command succeeds without a reload.
 - `getClusterParameter` and `setClusterParameter` support the ten parameters
   advertised by a MongoDB 8.0.38 Community standalone. Settings survive
   restart in `config.clusterParameters`. Reads normalize values to their
@@ -463,7 +498,8 @@ trusted network.
   `featureCompatibilityVersion` and the five
   startup settings `enableTestCommands`, `disableLogicalSessionCacheRefresh`,
   `localLogicalSessionTimeoutMinutes`, `logicalSessionRefreshMillis` and
-  `maxSessions`. The wildcard and `allParameters` list those seven settings.
+  `maxSessions`. It also reports `tlsMode` and its alias `sslMode`.
+  The wildcard and `allParameters` list these settings.
   Use `showDetails` to inspect their mutability.
 - `setFeatureCompatibilityVersion` accepts a confirmed 8.0 request.
   Mako remains at 8.0. A confirmed 7.0 downgrade returns
@@ -516,8 +552,8 @@ trusted network.
   version is also in `buildEnvironment.makoVersion`. Git revisions include a
   dirty marker for uncommitted builds, or `unknown` for source exports without
   Git metadata. Release packagers can supply `MAKO_MONGODB_SOURCE_REVISION`.
-  The response reports no JavaScript engine or TLS support. It does not claim
-  that Mako was built from MongoDB's sources or uses WiredTiger.
+  The response reports no JavaScript engine. `buildEnvironment.tlsLibrary`
+  identifies rustls. The OpenSSL version document is empty.
 - Role administration supports create, update, drop, grant, revoke and
   `rolesInfo`. Built-in privileges are derived from the 8.0.38 reference.
   The private role catalog supports transactional inheritance checks and
@@ -534,8 +570,8 @@ trusted network.
   SCRAM-SHA-256 or SCRAM-SHA-1. The server bounds individual SCRAM
   payloads at 64 KiB. It supports the optional final empty exchange,
   client and server address restrictions, and database-scoped `logout`.
-  Authentication identifies the connection. X.509, other mechanisms
-  and TLS remain open.
+  A successful `authenticate` with `MONGODB-X509` uses a verified TLS client
+  identity. Both explicit and speculative X.509 authentication are supported.
 - `connectionStatus` reports the authenticated user, inherited roles and
   requested privileges. It checks the current user UUID and origin restrictions
   to catch deleted or replaced accounts. Both diagnostic commands support
@@ -1070,7 +1106,7 @@ Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
 remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
 complete session lifecycle/expiration coverage, transactions spanning requests,
-authorization, TLS, change streams and distributed execution remain
+full authorization and TLS coverage, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and
 intermediate computed-array sizes also need a wider audit. Read preferences

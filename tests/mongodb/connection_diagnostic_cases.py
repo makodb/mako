@@ -75,6 +75,7 @@ def normalize(encoded, reference):
         assert reply['javascriptEngine'] == 'none' and reply['allocator'] == 'system'
         assert reply['modules'] == [] and reply['openssl'] == {}
         assert reply['buildEnvironment']['rustc'].startswith('rustc ')
+        assert reply['buildEnvironment']['tlsLibrary'] == 'rustls'
         assert reply['buildEnvironment']['makoVersion'] in reply['version']
         assert reply['buildEnvironment']['target_arch'] == 'x86_64'
         assert reply['buildEnvironment']['mongodbCompatibilityVersion'] == '8.0'

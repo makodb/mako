@@ -166,21 +166,26 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
 }
 
 fn connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     connection_id: i64,
     responses: &AtomicI32,
     engine: Option<Arc<document::Engine>>,
     operations: crate::operation::Connection,
 ) -> io::Result<()> {
     let mut compression = crate::compression::Negotiation::default();
+    let peer = stream.peer_addr()?;
+    let local = stream.local_addr()?;
+    let crate::tls::Accepted {
+        mut stream,
+        subject,
+    } = crate::tls::accept(stream, engine.as_ref().map(|e| e.tls()))?;
     let mut context = engine
         .map(document::Context::new)
         .transpose()
         .map_err(io::Error::other)?;
     if let Some(context) = &mut context {
-        context
-            .authentication
-            .socket(stream.peer_addr()?, stream.local_addr()?);
+        context.authentication.socket(peer, local);
+        context.authentication.certificate(subject);
     }
     while let Some((request, incoming)) = wire::read_metered(&mut stream)? {
         operations.metrics().incoming(incoming, request.compressor);
@@ -231,6 +236,7 @@ fn connection(
             responses.fetch_add(1, Ordering::Relaxed),
             &response,
         )?;
+        std::io::Write::flush(&mut stream)?;
         operations.metrics().outgoing(outgoing, request.compressor);
     }
     Ok(())

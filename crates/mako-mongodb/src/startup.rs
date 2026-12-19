@@ -11,6 +11,7 @@ pub struct Startup {
     pub(crate) sessions: session_options::Options,
     pub(crate) allow_disk: bool,
     pub(crate) authorization: crate::authorization::Config,
+    pub(crate) tls: crate::tls::Listener,
     pub(crate) response: Document,
 }
 
@@ -25,10 +26,12 @@ impl Startup {
         let mut allow_disk = true;
         let mut authorization = None;
         let mut localhost = true;
+        let mut tls = crate::tls::Options::default();
         let mut parameters = std::collections::BTreeMap::new();
         let mut args = argv.iter().skip(1);
         while let Some(argument) = args.next() {
             match argument.as_str() {
+                flag if tls.argument(flag, &mut args)? => (),
                 "--auth" | "--noauth" => {
                     let enabled = argument == "--auth";
                     if authorization
@@ -105,6 +108,7 @@ impl Startup {
         if let Some(port) = port {
             net.insert("port", i32::from(port));
         }
+        let tls = tls.configure(&mut net)?;
         if !net.is_empty() {
             parsed.insert("net", net);
         }
@@ -128,6 +132,7 @@ impl Startup {
             max_connections,
             sessions,
             allow_disk,
+            tls,
             authorization: crate::authorization::Config {
                 enabled: authorization.unwrap_or(false),
                 localhost,

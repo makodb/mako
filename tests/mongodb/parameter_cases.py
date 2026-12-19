@@ -1,4 +1,4 @@
-"""Read and update supported server parameters, checking failure atomicity."""
+"""Read and update supported server parameters, including mixed update ordering."""
 from bson import BSON, Int64
 from pymongo.errors import OperationFailure
 
@@ -9,8 +9,9 @@ from transaction_generic_cases import rawdoc
 DISK = "allowDiskUseByDefault"
 NAMES = [DISK, "disableLogicalSessionCacheRefresh", "enableTestCommands",
          "featureCompatibilityVersion",
-         "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", "maxSessions"]
+         "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", "maxSessions", "sslMode", "tlsMode"]
 COMMANDS = ("getParameter", "setParameter")
+RUNTIME = [DISK, "sslMode", "tlsMode"]
 
 
 def cases():
@@ -41,6 +42,10 @@ def cases():
     for field in [*NAMES[1:], "unknown"]:
         yield BSON.encode({"setParameter": 1, DISK: False, field: 1, "$db": "admin"})
         yield BSON.encode({"getParameter": 1, DISK: 1, "$db": "admin"})
+    for field in ["sslMode", "tlsMode"]:
+        for value in ["allowTLS", "preferTLS", "requireTLS", "preferSSL", "disabled", False, None, {}]:
+            yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
+        yield rawdoc([("setParameter", 1), (field, "disabled"), (field, "preferTLS"), ("$db", "admin")]).raw
     for value in [*VALUES, "false", False, True]:
         yield BSON.encode({"setParameter": 1, DISK: value, "$db": "admin"})
         yield BSON.encode({"getParameter": 1, DISK: 1, "$db": "admin"})

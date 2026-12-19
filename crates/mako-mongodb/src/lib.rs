@@ -110,6 +110,7 @@ mod sort;
 pub mod startup;
 pub mod storage;
 mod text_search;
+mod tls;
 mod transaction_command;
 mod update;
 mod update_array;

@@ -693,10 +693,13 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
-        "Validation and failure responses only. Successful X.509 authentication, speculation and certificate policy require TLS client identity support."
+        "Verified MONGODB-X509 client subjects can authenticate against $external, including speculative authentication. Distinguished-name formatting, cluster membership rules, additional mechanisms and policy or timing edge cases remain open."
       ]
     },
     "autoCompact": {
@@ -767,12 +770,15 @@
         "tests/mongodb/connection_diagnostic_session_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "tests/mongodb/connection_diagnostic_observations_provenance.json",
-        "tests/mongodb/compression_observations_provenance.json"
+        "tests/mongodb/compression_observations_provenance.json",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
         "authentication and authorization policy",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
-        "TLS, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
+        "TLS details, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
       ]
     },
     "bulkWrite": {
@@ -1211,12 +1217,15 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
         "additional privilege checks, multiple identities and ordering of role and privilege sets",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
-        "TLS, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
+        "TLS details, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
       ]
     },
     "connPoolStats": {
@@ -3198,7 +3207,10 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
         "The server reports its actual Mako command line, including --bind, and parsed values for the supported flags. Embedded engines report empty settings.",
@@ -3251,10 +3263,13 @@
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "tests/mongodb/list_commands_cases.py",
         "tests/mongodb/feature_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/feature_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/feature_commands.hex",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
-        "Seven parameters are available. The wildcard and help descriptors cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
+        "Nine settings include tlsMode and its sslMode alias. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
       ]
@@ -3377,7 +3392,10 @@
         "crates/mako-mongodb/tests/fixtures/authentication.hex",
         "tests/mongodb/authentication_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ]
     },
     "hostInfo": {
@@ -4630,10 +4648,13 @@
         "crates/mako-mongodb/tests/fixtures/server_admin.hex",
         "tests/mongodb/server_admin_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "crates/mako-mongodb/src/server_admin/logs.rs"
+        "crates/mako-mongodb/src/server_admin/logs.rs",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
-        "No TLS configuration on the local listener. Certificate file loading, replacement, failure handling and privilege checks remain open."
+        "PEM certificate, key, CA and CRL reloads are supported for new connections. Encrypted keys, OS certificate stores, OCSP, simultaneous reloads, all validation errors and deployment policy still need coverage."
       ]
     },
     "saslContinue": {
@@ -4659,7 +4680,7 @@
         "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "Additional mechanisms, TLS client certificates, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
+        "Additional mechanisms, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
         "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default."
       ]
     },
@@ -4686,7 +4707,7 @@
         "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "Additional mechanisms, TLS client certificates, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
+        "Additional mechanisms, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
         "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default."
       ]
     },
@@ -4707,7 +4728,10 @@
         "crates/mako-mongodb/src/storage/catalog_stage.rs",
         "crates/mako-mongodb/src/storage/capped.rs",
         "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
-        "tests/mongodb/capped_collections_cases.py"
+        "tests/mongodb/capped_collections_cases.py",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
@@ -4813,10 +4837,13 @@
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "tests/mongodb/list_commands_cases.py",
         "tests/mongodb/feature_commands_cases.py",
-        "crates/mako-mongodb/tests/fixtures/feature_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/feature_commands.hex",
+        "crates/mako-mongodb/src/tls.rs",
+        "tests/mongodb/tls_cases.py",
+        "tests/mongodb/tls_driver.mjs"
       ],
       "gaps": [
-        "Only allowDiskUseByDefault can be changed at runtime. Five session settings are startup only. The feature compatibility version is read-only through setParameter. Additional parameters and multi-setting behavior remain pending.",
+        "Runtime changes include allowDiskUseByDefault and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
       ]
@@ -5491,7 +5518,7 @@
       ],
       "gaps": [
         "IPv6 transport and remaining generic arguments, cancellation, resource and concurrency audits",
-        "TLS, authentication, authorization and distributed deployment behavior"
+        "further TLS, authentication, authorization and distributed deployment behavior"
       ]
     },
     "getMore": {
@@ -9692,7 +9719,7 @@
     "OP_MSG": "partial",
     "OP_QUERY initial handshake": "partial",
     "compression": "partial",
-    "TLS": "pending",
+    "TLS": "partial",
     "authentication": "partial",
     "authorization": "partial",
     "connection_lifetime": "partial",
