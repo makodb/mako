@@ -156,11 +156,59 @@ static void expiry(sqlite3 *db) {
     assert(sqlite3_finalize(set) == SQLITE_OK);
 }
 
+static void check_temp(sqlite3 *db) {
+    report(db, "SELECT name,tbl_name,sql FROM sqlite_temp_schema ORDER BY name");
+    report(db, "SELECT * FROM tm ORDER BY k");
+    report(db, "SELECT * FROM ta ORDER BY k");
+    report(db, "SELECT * FROM tt ORDER BY k");
+    report(db, "SELECT * FROM log ORDER BY k");
+}
+
+/* The target of a TEMP trigger and the tables in its body resolve separately. */
+static void temp_rename(sqlite3 *db, const char *mode, const char *path) {
+    int aux = strstr(mode, "aux") != NULL;
+    int shadow = strstr(mode, "shadow") != NULL;
+    sqlite3_stmt *attach = prepare(db, "ATTACH ? AS aux");
+    assert(sqlite3_bind_text(attach, 1, path, -1, SQLITE_STATIC) == SQLITE_OK);
+    assert(sqlite3_step(attach) == SQLITE_DONE);
+    assert(sqlite3_finalize(attach) == SQLITE_OK);
+    execute(db, "CREATE TABLE main.t(k TEXT); INSERT INTO main.t VALUES('original-main');"
+                "CREATE TABLE aux.t(k TEXT); INSERT INTO aux.t VALUES('original-aux')");
+    if (shadow) {
+        execute(db, "CREATE TEMP TABLE t(k TEXT); INSERT INTO temp.t VALUES('original-temp')");
+    }
+    execute(db, "CREATE TEMP VIEW tm AS SELECT k FROM main.t;"
+                "CREATE TEMP VIEW ta AS SELECT k FROM aux.t;"
+                "CREATE TEMP VIEW tt AS SELECT k FROM t;"
+                "CREATE TEMP TABLE log(k TEXT);"
+                "CREATE TEMP TRIGGER trig_m AFTER INSERT ON main.t BEGIN "
+                "INSERT INTO log SELECT k FROM t; END;"
+                "CREATE TEMP TRIGGER trig_a AFTER INSERT ON aux.t BEGIN "
+                "INSERT INTO log SELECT k FROM t; END;"
+                "CREATE TEMP TRIGGER trig_t AFTER INSERT ON t BEGIN "
+                "INSERT INTO log SELECT k FROM t; END;"
+                "CREATE TEMP TRIGGER qualified AFTER INSERT ON main.t BEGIN "
+                "INSERT INTO log SELECT k FROM aux.t; END");
+    execute(db, strstr(mode, "legacy") ? "PRAGMA legacy_alter_table=ON" :
+                                        "PRAGMA legacy_alter_table=OFF");
+    execute(db, "BEGIN; SAVEPOINT s");
+    report(db, aux ? "ALTER TABLE aux.t RENAME TO r" : "ALTER TABLE main.t RENAME TO r");
+    report(db, aux ? "INSERT INTO main.t VALUES('new-main')" : "INSERT INTO main.r VALUES('new-main')");
+    report(db, aux ? "INSERT INTO aux.r VALUES('new-aux')" : "INSERT INTO aux.t VALUES('new-aux')");
+    if (shadow) report(db, "INSERT INTO temp.t VALUES('new-temp')");
+    check_temp(db);
+    execute(db, "ROLLBACK TO s; RELEASE s; COMMIT");
+    report(db, "INSERT INTO main.t VALUES('after-undo')");
+    check_temp(db);
+}
+
 int main(int argc, char **argv) {
-    assert(argc == 3);
+    assert(argc == 4);
     const char *mode = argv[1];
     sqlite3 *db = open_db(argv[2]);
-    if (!strcmp(mode, "controls")) {
+    if (!strncmp(mode, "temp-", 5)) {
+        temp_rename(db, mode, argv[3]);
+    } else if (!strcmp(mode, "controls")) {
         controls(db, argv[2]);
     } else if (!strcmp(mode, "expiry")) {
         expiry(db);

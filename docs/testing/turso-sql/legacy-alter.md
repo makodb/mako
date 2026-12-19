@@ -75,12 +75,50 @@ and the default rename setting. Another write and a second resolution of
 the original ID check that recovery does not replay the rename.
 
 All six attached recovery cases and strict Clippy for the native and
-distributed test targets passed on RocksDB and Masstree. To repeat, run
-`scripts/run_native_rust_tests.py` with `--manifest sql/Cargo.toml
---package mako-sql --features test-hooks,masstree-engine --test distributed
---case attached_recovery` in each prepared native environment.
+distributed test targets passed on RocksDB and Masstree. To repeat the two legacy cases, run the following command in each
+prepared native environment.
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+  --package mako-sql --features test-hooks,masstree-engine --test distributed \
+  --case attached_recovery::sql_attached_legacy_rename_owner_loss_before_prepare_restores_both_names \
+  --case attached_recovery::sql_attached_legacy_rename_owner_loss_after_commit_recovers_both_views
+```
 
 The [recovery evidence](legacy-recovery-logs.sha256) also records a separate
 TEMP shadowing probe. With same-named tables in all three catalogs, the
 legacy control matched SQLite. In modern mode a TEMP view kept a stale
 qualified main reference and TEMP trigger bodies read the wrong table.
+
+## TEMP dependencies
+
+Patch 0196 resolves TEMP dependencies before renaming a persistent
+table. For example, a TEMP trigger on `main.t` can run a SELECT from
+an unqualified `t` that resolves to `temp.t`. After renaming `main.t`
+to `r`, the trigger must fire on `main.r` and keep reading `temp.t`.
+In modern mode a TEMP view reading `main.t` follows that table to
+`main.r`, while a view reading `aux.t` remains unchanged.
+
+The translator resolves the trigger target separately from its body,
+then gives the catalog writer and live schema cache the same SQL.
+The eight new comparisons vary the renamed catalog, mode and presence
+of a shadowing TEMP table. They check schema text, view results and
+trigger side effects before and after savepoint undo. The prior build
+failed all four new modern cases. The legacy controls continued to pass.
+
+The initial implementation increased the VM instruction size to 104
+bytes. Moving the TEMP definitions behind an optional pointer restored
+the 96-byte limit. The focused size test and the full core run passed
+without changing the bound.
+
+The [evidence](temp-rename-logs.sha256) covers patched Turso tree
+`2634c830fbe39913f5146673677853ebacf5af1f`. The reproduction commands
+above now exercise 32 cases and 453 observations. These matched SQLite
+3.50.4 on the mock, RocksDB and Masstree. All 269 logical-storage tests
+and 1,906 core tests passed, with nine core tests ignored. Both engines
+passed three native rename histories, six attached recovery cases and
+strict Clippy for the two test targets.
+
+Renaming `temp.t` itself still needs work. A separate probe found that
+the frontend rewrote references qualified with `main` or `aux` and
+accepted some renames SQLite rejected.

@@ -2842,10 +2842,18 @@
       "edge-modern-self-fkoff": 11,
       "edge-modern-unrelated": 11,
       "edge-legacy-names": 11,
-      "edge-modern-names": 11
+      "edge-modern-names": 11,
+      "temp-main-legacy-visible": 14,
+      "temp-main-legacy-shadow": 15,
+      "temp-main-modern-visible": 14,
+      "temp-main-modern-shadow": 15,
+      "temp-aux-legacy-visible": 14,
+      "temp-aux-legacy-shadow": 15,
+      "temp-aux-modern-visible": 14,
+      "temp-aux-modern-shadow": 15
     },
     "guard": null,
-    "paths": 1,
+    "paths": 2,
     "void": false
   }
 ]

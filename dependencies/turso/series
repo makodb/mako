@@ -194,3 +194,4 @@
 0193-keep-logical-journal-reprepare-in-catalog-order.patch
 0194-prepare-per-catalog-journal-size-limits.patch
 0195-honor-legacy-alter-table-on-rename.patch
+0196-resolve-temp-objects-before-table-rename.patch

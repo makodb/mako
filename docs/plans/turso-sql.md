@@ -538,9 +538,13 @@ dependencies, rollback and reopen.
 
 [Two-owner rename recovery](../testing/turso-sql/legacy-alter.md#two-owner-recovery)
 passes before prepare and after durable commit on both engines.
-Next, correct modern table renames when TEMP, main and an attachment
-have tables of the same name. Check stored and live TEMP views and
-triggers against SQLite in both modes, including savepoint undo.
+[TEMP view and trigger binding](../testing/turso-sql/legacy-alter.md#temp-dependencies)
+now follows the original table when renaming a persistent table.
+All 453 observations match SQLite on the mock and both engines.
+
+Next, handle renaming a TEMP table itself. Preserve explicit references
+to other catalogs and match SQLite's failure and rollback behavior when a
+TEMP trigger targets a same-named table on another database.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
