@@ -110,7 +110,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_xinfo	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA temp_store	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA threads	❌ No		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA trusted_schema	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA trusted_schema	❌ No		partial	trusted-schema.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA user_version	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_addoptrace	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_debug	❌ No		unqualified	
@@ -316,7 +316,7 @@ Database Connection	sqlite3_open16	❌ No		unqualified
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
-Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md
 Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
 Database Connection	sqlite3_db_readonly	❌ No		unqualified	
 Database Connection	sqlite3_db_status	❌ No		unqualified	

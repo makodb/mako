@@ -2901,5 +2901,21 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "trusted-schema",
+    "source": "adapter",
+    "file": "c_trusted_schema.c",
+    "modes": {
+      "normal": 14,
+      "direct": 14,
+      "innocuous": 14,
+      "pragma": 14,
+      "expiry": 9,
+      "lifetime": 9
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

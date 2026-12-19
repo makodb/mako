@@ -557,10 +557,14 @@ apply per connection. All 142 observations across 12 C cases match SQLite
 on the mock and both native engines, including INSTEAD OF writes, active
 readers, cross-schema triggers and foreign key cascades.
 
-Next, qualify `SQLITE_DBCONFIG_TRUSTED_SCHEMA` alongside
-`PRAGMA trusted_schema`. Compare callback invocation and statement
-expiration for persistent and TEMP objects, including changes on
-connections with prepared statements.
+[Schema trust](../testing/turso-sql/trusted-schema.md) is now configurable
+through both SQL and C. The mock and both native engines matched all 74
+observations in six C cases and all 1,770 statements across 596 callback
+scenarios with the C setting.
+
+Next, qualify `SQLITE_DBCONFIG_DQS_DML` and `SQLITE_DBCONFIG_DQS_DDL`.
+Check column precedence, statement expiration and legacy schema loading
+when double-quoted string literals are disabled.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

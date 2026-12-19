@@ -48,6 +48,8 @@ def main():
     roots = {"frontend": frontend / "bindings/c/tests", "adapter": wrapper.parent}
     sources = [roots[spec.get("source", "frontend")] / spec["file"] for spec in specs]
     paths += sources
+    for spec, source in zip(specs, sources, strict=True):
+        paths.extend(source.parent / header for header in spec.get("headers", []))
     inputs = {str(path): sha(path) for path in paths}
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)

@@ -1,0 +1,271 @@
+From 6d9d3853d6d3974fc243be3fbed3cfc6e05e3631 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 11:33:35 +0000
+Subject: [PATCH] sqlite: configure trust for stored schema functions
+
+Match SQLite callback access after database configuration changes. Expire prepared statements immediately on a changed C flag or on execution of the SQL setter.
+---
+ bindings/c/src/lib.rs                | 82 +++++++++++----------------
+ core/connection.rs                   | 14 ++++-
+ core/translate/pragma.rs             |  3 +-
+ tests/integration/logical_storage.rs | 85 ++++++++++++++++++----------
+ 4 files changed, 103 insertions(+), 81 deletions(-)
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 5ff62c6b8..ffed9a5e9 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2308,55 +2308,41 @@ pub unsafe extern "C" fn turso_db_config_int(
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    match op {
+-        SQLITE_DBCONFIG_ENABLE_FKEY
+-        | SQLITE_DBCONFIG_ENABLE_TRIGGER
+-        | SQLITE_DBCONFIG_ENABLE_VIEW
+-        | SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => {
+-            let inner = unsafe { &*db }.inner.lock().unwrap();
+-            let Some(conn) = inner.connection() else {
+-                return SQLITE_MISUSE;
+-            };
+-            if value >= 0 {
+-                let enable = value != 0;
+-                match op {
+-                    SQLITE_DBCONFIG_ENABLE_FKEY => conn.set_foreign_keys_enabled(enable),
+-                    SQLITE_DBCONFIG_ENABLE_TRIGGER => conn.set_triggers_enabled(enable),
+-                    SQLITE_DBCONFIG_ENABLE_VIEW => conn.set_views_enabled(enable),
+-                    SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => conn.set_legacy_alter_table(enable),
+-                    _ => unreachable!(),
+-                }
+-            }
+-            let enabled = match op {
+-                SQLITE_DBCONFIG_ENABLE_FKEY => conn.foreign_keys_enabled(),
+-                SQLITE_DBCONFIG_ENABLE_TRIGGER => conn.triggers_enabled(),
+-                SQLITE_DBCONFIG_ENABLE_VIEW => conn.views_enabled(),
+-                SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => conn.legacy_alter_table(),
+-                _ => unreachable!(),
+-            };
+-            if !p_out.is_null() {
+-                unsafe { *p_out = ffi::c_int::from(enabled) };
+-            }
+-            SQLITE_OK
+-        }
+-        // Refused rather than accepted-and-ignored, so a caller that checks
+-        // the return cannot be misled into believing it toggled anything.
+-        // The protections DEFENSIVE stands for are unconditionally on in
+-        // turso_core today:
+-        //   - sqlite_schema DML is rejected with no writable_schema unlock
+-        //     (core/schema.rs, allow_user_dml)
+-        //   - PRAGMA schema_version=N is a deliberate no-op
+-        //     (core/translate/pragma.rs, SchemaVersion write arm)
+-        //   - PRAGMA journal_mode=OFF is unsupported and silently kept as-is
+-        //     (core/storage/journal_mode.rs, JournalMode::supported)
+-        //   - there are no SQLite-style shadow tables
+-        // Callers that need file-corruption protection therefore already
+-        // have it; PHP's ext/sqlite3 ignores this return value. Switching to
+-        // accept + enforce is safe only if every feature above gains a
+-        // per-connection defensive gate in core first.
+-        SQLITE_DBCONFIG_DEFENSIVE => SQLITE_ERROR,
+-        _ => SQLITE_ERROR,
++    use turso_core::Connection;
++    type SetFlag = fn(&Connection, bool);
++    type GetFlag = fn(&Connection) -> bool;
++    let (set, get): (SetFlag, GetFlag) = match op {
++        SQLITE_DBCONFIG_ENABLE_FKEY => (
++            Connection::set_foreign_keys_enabled,
++            Connection::foreign_keys_enabled,
++        ),
++        SQLITE_DBCONFIG_ENABLE_TRIGGER => (
++            Connection::set_triggers_enabled,
++            Connection::triggers_enabled,
++        ),
++        SQLITE_DBCONFIG_ENABLE_VIEW => (Connection::set_views_enabled, Connection::views_enabled),
++        SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => (
++            Connection::set_legacy_alter_table,
++            Connection::legacy_alter_table,
++        ),
++        SQLITE_DBCONFIG_TRUSTED_SCHEMA => (
++            Connection::set_trusted_schema,
++            Connection::get_trusted_schema,
++        ),
++        // An unsupported setting, including DEFENSIVE, must not report success.
++        _ => return SQLITE_ERROR,
++    };
++    let inner = unsafe { &*db }.inner.lock().unwrap();
++    let Some(conn) = inner.connection() else {
++        return SQLITE_MISUSE;
++    };
++    if value >= 0 {
++        set(&conn, value != 0);
+     }
++    if !p_out.is_null() {
++        unsafe { *p_out = ffi::c_int::from(get(&conn)) };
++    }
++    SQLITE_OK
+ }
+ 
+ #[no_mangle]
+diff --git a/core/connection.rs b/core/connection.rs
+index 366b60624..d84b4178e 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -5429,10 +5429,18 @@ impl Connection {
+         self.trusted_schema.load(Ordering::Acquire)
+     }
+ 
+-    pub fn set_trusted_schema(&self, enabled: bool) {
++    // A PRAGMA assignment takes effect at prepare time. Its Expire
++    // instruction invalidates other statements when the setter runs.
++    pub(crate) fn prepare_trusted_schema(&self, enabled: bool) {
+         self.trusted_schema.store(enabled, Ordering::Release);
+-        // SQLite expires prepared programs, but keeps already loaded schemas.
+-        self.bump_prepare_context_generation();
++    }
++
++    pub fn set_trusted_schema(&self, enabled: bool) {
++        // sqlite3_db_config expires programs immediately on a change.
++        // An already loaded schema remains in the connection's cache.
++        if self.trusted_schema.swap(enabled, Ordering::AcqRel) != enabled {
++            self.bump_prepare_context_generation();
++        }
+     }
+ 
+     /// Attach SQLite access flags to one newly installed callback. Copying a
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index d64be6737..0999cd3f0 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -1937,7 +1937,8 @@ fn query_pragma(
+         }
+         PragmaName::TrustedSchema => {
+             if let Some(value_expr) = value {
+-                connection.set_trusted_schema(boolean_pragma_value(&value_expr, "trusted_schema")?);
++                connection
++                    .prepare_trusted_schema(boolean_pragma_value(&value_expr, "trusted_schema")?);
+                 program.emit_insn(Insn::Expire { only_this: false });
+             } else {
+                 program.emit_int(connection.get_trusted_schema() as i64, register);
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 77ef4126c..af43d9bc7 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -83,34 +83,34 @@ fn logical_data_rollback_preserves_initialized_literals() {
+     ));
+ }
+ 
++#[test]
++fn logical_trusted_schema_controls_cached_view_callbacks() {
++    let model = Model::new();
++    let conn = model.open();
++    register_schema_scalar(&conn, true);
++    conn.execute(
++        "CREATE VIEW v AS SELECT f(2) AS x;
++         CREATE TEMP VIEW local AS SELECT f(3) AS x",
++    )
++    .unwrap();
++    let mut statement = conn.prepare("SELECT x FROM v").unwrap();
++    conn.set_trusted_schema(false);
++    assert!(statement.run_ignore_rows().is_err());
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT x FROM local"),
++        vec![vec![rusqlite::types::Value::Integer(13)]]
++    );
++    let mut setter = conn.prepare("PRAGMA trusted_schema=ON").unwrap();
++    assert!(conn.get_trusted_schema());
++    setter.run_ignore_rows().unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT x FROM v"),
++        vec![vec![rusqlite::types::Value::Integer(12)]]
++    );
++}
++
+ #[test]
+ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+-    unsafe extern "C" fn scalar(
+-        _: usize,
+-        _: i32,
+-        argv: *const turso_ext::Value,
+-        _: Option<turso_ext::ContextDestructor>,
+-        _: Option<turso_ext::ValueDestructor>,
+-    ) -> turso_ext::Value {
+-        turso_ext::Value::from_integer(unsafe { &*argv }.to_integer().unwrap() + 10)
+-    }
+-    fn register(conn: &Arc<Connection>, deterministic: bool) {
+-        unsafe {
+-            let api = conn._build_turso_ext();
+-            let result = (api.register_scalar_function)(
+-                api.ctx,
+-                c"f".as_ptr(),
+-                1,
+-                deterministic,
+-                0,
+-                scalar,
+-                None,
+-                None,
+-            );
+-            conn._free_extension_ctx(api);
+-            assert_eq!(result, turso_ext::ResultCode::OK);
+-        }
+-    }
+     // Pinned SQLite 3.50.4 permits a constant expression after a failed load,
+     // but every statement that consults the schema fails during preparation.
+     for foreign_drop in [false, true] {
+@@ -126,10 +126,10 @@ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+         ] {
+             let model = Model::new();
+             let conn = model.open();
+-            register(&conn, false);
++            register_schema_scalar(&conn, false);
+             conn.execute("CREATE TABLE t(x); INSERT INTO t VALUES(1); CREATE VIEW v AS SELECT 42 AS answer; SELECT * FROM t").unwrap();
+             let peer = model.open();
+-            register(&peer, true);
++            register_schema_scalar(&peer, true);
+             peer.execute("CREATE TABLE u(x,y AS (f(x)) STORED)")
+                 .unwrap();
+             let mut first = conn.prepare("SELECT * FROM t").unwrap();
+@@ -152,7 +152,7 @@ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+             if foreign_drop {
+                 peer.execute("DROP TABLE u").unwrap();
+             } else {
+-                register(&conn, true);
++                register_schema_scalar(&conn, true);
+             }
+             logical_temp_execute_structured(&conn, sql).unwrap();
+             assert_eq!(
+@@ -164,6 +164,33 @@ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+     }
+ }
+ 
++fn register_schema_scalar(conn: &Arc<Connection>, deterministic: bool) {
++    unsafe extern "C" fn scalar(
++        _: usize,
++        _: i32,
++        argv: *const turso_ext::Value,
++        _: Option<turso_ext::ContextDestructor>,
++        _: Option<turso_ext::ValueDestructor>,
++    ) -> turso_ext::Value {
++        turso_ext::Value::from_integer(unsafe { &*argv }.to_integer().unwrap() + 10)
++    }
++    unsafe {
++        let api = conn._build_turso_ext();
++        let result = (api.register_scalar_function)(
++            api.ctx,
++            c"f".as_ptr(),
++            1,
++            deterministic,
++            0,
++            scalar,
++            None,
++            None,
++        );
++        conn._free_extension_ctx(api);
++        assert_eq!(result, turso_ext::ResultCode::OK);
++    }
++}
++
+ fn private_attachment_reprepare_uses_its_own_catalog(path: &str) {
+     for main_writer in [false, true] {
+         let model = Model::new();
+-- 
+2.43.0
+

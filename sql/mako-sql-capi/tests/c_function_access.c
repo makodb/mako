@@ -91,12 +91,22 @@ static void query(sqlite3 *db, const Step *step) {
     assert(pass);
 }
 
+static void set_trust(sqlite3 *db, int trusted) {
+#ifdef MAKO_TEST_TRUSTED_CONFIG
+    int result = -1;
+    assert(sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, trusted, &result) == SQLITE_OK);
+    assert(result == trusted);
+#else
+    execute(db, trusted ? "PRAGMA trusted_schema=ON" : "PRAGMA trusted_schema=OFF");
+#endif
+}
+
 static void check_scenarios(const char *name, const Scenario *scenarios, size_t count) {
     for (size_t n = 0; n < count; n++) {
         const Scenario *scenario = &scenarios[n];
         sqlite3 *db = open_db(name, scenario->mode ? SQLITE_DETERMINISTIC : scenario->flags);
         if (scenario->mode == 0)
-            execute(db, scenario->trusted ? "PRAGMA trusted_schema=ON" : "PRAGMA trusted_schema=OFF");
+            set_trust(db, scenario->trusted);
         execute(db, scenario->setup);
         if (scenario->mode == 2) {
             assert(sqlite3_close(db) == SQLITE_OK);
@@ -106,14 +116,14 @@ static void check_scenarios(const char *name, const Scenario *scenarios, size_t 
                 NULL, scalar, NULL, NULL, NULL) == SQLITE_OK);
         }
         if (scenario->mode != 0)
-            execute(db, scenario->trusted ? "PRAGMA trusted_schema=ON" : "PRAGMA trusted_schema=OFF");
+            set_trust(db, scenario->trusted);
         for (unsigned i = 0; i < scenario->count; i++) {
-            if ((int)i == scenario->restore_before) execute(db, "PRAGMA trusted_schema=ON");
+            if ((int)i == scenario->restore_before) set_trust(db, 1);
             query(db, &scenario->steps[i]);
         }
         assert(sqlite3_create_function_v2(db, "f", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
             NULL, scalar, NULL, NULL, NULL) == SQLITE_OK);
-        execute(db, "PRAGMA trusted_schema=ON");
+        set_trust(db, 1);
         execute(db, "DROP VIEW IF EXISTS main.v; DROP VIEW IF EXISTS temp.v;"
             "DROP TABLE IF EXISTS main.g; DROP TABLE IF EXISTS temp.g;"
             "DROP TABLE IF EXISTS main.t; DROP TABLE IF EXISTS temp.t;"
@@ -134,3 +144,10 @@ int mako_sql_check_function_access(const char *name, const char *suite) {
     assert(!"unknown function access suite");
     return 0;
 }
+
+#ifdef MAKO_TEST_TRUSTED_CONFIG
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    return mako_sql_check_function_access(argv[2], argv[1]);
+}
+#endif
