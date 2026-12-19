@@ -448,7 +448,7 @@ impl Query {
     }
 
     pub fn point_id(&self) -> Option<&Bson> {
-        if !crate::collation::simple() {
+        if !crate::collation::matches_identifier() {
             return None;
         }
         let mut root = &self.root;

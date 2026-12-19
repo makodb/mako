@@ -62,7 +62,9 @@ impl Index {
         plan: &crate::secondary_bounds::Plan,
     ) -> Result<Document> {
         if self.identifier() {
-            return Ok(bson::doc! {"_id":document.get("_id").expect("stored identifier")});
+            return crate::collation::identifier_key(
+                document.get("_id").expect("stored identifier"),
+            );
         }
         let end = key
             .len()

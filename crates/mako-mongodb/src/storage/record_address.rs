@@ -12,9 +12,9 @@ pub(super) fn identifier_key(
     metadata: &Collection,
     id: &Bson,
 ) -> Result<Option<Vec<u8>>> {
-    let bounds = crate::index_bounds::Bounds::point(crate::ordered_key::encode(id)?);
     let snapshot = transaction.has_read_snapshot();
-    let mut tree = Tree::new(transaction, table, metadata.identifier, snapshot);
+    let mut tree = Tree::primary(transaction, table, metadata, snapshot)?;
+    let bounds = crate::index_bounds::Bounds::point(tree.identifier_key(id)?);
     // Point lookup only needs the stored reference. Reconstructing an index
     // result key here would reject valid deeply nested identifier aliases.
     let mut found = None;
@@ -96,6 +96,24 @@ impl DocumentTransaction<'_> {
         };
         self.inner.put(self.table, &counter, &sequence)?;
         Ok(document_key(id, &sequence))
+    }
+
+    /// The collection counter, unlike the internal record generation, also
+    /// advances for reservations abandoned by a failed client insert.
+    pub(super) fn skip_addresses(&mut self, metadata: &Collection, count: usize) -> Result<()> {
+        if !metadata.sequence_keys {
+            return Ok(());
+        }
+        let key = counter_key(&metadata.id);
+        let mut next = match self.inner.get(self.table, &key)? {
+            Some(bytes) => bytes.try_into().map_err(|_| invalid())?,
+            None => [0; 12],
+        };
+        for _ in 0..count {
+            next = super::record_sequence::successor(next)?;
+        }
+        self.inner.put(self.table, &key, &next)?;
+        Ok(())
     }
 
     pub(super) fn key_for_insert(

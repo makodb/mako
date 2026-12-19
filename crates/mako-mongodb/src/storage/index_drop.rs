@@ -9,7 +9,7 @@ fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
         Selection::Names(names) => names.clone(),
         Selection::Key(key) => {
             let mut matches = Vec::new();
-            for spec in std::iter::once(Collection::identifier_index_spec())
+            for spec in std::iter::once(metadata.identifier_spec())
                 .chain(metadata.indexes.iter().map(|index| index.information()))
             {
                 if crate::compare::compare(

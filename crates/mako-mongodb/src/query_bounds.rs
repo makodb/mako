@@ -22,7 +22,7 @@ pub(crate) struct IdentifierBranches {
 
 impl Query {
     pub fn count_identifier_exact(&self) -> bool {
-        crate::collation::simple() && filter_kind(&self.root) == FilterKind::Exact
+        crate::collation::matches_identifier() && filter_kind(&self.root) == FilterKind::Exact
     }
 
     /// Bounds already enforce exact identifier terms. Keep the predicates
@@ -63,7 +63,7 @@ impl Query {
         &self,
         split_simple: bool,
     ) -> Result<Option<[IdentifierBranches; 2]>> {
-        if !crate::collation::simple() {
+        if !crate::collation::matches_identifier() {
             return Ok(None);
         }
         fn flatten<'a>(node: &'a Expression, parts: &mut Vec<&'a Expression>) {
@@ -147,7 +147,7 @@ impl Query {
     }
 
     fn identifier_branches_inner(&self, split_simple: bool) -> Result<Option<IdentifierBranches>> {
-        if !crate::collation::simple() {
+        if !crate::collation::matches_identifier() {
             return Ok(None);
         }
         fn unwrap(value: &Expression) -> &Expression {
@@ -273,7 +273,25 @@ impl Query {
     }
 
     pub fn identifier_bounds(&self) -> Result<Option<Bounds>> {
-        if !crate::collation::simple() {
+        // A mismatched locale excludes the express shortcut, but numeric
+        // predicates still have valid intervals on the physical index.
+        fn independent(expr: &Expression) -> bool {
+            match expr {
+                Expression::And(children) | Expression::Or(children) => {
+                    children.iter().all(independent)
+                }
+                Expression::Field(path, condition) => {
+                    path.as_ref() != ["_id"] || super::secondary::independent(condition)
+                }
+                Expression::Computed(_) => false,
+                _ => true,
+            }
+        }
+        if crate::collation::matches_identifier() {
+            if !crate::collation::simple() && self.standalone_regex() {
+                return Ok(None);
+            }
+        } else if !independent(&self.root) {
             return Ok(None);
         }
         expression(&self.root)

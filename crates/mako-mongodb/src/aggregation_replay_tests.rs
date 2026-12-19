@@ -86,6 +86,10 @@ const COLLATION_WRITES: &str = "collation_writes.hex";
 const COLLATION_INDEXES: &str = "collation_indexes.hex";
 const COLLATION_INDEX_READS: &str = "collation_index_reads.hex";
 const COLLATION_INDEX_KEYS: &str = "collation_index_keys.hex";
+const COLLATION_COLLECTIONS: &str = "collation_collections.hex";
+const COLLATION_DEFAULTS: &str = "collation_defaults.hex";
+const COLLATION_IDENTIFIERS: &str = "collation_identifiers.hex";
+const INSERT_RESERVATIONS: &str = "insert_reservations.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -287,6 +291,18 @@ fn observe(context: &mut Context, row: &Document) -> Document {
         }
     }
     actual.insert("batches", batches);
+    if row.get_bool("normalizeCollectionUUID") == Ok(true) {
+        assert!(command.contains_key("listCollections"));
+        for row in &mut rows {
+            let info = row
+                .as_document_mut()
+                .unwrap()
+                .get_document_mut("info")
+                .unwrap();
+            let _: bson::Uuid = bson::from_bson(info.get("uuid").unwrap().clone()).unwrap();
+            info.insert("uuid", bson::Uuid::from_bytes([0; 16]));
+        }
+    }
     actual.insert("rows", rows);
     actual
 }
@@ -642,6 +658,74 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn insert_reservations_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), INSERT_RESERVATIONS, 764));
+}
+
+#[test]
+fn insert_reservations_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            INSERT_RESERVATIONS,
+            764,
+        );
+    });
+}
+
+#[test]
+fn collation_identifiers_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_IDENTIFIERS, 700));
+}
+
+#[test]
+fn collation_identifiers_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_IDENTIFIERS,
+            700,
+        );
+    });
+}
+
+#[test]
+fn collation_defaults_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_DEFAULTS, 2680));
+}
+
+#[test]
+fn collation_defaults_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_DEFAULTS,
+            2680,
+        );
+    });
+}
+
+#[test]
+fn collation_collections_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_COLLECTIONS, 736));
+}
+
+#[test]
+fn collation_collections_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_COLLECTIONS,
+            736,
+        );
     });
 }
 

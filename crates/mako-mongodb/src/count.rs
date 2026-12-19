@@ -63,7 +63,8 @@ fn object<'a>(
 
 impl<'a> Request<'a> {
     pub fn parse(command: &'a Document, context: &crate::expression::Context) -> Result<Self> {
-        let mut ordering = crate::collation::Collation::default();
+        let default = crate::collation::current();
+        let mut ordering = default.resolve(None)?;
         let mut query = Document::new();
         let mut skip = 0;
         let mut limit = None;
@@ -126,7 +127,7 @@ impl<'a> Request<'a> {
                 Some("hint") => hint = Hint::parse(Some(value))?,
                 Some("collation") => {
                     if let Some(spec) = object(value, field)?.filter(|spec| !spec.is_empty()) {
-                        ordering = crate::collation::Collation::parse(spec)?;
+                        ordering = default.resolve(Some(spec))?;
                     }
                 }
                 Some("$queryOptions") => {

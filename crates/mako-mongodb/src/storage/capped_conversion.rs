@@ -180,7 +180,12 @@ impl Conversion<'_> {
         {
             options.insert("temp", true);
         }
-        for field in ["validator", "validationLevel", "validationAction"] {
+        for field in [
+            "validator",
+            "validationLevel",
+            "validationAction",
+            "collation",
+        ] {
             if let Some(v) = source.options.get(field) {
                 options.insert(field, v.clone());
             }
@@ -268,8 +273,7 @@ impl CopyState {
             tx.inner.insert(tx.table, &address, &value)?;
             tx.inner
                 .put(tx.table, &record_generation_key(&address)?, &sequence)?;
-            Tree::new(&mut tx.inner, tx.table, self.output.identifier, false)
-                .insert(&row, &address)?;
+            Tree::primary(&mut tx.inner, tx.table, &self.output, false)?.insert(&row, &address)?;
             if let Some(last) = tx.write_capped(&self.output, &row, None)? {
                 self.evicted = Some(last);
             }

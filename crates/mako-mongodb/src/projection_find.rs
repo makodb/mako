@@ -10,11 +10,17 @@ struct Mode<'a> {
     positional: Option<Selection<'a>>,
 }
 
+#[derive(Clone, Copy)]
+enum IdentifierKey {
+    Stored,
+    Comparison,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Metadata {
     record_id: bool,
     index_key: bool,
-    identifier: bool,
+    identifier: Option<IdentifierKey>,
     sort: Option<std::sync::Arc<crate::sort::Sort>>,
     pub(super) only_keys: bool,
 }
@@ -58,8 +64,13 @@ impl Projection {
         self.metadata.index_key
     }
 
-    pub(crate) fn identifier_key(&mut self) {
-        self.metadata.identifier = true;
+    pub(crate) fn identifier_key(&mut self, express: bool) {
+        // EXPRESS_IXSCAN supplies the original _id to returnKey.
+        self.metadata.identifier = Some(if express {
+            IdentifierKey::Stored
+        } else {
+            IdentifierKey::Comparison
+        });
     }
 
     /// returnKey ignores ordinary projection fields but retains direct
@@ -81,7 +92,9 @@ impl Projection {
     }
 
     pub(crate) fn key_without_document(&self) -> bool {
-        self.metadata.only_keys && self.metadata.sort.is_none() && !self.metadata.identifier
+        self.metadata.only_keys
+            && self.metadata.sort.is_none()
+            && self.metadata.identifier.is_none()
     }
 
     pub(crate) fn apply_shared_record(
@@ -121,9 +134,12 @@ impl Projection {
                 })
             })
             .transpose()?;
-        if self.metadata.index_key && self.metadata.identifier {
+        if let Some(source) = self.metadata.identifier.filter(|_| self.metadata.index_key) {
             if let Some(id) = document.get("_id") {
-                key = Some(bson::doc! {"_id":id});
+                key = Some(match source {
+                    IdentifierKey::Stored => bson::doc! {"_id":id},
+                    IdentifierKey::Comparison => crate::collation::identifier_key(id)?,
+                });
             }
         }
         let sort_key = self

@@ -17,6 +17,7 @@ use bson::{doc, oid::ObjectId, Bson, Document};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use sto_rocksdb::MAX_KEY_BYTES;
 
@@ -51,6 +52,7 @@ mod index_read;
 #[cfg(test)]
 mod index_selection_tests;
 mod index_stats;
+mod insert_batch;
 mod key_upgrade;
 mod oplog;
 mod profiler;
@@ -79,6 +81,10 @@ pub(crate) struct UpdateStep {
 
 pub struct Store {
     database: Database,
+    // A monotonic hint prevents an extra catalog snapshot on servers
+    // that have never created a nonbinary namespace. Rollback or drop
+    // may leave the hint true. Only the catalog supplies an ordering.
+    has_collations: AtomicBool,
     table: u64,
     // An opened, empty database survives until dropDatabase or server restart.
     // This runtime catalog distinguishes rename's missing-database diagnostic.
@@ -108,6 +114,7 @@ impl Store {
     fn from_backend(database: Database, table: u64) -> Result<Arc<Self>> {
         let store = Arc::new(Self {
             database,
+            has_collations: AtomicBool::new(false),
             table,
             gate: Mutex::new(BTreeSet::new()),
             clock: Arc::new(Clock::default()),
@@ -122,6 +129,19 @@ impl Store {
         store.prepare_identifier_indexes()?;
         store.prepare_secondary_indexes()?;
         Ok(store)
+    }
+
+    pub(crate) fn namespace_ordering(
+        &self,
+        worker: &mut Worker,
+        database: &str,
+        collection: Option<&str>,
+    ) -> Result<crate::collation::Collation> {
+        let Some(name) = collection.filter(|_| self.has_collations.load(AtomicOrdering::Acquire))
+        else {
+            return Ok(Default::default());
+        };
+        self.read_transaction(worker, |tx| tx.namespace_ordering(database, name))
     }
 
     fn prepare_identifier_indexes(&self) -> Result<()> {
@@ -149,23 +169,22 @@ impl Store {
                     return Ok(Some((key, None)));
                 }
                 if active {
+                    if metadata.collation().is_some() || key[database_end + 1..] == *b"system.views"
+                    {
+                        self.has_collations.store(true, AtomicOrdering::Release);
+                    }
                     tx.register_indexes(database, &metadata);
                 }
-                Ok(Some((
-                    key,
-                    active.then_some((metadata.id, metadata.identifier)),
-                )))
+                Ok(Some((key, active.then_some(metadata))))
             })?;
             let Some((key, namespace)) = next else {
                 break;
             };
             start = exclusive_after(&key);
-            let Some((namespace, identifier)) = namespace else {
+            let Some(metadata) = namespace else {
                 continue;
             };
-            while !self.transaction(&mut worker, |tx| {
-                tx.build_identifier_index(namespace, identifier)
-            })? {}
+            while !self.transaction(&mut worker, |tx| tx.build_identifier_index(&metadata))? {}
         }
         Ok(())
     }
@@ -238,6 +257,7 @@ impl Store {
                 cache_invalidations: Vec::new(),
                 capped_changes: BTreeSet::new(),
                 index_usage: &self.index_usage,
+                has_collations: &self.has_collations,
                 index_changes: Vec::new(),
                 open_databases,
                 database_changes: BTreeMap::new(),
@@ -336,6 +356,7 @@ impl Store {
                 cache_invalidations: Vec::new(),
                 capped_changes: BTreeSet::new(),
                 index_usage: &self.index_usage,
+                has_collations: &self.has_collations,
                 index_changes: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
@@ -414,6 +435,7 @@ pub struct DocumentTransaction<'worker> {
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     capped_changes: BTreeSet<[u8; 12]>,
     index_usage: &'worker index_stats::Registry,
+    has_collations: &'worker AtomicBool,
     index_changes: Vec<index_stats::Change>,
     open_databases: &'worker BTreeSet<String>,
     database_changes: BTreeMap<String, bool>,
@@ -643,6 +665,22 @@ impl DocumentTransaction<'_> {
             }))
     }
 
+    pub(crate) fn namespace_ordering(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<crate::collation::Collation> {
+        if !self.has_collations.load(AtomicOrdering::Acquire) {
+            return Ok(Default::default());
+        }
+        match self.lookup_collection(database, collection) {
+            Ok(Some(metadata)) => metadata.ordering(),
+            Ok(None) => Ok(Default::default()),
+            Err(error) if error.code == 166 => Ok(Default::default()),
+            Err(error) => Err(error),
+        }
+    }
+
     fn lookup_collection(
         &mut self,
         database: &str,
@@ -667,12 +705,8 @@ impl DocumentTransaction<'_> {
         Ok(Some(metadata))
     }
 
-    fn build_identifier_index(
-        &mut self,
-        namespace: [u8; 12],
-        identifier: [u8; 12],
-    ) -> Result<bool> {
-        let mut tree = Tree::new(&mut self.inner, self.table, identifier, false);
+    fn build_identifier_index(&mut self, metadata: &Collection) -> Result<bool> {
+        let mut tree = Tree::primary(&mut self.inner, self.table, metadata, false)?;
         let root = match tree.root()? {
             Some(root) => root,
             None => tree.initialize(false)?,
@@ -680,18 +714,18 @@ impl DocumentTransaction<'_> {
         if root.ready {
             return Ok(true);
         }
-        let (mut start, upper) = scan_range(&namespace, root.after.as_deref())?;
+        let (mut start, upper) = scan_range(&metadata.id, root.after.as_deref())?;
         for _ in 0..4 {
             let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
             else {
-                let mut tree = Tree::new(&mut self.inner, self.table, identifier, false);
+                let mut tree = Tree::primary(&mut self.inner, self.table, metadata, false)?;
                 let mut root = tree.root()?.expect("index build root");
                 root.ready = true;
                 root.after = None;
                 tree.save_root(&root)?;
                 return Ok(true);
             };
-            let mut tree = Tree::new(&mut self.inner, self.table, identifier, false);
+            let mut tree = Tree::primary(&mut self.inner, self.table, metadata, false)?;
             tree.insert(&decode_document(&value)?, &key)?;
             let mut root = tree.root()?.expect("index build root");
             root.after = Some(key.clone());
@@ -1192,7 +1226,7 @@ impl DocumentTransaction<'_> {
         }
         let mut snapshot = SnapshotWriter::new()?;
         if name != crate::profiler::COLLECTION {
-            let spec = Collection::identifier_index_spec();
+            let spec = metadata.identifier_spec();
             snapshot.push(&if build_info {
                 doc! { "spec": spec }
             } else {
@@ -1371,7 +1405,7 @@ impl DocumentTransaction<'_> {
         record: &[u8],
     ) -> Result<()> {
         self.remove_secondary_indexes(metadata, document, record)?;
-        Tree::new(&mut self.inner, self.table, metadata.identifier, false).remove(document)?;
+        Tree::primary(&mut self.inner, self.table, metadata, false)?.remove(document)?;
         self.erase_record_body(metadata, record)
     }
 
@@ -1441,15 +1475,34 @@ impl DocumentTransaction<'_> {
             .metadata(database, collection, true)?
             .expect("created collection");
         self.validate_document(database, collection, &metadata, None, &ordered)?;
+        self.insert_encoded(database, collection, &metadata, &ordered, &value)?;
+        Ok(id)
+    }
+
+    fn insert_encoded(
+        &mut self,
+        database: &str,
+        collection: &str,
+        metadata: &Collection,
+        ordered: &Document,
+        value: &[u8],
+    ) -> Result<()> {
+        let id = ordered.get("_id").expect("prepared identifier");
         let namespace = metadata.id;
-        let Some((key, generation)) = self.key_for_insert(&metadata, &id)? else {
-            return Err(Error::duplicate(doc! {"_id": id}).with_duplicate_context(
+        let Some((key, generation)) = self.key_for_insert(metadata, id)? else {
+            let key = if metadata.collation().is_some() {
+                let _scope = metadata.ordering()?.enter();
+                crate::collation::comparison_value(id)?
+            } else {
+                id.clone()
+            };
+            return Err(Error::duplicate(doc! {"_id": key}).with_duplicate_context(
                 database,
                 collection,
-                &doc! {"name": "_id_", "key": {"_id": 1}},
+                &metadata.identifier_spec(),
             ));
         };
-        crate::cluster_parameters::validate_record(database, collection, &ordered)?;
+        crate::cluster_parameters::validate_record(database, collection, ordered)?;
         if Tree::new(&mut self.inner, self.table, metadata.identifier, false)
             .root()?
             .is_none()
@@ -1468,14 +1521,12 @@ impl DocumentTransaction<'_> {
             }
             Tree::new(&mut self.inner, self.table, metadata.identifier, false).initialize(true)?;
         }
-        self.inner.insert(self.table, &key, &value)?;
+        self.inner.insert(self.table, &key, value)?;
         self.inner
             .put(self.table, &record_generation_key(&key)?, &generation)?;
-        Tree::new(&mut self.inner, self.table, metadata.identifier, false)
-            .insert(&ordered, &key)?;
-        self.index_record(database, collection, &metadata, &ordered, &key, None)?;
-        self.touch_collection(&metadata.id)?;
-        Ok(id)
+        Tree::primary(&mut self.inner, self.table, metadata, false)?.insert(ordered, &key)?;
+        self.index_record(database, collection, metadata, ordered, &key, None)?;
+        self.touch_collection(&metadata.id)
     }
 
     pub fn get(&mut self, database: &str, collection: &str, id: &Bson) -> Result<Option<Document>> {
@@ -1560,7 +1611,7 @@ impl DocumentTransaction<'_> {
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(None);
         };
-        let candidate = Tree::new(&mut self.inner, self.table, metadata.identifier, true)
+        let candidate = Tree::primary(&mut self.inner, self.table, &metadata, true)?
             .first_reference(bounds, after, reverse)?;
         candidate
             .map(|(key, record)| self.record_reference(record).map(|record| (key, record)))
@@ -1953,7 +2004,7 @@ impl DocumentTransaction<'_> {
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(true);
         };
-        let mut tree = Tree::new(&mut self.inner, self.table, metadata.identifier, true);
+        let mut tree = Tree::primary(&mut self.inner, self.table, &metadata, true)?;
         let all = crate::index_bounds::Bounds::all();
         tree.visit_bounds_skipping(
             scan.bounds.unwrap_or(&all),
@@ -5092,12 +5143,12 @@ mod tests {
                     Ok(())
                 })
                 .unwrap();
+            let metadata = Collection::decode(&namespace).unwrap();
             assert!(!store
-                .transaction(&mut worker, |tx| tx
-                    .build_identifier_index(namespace, namespace))
+                .transaction(&mut worker, |tx| tx.build_identifier_index(&metadata))
                 .unwrap());
             let aborted: Result<()> = store.transaction(&mut worker, |tx| {
-                tx.build_identifier_index(namespace, namespace)?;
+                tx.build_identifier_index(&metadata)?;
                 Err(Error::bad_value("interrupt migration"))
             });
             assert!(aborted.is_err());

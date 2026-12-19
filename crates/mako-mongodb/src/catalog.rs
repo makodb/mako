@@ -427,7 +427,7 @@ impl Collection {
         let mut info = doc! { "name": name, "type": "collection", "options": &self.options,
         "info": { "readOnly": false, "uuid": self.uuid }};
         if name != crate::profiler::COLLECTION {
-            info.insert("idIndex", Self::identifier_index_spec());
+            info.insert("idIndex", self.identifier_spec());
         }
         info
     }
@@ -438,6 +438,22 @@ impl Collection {
 
     pub fn identifier_index_spec() -> Document {
         doc! { "v": 2, "key": { "_id": 1 }, "name": "_id_" }
+    }
+
+    pub(crate) fn collation(&self) -> Option<&Document> {
+        self.options.get_document("collation").ok()
+    }
+
+    pub(crate) fn ordering(&self) -> Result<crate::collation::Collation> {
+        crate::collation::Collation::for_read(self.collation())
+    }
+
+    pub(crate) fn identifier_spec(&self) -> Document {
+        let mut spec = Self::identifier_index_spec();
+        if let Some(locale) = self.collation() {
+            spec.insert("collation", locale);
+        }
+        spec
     }
 }
 

@@ -64,7 +64,10 @@ impl Metadata {
         identifier: bool,
     ) -> Result<Value> {
         let key = if self.index_key && identifier {
-            document.get("_id").map(|id| bson::doc! {"_id":id})
+            document
+                .get("_id")
+                .map(crate::collation::identifier_key)
+                .transpose()?
         } else {
             key
         };

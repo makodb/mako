@@ -147,6 +147,11 @@ pub(crate) fn catalog(input: &Document, output: Document) -> Result<Document> {
             raw.insert(key, v.clone());
         }
     }
+    if !raw.contains_key("collation") {
+        if let Some(locale) = output.get("collation") {
+            raw.insert("collation", locale.clone());
+        }
+    }
     if spherical && !raw.contains_key(VERSION) {
         raw.insert(VERSION, 3);
     }

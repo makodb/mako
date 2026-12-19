@@ -21,6 +21,7 @@ impl Context {
                 "size",
                 "max",
                 "autoIndexId",
+                "collation",
                 "viewOn",
                 "pipeline",
                 "writeConcern",

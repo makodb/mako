@@ -356,6 +356,10 @@ from collation_writes_cases import collation_writes_cases
 from collation_indexes_cases import collation_indexes_cases
 from collation_index_reads_cases import collation_index_reads_cases
 from collation_index_keys_cases import collation_index_keys_cases
+from collation_collections_cases import collation_collections_cases
+from collation_defaults_cases import collation_defaults_cases
+from collation_identifiers_cases import collation_identifiers_cases
+from insert_reservations_cases import insert_reservations_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1236,6 +1240,10 @@ def main():
                     collation_indexes_checks = collation_indexes_cases(addresses, client)
                     collation_index_reads_checks = collation_index_reads_cases(addresses, client)
                     collation_index_keys_checks = collation_index_keys_cases(addresses, client)
+                    collation_collections_checks = collation_collections_cases(addresses, client)
+                    collation_defaults_checks = collation_defaults_cases(addresses, client)
+                    collation_identifiers_checks = collation_identifiers_cases(addresses, client)
+                    insert_reservations_checks = insert_reservations_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2284,6 +2292,10 @@ def main():
                               "python_collation_indexes_cases": collation_indexes_checks,
                               "python_collation_index_reads_cases": collation_index_reads_checks,
                               "python_collation_index_keys_cases": collation_index_keys_checks,
+                              "python_collation_collections_cases": collation_collections_checks,
+                              "python_collation_defaults_cases": collation_defaults_checks,
+                              "python_collation_identifiers_cases": collation_identifiers_checks,
+                              "python_insert_reservations_cases": insert_reservations_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

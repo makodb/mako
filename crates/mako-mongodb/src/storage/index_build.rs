@@ -101,10 +101,11 @@ impl Store {
         let started = self.transaction(worker, |tx| {
             // The same transaction resolves views, chooses validation order,
             // and installs the pending definitions. No catalog state is cached.
-            let exists = tx.metadata(database, collection, false)?.is_some();
+            let metadata = tx.metadata(database, collection, false)?;
+            let default = metadata.as_ref().and_then(Collection::collation);
             let normalized = specs
                 .iter()
-                .map(|spec| spec.finish_catalog(exists))
+                .map(|spec| spec.finish_catalog(metadata.is_some(), default))
                 .collect::<Result<Vec<_>>>()?;
             tx.start_indexes_from(database, collection, &normalized, Some(specs))
         })?;
@@ -378,11 +379,15 @@ impl DocumentTransaction<'_> {
         } else {
             false
         };
-        let mut existing = vec![Collection::identifier_index_spec()];
+        let primary = metadata.as_ref().map_or_else(
+            Collection::identifier_index_spec,
+            Collection::identifier_spec,
+        );
+        let mut existing = vec![primary.clone()];
         if let Some(metadata) = &metadata {
             existing.extend(metadata.indexes.iter().map(|index| index.spec.clone()));
         }
-        let mut information = vec![Collection::identifier_index_spec()];
+        let mut information = vec![primary];
         if let Some(metadata) = &metadata {
             information.extend(metadata.indexes.iter().map(Index::information));
         }

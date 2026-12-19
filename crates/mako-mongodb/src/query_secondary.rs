@@ -24,6 +24,10 @@ impl Query {
     /// A standalone regex has no useful string bounds on an ICU index.
     /// Explicit hints can still choose a path scan with a FETCH filter.
     pub(crate) fn regex_needs_binary_index(&self, spec: &bson::Document) -> bool {
+        spec.contains_key("collation") && self.standalone_regex()
+    }
+
+    pub(super) fn standalone_regex(&self) -> bool {
         fn regex(value: &Condition) -> bool {
             match value {
                 Condition::And(children) => children.len() == 1 && regex(&children[0]),
@@ -38,7 +42,7 @@ impl Query {
                 _ => false,
             }
         }
-        spec.contains_key("collation") && standalone(&self.root)
+        standalone(&self.root)
     }
 
     /// The proximity planner can assign a nonleading geographic key only
@@ -354,10 +358,10 @@ struct Context<'a> {
 
 // Scalar comparisons that cannot involve a string have the same ordered
 // encoding for every locale. Other clauses remain FETCH predicates.
-fn independent(value: &Condition) -> bool {
+pub(super) fn independent(value: &Condition) -> bool {
     match value {
         Condition::Compare(_, value) => !matches!(crate::compare::rank(value), 15 | 20 | 25),
-        Condition::In(values) => values.iter().all(independent),
+        Condition::In(values) | Condition::And(values) => values.iter().all(independent),
         Condition::Not(child) => independent(child),
         Condition::Exists | Condition::Types(_) | Condition::Modulo(_) | Condition::Never => true,
         _ => false,

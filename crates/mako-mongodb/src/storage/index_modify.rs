@@ -29,7 +29,7 @@ fn select(
             "TTL index 'expireAfterSeconds' option cannot be less than 0",
         ));
     }
-    let identifier = Collection::identifier_index_spec();
+    let identifier = metadata.identifier_spec();
     let specs = std::iter::once((0, &identifier)).chain(
         metadata
             .indexes

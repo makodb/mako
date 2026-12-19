@@ -232,7 +232,7 @@ impl<'a> Request<'a> {
                 }
             }
         }
-        let ordering = crate::collation::Collation::for_read(collation)?;
+        let ordering = crate::collation::current().resolve(collation)?;
         let _collation = ordering.enter();
         let empty = Document::new();
         let query_doc = query.unwrap_or(&empty);

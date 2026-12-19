@@ -60,7 +60,7 @@ impl Store {
                 {
                     return Ok(());
                 }
-                let mut tree = Tree::new(&mut tx.inner, tx.table, metadata.identifier, true);
+                let mut tree = Tree::primary(&mut tx.inner, tx.table, &metadata, true)?;
                 if metadata.capped() {
                     capped.push(Bson::String(name.to_owned()));
                 }

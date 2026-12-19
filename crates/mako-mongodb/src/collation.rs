@@ -9,7 +9,12 @@ use std::{cell::RefCell, cmp::Ordering, marker::PhantomData, rc::Rc, sync::Arc};
 const VERSION: &str = "57.1";
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Collation(Option<Arc<Locale>>);
+pub(crate) struct Collation {
+    locale: Option<Arc<Locale>>,
+    // The primary index always uses the collection's default, even when
+    // a statement explicitly selects a different locale.
+    identifier: Option<Arc<Locale>>,
+}
 
 #[derive(Debug)]
 struct Locale {
@@ -19,7 +24,7 @@ struct Locale {
 }
 
 thread_local! {
-    static ACTIVE: RefCell<Collation> = const { RefCell::new(Collation(None)) };
+    static ACTIVE: RefCell<Collation> = const { RefCell::new(Collation { locale: None, identifier: None }) };
     // Catalog lookups and FETCH can reopen the same index for each row.
     // Share only successfully initialized, immutable handles. An evicted
     // handle remains valid for cursors that still own it.
@@ -41,7 +46,42 @@ pub(crate) fn current() -> Collation {
 }
 
 pub(crate) fn simple() -> bool {
-    ACTIVE.with_borrow(|current| current.0.is_none())
+    ACTIVE.with_borrow(|current| current.locale.is_none())
+}
+
+pub(crate) fn matches_identifier() -> bool {
+    ACTIVE.with_borrow(|current| match (&current.locale, &current.identifier) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.spec == b.spec,
+        _ => false,
+    })
+}
+
+pub(crate) fn identifier_spec() -> Document {
+    let mut spec = crate::catalog::Collection::identifier_index_spec();
+    ACTIVE.with_borrow(|current| {
+        if let Some(locale) = &current.identifier {
+            spec.insert("collation", &locale.spec);
+        }
+    });
+    spec
+}
+
+/// Index metadata describes the physical key even if the operation overrides
+/// the collection default and applies its predicate after fetching the row.
+pub(crate) fn identifier_key(id: &Bson) -> Result<Document> {
+    let value = match current().identifier {
+        Some(locale) => {
+            let _scope = Collation {
+                locale: Some(locale),
+                identifier: None,
+            }
+            .enter();
+            comparison_value(id)?
+        }
+        None => id.clone(),
+    };
+    Ok(bson::doc! {"_id": value})
 }
 
 pub(crate) fn description() -> Document {
@@ -56,14 +96,14 @@ pub(crate) fn matches_index(index: &Document) -> bool {
 }
 
 pub(crate) fn compare(left: &[u8], right: &[u8]) -> Result<Ordering> {
-    ACTIVE.with_borrow(|active| match &active.0 {
+    ACTIVE.with_borrow(|active| match &active.locale {
         None => Ok(left.cmp(right)),
         Some(locale) => locale.collator.compare(left, right).map_err(icu_error),
     })
 }
 
 pub(crate) fn string_key(value: &[u8]) -> Result<Vec<u8>> {
-    ACTIVE.with_borrow(|active| match &active.0 {
+    ACTIVE.with_borrow(|active| match &active.locale {
         None => Ok(value.to_vec()),
         Some(locale) => locale
             .collator
@@ -123,7 +163,18 @@ impl Collation {
     }
 
     pub(crate) fn spec(&self) -> Option<&Document> {
-        self.0.as_ref().map(|value| &value.spec)
+        self.locale.as_ref().map(|value| &value.spec)
+    }
+
+    pub(crate) fn resolve(&self, requested: Option<&Document>) -> Result<Self> {
+        let locale = match requested.filter(|spec| !spec.is_empty()) {
+            Some(spec) => Self::parse(spec)?.locale,
+            None => self.locale.clone(),
+        };
+        Ok(Self {
+            locale,
+            identifier: self.locale.clone(),
+        })
     }
 
     pub(crate) fn for_index(index: &Document) -> Result<Self> {
@@ -138,7 +189,7 @@ impl Collation {
     }
 
     pub(crate) fn parse(document: &Document) -> Result<Self> {
-        let (locale, version, options) = parse_idl(document)?;
+        let (locale, version, options) = parse_idl(document, "collation")?;
         if locale == "simple" {
             return Ok(Self::default());
         }
@@ -151,7 +202,10 @@ impl Collation {
                     })
                     .cloned()
             }) {
-                return Ok(Self(Some(found)));
+                return Ok(Self {
+                    locale: Some(found),
+                    identifier: None,
+                });
             }
         }
         if locale.is_empty() {
@@ -202,7 +256,7 @@ impl Collation {
             ));
         }
         if options.strength == 0 {
-            return Err(invalid_option("strength", "0"));
+            return Err(invalid_option("collation.strength", "0"));
         }
         let backwards = collator.backwards().map_err(icu_error)?;
         if backwards && options.strength == 1 {
@@ -244,7 +298,10 @@ impl Collation {
             }
             entries.push_front(entry.clone());
         });
-        Ok(Self(Some(entry)))
+        Ok(Self {
+            locale: Some(entry),
+            identifier: None,
+        })
     }
 }
 
@@ -256,8 +313,36 @@ fn invalid_spec(document: &Document, prefix: &str) -> Result<Error> {
 
 fn invalid_option(field: &str, value: &str) -> Error {
     Error::bad_value(format!(
-        "Enumeration value '{value}' for field 'collation.{field}' is not a valid value."
+        "Enumeration value '{value}' for field '{field}' is not a valid value."
     ))
+}
+
+/// The create command passes its typed IDL object to ICU, with several
+/// defaults already specified. In contrast, a query may inherit those
+/// options from the requested locale.
+pub(crate) fn creation_spec(document: &Document, path: &str) -> Result<Option<Document>> {
+    let (locale, version, options) = parse_idl(document, path)?;
+    let mut normalized = bson::doc! {
+        "locale":locale,
+        "caseLevel": options.case_level,
+        "caseFirst": match options.case_first.unwrap_or(CaseFirst::Off) {
+            CaseFirst::Off => "off",
+            CaseFirst::Lower => "lower",
+            CaseFirst::Upper => "upper",
+        },
+        "strength":i32::from(options.strength),
+        "numericOrdering":options.numeric,
+        "alternate":if options.shifted.unwrap_or(false) { "shifted" } else { "non-ignorable" },
+        "maxVariable": if options.space_only { "space" } else { "punct" },
+        "normalization": options.normalization.unwrap_or(false),
+    };
+    if let Some(backwards) = options.backwards {
+        normalized.insert("backwards", backwards);
+    }
+    if let Some(version) = version {
+        normalized.insert("version", version);
+    }
+    Ok(Collation::parse(&normalized)?.spec().cloned())
 }
 
 pub(crate) fn binary(document: &Document) -> Result<()> {
@@ -290,13 +375,16 @@ pub(crate) fn read_option(value: Option<&Bson>, find: bool) -> Result<Option<&Do
     }
 }
 
-fn parse_idl(document: &Document) -> Result<(&str, Option<&str>, Options)> {
+fn parse_idl<'a>(
+    document: &'a Document,
+    path: &str,
+) -> Result<(&'a str, Option<&'a str>, Options)> {
     let mut locale = None;
     let mut version = None;
     let mut options = Options::default();
     for (field, value) in document {
         let Some(name) = field.as_str() else {
-            return Err(crate::ddl_request::unknown("collation", field));
+            return Err(crate::ddl_request::unknown(path, field));
         };
         let kind = crate::command::bson_type_name(value);
         let type_error = |expected: &str| {
@@ -304,7 +392,7 @@ fn parse_idl(document: &Document) -> Result<(&str, Option<&str>, Options)> {
                 14,
                 "TypeMismatch",
                 format!(
-                    "BSON field 'collation.{name}' is the wrong type '{kind}', expected {expected}"
+                    "BSON field '{path}.{name}' is the wrong type '{kind}', expected {expected}"
                 ),
             )
         };
@@ -329,7 +417,7 @@ fn parse_idl(document: &Document) -> Result<(&str, Option<&str>, Options)> {
                         options.shifted = Some(text == "shifted")
                     }
                     ("maxVariable", "space" | "punct") => options.space_only = text == "space",
-                    _ => return Err(invalid_option(name, text)),
+                    _ => return Err(invalid_option(&format!("{path}.{name}"), text)),
                 }
             }
             "caseLevel" | "normalization" | "numericOrdering" if absent => (),
@@ -362,14 +450,14 @@ fn parse_idl(document: &Document) -> Result<(&str, Option<&str>, Options)> {
                 }
                 options.strength = strength as u8;
             }
-            _ => return Err(crate::ddl_request::unknown("collation", field)),
+            _ => return Err(crate::ddl_request::unknown(path, field)),
         }
     }
     let locale = locale.ok_or_else(|| {
         Error::new(
             40414,
             "IDLFailedToParse",
-            "BSON field 'collation.locale' is missing but a required field",
+            format!("BSON field '{path}.locale' is missing but a required field"),
         )
     })?;
     Ok((locale, version, options))
@@ -389,8 +477,8 @@ mod tests {
         let first = Collation::parse(&english).unwrap();
         let again = Collation::parse(&english).unwrap();
         assert!(Arc::ptr_eq(
-            first.0.as_ref().unwrap(),
-            again.0.as_ref().unwrap()
+            first.locale.as_ref().unwrap(),
+            again.locale.as_ref().unwrap()
         ));
         for (key, value, code) in [
             ("version", Bson::String("5.0".into()), 161),

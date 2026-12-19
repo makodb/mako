@@ -1415,6 +1415,12 @@ impl Context {
                     }
                     error
                 })?;
+            let _default = collection
+                .as_deref()
+                .map(|name| tx.namespace_ordering(database, name))
+                .transpose()?
+                .unwrap_or_default()
+                .enter();
             let request = crate::distinct::Request::parse(command, &context, raw)?;
             if collection.is_none() && request.requires_text_index() {
                 if let crate::index_catalog::Target::Name(name) = &target {
@@ -1451,6 +1457,12 @@ impl Context {
                 }
             }
             let collection = tx.resolve_collection_name(database, &target)?;
+            let _default = collection
+                .as_deref()
+                .map(|name| tx.namespace_ordering(database, name))
+                .transpose()?
+                .unwrap_or_default()
+                .enter();
             let context = aggregation_context.for_count_query();
             let request = crate::count::Request::parse(command, &context)?;
             request
@@ -1712,11 +1724,27 @@ impl Context {
                     break;
                 }
             }
-            for (index, prepared) in group {
-                match self.engine.store.transaction(&mut self.worker, |tx| {
-                    tx.bypass_document_validation(bypass_validation);
-                    tx.insert_prepared(database, collection, &prepared)
-                }) {
+            if group.len() > 1
+                && self.engine.store.insert_group(
+                    &mut self.worker,
+                    database,
+                    collection,
+                    &group,
+                    bypass_validation,
+                )?
+            {
+                inserted += group.len() as i64;
+                group.clear();
+            }
+            for entry in &group {
+                let index = entry.0;
+                match self.engine.store.insert_group(
+                    &mut self.worker,
+                    database,
+                    collection,
+                    std::slice::from_ref(entry),
+                    bypass_validation,
+                ) {
                     Ok(_) => inserted += 1,
                     Err(error) => {
                         if matches!(error.code, 50 | 11600) {
@@ -1759,6 +1787,11 @@ impl Context {
                 tx.create_collection(request.database, request.collection)
             })?;
         }
+        let _default = self
+            .engine
+            .store
+            .namespace_ordering(&mut self.worker, request.database, Some(request.collection))?
+            .enter();
         let mut prepared = request.prepare(&self.engine.store)?;
         let applied = prepared.execute(&self.engine.store, &mut self.worker)?;
         prepared.finish(applied)
@@ -1778,6 +1811,11 @@ impl Context {
             ..
         } = write_request::Request::parse(command, "update")?;
         self.engine.store.await_write_access()?;
+        let _default = self
+            .engine
+            .store
+            .namespace_ordering(&mut self.worker, database, Some(collection))?
+            .enter();
         let mut count = 0;
         let mut modified = 0i64;
         // The reference reports malformed stage names/shapes as command errors
@@ -1933,6 +1971,11 @@ impl Context {
             ..
         } = write_request::Request::parse(command, "delete")?;
         self.engine.store.await_write_access()?;
+        let _default = self
+            .engine
+            .store
+            .namespace_ordering(&mut self.worker, database, Some(collection))?
+            .enter();
         let context = self
             .engine
             .store
@@ -2194,7 +2237,12 @@ impl Context {
             }
             crate::write_concern::parse(command)?;
         }
-        let _collation = crate::collation::Collation::for_read(collation)?.enter();
+        let _collation = self
+            .engine
+            .store
+            .namespace_ordering(&mut self.worker, database, collection)?
+            .resolve(collation)?
+            .enter();
         let mut operation_options = None;
         if operation_source {
             let raw_operands = match raw {
@@ -2633,7 +2681,12 @@ impl Context {
         if let Some(error) = unsupported {
             return Err(error);
         }
-        let _collation = crate::collation::Collation::for_read(collation)?.enter();
+        let _collation = self
+            .engine
+            .store
+            .namespace_ordering(&mut self.worker, database, Some(collection))?
+            .resolve(collation)?
+            .enter();
         crate::operation::set_deadline(deadline);
         crate::session_cache::check_interrupt()?;
         views::validate_find_options(command)?;
@@ -2874,7 +2927,7 @@ impl Context {
                     || bounded_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
                 let index_sort = primary
-                    && crate::collation::simple()
+                    && crate::collation::matches_identifier()
                     && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
                     query.identifier_trials()?
@@ -2925,7 +2978,9 @@ impl Context {
                         || return_key
                         || command.get_bool("showRecordId") == Ok(true))
                 {
-                    projection.identifier_key();
+                    projection.identifier_key(
+                        literal_point && command.get_bool("showRecordId") != Ok(true),
+                    );
                 }
                 let serialization_error = if plan_eof || literal_point {
                     None
@@ -3213,7 +3268,13 @@ impl Context {
     ) -> Result<Document> {
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
+        let catalog = matches!(cursor.source, CursorSource::Catalog { .. });
         let id = self.register_cursor(cursor, batch.len(), more)?;
+        if catalog {
+            return Ok(
+                doc! {"cursor":{"id":id, "ns":format!("{database}.{collection}"), "firstBatch":batch}, "ok":1.0},
+            );
+        }
         Ok(cursor_response(
             &database,
             &collection,

@@ -503,8 +503,14 @@ and exact syntax and stack diagnostics remain open.
   `reIndex`. Partial membership, duplicate keys, wildcard path bounds,
   raw index metadata, and first and later catalog batches have reference
   coverage. A worker retains at most 16 recent ICU handles for reuse.
-  Collection and view defaults, remaining planner choices, mixed locale
-  diagnostics, large index keys and concurrency need further testing.
+  View defaults, remaining planner choices, mixed locale diagnostics,
+  large secondary keys and concurrency need further testing.
+- A collection's default collation applies to its identifier tree, new
+  secondary indexes and read and write operations. An explicit simple
+  override uses binary comparison. An identifier scan can expose ICU key
+  bytes through `returnKey` while a direct point lookup returns the original
+  identifier. Tests cover ordered BSON, uniqueness, rebuilds, capped copies
+  and durable reopen with matching key prefixes longer than 8 KiB.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
   checksum validation and checksummed replies, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with
@@ -801,7 +807,9 @@ and exact syntax and stack diagnostics remain open.
   on new standalone collections and capped scans. Find keeps the number
   separate from the source document during filtering, sorting, spill and
   candidate trials. Legacy ordinary collections lack insertion addresses
-  and omit that metadata. Failed inserts can leave different gaps on MongoDB.
+  and omit that metadata. Failed insert groups retain their local record
+  number reservations. Mixed bulk writes and interrupted operations can
+  still leave different gaps.
 - Some sorted finds can use one index to select rows or another to supply
   order. Mako runs both plans, retaining results from the winner and caching
   the choice by the participating index identities and multikey paths.
@@ -1153,8 +1161,11 @@ and exact syntax and stack diagnostics remain open.
 - Inserts and replacement updates generate a timestamp for each top-level
   `Timestamp(0, 0)` field other than `_id`. Nested values, modifier updates and
   pipeline updates retain zero, including modifier and pipeline upserts.
-  Inserts prepare groups of up to 500 documents or 256 KiB before execution;
-  duplicate-key failures retain the group's consumed ticks. Replacement
+  Inserts prepare groups of up to 500 documents or 256 KiB before execution.
+  A regular group commits in one storage transaction. On a validation or
+  indexing failure, the command retries individual prepared documents in
+  order and honors the ordered flag. Capped inserts run individually.
+  Duplicate-key failures retain the group's consumed ticks. Replacement
   preparation precedes query parsing and consumes ticks even without a match.
   `bypassEmptyTsReplacement` preserves literal zero on inserts and replacements
   and is rejected with strict Stable API mode.

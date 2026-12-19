@@ -26,6 +26,7 @@ impl DocumentTransaction<'_> {
         let Ok(predicate) = metadata.options.get_document("validator") else {
             return Ok(());
         };
+        let _scope = metadata.ordering()?.enter();
         let context = crate::expression::Context::with_cluster_time(self.clock.current())
             .with_database(database);
         let validator = Validator::parse(predicate, &context)?;
@@ -63,6 +64,9 @@ impl DocumentTransaction<'_> {
         context: &crate::expression::Context,
     ) -> Result<()> {
         let information = options.information(None);
+        if options.collation.is_some() {
+            self.has_collations.store(true, AtomicOrdering::Release);
+        }
         if let Some(metadata) = self.metadata(database, collection, false)? {
             if metadata.options == information {
                 return Ok(());
@@ -70,6 +74,7 @@ impl DocumentTransaction<'_> {
             return metadata.creation_conflict(database, collection);
         }
         if let Some(validator) = &options.validator {
+            let _scope = crate::collation::Collation::for_read(options.collation.as_ref())?.enter();
             Validator::parse(validator, context)?;
         }
         let mut metadata = self
@@ -97,6 +102,7 @@ impl DocumentTransaction<'_> {
             return Err(crate::index_modify::invalid("Collection must be capped."));
         }
         if let Some(validator) = &request.validation.validator {
+            let _scope = metadata.ordering()?.enter();
             Validator::parse(validator, context)
                 .map_err(|error| error.with_context("Parsing of collection validator failed"))?;
         }

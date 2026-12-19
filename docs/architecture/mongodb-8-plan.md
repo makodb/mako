@@ -46,7 +46,7 @@ or advertised wire version does not establish complete compatibility.
 | --- | --- | --- | --- |
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
-| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
+| 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Local CRUD, count and distinct reads, collection lifecycle, database drops, default collations, grouped inserts, failed insert RecordIds and long identifier keys have differential or persistence tests. Remaining gaps include command options, namespaces, interruption and concurrency. |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
@@ -2320,6 +2320,50 @@ durable restart and 625 security and scripting checks including TLS and
 X.509. The native binary SHA-256 was
 `187ffe05b69f8cacf03a2f93e7aedc45c606755e039743be747651074e9f2e5d`.
 This leaves the broader API and deployment audit open.
+
+## Collection defaults and insert groups
+
+The [create command](https://www.mongodb.com/docs/v8.0/reference/command/create/) stores a normalized default
+collation. The catalog applies that ordering to the identifier tree and
+secondary indexes without an explicit override. The operation tracks both
+the requested comparison and the physical ordering of the identifier
+index. This permits a binary query on a locale-sensitive collection, while
+raw metadata describes the index actually used. A regex cannot assume
+that a textual prefix is also a prefix of a locale key. A numeric
+comparison can use the same ordered interval across locales.
+
+The [insert command](https://www.mongodb.com/docs/v8.0/reference/command/insert/) prepares up to 500 documents or
+256 KiB for one transaction. A validation or storage failure rolls back
+the group before individual attempts. The command keeps each original
+position, generated identifier and timestamp, and stops on the first
+failure for ordered writes. It does not retry uncertain commits. Capped
+collections execute individual writes. Reference probes of
+[showRecordId](https://www.mongodb.com/docs/v8.0/reference/method/cursor.showRecordId/) distinguish pre-storage validation
+failures from abandoned record reservations. Separate tests cover
+duplicate and parallel-array errors, hashed indexes, capped eviction,
+500-document boundaries, ICU keys with more than 8 KiB of common prefix,
+identifier lookups after rebuilding and multiple durable reopens.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| collation_collections | 736 | `79f70683fb9569afbc3232adcd983c501ea739e8f7074c1f0b5c3b3b37bf839e` |
+| collation_defaults | 2,680 | `182fc7cfb1638ce04ccc7639c10d4dca7a6922acdc4ed3e5b5fe6b4b4e4ae192` |
+| collation_identifiers | 700 | `7a3b29806429a3e4c03f0985dcbbb4495cfe3f00834de0ffbb898b64234f2b6b` |
+| insert_reservations | 764 | `be9db6b1480559ff4cad3280391d7a353718280d74650b1facacbd6fb728a150` |
+
+Incremental binary `09ad1e0b` matched all 4,880 cases, the Node driver
+collation checks in both Stable API modes and the four PyMongo and Node
+restart scenarios. Remaining work includes view dependencies, mixed
+bulk writes, interrupted and concurrent reservations, specialized
+collections and additional option and planner interactions.
+
+The 91 in-memory traces passed 76,747 cases in 335 seconds. The staged
+checkpoint `f867d9065` also prevents retry after a commit or publication
+failure with uncertain outcome. It passed 731 native tests, formatting,
+strict Clippy, 51,900 comparisons across 51 suites, four PyMongo and Node
+smoke scenarios with durable restart, and 625 security and scripting
+checks. Native binary SHA-256 was
+`938a5be606ea3e78923a0ecd8c11100ff943b7fe236e6026385df40aaeb8227a`.
 
 ## References
 

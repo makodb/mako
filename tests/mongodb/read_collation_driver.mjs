@@ -66,6 +66,23 @@ for (const address of JSON.parse(process.argv[2])) {
             const indexes = await names.listIndexes({batchSize: 1}).toArray();
             assert.equal(indexes.find(index => index.name === 'english').collation.version, '57.1');
             assert.equal(indexes.find(index => index.name === 'binary').collation, undefined);
+            const places = await db.createCollection('places', {collation: english});
+            await places.createIndex({region: 1}, {name: 'inherited'});
+            await places.createIndex({region: 1}, {name: 'exact', collation: {locale: 'simple'}});
+            await places.insertMany([{_id: 'Café02', region: 'Éast'}, {_id: 'Cafe10', region: 'east'}]);
+            await assert.rejects(places.insertOne({_id: 'CAFE2'}), {code: 11000});
+            assert.equal((await places.findOne({_id: 'cafe2'}))._id, 'Café02');
+            assert.equal(await places.findOne({_id: 'cafe2'}, {collation: {locale: 'simple'}}), null);
+            const byRegion = places.find({region: 'East'}).hint('inherited').sort({_id: 1}).batchSize(1);
+            assert.deepEqual((await byRegion.toArray()).map(row => row._id), ['Café02', 'Cafe10']);
+            const precise = await places.countDocuments({region: 'east'}, {
+                hint: 'exact', collation: {locale: 'simple'},
+            });
+            assert.equal(precise, 1);
+            assert.equal((await places.updateMany({region: 'east'}, {$inc: {visits: 1}})).modifiedCount, 2);
+            assert.equal((await places.deleteOne({_id: 'CAFE2'})).deletedCount, 1);
+            const definitions = await places.listIndexes({batchSize: 1}).toArray();
+            assert.deepEqual(definitions.map(i => i.collation?.locale), ['en', 'en', undefined]);
             await assert.rejects(rows.find({}).collation({locale: 1}).toArray(), {code: 14});
             await assert.rejects(rows.aggregate([], {collation: {locale: 'simple', strength: 6}}).toArray(), {code: 2});
         } finally {

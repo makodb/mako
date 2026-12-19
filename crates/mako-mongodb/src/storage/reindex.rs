@@ -111,7 +111,7 @@ impl DocumentTransaction<'_> {
                 return Ok(None);
             };
             let document = decode_document(bytes)?;
-            Tree::new(&mut self.inner, self.table, replacement.identifier, false)
+            Tree::primary(&mut self.inner, self.table, replacement, false)?
                 .insert(&document, &key)?;
             if !replacement.indexes.is_empty() {
                 let locator = self.record_locator(&key, true)?.expect("created locator");
@@ -148,7 +148,7 @@ impl DocumentTransaction<'_> {
                     "the collection changed during reIndex",
                 )
             })?;
-        let mut specs = vec![Collection::identifier_index_spec()];
+        let mut specs = vec![replacement.identifier_spec()];
         for index in &replacement.indexes {
             specs.push(index.information());
         }

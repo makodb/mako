@@ -185,7 +185,7 @@ fn select_index(
     pattern: &Document,
     request: &Request,
 ) -> Result<Selected> {
-    let identifier = Collection::identifier_index_spec();
+    let identifier = metadata.identifier_spec();
     for (id, spec, primary, ready) in
         std::iter::once((&metadata.identifier, &identifier, true, true)).chain(
             metadata

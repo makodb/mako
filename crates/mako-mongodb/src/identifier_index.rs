@@ -49,6 +49,7 @@ pub(crate) struct Tree<'borrow, 'worker> {
     namespace: Id,
     read_only: bool,
     pattern: Option<crate::index_key::Pattern>,
+    identifier_ordering: crate::collation::Collation,
 }
 
 const INVALID_INDEX: &str = "invalid ordered index";
@@ -151,7 +152,27 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             namespace,
             read_only,
             pattern: None,
+            identifier_ordering: crate::collation::Collation::default(),
         }
+    }
+
+    pub fn primary(
+        transaction: &'borrow mut Transaction<'worker>,
+        table: u64,
+        metadata: &crate::catalog::Collection,
+        read_only: bool,
+    ) -> Result<Self> {
+        let mut tree = Self::new(transaction, table, metadata.identifier, read_only);
+        tree.identifier_ordering = metadata.ordering()?;
+        Ok(tree)
+    }
+
+    pub fn identifier_key(&self, id: &Bson) -> Result<Vec<u8>> {
+        if self.identifier_ordering.spec().is_none() {
+            return ordered_key::encode(id);
+        }
+        let _scope = self.identifier_ordering.enter();
+        crate::collation::key(id)
     }
 
     pub fn secondary(
@@ -393,7 +414,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                 key.extend(&entry.record[13..]);
                 Ok(key)
             }
-            (None, None) => ordered_key::encode(document.get("_id").ok_or_else(invalid)?),
+            (None, None) => self.identifier_key(document.get("_id").ok_or_else(invalid)?),
             _ => Err(invalid()),
         }
     }
@@ -598,7 +619,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
     }
 
     pub fn insert(&mut self, document: &Document, record: &[u8]) -> Result<()> {
-        let key = ordered_key::encode(document.get("_id").ok_or_else(invalid)?)?;
+        let key = self.identifier_key(document.get("_id").ok_or_else(invalid)?)?;
         let mut root = self.root()?.ok_or_else(invalid)?;
         let entry = Entry {
             prefix: key[..key.len().min(PREFIX)].to_vec(),
@@ -648,7 +669,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
     }
 
     pub fn remove(&mut self, document: &Document) -> Result<()> {
-        let key = ordered_key::encode(document.get("_id").ok_or_else(invalid)?)?;
+        let key = self.identifier_key(document.get("_id").ok_or_else(invalid)?)?;
         let mut root = self.root()?.ok_or_else(invalid)?;
         root.id = self.remove_at(root.id, &key, 0)?;
         self.save_root(&root)

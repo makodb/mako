@@ -296,11 +296,11 @@ impl DocumentTransaction<'_> {
             Err(error) => return Err(error),
         };
         let mut records = Records::default();
+        let _scope = collection.ordering()?.enter();
         let mut report = Report::default();
         if request.metadata {
             if name != crate::profiler::COLLECTION {
-                let mut primary =
-                    Tree::new(&mut self.inner, self.table, collection.identifier, true);
+                let mut primary = Tree::primary(&mut self.inner, self.table, &collection, true)?;
                 report.metadata("_id_", &mut primary, true)?;
             }
             for index in &collection.indexes {
@@ -375,7 +375,7 @@ impl DocumentTransaction<'_> {
         // Strict ordering, verified key provenance and the independent
         // expected cardinality together detect duplicate and missing keys.
         if name != crate::profiler::COLLECTION {
-            let mut primary = Tree::new(&mut self.inner, self.table, collection.identifier, true);
+            let mut primary = Tree::primary(&mut self.inner, self.table, &collection, true)?;
             report.index(
                 "_id_",
                 records.count,

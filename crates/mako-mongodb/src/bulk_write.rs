@@ -288,6 +288,11 @@ impl Context {
                 tx.create_collection(database, collection)
             })?;
         }
+        let _default = self
+            .engine
+            .store
+            .namespace_ordering(&mut self.worker, database, Some(collection))?
+            .enter();
         let mut prepared = crate::find_modify::Write {
             database,
             collection,

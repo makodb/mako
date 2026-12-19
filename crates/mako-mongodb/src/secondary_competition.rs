@@ -38,7 +38,7 @@ impl Competition {
             return Ok(None);
         }
         let mut primary = None;
-        if policy.identifier() && crate::collation::simple() {
+        if policy.identifier() && crate::collation::matches_identifier() {
             primary = query.identifier_bounds()?;
             if primary.is_some() || sort.sorts_identifier() {
                 if query.identifier_branches()?.is_some() {
@@ -49,7 +49,7 @@ impl Competition {
                         0,
                         Index {
                             id,
-                            spec: crate::catalog::Collection::identifier_index_spec(),
+                            spec: crate::collation::identifier_spec(),
                             paths: Some(vec![Default::default()]),
                             wildcard: None,
                         },

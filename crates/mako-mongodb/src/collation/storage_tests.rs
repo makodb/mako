@@ -90,3 +90,81 @@ fn collated_partial_index_preserves_membership_and_unique_keys_after_reopen() {
         Ok(true)
     );
 }
+
+#[test]
+fn collection_default_survives_long_key_comparisons_rebuild_and_restart() {
+    let path = tempfile::tempdir().unwrap();
+    let open = || Context::new(Engine::new(Store::open(path.path()).unwrap())).unwrap();
+    // All terms agree beyond the stored prefix of a tree entry. The index
+    // must reconstruct the locale key from the retained BSON to break ties.
+    let prefix = "e".repeat(9100);
+    let id = |suffix: &str| doc! {"value": format!("{prefix}{suffix}")};
+    let alias = id("Café002");
+    {
+        let mut ctx = open();
+        command(
+            &mut ctx,
+            doc! {"create":"rows","collation":{
+                "locale":"en","strength":1,"numericOrdering":true
+            }},
+        );
+        let wrote = command(
+            &mut ctx,
+            doc! {"insert":"rows","documents":[
+                {"_id":id("cafe10"),"n":10}, {"_id":id("CAFE2"),"n":2}
+            ]},
+        );
+        assert_eq!(wrote.get_i32("n"), Ok(2));
+        let failed = command(
+            &mut ctx,
+            doc! {"insert":"rows","documents":[{"_id":&alias}]},
+        );
+        assert_eq!(
+            failed.get_array("writeErrors").unwrap()[0]["code"].as_i32(),
+            Some(11000)
+        );
+    }
+    {
+        let mut ctx = open();
+        let found = command(&mut ctx, doc! {"find":"rows","filter":{"_id":&alias}});
+        assert_eq!(
+            found["cursor"]["firstBatch"].as_array().unwrap()[0]["n"].as_i32(),
+            Some(2)
+        );
+        let binary = command(
+            &mut ctx,
+            doc! {"count":"rows","query":{"_id":&alias},
+            "collation":{"locale":"simple"}},
+        );
+        assert_eq!(binary.get_i32("n"), Ok(0));
+        command(&mut ctx, doc! {"reIndex":"rows"});
+        command(
+            &mut ctx,
+            doc! {"insert":"rows","documents":[{"_id":id("CAFE3"),"n":3}]},
+        );
+        let sorted = command(
+            &mut ctx,
+            doc! {"find":"rows","sort":{"_id":1},
+            "projection":{"n":1,"_id":0},"showRecordId":true},
+        );
+        let batch = sorted["cursor"]["firstBatch"].as_array().unwrap();
+        assert_eq!(
+            batch
+                .iter()
+                .map(|d| d["n"].as_i32().unwrap())
+                .collect::<Vec<_>>(),
+            [2, 3, 10]
+        );
+        assert_eq!(batch[1]["$recordId"].as_i64(), Some(4));
+    }
+    let mut ctx = open();
+    let removed = command(
+        &mut ctx,
+        doc! {"delete":"rows","deletes":[{"q":{"_id":alias},"limit":1}]},
+    );
+    assert_eq!(removed.get_i32("n"), Ok(1));
+    assert_eq!(
+        command(&mut ctx, doc! {"validate":"rows"}).get_bool("valid"),
+        Ok(true)
+    );
+}

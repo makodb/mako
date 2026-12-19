@@ -296,8 +296,12 @@ impl CommandSpec {
         })
     }
 
-    pub fn finish_catalog(&self, collection_exists: bool) -> Result<Document> {
-        let normalized = ordering::resolve(&self.original, self.normalized.clone(), None)?;
+    pub fn finish_catalog(
+        &self,
+        collection_exists: bool,
+        default: Option<&Document>,
+    ) -> Result<Document> {
+        let normalized = ordering::resolve(&self.original, self.normalized.clone(), default)?;
         if collection_exists {
             wildcard::options(&self.original, &normalized)?;
         }
@@ -321,7 +325,7 @@ impl CommandSpec {
 
     #[cfg(test)]
     pub fn finish(&self, collection_exists: bool) -> Result<Document> {
-        finish_plugin(self.finish_catalog(collection_exists)?)
+        finish_plugin(self.finish_catalog(collection_exists, None)?)
     }
 }
 

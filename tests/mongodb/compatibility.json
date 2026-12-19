@@ -101,7 +101,8 @@
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
         "Direct and residual aggregation projections of recordId, indexKey and sortKey have differential coverage. Further tests are needed for compound source plans, metadata in nested and joined streams, optimizer rewrites, exact memory charges and nonbinary or distributed execution.",
-        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include collection defaults, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths."
+        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths.",
+        "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -672,7 +673,18 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -843,7 +855,7 @@
         "complete parser, field ordering, option precedence, BSON, namespace and error/resource audits",
         "remaining multi-write planner alternatives, cache, explain, interruption and yielding/resource audits",
         "collection UUIDs, encryption and other namespace metadata options",
-        "remaining query and update operators, collection defaults, locale-sensitive indexes and remaining collation interactions and index families",
+        "remaining query and update operators, remaining collation interactions and index families",
         "schema validation, concern variants and command option combinations",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
@@ -965,7 +977,17 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "checkMetadataConsistency": {
@@ -1023,7 +1045,21 @@
         "tests/mongodb/maintenance_driver.mjs",
         "tests/mongodb/smoke.py",
         "crates/mako-mongodb/src/storage/record_address.rs",
-        "tests/mongodb/natural_cases.py"
+        "tests/mongodb/natural_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/collation/storage_tests.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ],
       "gaps": [
         "Concurrent copy, interruption and cleanup timing, special namespaces, privileges, replication and distributed DDL need coverage.",
@@ -1038,7 +1074,7 @@
         "Unfinished index builds, other collection options, nonbinary view collation, authorization and distributed execution remain pending.",
         "Capped limits can be changed on existing collections. Interaction with concurrent DDL, validators, index operations and special namespaces still needs coverage.",
         "Incompatible wildcard index options are rejected before catalog changes. Exact option interactions and diagnostics remain open.",
-        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Collection defaults, concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
+        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -1160,7 +1196,16 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "collStats": {
@@ -1371,7 +1416,21 @@
         "tests/mongodb/maintenance_driver.mjs",
         "tests/mongodb/smoke.py",
         "crates/mako-mongodb/src/storage/record_address.rs",
-        "tests/mongodb/natural_cases.py"
+        "tests/mongodb/natural_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/collation/storage_tests.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ],
       "gaps": [
         "Concurrent replacement, legacy insertion order, special namespaces, UUIDs, authorization and distributed DDL need coverage.",
@@ -1391,7 +1450,7 @@
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
         "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits.",
-        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include collection defaults, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths."
+        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1543,7 +1602,17 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "create": {
@@ -1552,10 +1621,10 @@
       "gaps": [
         "collection options",
         "validation",
-        "Capped collection limits support ordinary local writes. Tailable cursors, server-owned namespaces, clustered and time series collections, concurrency and exact size edge cases need further coverage.",
+        "Capped collection limits support ordinary local writes. Additional tailable behavior, server-owned namespaces, clustered and time series collections, concurrency and exact size edge cases need further coverage.",
         "time series",
         "remaining view options, validation, resource and collation audits",
-        "collation"
+        "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -1619,7 +1688,20 @@
         "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
         "tests/mongodb/capped_collections_cases.py",
         "tests/mongodb/maintenance_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/collation/storage_tests.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "createIndexes": {
@@ -1639,7 +1721,8 @@
         "Failed hashed-array builds retain the reference code, name, namespace and causal path. The 143 captured comparisons omit the validated collection-scan progress clause; complete progress diagnostics and natural-order build scans remain pending.",
         "Full hashed explain output, broader competing-index/cache/write planning, concurrent build/recovery failures and remaining index-family interactions require further auditing.",
         "Wildcard definitions, projections and key maintenance have differential coverage. Additional validation order, concurrent builds, long-path resource limits, prepared uniqueness and interactions with other collations need auditing.",
-        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Collection defaults, concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
+        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing.",
+        "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -1809,7 +1892,17 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "createRole": {
@@ -2021,7 +2114,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/delete/",
       "gaps": [
         "remaining query operators and predicate validation",
-        "collection defaults, locale-sensitive indexes and remaining collation interactions",
+        "remaining collation interactions",
         "custom staging and yield parameters",
         "remaining planner alternatives, cache/explain, natural-order resource bounds and full concurrency/resource audit",
         "cancellation, timeouts and distributed delete execution",
@@ -2169,7 +2262,17 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "distinct": {
@@ -2182,7 +2285,7 @@
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
-        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include collection defaults, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths."
+        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -2311,7 +2414,18 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "drop": {
@@ -2457,7 +2571,7 @@
         "remaining concurrent build, rename, cancellation and failure interleavings",
         "views, clustered, frozen and specialized index families",
         "authorization, sessions, transactions, replication and shard-key index restrictions",
-        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Collection defaults, concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
+        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_command.rs",
@@ -2531,7 +2645,19 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "dropRole": {
@@ -2762,9 +2888,11 @@
         "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits.",
         "returnKey and equal-key find sort ordering have captured coverage. Exact key selection on all plans, metadata combinations, spill ordering and resource accounting remain open.",
         "New standalone collections use insertion order for natural reads. Ordinary older catalogs keep their original physical keys. Allocation gaps on aborted or failed writes and cross-engine ordering guarantees remain outside the tested behavior.",
-        "showRecordId and recordId expressions on new collections and two competing sort indexes have reference coverage. Ordinary legacy keys, access path metadata for proximity and aggregation, very large sequence values, failed insert gaps, larger candidate families, explanatory plans, invalidation, spill and yield semantics need further tests.",
+        "showRecordId and recordId expressions on new collections and two competing sort indexes have reference coverage. Ordinary legacy keys, access path metadata for proximity and aggregation, very large sequence values, failed mixed bulk and concurrent insert gaps, larger candidate families, explanatory plans, invalidation, spill and yield semantics need further tests.",
         "indexKey and sortKey expressions on find projections have captured coverage. Exact sort and key metadata for all competing plans, special indexes, collations, resource accounting and nested pipeline stages need broader tests.",
-        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include collection defaults, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths."
+        "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, view inheritance, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths.",
+        "Insert groups reserve local RecordIds for tested duplicate and index failures. Interruption, mixed bulkWrite retries, post-crash gaps and unusual capped or system collections need further coverage.",
+        "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3292,7 +3420,21 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py",
+        "crates/mako-mongodb/src/storage/insert_batch.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/insert.rs",
+        "crates/mako-mongodb/tests/fixtures/insert_reservations.hex",
+        "tests/mongodb/insert_reservations_cases.py"
       ]
     },
     "findAndModify": {
@@ -3301,7 +3443,7 @@
       "gaps": [
         "complete parser, option precedence, BSON, namespace and error/resource audits",
         "general planner competition, OR alternatives, cache, explain and interruption/yield semantics",
-        "collection defaults, locale-sensitive indexes and other index families and remaining collation interactions",
+        "other index families and remaining collation interactions",
         "remaining query, update and projection operators",
         "schema validation, document validation bypass and write concern variants",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
@@ -3431,7 +3573,18 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "flushRouterConfig": {
@@ -3753,8 +3906,10 @@
         "deprecated BSON identifier wire conformance",
         "document validation rules",
         "remaining BSON nesting, identifier error-order and deprecated-type audit",
-        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
-        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
+        "Write concerns, unacknowledged results and validation bypass have coverage on local collections. Replicated acknowledgment, validator combinations, namespaces, statement IDs and generic options need a full audit.",
+        "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
+        "Insert groups reserve local RecordIds for tested duplicate and index failures. Interruption, mixed bulkWrite retries, post-crash gaps and unusual capped or system collections need further coverage.",
+        "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3875,7 +4030,26 @@
         "tests/mongodb/backup_commands_cases.py",
         "crates/mako-mongodb/src/storage/record_address.rs",
         "crates/mako-mongodb/src/catalog.rs",
-        "tests/mongodb/natural_cases.py"
+        "tests/mongodb/natural_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/collation/storage_tests.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py",
+        "crates/mako-mongodb/src/storage/insert_batch.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/tests/fixtures/insert_reservations.hex",
+        "tests/mongodb/insert_reservations_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -4050,7 +4224,8 @@
         "remaining query operators and filter validation",
         "remaining view options and time series metadata",
         "full coverage of metadata filters and catalog changes during authenticated cursor continuation",
-        "remaining command options"
+        "remaining command options",
+        "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include view dependencies, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes."
       ],
       "evidence": [
         "tests/mongodb/catalog_cases.py",
@@ -4103,7 +4278,21 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/collation/storage_tests.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "listCommands": {
@@ -4176,7 +4365,7 @@
         "views, time-series and specialized namespaces",
         "positive maxTimeMS deadlines, causal concerns and remaining generic options",
         "authorization, sessions, topology and full validation/error-order audit",
-        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Collection defaults, concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
+        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/index_catalog.rs",
@@ -4292,7 +4481,18 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "listShards": {
@@ -4712,13 +4912,24 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ],
       "gaps": [
         "The store gate spans the complete rebuild. Unrelated local writes and new snapshots can block behind it. Collection-level lock scheduling and concurrent builds, deadlines and failure injection need broader coverage.",
         "The replacement trees use bounded record batches. Individual keys and high-fan-out multikey documents remain subject to transaction and memory limits. Corrupt source records, duplicate diagnostics, special collections and all old index formats need more testing.",
         "Authorization, replication restrictions, deprecation logs, malformed inputs and coverage of every buffered, nested and write cursor remain pending.",
-        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Collection defaults, concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
+        "Explicit secondary index collations have catalog, key, uniqueness and restart coverage. Concurrent catalog changes, ambiguous names, all option combinations and long-key diagnostics need broader testing."
       ]
     },
     "removeQuerySettings": {
@@ -5449,7 +5660,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
       "gaps": [
         "remaining pipeline expressions, stage validation, array-path, filter and error ordering audit",
-        "collection defaults, locale-sensitive indexes and remaining collation interactions, remaining command options, and complete let/constants, sort/hint validation and resource audit",
+        "remaining collation interactions, remaining command options, and complete let/constants, sort/hint validation and resource audit",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
         "sessions, retryable writes, transactions and replicated write concerns",
@@ -5803,7 +6014,16 @@
         "crates/mako-mongodb/tests/fixtures/collation_index_keys.hex",
         "tests/mongodb/collation_index_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/collation_index_reads.hex",
-        "tests/mongodb/collation_index_reads_cases.py"
+        "tests/mongodb/collation_index_reads_cases.py",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_collections.hex",
+        "tests/mongodb/collation_collections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_defaults.hex",
+        "tests/mongodb/collation_defaults_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_identifiers.hex",
+        "tests/mongodb/collation_identifiers_cases.py"
       ]
     },
     "updateRole": {

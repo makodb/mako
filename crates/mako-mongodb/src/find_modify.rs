@@ -399,7 +399,7 @@ impl<'a> Request<'a> {
         multi: bool,
     ) -> Result<Prepared<'a>> {
         let empty = Document::new();
-        let ordering = crate::collation::Collation::for_read(self.collation)?;
+        let ordering = crate::collation::current().resolve(self.collation)?;
         let _collation = ordering.enter();
         let mut context = base
             .with_api_strict(self.strict)

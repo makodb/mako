@@ -94,6 +94,10 @@ from collation_writes_cases import collation_writes_cases
 from collation_indexes_cases import collation_indexes_cases
 from collation_index_reads_cases import collation_index_reads_cases
 from collation_index_keys_cases import collation_index_keys_cases
+from collation_collections_cases import collation_collections_cases
+from collation_defaults_cases import collation_defaults_cases
+from collation_identifiers_cases import collation_identifiers_cases
+from insert_reservations_cases import insert_reservations_cases
 from read_collation_cases import read_collation_parser, read_collation_phases, read_collation_binary
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
@@ -244,6 +248,10 @@ SUITES = {suite.__name__: suite for suite in (
     collation_indexes_cases,
     collation_index_reads_cases,
     collation_index_keys_cases,
+    collation_collections_cases,
+    collation_defaults_cases,
+    collation_identifiers_cases,
+    insert_reservations_cases,
     tailable_runtime,
     node_tailable,
     node_record_ids,

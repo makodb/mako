@@ -25,7 +25,7 @@ impl Store {
             start = exclusive_after(&key);
             let Some(metadata) = metadata else { continue };
             while !self.transaction(&mut worker, |tx| {
-                Tree::new(&mut tx.inner, tx.table, metadata.identifier, false).upgrade_keys_batch()
+                Tree::primary(&mut tx.inner, tx.table, &metadata, false)?.upgrade_keys_batch()
             })? {}
             for index in metadata.indexes {
                 while !self.transaction(&mut worker, |tx| {

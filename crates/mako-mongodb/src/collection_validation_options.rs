@@ -8,6 +8,7 @@ use bson::{Bson, Document};
 #[derive(Clone, Default)]
 pub(crate) struct Options {
     pub capped: crate::capped::Options,
+    pub collation: Option<Document>,
     pub validator: Option<Document>,
     pub level: Option<String>,
     pub action: Option<String>,
@@ -16,6 +17,7 @@ pub(crate) struct Options {
 impl Options {
     pub fn field(&mut self, name: &bson::FieldName, value: &Bson, command: &str) -> Result<bool> {
         let field = match name.as_str() {
+            Some("collation") if command == "create" => "collation",
             Some("validator") => "validator",
             Some("validationLevel") => "validationLevel",
             Some("validationAction") => "validationAction",
@@ -25,7 +27,12 @@ impl Options {
             return Ok(true);
         }
         let path = format!("{command}.{field}");
-        if field == "validator" {
+        if field == "collation" {
+            let spec = value
+                .as_document()
+                .ok_or_else(|| ddl_request::wrong_type(&path, value, "object"))?;
+            self.collation = crate::collation::creation_spec(spec, &path)?;
+        } else if field == "validator" {
             self.validator = Some(
                 value
                     .as_document()
@@ -76,6 +83,9 @@ impl Options {
     pub fn information(&self, previous: Option<&Document>) -> Document {
         let mut values = previous.cloned().unwrap_or_default();
         self.capped.write(&mut values);
+        if let Some(locale) = &self.collation {
+            values.insert("collation", locale);
+        }
         if let Some(validator) = &self.validator {
             if validator.is_empty() {
                 values.remove("validator");
@@ -109,6 +119,7 @@ impl Options {
             "validator",
             "validationLevel",
             "validationAction",
+            "collation",
         ] {
             if let Some(value) = values.remove(field) {
                 result.insert(field, value);

@@ -401,7 +401,7 @@ impl DocumentTransaction<'_> {
         policy: &Policy,
     ) -> Result<Option<crate::secondary_scan::Index>> {
         if policy.identifier()
-            && ((crate::collation::simple() && sort.sorts_identifier())
+            && ((crate::collation::matches_identifier() && sort.sorts_identifier())
                 || query.identifier_bounds()?.is_some())
         {
             return Ok(None);
@@ -677,7 +677,7 @@ impl DocumentTransaction<'_> {
                 let Some(metadata) = self.metadata(database, collection, false)? else {
                     return Ok(0);
                 };
-                Tree::new(&mut self.inner, self.table, metadata.identifier, true)
+                Tree::primary(&mut self.inner, self.table, &metadata, true)?
             }
         };
         let deduplicate = index.is_some_and(crate::secondary_scan::Index::dedup);
