@@ -54,6 +54,19 @@ for (const stable of [false, true]) {
         next: null, previous: 'b', lead: 'last', average: 1.5, weighted: 1.75,
         first: ['b'], last: ['a'], low: [1, 2], high: [2, 1] },
     ]);
+    const windowStats = await collection.aggregate([
+      { $setWindowFields: { sortBy: { _id: 1 }, output: {
+        median: { $median: { input: '$_id', method: 'approximate' } },
+        values: { $addToSet: '$k', window: { documents: [-1, 0] } },
+        percentiles: { $percentile: { input: '$_id', p: [1, 0, 0.5], method: 'approximate' },
+          window: { documents: ['unbounded', 'current'] } },
+      } } },
+      { $project: { _id: 1, median: 1, values: { $sortArray: { input: '$values', sortBy: 1 } }, percentiles: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(windowStats, [
+      { _id: 1, median: 1, values: ['a'], percentiles: [1, 1, 1] },
+      { _id: 2, median: 1, values: ['a', 'b'], percentiles: [2, 1, 1] },
+    ]);
     const ranges = await collection.aggregate([
       { $set: { day: { $cond: [{ $eq: ['$_id', 1] }, new Date('2024-01-31'), new Date('2024-02-29')] } } },
       { $setWindowFields: { sortBy: { _id: 1 }, output: {

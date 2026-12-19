@@ -52,7 +52,7 @@ pub(super) struct Spec {
     pub initializer: Option<Expression>,
     pub sort: Option<Sorting>,
     kind: Kind,
-    probabilities: Option<Vec<f64>>,
+    pub(super) probabilities: Option<Vec<f64>>,
     constant: Option<Bson>,
     pub classic: bool,
 }

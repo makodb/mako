@@ -62,10 +62,15 @@ one instead of `N`. Each partition starts with its first numeric value.
 Missing and nonnumeric values leave the average unchanged.
 
 For document or range windows use `$sum`, `$count`, `$avg`, `$min`, `$max`, `$first`,
-`$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. To select several values,
+`$last`, `$push`, `$addToSet`, `$stdDevPop` or `$stdDevSamp`. To select several values,
 use `$firstN`, `$lastN`, `$minN` or `$maxN` with `{input: "$v", n: 3}`. Omit
 `window` for a whole partition. With a sort key, use
 `window: {documents: ["unbounded", "current"]}` for running totals.
+
+Use `$median: {input: "$v", method: "approximate"}` for a median. For
+multiple percentiles, use `$percentile` with the same options and a
+constant probability array such as `p: [0.1, 0.5, 0.9]`. If set order
+matters, sort the result of `$addToSet` explicitly with `$sortArray`.
 
 For a range, sort by a single ascending numeric or date field. For example,
 `window: {range: [-2, 0]}` includes numeric keys from two below the current

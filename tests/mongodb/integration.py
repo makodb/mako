@@ -285,6 +285,7 @@ from shift_cases import shift_cases
 from moving_average_cases import moving_average_cases
 from window_selection_cases import window_selection_cases
 from range_window_cases import range_window_cases
+from window_statistics_cases import window_statistics_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1091,6 +1092,7 @@ def main():
                     moving_average_checks = moving_average_cases(addresses, client)
                     selection_checks = window_selection_cases(addresses, client)
                     range_window_checks = range_window_cases(addresses, client)
+                    window_statistics_checks = window_statistics_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2065,6 +2067,7 @@ def main():
                               "python_moving_average_cases": moving_average_checks,
                               "python_window_selection_cases": selection_checks,
                               "python_range_window_cases": range_window_checks,
+                              "python_window_statistics_cases": window_statistics_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

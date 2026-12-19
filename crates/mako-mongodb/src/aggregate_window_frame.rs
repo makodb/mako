@@ -17,6 +17,10 @@ use deviation::MovingDeviation;
 #[path = "aggregate_window_range.rs"]
 mod range;
 
+#[path = "aggregate_window_ordered.rs"]
+mod ordered;
+use ordered::Ordered;
+
 enum Bounds {
     Range(Box<range::Range>),
     All,
@@ -112,6 +116,7 @@ pub(in crate::aggregate) struct Frame {
     spec: Spec,
     bounds: Bounds,
     deviation: Option<bool>,
+    ordered: Option<Ordered>,
     state: Option<State>,
     inputs: Vec<Option<Value>>,
 }
@@ -127,6 +132,9 @@ impl Frame {
         for field in spec.keys() {
             if field == key || field == "window" {
                 continue;
+            }
+            if key == "$median" || key == "$percentile" {
+                return Err(invalid(format!("{key} got unexpected argument: {field}")));
             }
             if field.starts_with('$') {
                 return Err(invalid(
@@ -144,8 +152,22 @@ impl Frame {
         let mut operation = Document::new();
         operation.insert(key.clone(), operand.clone());
         let spec = Spec::window(&Bson::Document(operation), context)?;
+        let moving = match &bounds {
+            Bounds::Current | Bounds::Slice(Some(_), _) => true,
+            Bounds::Range(range) => !range.prefix(),
+            _ => false,
+        };
+        let ordered = match key.as_str() {
+            Some("$addToSet") if moving => Some(Ordered::Set(Vec::new())),
+            Some("$percentile" | "$median") if moving => Some(Ordered::quantiles(
+                spec.probabilities.as_deref().unwrap(),
+                key == "$median",
+            )),
+            _ => None,
+        };
         Ok(Self {
             initialized: false,
+            ordered,
             spec,
             bounds,
             deviation: match key.as_str() {
@@ -190,6 +212,11 @@ impl Frame {
 
     pub fn push(&mut self, row: &Value) -> Result<(Option<Value>, usize)> {
         self.initialize()?;
+        if let (Bounds::Current, Some(values)) = (&self.bounds, &mut self.ordered) {
+            let input = self.spec.expression.evaluate(row, None)?;
+            values.clear();
+            return Ok((Some(values.update(&[], &[input], false)?), 0));
+        }
         if let (Bounds::Current, Some(sample)) = (&self.bounds, self.deviation) {
             let input = self.spec.expression.evaluate(row, None)?;
             let result = MovingDeviation::new().advance(&[input], 0, 1, sample, false);
@@ -198,6 +225,7 @@ impl Frame {
         if matches!(self.bounds, Bounds::Slice(..) | Bounds::Range(_)) {
             let input = self.spec.expression.evaluate(row, None)?;
             let bytes = std::mem::size_of::<Option<Value>>()
+                .saturating_add(self.ordered.as_ref().map_or(0, Ordered::entry_size))
                 .saturating_add(input.as_ref().map_or(0, Value::memory));
             self.inputs.push(input);
             return Ok((None, bytes));
@@ -243,6 +271,8 @@ impl Frame {
                 let mut deviation = MovingDeviation::new();
                 let mut prefix = State::new(&self.spec, &Value::null(), false)?;
                 let mut through = 0;
+                let mut previous = (0, 0);
+                let range = self.has_range();
                 for i in 0..len {
                     check_interrupt()?;
                     let clamp = |offset: i64, inclusive: bool| {
@@ -271,7 +301,16 @@ impl Frame {
                         }
                         add_inputs(&mut prefix, &self.spec, &inputs[through..end])?;
                         through = end;
-                        running_value(&prefix)?
+                        running_value(&mut prefix)?
+                    } else if let Some(values) = &mut self.ordered {
+                        if start < previous.0 || end < previous.1 {
+                            values.clear();
+                            previous = (0, 0);
+                        }
+                        let removed = &inputs[previous.0..start.min(previous.1)];
+                        let added = &inputs[start.max(previous.1)..end];
+                        previous = (start, end);
+                        values.update(removed, added, range)?
                     } else if let Some(sample) = self.deviation {
                         Value::from_bson(deviation.advance(
                             &inputs,
@@ -291,6 +330,9 @@ impl Frame {
                     let bytes = result.memory();
                     emit(i, result, bytes)?;
                 }
+                if let Some(values) = &mut self.ordered {
+                    values.clear();
+                }
             }
             _ => {}
         }
@@ -309,8 +351,9 @@ fn add_inputs(state: &mut State, spec: &Spec, inputs: &[Option<Value>]) -> Resul
     Ok(())
 }
 
-fn running_value(state: &State) -> Result<Value> {
+fn running_value(state: &mut State) -> Result<Value> {
     match state {
+        State::Quantiles(values) => values.current(),
         State::Sum(sum) => Value::from_bson(sum.value()),
         State::Average {
             sum,

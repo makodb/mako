@@ -49,6 +49,10 @@ impl Quantiles {
     }
 
     pub fn value(mut self) -> Result<Value> {
+        self.current()
+    }
+
+    pub fn current(&mut self) -> Result<Value> {
         self.digest.flush()?;
         let values = self
             .probabilities

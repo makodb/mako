@@ -725,6 +725,35 @@ derivatives, integration, set accumulation, medians, percentiles and ranked
 selection. The full integration run pinned to `5133b2329` predates these
 window changes.
 
+## Set and quantile windows
+
+Whole and cumulative `$addToSet` frames reuse group equality rules. A
+sliding frame tracks all surviving values in BSON order, including
+duplicates with different numeric tags. Removing the oldest representative
+preserves the next one's BSON type. Tests sort sets inside the pipeline
+when their output order is unspecified.
+
+Whole and cumulative `$median` and `$percentile` frames share the group
+digest. Moving frames select ranks from the sorted active values. The cases
+cover partitions, ranges, empty frames, duplicate probabilities, nonfinite
+numbers, expression diagnostics and digest compression at 6,100 and 12,005
+samples. The common probability parser now preserves the reference's error
+format for invalid numeric values.
+
+Two MongoDB 8.0.38 captures of 270 cases matched (`window_statistics.hex`,
+SHA-256 `bfd6cc9f7518df6606a5a5ae419046715615fed4d4c95b66f7d2c7c95186304d`).
+Both storage backends passed the replay. All 17 regenerated traces matched
+the saved files byte for byte. A warm run of 3,871 cases without servers
+took 9.25 seconds including Cargo. Validation passed 8,837 live comparisons,
+ordinary and strict PyMongo and Node.js checks, durable reopen, 501 native
+tests and strict Clippy.
+
+Sliding vectors can take linear work per insertion or removal. Adversarial
+NaN ordering and removal, equal-value ties, larger digest inputs, resource
+accounting and spill remain open. The stage still needs covariance,
+integration, derivatives and ranked selection. The full run pinned to
+`5133b2329` predates these changes.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
