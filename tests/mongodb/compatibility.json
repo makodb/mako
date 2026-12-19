@@ -1420,8 +1420,21 @@
       ]
     },
     "dbHash": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbhash/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dbHash/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/database_hash.rs",
+        "crates/mako-mongodb/src/identifier_index.rs",
+        "crates/mako-mongodb/src/checksum_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/database_hash.hex",
+        "tests/mongodb/database_hash_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/list_commands_cases.py"
+      ],
+      "gaps": [
+        "One committed snapshot per request. Concurrent writes can continue during hashing and lock behavior differs.",
+        "Capped, clustered, temporary and unreplicated system collections, full raw metadata validation, cancellation races and replicated deployments."
+      ]
     },
     "dbStats": {
       "status": "partial",
@@ -1973,6 +1986,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/filemd5/",
       "evidence": [
         "crates/mako-mongodb/src/filemd5.rs",
+        "crates/mako-mongodb/src/checksum_tests.rs",
         "crates/mako-mongodb/src/expression_hash_md5.rs",
         "crates/mako-mongodb/tests/fixtures/filemd5.hex",
         "tests/mongodb/filemd5_cases.py",

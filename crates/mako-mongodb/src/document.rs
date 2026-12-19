@@ -750,6 +750,8 @@ impl Context {
                 | "delete"
                 | "listCollections"
                 | "listDatabases"
+                | "dbHash"
+                | "dbhash"
                 | "dbStats"
                 | "dbstats"
                 | "collStats"
@@ -771,7 +773,8 @@ impl Context {
             name,
             "find" | "aggregate" | "count" | "distinct" | "getMore"
         );
-        let prepared_metadata = collection_read || matches!(name, "planCacheClear" | "filemd5");
+        let legacy_read = matches!(name, "planCacheClear" | "filemd5" | "dbHash" | "dbhash");
+        let prepared_metadata = collection_read || legacy_read;
         let prepared = if prepared_metadata {
             let parse = || {
                 let fields = match raw {
@@ -781,7 +784,7 @@ impl Context {
                     )?,
                     None => crate::request_fields::Fields::borrowed(command),
                 };
-                if matches!(name, "planCacheClear" | "filemd5") {
+                if legacy_read {
                     crate::request_metadata::parse_legacy(&fields)
                 } else {
                     crate::request_metadata::parse(&fields)
@@ -933,6 +936,10 @@ impl Context {
                     self.engine.store.list_databases(&mut self.worker, &request)
                 }
             }
+            "dbHash" | "dbhash" => self
+                .engine
+                .store
+                .database_hash(&mut self.worker, command, raw),
             "dbStats" | "dbstats" => {
                 let request = crate::database_stats::Request::parse(command)?;
                 if request.help {

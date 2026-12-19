@@ -27,6 +27,7 @@ use backend::{Database, Transaction};
 mod cleanup;
 mod collection_stats;
 mod data_size;
+mod database_hash;
 mod database_list;
 mod database_stats;
 mod deletion;
@@ -911,6 +912,29 @@ impl DocumentTransaction<'_> {
         Ok(())
     }
 
+    fn visit_collections(
+        &mut self,
+        database: &str,
+        mut visit: impl FnMut(&mut Self, &str, Collection) -> Result<()>,
+    ) -> Result<()> {
+        let prefix = catalog_prefix(database)?;
+        let epoch = self.database_epoch(database)?;
+        let upper = prefix_successor(&prefix);
+        let mut start = prefix.clone();
+        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
+            crate::session_cache::check_interrupt()?;
+            start = exclusive_after(&key);
+            let metadata = Collection::decode(&value)?;
+            if metadata.database_epoch != epoch {
+                continue;
+            }
+            let name = std::str::from_utf8(&key[prefix.len()..])
+                .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
+            visit(self, name, metadata)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn list_collections(
         &mut self,
         database: &str,
@@ -921,29 +945,17 @@ impl DocumentTransaction<'_> {
             filter,
             &crate::expression::Context::with_cluster_time(self.clock.current()),
         )?;
-        let prefix = catalog_prefix(database)?;
-        let epoch = self.database_epoch(database)?;
-        let upper = prefix_successor(&prefix);
-        let mut start = prefix.clone();
         let mut snapshot = SnapshotWriter::new()?;
-        while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
-            crate::session_cache::check_interrupt()?;
-            start = exclusive_after(&key);
-            let metadata = Collection::decode(&value)?;
-            if metadata.database_epoch != epoch {
-                continue;
-            }
-            let name = std::str::from_utf8(&key[prefix.len()..])
-                .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
+        self.visit_collections(database, |_, name, metadata| {
             let mut information = metadata.information(name);
             if !query.matches(&information)? {
-                continue;
+                return Ok(());
             }
             if name_only {
                 information = doc! { "name": name, "type": "collection" };
             }
-            snapshot.push(&information)?;
-        }
+            snapshot.push(&information)
+        })?;
         for view in self.view_definitions(database)?.values() {
             let information = view.information(false);
             if query.matches(&information)? {

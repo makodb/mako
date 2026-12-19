@@ -8,6 +8,8 @@ mod arithmetic;
 mod branch_rows;
 mod bson_diagnostic;
 mod catalog;
+#[cfg(test)]
+mod checksum_tests;
 mod codec;
 mod collation;
 mod collection_stats;

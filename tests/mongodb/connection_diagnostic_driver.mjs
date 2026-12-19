@@ -46,9 +46,9 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 47 : 46);
+                listing.commands.refreshLogicalSessionCacheNow ? 48 : 47);
         }
-        result.push(['find','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
+        result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
         const local=await client.db('admin').aggregate([
             {$listLocalSessions:{allUsers:true}},{$match:{'_id.id':session.id.id}},
@@ -63,6 +63,13 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         const rows=client.db('driver_kill_probe').collection('rows');
         await rows.insertMany([{_id:1},{_id:2}],{session});
         try {
+            const db=client.db('driver_kill_probe');
+            const [catalog]=await db.listCollections({name:'rows'},{session}).toArray();
+            for (const name of ['dbHash','dbhash']) {
+                const checksums=await db.command({[name]:1,collections:['rows']},{session});
+                assert.deepEqual(checksums.uuids.rows,catalog.info.uuid);
+                result.push([checksums.md5,checksums.collections]);
+            }
             for (const name of ['killAllSessions','killAllSessionsByPattern']) {
                 const cursor=rows.find({},{session,batchSize:1});
                 await cursor.next();

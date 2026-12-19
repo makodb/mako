@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
-                         client, coll_stats_stage_cases, collection_stats,
+                         client, coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
                          documents_source_cases, facet_stage_cases, filemd5_cases, graph_lookup,
                          gridfs_cases, index_merge_explain, kill_all_sessions, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
@@ -32,7 +32,7 @@ def node_discovery(addresses, client):
 
 SUITES = {suite.__name__: suite for suite in (
     aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases, coll_stats_stage_cases,
-    collection_stats, documents_source_cases,
+    collection_stats, database_hash_cases, data_size, documents_source_cases,
     facet_stage_cases, filemd5_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,

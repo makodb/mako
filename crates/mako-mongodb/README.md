@@ -837,6 +837,13 @@ than snapshot-isolated values. `totalSize` sums matched database rows, and
 `totalSizeMb` truncates that sum to MiB; all three size fields use BSON Int64.
 Physical byte counts naturally differ from MongoDB's storage engine.
 
+`dbHash` and its alias `dbhash` calculate collection and database checksums.
+Pass `collections` to select names. Each request reads one committed snapshot
+of the catalog and the stored BSON in `_id` order. Concurrent writes can
+continue. The result includes the local collection UUIDs. For views the
+checksum covers the physical `system.views` collection. Capped and clustered
+collections remain unsupported. Use these MD5 values only for compatibility.
+
 `dbStats` and its `dbstats` alias stream active collections and stored BSON to
 report collection, object and index counts, exact logical data size and average
 object size. They support scaling, free-storage output, local read options,

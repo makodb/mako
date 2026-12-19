@@ -775,25 +775,25 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         })
     }
 
-    /// A dataSize executor requests record identities, not decoded BSON keys.
-    /// Estimates can avoid record fetches; exact sizes use the stored BSON bytes.
-    pub fn visit_record_sizes(
+    /// Inspect the exact stored BSON in index order. Size estimates can skip
+    /// the record fetch entirely.
+    pub fn visit_records(
         &mut self,
         bounds: &crate::index_bounds::Bounds,
         fetch: bool,
-        mut visitor: impl FnMut(Option<usize>) -> Result<bool>,
+        mut visitor: impl FnMut(Option<&[u8]>) -> Result<bool>,
     ) -> Result<bool> {
         if !self.root()?.is_some_and(|root| root.ready) {
             return Err(invalid());
         }
         self.visit_entries(bounds, None, false, false, |tree, _, entry, _| {
-            let size = if fetch {
+            let bytes = if fetch {
                 let key = tree.record(entry)?;
-                Some(tree.get(&key)?.ok_or_else(invalid)?.len())
+                Some(tree.get(&key)?.ok_or_else(invalid)?)
             } else {
                 None
             };
-            visitor(size)
+            visitor(bytes.as_deref())
         })
     }
 

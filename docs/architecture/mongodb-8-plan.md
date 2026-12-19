@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-nine aggregate stages, including `$listLocalSessions`, `$listSessions`, `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Database checksums use a single committed snapshot. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -529,6 +529,30 @@ and strict Clippy passed.
 The inventory now tracks 29 partial and 18 pending aggregation stages.
 Access control, distributed execution, large ID snapshots, unsorted order,
 race testing, nested placement and malformed wire inputs remain open.
+
+## Database checksum checkpoint
+
+`dbHash` and `dbhash` stream the exact stored BSON through the existing MD5
+implementation in `_id` index order. Database checksums combine collection
+digests in name order. One committed snapshot supplies catalog UUIDs and
+data. This permits concurrent writers while a checksum is running. The
+checksums are for format compatibility only.
+
+Two MongoDB 8.0.38 captures of 116 cases matched
+(`database_hash.hex`, SHA-256
+`d4772143da59cfe461d51b7487600e979e3252b315c313373d1180978df6c9cf`).
+The same requests ran against both storage backends. The 1,314 live checks
+covered 121 database checksums and command cases, 58 GridFS checksums, 501
+dataSize checks, 633 command discovery cases and the Node.js driver. The
+live tests check UUIDs against each local catalog before comparing digests.
+Renaming a collection preserves both the UUID and the database checksum
+in the single-collection test. Recreating it assigns a new UUID. Both
+driver smoke suites passed with durable reopen. All 486 native tests passed
+after updating the discovery assertions for the new command.
+
+The inventory now tracks 47 partial commands and 113 pending commands.
+Open work includes lock behavior, capped, clustered and temporary collections,
+unreplicated system namespaces, cancellation races and replica sets.
 
 ## References
 

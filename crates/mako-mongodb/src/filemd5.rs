@@ -96,12 +96,7 @@ fn checksum(
             }
         }
     }
-    let hex = digest
-        .finish()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    Ok(doc! {"numChunks":count, "md5":hex, "ok":1.0})
+    Ok(doc! {"numChunks":count, "md5":digest.hex(), "ok":1.0})
 }
 
 // MongoDB disallows collection scans for filemd5. Prefer the standard
@@ -158,59 +153,5 @@ fn chunk(row: &Document, expected: i32) -> Result<&[u8]> {
         Some(Bson::Binary(data)) => Ok(&data.bytes),
         Some(value) => Err(Error::new(50849,"Location50849",format!("The element that calls binDataClean() must be type of BinData, but type of {} found.",bson_type_name(value)))),
         None => Err(Error::new(50848,"Location50848","The element that calls binDataClean() must be type of BinData, but type of misisng found. Field name is required")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::document::{Context, Engine};
-    use std::sync::Arc;
-
-    fn replay(store: Arc<Store>) {
-        let mut context = Context::new(Engine::new(store)).unwrap();
-        let mut differences = Vec::new();
-        let cases = include_str!("../tests/fixtures/filemd5.hex");
-        for (index, line) in cases.lines().enumerate() {
-            let bytes = line
-                .as_bytes()
-                .chunks_exact(2)
-                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-                .collect::<Vec<_>>();
-            let case = crate::codec::decode(&bytes).unwrap();
-            for command in case.get_array("setup").unwrap() {
-                let reply = context.execute(command.as_document().unwrap(), 1);
-                assert!(
-                    reply.get_f64("ok") == Ok(1.0) && !reply.contains_key("writeErrors"),
-                    "{reply:?}"
-                );
-            }
-            let command = case.get_document("command").unwrap();
-            let expected = case.get_document("expected").unwrap();
-            let actual = context.execute(command, 1);
-            if crate::codec::encode(&actual).unwrap() != crate::codec::encode(expected).unwrap() {
-                differences.push(format!(
-                    "{index} {command:?} got {actual:?} expected {expected:?}"
-                ));
-            }
-        }
-        assert_eq!(cases.lines().count(), 58);
-        assert!(
-            differences.is_empty(),
-            "{} differences\n{}",
-            differences.len(),
-            differences.join("\n")
-        );
-    }
-
-    #[test]
-    fn filemd5_reference_in_memory() {
-        replay(Store::in_memory().unwrap());
-    }
-
-    #[test]
-    fn filemd5_reference_on_mako() {
-        let directory = tempfile::tempdir().unwrap();
-        replay(Store::open(directory.path()).unwrap());
     }
 }

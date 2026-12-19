@@ -96,9 +96,9 @@ impl Store {
             } else {
                 Tree::secondary(transaction, self.table, selection.id, &selection.spec, true)?
             };
-            tree.visit_record_sizes(&bounds, !request.estimate, |size| {
+            tree.visit_records(&bounds, !request.estimate, |bytes| {
                 request.check_deadline()?;
-                result.next(size.map_or(average, |size| size as i64), request)
+                result.next(bytes.map_or(average, |row| row.len() as i64), request)
             })
             .map_err(executor_error)?;
         }

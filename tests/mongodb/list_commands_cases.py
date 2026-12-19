@@ -9,7 +9,7 @@ from parameter_cases import DISK, NAMES as PARAMETERS
 
 NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
     'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
-    'dataSize', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
+    'dataSize', 'dbHash', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
     'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
     'listCollections', 'listCommands', 'listDatabases',

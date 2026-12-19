@@ -1,4 +1,4 @@
-//! Streaming MD5 for persisted MongoDB hashed keys and GridFS file checksums.
+//! Streaming MD5 for MongoDB hashed keys, GridFS and database checksums.
 //! Use this digest only for format compatibility.
 pub(crate) struct Md5 {
     state: [u32; 4],
@@ -36,6 +36,13 @@ impl Md5 {
         }
         self.pending[..bytes.len()].copy_from_slice(bytes);
         self.used = bytes.len();
+    }
+
+    pub(crate) fn hex(self) -> String {
+        self.finish()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     pub(crate) fn finish(mut self) -> [u8; 16] {

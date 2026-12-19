@@ -103,6 +103,7 @@ from gridfs_cases import gridfs_cases
 from coll_stats_stage_cases import coll_stats_stage_cases
 from graph_lookup_cases import graph_lookup
 from filemd5_cases import filemd5_cases
+from database_hash_cases import database_hash_cases
 from out_cases import out_cases
 from merge_cases import merge_cases
 from date_part_parse_order_cases import date_part_parse_orders
@@ -1074,6 +1075,7 @@ def main():
                     stats_stage_checks = coll_stats_stage_cases(addresses, client)
                     graph_checks = graph_lookup(addresses, client)
                     filemd5_checks = filemd5_cases(addresses, client)
+                    database_hash_checks = database_hash_cases(addresses, client)
                     out_checks = out_cases(addresses, client)
                     merge_checks = merge_cases(addresses, client)
                     auto_checks = bucket_auto_cases(addresses, client)
@@ -2041,6 +2043,7 @@ def main():
                               "python_coll_stats_stage_cases": stats_stage_checks,
                               "python_graph_lookup_cases": graph_checks,
                               "python_filemd5_cases": filemd5_checks,
+                              "python_database_hash_cases": database_hash_checks,
                               "python_out_cases": out_checks,
                               "python_merge_cases": merge_checks,
                               "python_bucket_auto_cases": auto_checks,
