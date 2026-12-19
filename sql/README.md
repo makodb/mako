@@ -175,8 +175,13 @@ compatibility remain separate work.
 transactional catalog metadata and refreshes the connection's schema cache.
 DDL increments the signed 32-bit cookie with wraparound. Rollback restores it;
 read-only and `query_only` connections reject assignments with READONLY. A new
-connection loads the catalog even when its stored cookie is zero. Defensive
-connection configuration remains open.
+connection loads the catalog even when its stored cookie is zero.
+
+[Defensive mode](../docs/testing/turso-sql/defensive.md) is off by default.
+Enable it per connection with `SQLITE_DBCONFIG_DEFENSIVE`. Schema version
+assignments still need write permission and leave the version unchanged.
+DDL continues to advance it. Requests for journal mode OFF return the
+current mode. Changing the setting expires prepared statements.
 
 `PRAGMA query_only` changes a connection flag. Writes can be prepared while the
 flag is enabled and fail with READONLY when executed. The failure preserves
@@ -443,7 +448,7 @@ compatibility gate remains open.
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Defensive connection configuration and remaining cancellation cases.
+- Writable schema configuration and remaining cancellation cases.
 - Broader two-engine recovery, sanitizer coverage and writer scaling.
 - Larger records, storage-facing pragmas, the remaining SQL corpus failures,
   missing C APIs and external SQL session transport.

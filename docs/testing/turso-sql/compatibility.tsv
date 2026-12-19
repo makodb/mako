@@ -80,7 +80,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_list	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_xinfo	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA integrity_check	✅ Yes		partial	integrity.md
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		partial	journal-options.md; journal-busy.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		partial	journal-options.md; journal-busy.md; defensive.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_size_limit	❌ No		partial	journal-size-limit.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_alter_table	❌ No		partial	legacy-alter.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_file_format	✅ Yes		unqualified	
@@ -98,7 +98,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA read_uncommitted	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA recursive_triggers	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA reverse_unordered_selects	❌ No		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA schema_version	✅ Yes	For writes, emulate defensive mode (always noop)	partial	schema-version.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA schema_version	✅ Yes	For writes, emulate defensive mode (always noop)	partial	schema-version.md; defensive.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA secure_delete	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA short_column_names	✅ Yes	deprecated in SQLite	unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA shrink_memory	❌ No		unqualified	
@@ -316,7 +316,7 @@ Database Connection	sqlite3_open16	❌ No		unqualified
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
-Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md; alter-dqs.md
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md; alter-dqs.md; defensive.md
 Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
 Database Connection	sqlite3_db_readonly	❌ No		unqualified	
 Database Connection	sqlite3_db_status	❌ No		unqualified	

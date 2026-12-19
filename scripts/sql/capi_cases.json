@@ -2988,5 +2988,23 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "defensive",
+    "source": "adapter",
+    "file": "c_defensive.c",
+    "modes": {
+      "0w": 26,
+      "1w": 26,
+      "0d": 26,
+      "1d": 26,
+      "prepared": 13,
+      "protected": 21,
+      "attached": 18,
+      "isolation": 11
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

@@ -92,8 +92,10 @@ execution checks. The subsequent [query-only checkpoint](query-only.md)
 resolves that prepare-time difference.
 
 This patch changes logical Turso behavior and fixture tooling. Native Turso still
-ignores schema-version assignments. A complete defensive configuration API remains
-open, as do the full applicable Mako corpus, TEMP/ATTACH, C API and reset/finalize
+ignores schema-version assignments. The later [defensive mode
+checkpoint](defensive.md) adds a connection setting for Mako SQL. Open items
+at the original checkpoint included the full applicable Mako corpus,
+TEMP/ATTACH, C API and reset/finalize
 compatibility, unsupported fixture forms and broader sanitizer qualification.
 The earlier four generated-default queries, shared-KV suite and upper gate are
 not repeated for this checkpoint. Their components have no production changes.

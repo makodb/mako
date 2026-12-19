@@ -592,10 +592,16 @@ column renames against the source catalog and retain their visible schema
 version. The mock and both engines match SQLite after rollback and retry
 with same-named tables in main, TEMP and attached catalogs.
 
-Next, qualify SQLITE_DBCONFIG_DEFENSIVE against the pinned SQLite build.
-Check schema version assignments, journal mode OFF, prepared statement
-expiration and direct writes to protected objects. Compare writable schema
-configuration separately, including its interaction with defensive mode.
+[Defensive mode](../testing/turso-sql/defensive.md) now suppresses schema
+version assignments while preserving write checks. Journal mode OFF
+returns the current policy. Eight C cases match SQLite across 167
+observations each on the mock, RocksDB and Masstree.
+
+Next, implement writable schema controls. Four mock comparisons expose
+differences in the C flag, PRAGMA results and catalog write permissions.
+Test RESET, rollback and reopening after legitimate schema edits. Keep
+internal storage metadata protected and enforce defensive mode even
+when the C writable-schema flag is enabled.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
@@ -3272,7 +3278,7 @@ access, reserved read-view capture and cursor cleanup. Both engines pass all
 111 native SQL tests, six differential cases, eight production read-only cases
 and an expanded 147-case Mako corpus slice. The 74-case logical model and
 1,874-case core suite also pass. Read-only WAL journal-transition file-lock
-error mapping, TEMP and defensive configuration remain open. The
+error mapping, TEMP and defensive configuration were open at that point. The
 [typed-fixture checkpoint](../testing/turso-sql/corpus-fixtures.md) now imports
 ordinary SQLite fixtures into Mako and gives each case an isolated clone. Both
 engines pass 158 selected upstream cases and four generated-default cases,
