@@ -14,6 +14,10 @@ mod sum;
 pub(crate) use numeric::as_double;
 pub(crate) use sum::Sum;
 
+#[path = "arithmetic_window_sum.rs"]
+mod window_sum;
+pub(crate) use window_sum::{nonfinite, WindowSum};
+
 #[path = "arithmetic_stddev.rs"]
 mod stddev;
 pub(crate) use stddev::StdDev;

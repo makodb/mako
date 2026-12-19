@@ -704,7 +704,8 @@ Four differences remained after the first implementation. Two involved
 an invalid sort key reached after valid numeric rows. The executor now
 delivers completed batches before reporting the error. Two involved the
 order of removable standard deviation updates. Range frames add incoming
-values first, while document frames remove outgoing values first.
+values first. The later covariance tests also established this order for
+document frames.
 
 Two MongoDB 8.0.38 captures of 366 cases matched (`range_window.hex`,
 SHA-256 `f8fdfd31770d475540a48699dead9f7d4580cdbc27942170caafc7cf2fb5c310`).
@@ -770,6 +771,34 @@ seconds with a warm cache. Both the unmatched filter and missing fixture
 checks still failed as intended. These timings depend on the filesystem,
 host and build state. Allow space for incremental artifacts, which grew
 to about 1.5 GiB here.
+
+## Covariance and moving arithmetic
+
+`$covariancePop` and `$covarianceSamp` track the two means and their
+centered cross product. Only two-element numeric arrays contribute.
+Nonfinite pairs affect the cross product separately. A removable total
+now tracks the decimal and double counts and the signs of infinities.
+`$sum` and `$avg` can narrow when a value expires and can return finite
+results again after a NaN or infinity leaves the frame.
+
+The first 419 cases exposed 338 differences, including 23 in existing
+sums and averages. The initial fix left 22. The new cases showed that
+incoming values are added before outgoing values are removed in both
+document and range frames. A one-row sum can retain rounding history.
+The corrected order passed the earlier fixtures as well. A further 28
+cases combine tied keys, gaps between ranges and mixed numeric inputs.
+
+Two captures of 447 cases on MongoDB 8.0.38 matched (`window_covariance.hex`,
+SHA-256 `77e108548bb6a6051e99569de69a38f65ed45d60cc14cbf0e789fe73d4dd5a3b`).
+Both storage backends passed the fixture. The 18 saved traces cover 4,318
+cases and took 12.03 seconds to replay with a warm local cache. Live tests
+passed 4,298 comparisons, ordinary and strict Node.js and PyMongo checks
+and durable reopen. The native suite passed 503 tests and strict Clippy.
+
+Extreme cancellation, Decimal128 exponents, noncanonical numeric encodings,
+nonfinite transitions, buffer spilling and mixed-function error timing
+remain open. The remaining window functions include derivatives, integrals
+and ranked selection. The full run pinned to `5133b2329` predates this work.
 
 ## References
 

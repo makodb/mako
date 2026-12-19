@@ -67,6 +67,12 @@ use `$firstN`, `$lastN`, `$minN` or `$maxN` with `{input: "$v", n: 3}`. Omit
 `window` for a whole partition. With a sort key, use
 `window: {documents: ["unbounded", "current"]}` for running totals.
 
+Use `$covariancePop: ["$x", "$y"]` for population covariance or
+`$covarianceSamp: ["$x", "$y"]` for sample covariance. Only pairs of
+numeric values contribute. A single finite pair gives zero for population
+covariance and null for sample covariance. Moving sums and averages track
+the numeric types, NaNs and infinities still in the frame.
+
 Use `$median: {input: "$v", method: "approximate"}` for a median. For
 multiple percentiles, use `$percentile` with the same options and a
 constant probability array such as `p: [0.1, 0.5, 0.9]`. If set order

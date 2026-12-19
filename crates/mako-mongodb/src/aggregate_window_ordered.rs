@@ -40,7 +40,7 @@ impl Ordered {
         }
     }
 
-    fn change(&mut self, value: &Value, insert: bool) -> Result<()> {
+    pub(super) fn change(&mut self, value: &Value, insert: bool) -> Result<()> {
         match self {
             Self::Set(entries) => {
                 if value.is_missing() {
@@ -84,23 +84,7 @@ impl Ordered {
         Ok(())
     }
 
-    pub(super) fn update(
-        &mut self,
-        removed: &[Option<Value>],
-        added: &[Option<Value>],
-        range: bool,
-    ) -> Result<Value> {
-        let changes = if range {
-            [(added, true), (removed, false)]
-        } else {
-            [(removed, false), (added, true)]
-        };
-        for (values, insert) in changes {
-            for value in values.iter().flatten() {
-                check_interrupt()?;
-                self.change(value, insert)?;
-            }
-        }
+    pub(super) fn value(&self) -> Result<Value> {
         match self {
             Self::Set(entries) => {
                 let mut result = Vec::new();

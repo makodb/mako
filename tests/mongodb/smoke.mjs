@@ -54,6 +54,19 @@ for (const stable of [false, true]) {
         next: null, previous: 'b', lead: 'last', average: 1.5, weighted: 1.75,
         first: ['b'], last: ['a'], low: [1, 2], high: [2, 1] },
     ]);
+    const covariance = await collection.aggregate([
+      { $setWindowFields: { sortBy: { _id: 1 }, output: {
+        population: { $covariancePop: ['$_id', '$_id'] },
+        sample: { $covarianceSamp: ['$_id', '$_id'], window: { documents: [-1, 0] } },
+        total: { $sum: '$_id', window: { range: [0, 1] } },
+        mean: { $avg: '$_id', window: { documents: [-1, 0] } },
+      } } },
+      { $project: { population: 1, sample: 1, total: 1, mean: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(covariance, [
+      { _id: 1, population: 0.25, sample: null, total: 3, mean: 1 },
+      { _id: 2, population: 0.25, sample: 0.5, total: 2, mean: 1.5 },
+    ]);
     const windowStats = await collection.aggregate([
       { $setWindowFields: { sortBy: { _id: 1 }, output: {
         median: { $median: { input: '$_id', method: 'approximate' } },

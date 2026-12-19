@@ -13,8 +13,6 @@ pub(super) struct MovingDeviation {
     nonfinite: i64,
     sum: Sum,
     squares: Sum,
-    start: usize,
-    end: usize,
 }
 
 impl MovingDeviation {
@@ -24,13 +22,12 @@ impl MovingDeviation {
             nonfinite: 0,
             sum: Sum::new(None),
             squares: Sum::new(None),
-            start: 0,
-            end: 0,
         }
     }
 
-    fn observe(&mut self, input: &Option<Value>, change: i64) {
-        let Some(number) = input.as_ref().and_then(Value::scalar) else {
+    pub(super) fn change(&mut self, input: &Value, insert: bool) {
+        let change = if insert { 1 } else { -1 };
+        let Some(number) = input.scalar() else {
             return;
         };
         let Some(x) = as_double(number) else {
@@ -54,34 +51,7 @@ impl MovingDeviation {
         }
     }
 
-    pub fn advance(
-        &mut self,
-        inputs: &[Option<Value>],
-        start: usize,
-        end: usize,
-        sample: bool,
-        range: bool,
-    ) -> Bson {
-        // Calendar offsets can map consecutive dates to the same day of a
-        // shorter month while retaining different times of day.
-        if start < self.start || end < self.end {
-            *self = Self::new();
-        }
-        let removed = &inputs[self.start..start.min(self.end)];
-        let added = &inputs[self.end.max(start)..end];
-        // Range frames add new values before removing old ones. Document
-        // frames do the reverse. Rounding exposes the order of updates.
-        let changes = if range {
-            [(added, 1), (removed, -1)]
-        } else {
-            [(removed, -1), (added, 1)]
-        };
-        for (values, change) in changes {
-            for value in values {
-                self.observe(value, change);
-            }
-        }
-        (self.start, self.end) = (start, end);
+    pub(super) fn value(&mut self, sample: bool) -> Bson {
         let degrees = self.count - i64::from(sample);
         if degrees <= 0 || self.nonfinite != 0 {
             return Bson::Null;
