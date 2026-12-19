@@ -1396,4 +1396,13 @@ fixtures! {
         column_mixed: "5",
         result_value: "6",
     },
+    value_properties: "value-properties" {
+        callback: "0",
+        duplicate: "1",
+        big_endian: "2",
+        little_endian: "3",
+        text: "4",
+        transitions: "5",
+        column_transitions: "6",
+    },
 }

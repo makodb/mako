@@ -2377,5 +2377,21 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "value-properties",
+    "file": "sqlite3_value_properties_tests.c",
+    "modes": {
+      "0": 64,
+      "1": 32,
+      "2": 64,
+      "3": 64,
+      "4": 64,
+      "5": 32,
+      "6": 32
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

@@ -158,3 +158,4 @@
 0157-expose-interrupt-state-and-utf16-statement-completion.patch
 0158-expose-column-origin-and-utf16-result-metadata.patch
 0159-read-column-and-callback-values-as-utf16.patch
+0160-report-value-encoding-and-apply-numeric-affinity.patch
