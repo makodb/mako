@@ -8,6 +8,7 @@ mod aggregation_names;
 mod arithmetic;
 mod branch_rows;
 mod bson_diagnostic;
+mod capped;
 mod catalog;
 #[cfg(test)]
 mod checksum_tests;

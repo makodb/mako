@@ -153,7 +153,7 @@ impl DocumentTransaction<'_> {
             self.remove_secondary_indexes(&metadata, &old, &record.key)?;
             self.inner.put(self.table, &record.key, &encoded)?;
             self.touch_collection(&metadata.id)?;
-            self.insert_secondary_indexes(
+            self.index_record(
                 database,
                 collection,
                 &metadata,
@@ -187,14 +187,13 @@ impl DocumentTransaction<'_> {
                 .metadata(database, collection, false)?
                 .expect("selected collection");
             let id = old.get("_id").expect("stored identifier");
-            let (key, existing) = self.locate(&metadata.id, &encode_id(id)?)?;
-            if existing.is_none() {
+            let Some((key, _)) = self.lookup_record(&metadata, id)? else {
                 return Err(Error::new(
                     1,
                     "InternalError",
                     "selected record disappeared within a command transaction",
                 ));
-            }
+            };
             let mut modified = false;
             let image = if let Some(new) = change {
                 if new.modified {
@@ -210,7 +209,7 @@ impl DocumentTransaction<'_> {
                     self.remove_secondary_indexes(&metadata, &old, &key)?;
                     self.inner.put(self.table, &key, &encoded)?;
                     self.touch_collection(&metadata.id)?;
-                    self.insert_secondary_indexes(
+                    self.index_record(
                         database,
                         collection,
                         &metadata,

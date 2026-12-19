@@ -73,10 +73,21 @@ for (const address of JSON.parse(process.argv[2])) {
         }
         assert.equal(await rows.countDocuments({}), 32);
         assert.equal((await db.command({validate: 'items', full: true})).valid, true);
+        const capped = await db.createCollection('log', {capped: true, size: 2048, max: 3});
+        await capped.createIndex({code: 1}, {unique: true});
+        const input = [91, 7, 22, -1, 5].map((_id, code) => ({_id, code}));
+        await capped.insertMany(input);
+        assert.deepEqual(await capped.find().sort({$natural: 1}).batchSize(1).toArray(), input.slice(-3));
+        await assert.rejects(capped.insertOne({_id: 30, code: 2}), e => e.code === 11000);
+        await db.command({collMod: 'log', cappedMax: 1});
+        assert.equal(await capped.countDocuments(), 3);
+        await capped.insertOne(input[0]);
+        assert.deepEqual(await capped.find().hint('code_1').toArray(), [input[0]]);
+        assert.equal((await db.command({validate: 'log', full: true})).valid, true);
     } finally {
         await db.dropDatabase();
         await client.close();
         await strict.close();
     }
 }
-console.log('Node compaction and backup locks passed');
+console.log('Node capped collections, compaction and backup locks passed');

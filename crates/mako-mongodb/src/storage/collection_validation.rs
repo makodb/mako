@@ -93,6 +93,9 @@ impl DocumentTransaction<'_> {
         if !request.validation.changed() {
             return Ok(false);
         }
+        if request.validation.capped.first().is_some() && !metadata.capped() {
+            return Err(crate::index_modify::invalid("Collection must be capped."));
+        }
         if let Some(validator) = &request.validation.validator {
             Validator::parse(validator, context)
                 .map_err(|error| error.with_context("Parsing of collection validator failed"))?;

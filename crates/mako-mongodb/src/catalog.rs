@@ -334,7 +334,8 @@ impl Collection {
                     return Err(invalid());
                 }
             }
-            if parsed.information(None) != *information {
+            parsed.capped.validate().map_err(|_| invalid())?;
+            if parsed.capped.auto_index == Some(false) || parsed.information(None) != *information {
                 return Err(invalid());
             }
             information.clone()
@@ -393,6 +394,10 @@ impl Collection {
         .into_bytes();
         crate::bson_diagnostic::document(&mut message, &existing)?;
         Err(Error::from_bytes(48, "NamespaceExists", message))
+    }
+
+    pub fn capped(&self) -> bool {
+        self.options.get_bool("capped") == Ok(true)
     }
 
     pub fn information(&self, name: &str) -> Document {

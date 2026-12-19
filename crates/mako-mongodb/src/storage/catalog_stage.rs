@@ -143,11 +143,12 @@ impl Store {
             let mut internal_views = 0_i32;
             let mut views = 0_i32;
             let mut profile = 0_i32;
+            let mut capped = 0;
             let mut start = vec![0];
             while let Some(database) = tx.next_catalog_database(&start)? {
                 crate::session_cache::check_interrupt()?;
                 let system = matches!(database.as_str(), "admin" | "config" | "local");
-                tx.visit_collections(&database, |_, name, _| {
+                tx.visit_collections(&database, |_, name, metadata| {
                     if name == "system.profile" {
                         profile += 1;
                     }
@@ -155,6 +156,7 @@ impl Store {
                         internal += 1;
                     } else {
                         collections += 1;
+                        capped += i32::from(metadata.capped());
                     }
                     Ok(())
                 })?;
@@ -167,7 +169,7 @@ impl Store {
                 start = prefix_successor(&catalog_prefix(&database)?);
             }
             Ok(
-                doc! {"collections":collections,"capped":0,"clustered":0,"timeseries":0,
+                doc! {"collections":collections,"capped":capped,"clustered":0,"timeseries":0,
                 "views":views,"internalCollections":internal,"internalViews":internal_views,
                 "csfle":0,"queryableEncryption":0,"systemProfile":profile},
             )

@@ -7,6 +7,7 @@ use bson::{Bson, Document};
 
 #[derive(Clone, Default)]
 pub(crate) struct Options {
+    pub capped: crate::capped::Options,
     pub validator: Option<Document>,
     pub level: Option<String>,
     pub action: Option<String>,
@@ -18,7 +19,7 @@ impl Options {
             Some("validator") => "validator",
             Some("validationLevel") => "validationLevel",
             Some("validationAction") => "validationAction",
-            _ => return Ok(false),
+            _ => return self.capped.field(name, value, command, false),
         };
         if matches!(value, Bson::Null | Bson::Undefined) {
             return Ok(true);
@@ -62,7 +63,7 @@ impl Options {
         } else if self.action.is_some() {
             Some("validationAction")
         } else {
-            None
+            self.capped.first()
         }
     }
 
@@ -74,6 +75,7 @@ impl Options {
     /// field materializes both defaults, including an explicitly empty validator.
     pub fn information(&self, previous: Option<&Document>) -> Document {
         let mut values = previous.cloned().unwrap_or_default();
+        self.capped.write(&mut values);
         if let Some(validator) = &self.validator {
             if validator.is_empty() {
                 values.remove("validator");
@@ -87,7 +89,9 @@ impl Options {
         if let Some(action) = &self.action {
             values.insert("validationAction", action.clone());
         }
-        if previous.is_some() && self.changed() {
+        if previous.is_some()
+            && (self.validator.is_some() || self.level.is_some() || self.action.is_some())
+        {
             if !values.contains_key("validationLevel") {
                 values.insert("validationLevel", "strict");
             }
@@ -96,7 +100,15 @@ impl Options {
             }
         }
         let mut result = Document::new();
-        for field in ["validator", "validationLevel", "validationAction"] {
+        for field in [
+            "capped",
+            "size",
+            "max",
+            "autoIndexId",
+            "validator",
+            "validationLevel",
+            "validationAction",
+        ] {
             if let Some(value) = values.remove(field) {
                 result.insert(field, value);
             }

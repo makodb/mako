@@ -49,6 +49,7 @@ impl Store {
         }
         crate::operation::set_deadline(deadline);
         let mut hashes = Document::new();
+        let mut capped = Vec::new();
         let mut uuids = Document::new();
         let mut total = Md5::new();
         self.read_transaction(worker, |tx| {
@@ -58,6 +59,9 @@ impl Store {
                     return Ok(());
                 }
                 let mut tree = Tree::new(&mut tx.inner, tx.table, metadata.identifier, true);
+                if metadata.capped() {
+                    capped.push(Bson::String(name.to_owned()));
+                }
                 let mut hash = Md5::new();
                 tree.visit_records(&Bounds::all(), true, |bytes| {
                     read_metadata::check_deadline(deadline)?;
@@ -77,7 +81,7 @@ impl Store {
         Ok(doc! {
             "host": crate::operation::registry()?.host(),
             "collections": hashes,
-            "capped": Bson::Array(Vec::new()),
+            "capped": Bson::Array(capped),
             "uuids": uuids,
             "md5": total.hex(),
             "timeMillis": started.elapsed().as_millis().min(i32::MAX as u128) as i32,

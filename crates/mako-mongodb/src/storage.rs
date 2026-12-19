@@ -25,6 +25,7 @@ pub use backend::Worker;
 use backend::{Database, Transaction};
 
 pub(crate) mod backup;
+mod capped;
 pub(crate) mod catalog_stage;
 mod cleanup;
 mod collection_stats;
@@ -61,6 +62,7 @@ const RECORD_GENERATION_KIND: u8 = 7;
 pub(crate) const RECORD_LOCATOR_ID_KIND: u8 = 8;
 pub(crate) const RECORD_LOCATOR_KIND: u8 = 9;
 const COLLECTION_REVISION_KIND: u8 = 11;
+const CAPPED_USAGE_KIND: u8 = 13;
 
 #[cfg(test)]
 pub(crate) struct UpdateStep {
@@ -1242,6 +1244,22 @@ impl DocumentTransaction<'_> {
         Ok(Some(locator))
     }
 
+    fn index_record(
+        &mut self,
+        database: &str,
+        collection: &str,
+        metadata: &Collection,
+        document: &Document,
+        record: &[u8],
+        previous: Option<&Document>,
+    ) -> Result<()> {
+        self.insert_secondary_indexes(database, collection, metadata, document, record, previous)?;
+        if metadata.capped() {
+            self.write_capped(metadata, document, previous)?;
+        }
+        Ok(())
+    }
+
     fn insert_secondary_indexes(
         &mut self,
         database: &str,
@@ -1305,6 +1323,19 @@ impl DocumentTransaction<'_> {
         document: &Document,
         record: &[u8],
     ) -> Result<()> {
+        self.erase_record_data(metadata, document, record)?;
+        if metadata.capped() {
+            self.remove_capped(metadata, document)?;
+        }
+        Ok(())
+    }
+
+    fn erase_record_data(
+        &mut self,
+        metadata: &Collection,
+        document: &Document,
+        record: &[u8],
+    ) -> Result<()> {
         self.remove_secondary_indexes(metadata, document, record)?;
         Tree::new(&mut self.inner, self.table, metadata.identifier, false).remove(document)?;
         if let Some(locator) = self.record_locator(record, false)? {
@@ -1357,7 +1388,6 @@ impl DocumentTransaction<'_> {
             .cloned()
             .unwrap_or_else(|| Bson::ObjectId(ObjectId::new()));
         validate_id(&id)?;
-        let encoded_id = encode_id(&id)?;
         let mut ordered = doc! { "_id": id.clone() };
         ordered.extend(document.clone());
         let value = crate::codec::encode(&ordered)?;
@@ -1373,14 +1403,13 @@ impl DocumentTransaction<'_> {
             .expect("created collection");
         self.validate_document(database, collection, &metadata, None, &ordered)?;
         let namespace = metadata.id;
-        let (key, existing) = self.locate(&namespace, &encoded_id)?;
-        if existing.is_some() {
+        let Some((key, generation)) = self.key_for_insert(&metadata, &id)? else {
             return Err(Error::duplicate(doc! {"_id": id}).with_duplicate_context(
                 database,
                 collection,
                 &doc! {"name": "_id_", "key": {"_id": 1}},
             ));
-        }
+        };
         crate::cluster_parameters::validate_record(database, collection, &ordered)?;
         if Tree::new(&mut self.inner, self.table, metadata.identifier, false)
             .root()?
@@ -1400,25 +1429,22 @@ impl DocumentTransaction<'_> {
             }
             Tree::new(&mut self.inner, self.table, metadata.identifier, false).initialize(true)?;
         }
-        let generation = self.allocate_record_id()?;
         self.inner.insert(self.table, &key, &value)?;
         self.inner
             .put(self.table, &record_generation_key(&key)?, &generation)?;
         Tree::new(&mut self.inner, self.table, metadata.identifier, false)
             .insert(&ordered, &key)?;
-        self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key, None)?;
+        self.index_record(database, collection, &metadata, &ordered, &key, None)?;
         self.touch_collection(&metadata.id)?;
         Ok(id)
     }
 
     pub fn get(&mut self, database: &str, collection: &str, id: &Bson) -> Result<Option<Document>> {
-        let encoded_id = encode_id(id)?;
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(None);
         };
-        self.locate(&namespace, &encoded_id)?
-            .1
-            .map(|value| {
+        self.lookup_record(&metadata, id)?
+            .map(|(_, value)| {
                 crate::explain::examined_document(true);
                 decode_document(value)
             })
@@ -1426,12 +1452,10 @@ impl DocumentTransaction<'_> {
     }
 
     pub fn delete(&mut self, database: &str, collection: &str, id: &Bson) -> Result<bool> {
-        let encoded_id = encode_id(id)?;
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(false);
         };
-        let (key, existing) = self.locate(&metadata.id, &encoded_id)?;
-        let Some(existing) = existing else {
+        let Some((key, existing)) = self.lookup_record(&metadata, id)? else {
             return Ok(false);
         };
         self.erase_record(&metadata, &decode_document(existing)?, &key)?;
@@ -1467,13 +1491,11 @@ impl DocumentTransaction<'_> {
         collection: &str,
         document: &Document,
     ) -> Result<RecordRef> {
-        let namespace = self
-            .collection(database, collection, false)?
+        let metadata = self
+            .metadata(database, collection, false)?
             .expect("selected collection");
-        let (key, _) = self.locate(
-            &namespace,
-            &encode_id(document.get("_id").expect("stored identifier"))?,
-        )?;
+        let key =
+            self.key_for_record(&metadata, document.get("_id").expect("stored identifier"))?;
         self.record_reference(key)
     }
 
@@ -1944,8 +1966,7 @@ impl DocumentTransaction<'_> {
         if let Some(metadata) = &metadata {
             if let Some(id) = query.point_id() {
                 if continuation.is_none() {
-                    let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
-                    candidate = value.map(|value| (key, value));
+                    candidate = self.lookup_record(metadata, id)?;
                 }
             } else {
                 let (start, upper) =
@@ -1985,7 +2006,7 @@ impl DocumentTransaction<'_> {
                 self.validate_document(database, collection, metadata, Some(&old), &new.document)?;
                 self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
-                self.insert_secondary_indexes(
+                self.index_record(
                     database,
                     collection,
                     metadata,

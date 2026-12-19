@@ -107,6 +107,8 @@ impl Request {
                 field,
                 &[
                     "collMod",
+                    "cappedSize",
+                    "cappedMax",
                     "validator",
                     "validationLevel",
                     "validationAction",

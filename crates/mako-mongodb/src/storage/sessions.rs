@@ -45,8 +45,7 @@ impl DocumentTransaction<'_> {
     pub(crate) fn refresh_session(&mut self, id: &Id, now: bson::DateTime) -> Result<()> {
         let identifier = Bson::Document(id.to_document());
         let metadata = self.metadata("config", "system.sessions", true)?.unwrap();
-        let (key, previous) = self.locate(&metadata.id, &encode_id(&identifier)?)?;
-        if let Some(previous) = previous {
+        if let Some((key, previous)) = self.lookup_record(&metadata, &identifier)? {
             let old = decode_document(previous)?;
             let mut new = old.clone();
             new.insert("lastUse", now);
@@ -60,7 +59,7 @@ impl DocumentTransaction<'_> {
             }
             self.remove_secondary_indexes(&metadata, &old, &key)?;
             self.inner.put(self.table, &key, &bytes)?;
-            self.insert_secondary_indexes(
+            self.index_record(
                 "config",
                 "system.sessions",
                 &metadata,

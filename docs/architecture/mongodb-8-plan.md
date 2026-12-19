@@ -1630,6 +1630,32 @@ passed 15,426 comparisons across 26 live suites and PyMongo and Node smoke
 with durable restart. The inventory records 98 partial commands, 62 pending,
 including 38 absent on the pinned Community standalone.
 
+## Durable capped collections
+
+Capped collections use a 12-byte durable insertion sequence as the record
+suffix. Existing ordinary collections retain their physical keys. Point reads
+on capped data use the ordered identifier index. The storage transaction
+updates byte and row counters and removes old records from all indexes.
+A uniqueness failure rolls back trimming. Reducing limits or increasing a
+document's size defers eviction to the next insert. A single oversized row
+survives. Reclamation includes the counter prefix. Older binaries reject
+these new catalog options.
+
+`create`, `collMod`, `collStats`, `$collStats`, `dbHash`, catalog counts and
+validation cover ordinary capped data. A capped destination accepts
+`$merge` and rejects `$out`. The 1,582-case reference suite checks stored
+order, secondary index visibility, modifications, options, errors and cursor
+batches on both backends. Local tests check rollback, reuse after restart,
+cleanup and a safe error for changing limits on a view. A disposable 8.0.38
+server terminated during the view test. That combination is excluded from
+differential testing. It remains recorded in the reference defect list.
+
+Strict Clippy and five focused tests passed. Pinned fast binary
+`e3e4ddec360017b648d890ef23c12da73918674ef30643c828fff41ac41bb993`
+passed 3,623 comparisons across six live suites and both driver smoke tests
+with durable reopen. Tailable reads, clustered data, system namespaces and
+concurrent eviction and DDL semantics need further work.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

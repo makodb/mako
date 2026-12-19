@@ -264,8 +264,7 @@ impl DeleteCursor {
             if self.after.is_some() {
                 None
             } else {
-                let (key, value) = tx.locate(&metadata.id, &encode_id(id)?)?;
-                value.map(|value| (key, value))
+                tx.lookup_record(metadata, id)?
             }
         } else {
             let (start, upper) = scan_range(&metadata.id, self.after.as_deref())?;

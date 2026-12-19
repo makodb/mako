@@ -8,6 +8,10 @@ impl Context {
             "create",
             &[
                 "create",
+                "capped",
+                "size",
+                "max",
+                "autoIndexId",
                 "viewOn",
                 "pipeline",
                 "writeConcern",
@@ -23,8 +27,11 @@ impl Context {
         crate::session_cache::check_interrupt()?;
         let options = crate::view::Options::parse(command, "create")?;
         let mut validation = crate::collection_validation_options::Options::default();
+        let strict = command.get_bool("apiStrict").unwrap_or(false);
         for (field, value) in command {
-            validation.field(field, value, "create")?;
+            if !validation.capped.field(field, value, "create", strict)? {
+                validation.field(field, value, "create")?;
+            }
         }
         crate::session::validate(command)?;
         crate::write_concern::parse(command)?;
@@ -51,12 +58,24 @@ impl Context {
                 .store
                 .transaction(&mut self.worker, |tx| tx.create_view(database, &definition))?;
         } else {
+            validation.capped.validate()?;
+            if validation.capped.auto_index == Some(false) {
+                if database == "local" {
+                    return Err(Error::unsupported(
+                        "collections without an _id index are not supported",
+                    ));
+                }
+                return Err(Error::new(50001,"Location50001",format!("autoIndexId:false is not allowed for collection {database}.{collection} because it can be replicated")));
+            }
             self.engine.store.transaction(&mut self.worker, |tx| {
                 if let Some(view) = tx.view_definition(database, collection)? {
                     return view.equivalent(database, "", &[]);
                 }
                 tx.create_validated_collection(database, collection, &validation, &context)
             })?;
+        }
+        if validation.capped.auto_index.is_some() {
+            return Ok(doc! {"note":crate::capped::INDEX_NOTE,"ok":1.0});
         }
         Ok(doc! {"ok":1.0})
     }

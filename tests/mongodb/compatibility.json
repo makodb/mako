@@ -901,7 +901,8 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collmod/",
       "gaps": [
         "Remaining validator syntax, diagnostic bounds, protected namespaces and combined option precedence need further audits. Schema keywords have captured coverage, with remaining BSON and resource audits pending.",
-        "Unfinished index builds, other collection options, nonbinary view collation, authorization and distributed execution remain pending."
+        "Unfinished index builds, other collection options, nonbinary view collation, authorization and distributed execution remain pending.",
+        "Capped limits can be changed on existing collections. Interaction with concurrent DDL, validators, index operations and special namespaces still needs coverage."
       ],
       "evidence": [
         "tests/mongodb/automatic_sort_cases.py",
@@ -990,7 +991,15 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
         "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/capped.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "tests/mongodb/smoke.py"
       ]
     },
     "collStats": {
@@ -998,7 +1007,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/collstats/",
       "gaps": [
         "authorization, sessions, replication/sharding state and distributed statistics",
-        "views, time-series/capped/clustered and other specialized collections, server-owned metadata",
+        "views, time-series/clustered and other specialized collections, server-owned metadata",
         "remaining generic/internal options, raw BSON namespaces and complete validation-order audit",
         "complete concurrent index-build, lock contention, interruption, large-collection and resource audit",
         "storageSize and indexSizes are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables excluded",
@@ -1022,7 +1031,10 @@
         "tests/mongodb/view_catalog_cases.py",
         "tests/mongodb/view_driver.mjs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/storage/reindex.rs"
+        "crates/mako-mongodb/src/storage/reindex.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py"
       ]
     },
     "commitReshardCollection": {
@@ -1317,7 +1329,7 @@
       "gaps": [
         "collection options",
         "validation",
-        "capped collections",
+        "Capped collection limits support ordinary local writes. Tailable cursors, server-owned namespaces, clustered and time series collections, concurrency and exact size edge cases need further coverage.",
         "time series",
         "remaining view options, validation, resource and collation audits",
         "collation"
@@ -1376,7 +1388,15 @@
         "crates/mako-mongodb/tests/fixtures/schema_duplicates.hex",
         "tests/mongodb/schema_duplicate_context_cases.py",
         "tests/mongodb/schema_duplicate_context_provenance.json",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "crates/mako-mongodb/src/capped.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/collection_validation_options.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "tests/mongodb/smoke.py"
       ]
     },
     "createIndexes": {
@@ -1647,7 +1667,10 @@
         "tests/mongodb/database_hash_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "tests/mongodb/list_commands_cases.py",
-        "crates/mako-mongodb/src/storage/reindex.rs"
+        "crates/mako-mongodb/src/storage/reindex.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py"
       ],
       "gaps": [
         "One committed snapshot per request. Concurrent writes can continue during hashing and lock behavior differs.",
@@ -3411,7 +3434,10 @@
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
         "crates/mako-mongodb/src/collection_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py"
       ]
     },
     "listCommands": {
@@ -4193,7 +4219,10 @@
         "tests/mongodb/server_status_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "crates/mako-mongodb/src/server_admin/status.rs",
-        "crates/mako-mongodb/src/storage/catalog_stage.rs"
+        "crates/mako-mongodb/src/storage/catalog_stage.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
@@ -4870,7 +4899,10 @@
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "crates/mako-mongodb/src/storage/reindex.rs",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
+        "tests/mongodb/capped_collections_cases.py"
       ],
       "gaps": [
         "Repair of damaged collections, complete corruption diagnostics, index entry and record details, metadata coverage and exact BSON conformance checks.",
@@ -10300,6 +10332,15 @@
     }
   },
   "known_reference_defects": [
+    {
+      "reference_version": "8.0.38",
+      "case": "Changing capped limits on a view during a standalone catalog test.",
+      "reference_behavior": "The disposable reference process terminated. The automated differential suite omits this combination.",
+      "mako_behavior": "Return InvalidOptions (72) and preserve the view definition.",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/capped.rs"
+      ]
+    },
     {
       "reference_version": "8.0.38",
       "case": "Duplicate insertion of an identifier containing 100 nested JavaScript code-with-scope values with a scalar leaf, sent as an OP_MSG document sequence.",

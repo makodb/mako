@@ -2,7 +2,7 @@
 //! through the same deleted index prefixes in every transaction.
 use super::*;
 
-const KINDS: [u8; 8] = [
+const KINDS: [u8; 9] = [
     1,
     identifier_index::NODE_KIND,
     identifier_index::ENTRY_KIND,
@@ -11,6 +11,7 @@ const KINDS: [u8; 8] = [
     RECORD_LOCATOR_KIND,
     identifier_index::MULTIKEY_KIND,
     COLLECTION_REVISION_KIND,
+    CAPPED_USAGE_KIND,
 ];
 const VERSION: u8 = 1;
 // Rebuilding a legacy _id tree must never visit the live record, locator,

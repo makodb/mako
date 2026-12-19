@@ -257,10 +257,15 @@ impl DocumentTransaction<'_> {
                 format!("error with target namespace: Invalid collection name: {target}"),
             ));
         }
-        self.metadata(database, target, false)?
-            .as_ref()
-            .map(Collection::encode)
-            .transpose()
+        let destination = self.metadata(database, target, false)?;
+        if destination.as_ref().is_some_and(Collection::capped) {
+            return Err(Error::new(
+                17152,
+                "Location17152",
+                format!("namespace '{database}.{target}' is capped so it can't be used for $out"),
+            ));
+        }
+        destination.as_ref().map(Collection::encode).transpose()
     }
 
     /// Create an empty replacement with new identifiers and the target's

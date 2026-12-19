@@ -18,6 +18,7 @@ struct Expected<'a> {
 #[derive(Default)]
 struct Records {
     count: usize,
+    bytes: u64,
     invalid: usize,
     noncompliant: usize,
     schema_warning: bool,
@@ -53,6 +54,7 @@ impl Records {
         check_deadline(request.deadline)?;
         let (key, bytes) = record;
         self.count += 1;
+        self.bytes = self.bytes.saturating_add(bytes.len() as u64);
         let Ok(document) = crate::codec::decode(bytes) else {
             self.invalid += 1;
             return Ok(());
@@ -62,7 +64,11 @@ impl Records {
             return Ok(());
         };
         let identifier = encode_id(id)?;
-        let same_record = if identifier.len() <= MAX_KEY_BYTES - 13 {
+        let same_record = if collection.capped() {
+            // A capped record uses a 12-byte insertion sequence. The _id
+            // tree independently checks the identifier and record address.
+            key.len() == 25 && key[13..] != [0u8; 12]
+        } else if identifier.len() <= MAX_KEY_BYTES - 13 {
             key[13..] == identifier
         } else {
             let bucket = large_identifier_prefix(&collection.id, &identifier);
@@ -344,6 +350,14 @@ impl DocumentTransaction<'_> {
         )?;
         if let Some(error) = failure {
             return Err(error);
+        }
+        if collection.capped() {
+            let usage = self.capped_usage(&collection.id)?;
+            if usage.bytes != records.bytes || usage.count != records.count as u64 {
+                report
+                    .errors
+                    .push("Capped collection counters differ from stored records.".to_owned());
+            }
         }
         // Strict ordering, verified key provenance and the independent
         // expected cardinality together detect duplicate and missing keys.

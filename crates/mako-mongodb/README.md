@@ -486,6 +486,13 @@ not claim full API support.
   requests reject document sequences; connection-status requests ignore them.
   Authentication, privilege population and complete metadata/resource audits
   remain unfinished.
+- `create` accepts `capped: true`, a byte limit in `size` and an optional
+  document limit in `max`. Natural scans use insertion order. Each insert
+  trims older documents and their index entries in the same transaction.
+  The newest document can exceed the limit. Updates and changes through
+  `collMod` (`cappedSize` or `cappedMax`) defer trimming until insertion.
+  `collStats` reports the limits. `$out` rejects capped destinations.
+  Tailable cursors and some specialized collection behavior remain open.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use
   exact numeric equality while the stored document retains its original BSON

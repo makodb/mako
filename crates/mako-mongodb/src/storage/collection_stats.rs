@@ -113,7 +113,7 @@ impl Store {
             result.insert("avgObjSize", number(average)?);
         }
         result.insert("numOrphanDocs", 0);
-        let storage = ranges(
+        let mut storage = ranges(
             &usage,
             &metadata.id,
             &[
@@ -124,10 +124,25 @@ impl Store {
             ],
             request,
         )?;
+        if metadata.capped() {
+            add(
+                &mut storage,
+                ranges(&usage, &metadata.id, &[CAPPED_USAGE_KIND], request)?,
+            )?;
+        }
         result.insert("storageSize", number(storage / scale)?);
         // Immutable SSTs have no reusable space reserved to this collection.
         result.insert("freeStorageSize", 0);
-        result.insert("capped", false);
+        result.insert("capped", metadata.capped());
+        if metadata.capped() {
+            let size = metadata
+                .options
+                .get("size")
+                .and_then(|value| value.as_i64().or_else(|| value.as_i32().map(i64::from)))
+                .ok_or_else(overflow)?;
+            result.insert("max", metadata.options.get_i32("max").unwrap_or(0));
+            result.insert("maxSize", number(size as u64 / scale)?);
+        }
         result.insert("nindexes", number(1 + metadata.indexes.len() as u64)?);
         result.insert("indexDetails", Document::new());
         let mut index_sizes = Document::new();
