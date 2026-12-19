@@ -46,9 +46,14 @@ name during development. Omit the names for bindings, owners and raw callbacks.
 
 ```sh
 bash ci/sql.sh dev-c-fixtures client-data string-utilities
+bash ci/sql.sh dev-c-fixtures journal-transitions
 ```
 
-The command builds the model consumer and uses the installed frontend.
+The [journal tests](../docs/testing/turso-sql/journal-busy.md) cover
+busy callbacks, pending writers and cancellation. Use
+`bash ci/sql.sh dev journal_wait` for the two focused Rust tests.
+
+The C fixture command builds the model consumer and uses the installed frontend.
 It checks SQLite identity, native dependencies and model controls. Use
 `adapter-model-c-fixtures` for patch verification or custom fixture specs.
 The [model development guide](../docs/testing/turso-sql/model-development.md)

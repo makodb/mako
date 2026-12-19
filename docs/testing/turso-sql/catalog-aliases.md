@@ -529,9 +529,10 @@ catalogs. Private pagers keep local rows, indexes and schema, inherit immutable
 readonly permission, and participate in savepoint and completion handling.
 Private-only SQL and TEMP-only SQL leave an unread main catalog lazy.
 
-Unqualified journal setters visit attached catalogs before main. Each implicit
-persistent class transition completes independently, preserving an earlier
-successful transition if a later catalog is busy. A lost intermediate commit
+Unqualified journal setters visit attached catalogs before main. At this
+checkpoint Mako completed each implicit transition independently. The
+[later C probes](journal-busy.md#attached-catalogs) found that SQLite
+keeps the earlier reported mode but can roll back its stored header. A lost intermediate commit
 reply retains its original transaction identity and stops before changing main.
 Memory attachments accept MEMORY/OFF; empty-name private catalogs retain their
 rollback-mode settings. Active modifications prevent private mode changes.

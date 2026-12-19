@@ -24,9 +24,20 @@ static void execute(sqlite3 *db, const char *sql) {
 }
 
 static int calls;
+static sqlite3 *blocker;
+static sqlite3 *third;
 static int on_busy(void *arg, int count) {
     assert(count == calls);
     ++calls;
+    if (blocker) {
+        if (third) {
+            int rc = sqlite3_exec(third, "SELECT * FROM t", NULL, NULL, NULL);
+            printf("{\"new_reader\":%d}\n", rc);
+        }
+        execute(blocker, "ROLLBACK");
+        blocker = NULL;
+        return 1;
+    }
     return arg && count == 0;
 }
 
@@ -59,6 +70,10 @@ int main(int argc, char **argv) {
     if (!strcmp(access, "prepare") || !strcmp(access, "cursor")) {
         peer = prepare(b, "SELECT v FROM t");
         if (!strcmp(access, "cursor")) assert(sqlite3_step(peer) == SQLITE_ROW);
+    } else if (!strcmp(access, "release") || !strcmp(access, "pending")) {
+        if (!strcmp(access, "pending")) third = connect_db(argv[2]);
+        execute(b, "BEGIN; SELECT v FROM t");
+        blocker = b;
     } else if (!strcmp(access, "writer")) {
         execute(b, "BEGIN IMMEDIATE; INSERT INTO t VALUES(100)");
     } else if (!strcmp(access, "transaction") || !strcmp(access, "retry")) {
@@ -97,6 +112,7 @@ int main(int argc, char **argv) {
     assert(sqlite3_step(sum) == SQLITE_ROW && sqlite3_column_int(sum, 0) == 11);
     assert(sqlite3_finalize(sum) == SQLITE_OK);
     assert(sqlite3_close(fresh) == SQLITE_OK);
+    if (third) assert(sqlite3_close(third) == SQLITE_OK);
     assert(sqlite3_close(a) == SQLITE_OK);
     return 0;
 }

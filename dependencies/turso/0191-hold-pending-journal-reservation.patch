@@ -1,0 +1,183 @@
+From 5cc6e4b035fca9adc1d403a1faf6c1ee3a236fe4 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 09:49:16 +0000
+Subject: [PATCH] sqlite: retain pending journal reservation while the busy
+ handler retries
+
+---
+ core/backup_destination.rs |  2 +-
+ core/statement.rs          | 20 ++++++++++----------
+ core/storage/logical.rs    | 20 ++++++++++++++------
+ core/vdbe/execute.rs       | 10 +++++++---
+ core/vdbe/mod.rs           | 15 +++++++++++----
+ 5 files changed, 43 insertions(+), 24 deletions(-)
+
+diff --git a/core/backup_destination.rs b/core/backup_destination.rs
+index 81639629f..864c25b18 100644
+--- a/core/backup_destination.rs
++++ b/core/backup_destination.rs
+@@ -86,7 +86,7 @@ impl Destination {
+                     .journal_mode(
+                         None,
+                         &mut JournalContext {
+-                            wait_for_readers: false,
++                            pending: None,
+                             can_change_class: false,
+                         },
+                     )?
+diff --git a/core/statement.rs b/core/statement.rs
+index d0366927c..d24bd670c 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1038,10 +1038,12 @@ impl Statement {
+         }
+ 
+         // SQLite waits for readers when entering WAL, but skips the
+-        // handler on writer contention and when leaving WAL. Consume the
+-        // refusal here so a handler retry gets a fresh admission decision.
+-        let journal_busy = self.state.logical_journal_busy.take();
+-        if matches!(res, Ok(StepResult::Busy)) && journal_busy != Some(false) {
++        // handler on writer contention and when leaving WAL. A pending
++        // reader wait belongs to this VM until retry or cancellation.
++        let journal_busy = std::mem::take(&mut self.state.logical_journal_busy);
++        if matches!(res, Ok(StepResult::Busy))
++            && (!journal_busy || self.state.logical_journal_wait.is_some())
++        {
+             let now = self.pager.io.current_time_monotonic();
+             let handler = self.connection.get_busy_handler();
+ 
+@@ -1068,12 +1070,10 @@ impl Statement {
+ 
+         // Admission has not submitted a commit. A declined busy handler ends
+         // an automatic writer; a later caller step may restart its statement.
+-        // A refused journal change also halts the VM. Its candidate has
+-        // already been discarded by the provider. Explicit transactions
+-        // keep their original state and pending admission.
+-        if matches!(res, Ok(StepResult::Busy))
+-            && (self.state.logical_commit_busy || journal_busy.is_some())
+-        {
++        // A refused journal change also halts the VM and abandons any
++        // pending reservation. Explicit transactions keep their original
++        // state and pending admission.
++        if matches!(res, Ok(StepResult::Busy)) && (self.state.logical_commit_busy || journal_busy) {
+             if let Err(cleanup) = self.reset_internal(None, None, false) {
+                 res = Err(LimboError::LogicalCleanupFailure {
+                     operation: Box::new(LimboError::Busy),
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index def37beef..079d9227f 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -143,12 +143,19 @@ pub enum ReservationMode {
+ 
+ /// Whether the current VM may request a WAL/rollback class transition.
+ /// Providers apply this after dirty-write precedence and same-class handling.
+-#[derive(Clone, Copy, Debug)]
+ pub struct JournalContext {
+     pub can_change_class: bool,
+-    /// Set on Busy only when entering WAL has obtained a writer reservation
+-    /// and needs readers to finish. No other refusal invokes the busy handler.
+-    pub wait_for_readers: bool,
++    /// On Busy, return the pending reservation only when entering WAL can
++    /// wait for readers. Other refusals must release their candidate.
++    pub pending: Option<Box<dyn JournalWait>>,
++}
++
++/// A journal change waiting for readers holds its reservation while the
++/// handler runs and across sleeps. Resume the same candidate or cancel it
++/// before releasing the VM. Drop must abandon any unfinished reservation.
++pub trait JournalWait: Send {
++    fn resume(self: Box<Self>, context: &mut JournalContext) -> Result<JournalMode>;
++    fn cancel(self: Box<Self>) -> Result<()>;
+ }
+ 
+ /// Transaction opened by a successful journal request. A mode-changing Row
+@@ -247,8 +254,9 @@ pub trait Catalog: Send + Sync {
+     /// owns persistence; this callback must not use the local execution pager.
+     /// Stage a requested change and report its transaction ownership. Never
+     /// commit inside this callback: the returned Row and later statements can
+-    /// share the transaction. Errors must preserve prior state and clean any
+-    /// new candidate, retaining uncertain outcome ownership in the provider.
++    /// share the transaction. Errors preserve prior state. Clean any new
++    /// candidate unless returning a pending reader wait to the VM. The
++    /// provider retains ownership of uncertain outcomes.
+     fn journal_mode(
+         &self,
+         _requested: Option<&str>,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index a8373bbc8..c11362771 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -20893,16 +20893,20 @@ pub fn op_journal_mode(
+     if let Some(session) = connection.logical_catalog(*db) {
+         use crate::storage::logical::{JournalContext, JournalTransaction};
+         let mut context = JournalContext {
+-            wait_for_readers: false,
++            pending: None,
+             can_change_class: connection.get_auto_commit()
+                 && connection.n_active_read_statements.load(Ordering::SeqCst)
+                     == i32::from(state.is_active_read)
+                 && connection.n_active_logical_journals.load(Ordering::SeqCst)
+                     == i32::from(state.is_active_logical_journal),
+         };
+-        let mode = session.journal_mode(new_mode.as_deref(), &mut context);
++        let mode = match state.logical_journal_wait.take() {
++            Some(wait) => wait.resume(&mut context),
++            None => session.journal_mode(new_mode.as_deref(), &mut context),
++        };
+         if matches!(mode, Err(LimboError::Busy)) {
+-            state.logical_journal_busy = Some(context.wait_for_readers);
++            state.logical_journal_busy = true;
++            state.logical_journal_wait = context.pending;
+         }
+         let mode = mode?;
+         // Register ownership before allocating the result value. An allocation
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index e56afc254..6dcbe9830 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1409,8 +1409,8 @@ pub struct ProgramState {
+     logical_commit_keep_read: Option<bool>,
+     logical_commit_admitted: bool,
+     pub(crate) logical_commit_busy: bool,
+-    /// A refused JournalMode opcode and whether it may wait for readers.
+-    pub(crate) logical_journal_busy: Option<bool>,
++    pub(crate) logical_journal_busy: bool,
++    pub(crate) logical_journal_wait: Option<Box<dyn crate::storage::logical::JournalWait>>,
+     pub n_change: AtomicI64,
+     pub n_total_change: AtomicI64,
+     /// A completed implicit DELETE supplied the enclosing statement's counts.
+@@ -1541,7 +1541,8 @@ impl ProgramState {
+             logical_commit_keep_read: None,
+             logical_commit_admitted: false,
+             logical_commit_busy: false,
+-            logical_journal_busy: None,
++            logical_journal_busy: false,
++            logical_journal_wait: None,
+             attached_savepoint_pagers: Vec::new(),
+             n_change: AtomicI64::new(0),
+             n_total_change: AtomicI64::new(0),
+@@ -1778,7 +1779,8 @@ impl ProgramState {
+         self.logical_commit_keep_read = None;
+         self.logical_commit_admitted = false;
+         self.logical_commit_busy = false;
+-        self.logical_journal_busy = None;
++        self.logical_journal_busy = false;
++        self.logical_journal_wait = None;
+         // Drop any in-flight sequence inner-tx commit-state-machine. If
+         // it was mid-step the inner mv_tx has already been swapped back
+         // (we handle that on every code path inside
+@@ -4471,6 +4473,11 @@ impl Program {
+         // as one raised by the statement itself.
+         let err = aggregate_cleanup_error.as_ref().or(err);
+         state.explicit_checkpoint_guard = None;
++        if let Some(wait) = state.logical_journal_wait.take() {
++            if let Err(err) = wait.cancel() {
++                capture_abort_error(&mut abort_error, err, "Failed to abandon journal change");
++            }
++        }
+         // PRAGMA journal_mode owns its MVCC checkpoint in active_op_state rather
+         // than commit_state. Clean it before transaction abort logic inspects
+         // pager checkpoint state or reset drops the opcode state.
+-- 
+2.43.0
+

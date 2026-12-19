@@ -86,7 +86,6 @@ impl Session {
         context: &mut JournalContext,
     ) -> Result<JournalMode> {
         use mako_sql_storage::Error as E;
-        context.wait_for_readers = false;
         let mut state = self.lock_state()?;
         state.healthy()?;
         let current = state.catalog(self.catalog_id).journal_name();
@@ -188,20 +187,44 @@ impl Session {
         if let Err(error) = state.advance() {
             return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Sql(error))));
         }
+        if let Err(error) = writer.admit_write(WriteMode::Reserved) {
+            return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Kv(error))));
+        }
+        self.finish_transition(&mut state, writer, target, rollback, context)
+    }
+
+    fn finish_transition(
+        &self,
+        state: &mut State,
+        mut writer: Writer,
+        target: JournalPolicy,
+        rollback: Option<RollbackMode>,
+        context: &mut JournalContext,
+    ) -> Result<JournalMode> {
+        use mako_sql_storage::Error as E;
+        match writer.exclude_readers() {
+            Ok(ReaderExclusion::Granted) => (),
+            Ok(ReaderExclusion::Pending) if target == JournalPolicy::Wal => {
+                // Keep the same pending gate across callback execution and
+                // backoff. New readers must not starve the journal writer.
+                context.pending = Some(Box::new(PendingTransition {
+                    owner: self.clone(),
+                    generation: state.generation,
+                    writer,
+                }));
+                return Err(LimboError::Busy);
+            }
+            refusal => {
+                let error = refusal.err().unwrap_or_else(|| {
+                    Error::new(ErrorKind::TryAgain, "SQL reader exclusion unavailable")
+                });
+                return Err(self.cancel_candidate(state, writer, E::Backend(Failure::Kv(error))));
+            }
+        }
         let mut format = state.catalog(self.catalog_id).format;
         let result = (|| -> mako_sql_storage::Result<(), Failure> {
             let kv = |e| E::Backend(Failure::Kv(e));
-            writer.admit_write(WriteMode::Reserved).map_err(kv)?;
-            if writer.exclude_readers().map_err(kv)? != ReaderExclusion::Granted {
-                // Only the rollback journal's upgrade from Reserved to
-                // exclusive can wait here. Leaving WAL refuses immediately.
-                context.wait_for_readers = actual == JournalPolicy::Rollback;
-                return Err(kv(Error::new(
-                    ErrorKind::TryAgain,
-                    "SQL readers still active",
-                )));
-            }
-            if actual == JournalPolicy::Wal
+            if target == JournalPolicy::Rollback
                 && writer.exclude_connections().map_err(kv)? != ReaderExclusion::Granted
             {
                 return Err(kv(Error::new(
@@ -215,7 +238,7 @@ impl Session {
                 .set_journal_policy(&mut writer, target)
         })();
         if let Err(error) = result {
-            return Err(self.cancel_candidate(&mut state, writer, error));
+            return Err(self.cancel_candidate(state, writer, error));
         }
         // The bound writer owns the source membership through terminal
         // completion. A successful transition disengages the connection, even
@@ -235,6 +258,50 @@ impl Session {
         Ok(JournalMode {
             mode: state.catalog(self.catalog_id).journal_name(),
             transaction: JournalTransaction::Write,
+        })
+    }
+}
+
+struct PendingTransition {
+    owner: Session,
+    generation: u64,
+    writer: Writer,
+}
+
+impl logical::JournalWait for PendingTransition {
+    fn resume(self: Box<Self>, context: &mut JournalContext) -> Result<JournalMode> {
+        let Self {
+            owner,
+            generation,
+            writer,
+        } = *self;
+        let mut state = owner.state.lock().expect("SQL session");
+        let check = state.healthy().and_then(|()| {
+            if context.can_change_class
+                && state.catalogs.contains_key(&owner.catalog_id)
+                && state.generation == generation
+                && matches!(state.source, Source::Empty)
+            {
+                Ok(())
+            } else {
+                Err(LimboError::Busy)
+            }
+        });
+        if let Err(error) = check {
+            return Err(owner.cancel_candidate(
+                &mut state,
+                writer,
+                mako_sql_storage::Error::Backend(Failure::Sql(error)),
+            ));
+        }
+        owner.finish_transition(&mut state, writer, JournalPolicy::Wal, None, context)
+    }
+
+    fn cancel(self: Box<Self>) -> Result<()> {
+        let mut state = self.owner.state.lock().expect("SQL session");
+        self.writer.session.rollback().map_err(|error| {
+            state.error(&error);
+            kv_error(error)
         })
     }
 }

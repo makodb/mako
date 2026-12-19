@@ -58,3 +58,70 @@ release returned success on Mako and SQLITE_BUSY on SQLite. The original
 implementation had already rolled back the candidate when it invoked the
 handler. Keeping the same reservation across retries requires explicit
 ownership and cancellation in the VM.
+
+## Holding a pending reservation
+
+Patch 0191 fixes the three-connection case. The Mako provider returns
+a pending change to the journal opcode only when a Reserved writer
+entering WAL is waiting for readers. The statement owns that candidate,
+including the original transaction ID, while the callback runs and
+while the VM sleeps. The provider releases its session mutex before
+the callback. A retry checks the connection, catalog, transaction state
+and generation before it resumes the original request. A new reader gets
+SQLITE_BUSY until cancellation or successful transition. The owner of
+the prior read can still finish.
+
+A declined wait, interruption, reset or statement drop abandons the
+candidate. The shared Rust history verifies that a third connection
+can read again and that the original reader can finish. A separate mock
+test loses a rollback reply after two attempts, verifies the unchanged
+reservation and resolves Abort under the original ID. The connection
+remains fenced after the lost reply.
+
+The first interruption test stepped immediately after receiving
+`StepResult::Sleep` and failed while the timer was still active. The
+corrected test waits for the returned duration before checking for
+`StepResult::Interrupt`. The failing run remains in the
+[reservation manifest](journal-wait-logs.sha256).
+
+| Check at patch 0191 | Result |
+| --- | --- |
+| Turso core | 1,906 passed, nine ignored |
+| Logical storage | 266 passed |
+| Adapter and C components | 162 passed |
+| Model C comparisons with rollback publication controls | 35 cases, 309 observations matched |
+| Journal C comparisons | 20 cases, 109 observations matched on the mock and each engine |
+| Native cancellation and related histories | Five passed per engine |
+
+The native rerun used the combined build with both engines enabled.
+The two new C cases use the peer to release its read transaction in
+the callback. One also attempts a third read before release.
+The model does not exercise lease maintenance or crash recovery.
+
+The focused command `SQL_BUILD_DIR=/build bash ci/sql.sh dev journal_wait`
+took 0.6 seconds in the warm container run. Cargo reported 0.43 seconds
+for the build and the two tests completed in 0.06 seconds. Each native
+comparison and five-test group took about 163 seconds including builds.
+These groups have different coverage.
+
+## Attached catalogs
+
+The separate probes `sql-journal-attach-probe-01` and
+`sql-journal-attach-probe-02` are recorded in the reservation manifest.
+They do not pass yet. The first observed three differences in eight
+histories. The second included per-catalog transaction state and
+uncontended controls. All 12 histories showed differences.
+
+With two persistent DELETE catalogs and a reader on main, an unqualified
+switch to WAL returned SQLITE_BUSY. Both adapters reported WAL for aux
+on the original connection. After releasing the peer and retrying, a
+fresh connection saw DELETE for aux on SQLite and WAL on Mako.
+In the uncontended case SQLite reported a write transaction on both
+catalogs at the first result row. Mako had already committed aux.
+
+This distinguishes the earlier cached-mode test from durable publication.
+The current frontend explicitly finishes each logical transition before
+the next opcode. Remove this intermediate commit only when the adapter
+can retain the same writer, independently admit all catalog aliases,
+abandon all staged headers on refusal and resolve an uncertain final
+decision without replay.

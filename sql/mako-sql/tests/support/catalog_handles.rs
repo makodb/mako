@@ -229,7 +229,7 @@ fn sql_catalog_handles_journal_dirty_precedence_belongs_to_the_selected_alias() 
     assert_eq!(read(aux.as_ref()), 0);
     write(main.as_ref(), 10);
     let context = || JournalContext {
-        wait_for_readers: false,
+        pending: None,
         can_change_class: false,
     };
     assert_eq!(

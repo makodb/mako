@@ -69,3 +69,41 @@ pub fn rollback_readers(db: Database) {
     drop(old);
     assert_eq!(values(&late), [11, 21]);
 }
+
+pub fn journal_wait_cancellation(db: Database) {
+    db.initialize_with_policy(JournalPolicy::Rollback).unwrap();
+    let a = db.connect().unwrap();
+    a.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v); INSERT INTO t VALUES(1,11)")
+        .unwrap();
+    let b = db.connect().unwrap();
+    let c = db.connect().unwrap();
+    b.execute("BEGIN; SELECT v FROM t").unwrap();
+    a.set_busy_handler(Some(Box::new(|_| 1)));
+    for action in ["reset", "drop", "interrupt"] {
+        let mut change = a.prepare("PRAGMA journal_mode=WAL").unwrap();
+        let StepResult::Sleep { duration } = change.step().unwrap() else {
+            panic!("expected pending journal change");
+        };
+        busy(&c, "SELECT v FROM t");
+        match action {
+            "reset" => change.reset().unwrap(),
+            "interrupt" => {
+                a.interrupt();
+                std::thread::sleep(duration);
+                assert!(matches!(change.step().unwrap(), StepResult::Interrupt));
+            }
+            _ => (),
+        }
+        if action != "drop" {
+            assert_eq!(values(&c), [11]);
+        }
+        drop(change);
+        assert!(a.get_auto_commit());
+        assert_eq!(values(&c), [11]);
+        assert_eq!(values(&b), [11]);
+    }
+    b.execute("ROLLBACK").unwrap();
+    a.set_busy_handler(None);
+    a.execute("PRAGMA journal_mode=WAL").unwrap();
+    assert_eq!(values(&c), [11]);
+}

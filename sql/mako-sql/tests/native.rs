@@ -1373,3 +1373,9 @@ fn rollback_catalog_reader_exclusion() {
     let backend = Arc::new(support::Cluster::new_sql());
     reader_exclusion::rollback_readers(Database::new(backend, 1, [7; 16]));
 }
+
+#[test]
+fn journal_wait_cancellation() {
+    let backend = Arc::new(support::Cluster::new_sql());
+    reader_exclusion::journal_wait_cancellation(Database::new(backend, 1, [7; 16]));
+}

@@ -2733,7 +2733,9 @@
       "delete-retry": 5,
       "delete-writer": 5,
       "wal-retry": 5,
-      "wal-writer": 5
+      "wal-writer": 5,
+      "delete-release": 5,
+      "delete-pending": 6
     },
     "guard": null,
     "paths": 1,

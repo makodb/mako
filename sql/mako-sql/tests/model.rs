@@ -495,3 +495,50 @@ fn journal_transition_idle_membership_and_retry() {
         }
     }
 }
+
+#[test]
+fn journal_wait_cancellation() {
+    let backend = Arc::new(MemoryBackend::new([1]));
+    reader_exclusion::journal_wait_cancellation(Database::new(backend.clone(), 1, [7; 16]));
+    assert!(backend.active_writers().is_empty());
+    assert!(backend.unavailable_contracts().is_empty());
+}
+
+#[test]
+fn journal_wait_retains_reservation_and_resolves_original_cleanup() {
+    use mako_kv::{ErrorKind, Outcome};
+    use mako_sql::{JournalPolicy, StepResult};
+    let backend = Arc::new(MemoryBackend::new([1]));
+    let db = Database::new(backend.clone(), 1, [7; 16]);
+    db.initialize_with_policy(JournalPolicy::Rollback).unwrap();
+    let a = db.connect().unwrap();
+    a.execute("CREATE TABLE t(v); INSERT INTO t VALUES(11)")
+        .unwrap();
+    let b = db.connect().unwrap();
+    b.execute("BEGIN; SELECT * FROM t").unwrap();
+    a.set_busy_handler(Some(Box::new(|_| 1)));
+    let mut change = a.prepare("PRAGMA journal_mode=WAL").unwrap();
+    let StepResult::Sleep { duration } = change.step().unwrap() else {
+        panic!("expected pending journal change");
+    };
+    std::thread::sleep(duration);
+    let claims = backend.active_writers();
+    assert_eq!(claims.len(), 1);
+    let id = claims[0].0;
+    assert!(matches!(change.step().unwrap(), StepResult::Sleep { .. }));
+    assert_eq!(backend.active_writers(), claims);
+    backend.lose_next_rollback_reply();
+    change.reset().unwrap_err();
+    let error = a.last_storage_error().unwrap();
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert!(backend.active_writers().is_empty());
+    assert_eq!(db.resolve(id).unwrap(), Outcome::Abort);
+    a.execute("SELECT 1").unwrap_err();
+    b.execute("ROLLBACK").unwrap();
+    assert_eq!(
+        integers(&db.connect().unwrap(), "SELECT v FROM t"),
+        [vec![11]]
+    );
+    assert!(backend.unavailable_contracts().is_empty());
+}

@@ -501,10 +501,20 @@ Only the exact bound membership is exempt. The mock passes 20 KV tests,
 The [journal-mode C tests](../testing/turso-sql/journal-busy.md) now
 match SQLite for 18 cases and 98 observations on the model and both
 engines. Patch 0190 fixes statement state and callback selection after
-refusal. A third reader can still enter during a busy callback.
+refusal. [Patch 0191](../testing/turso-sql/journal-busy.md#holding-a-pending-reservation)
+preserves the original writer reservation while waiting for readers.
+The expanded comparison matches all 20 cases and 109 observations on
+the mock and both engines. The shared history covers reset, drop and
+interruption. The mock resolves a lost rollback reply by original ID.
 
-Next, keep the original writer reservation during the callback and sleep.
-Test interruption, reset, drop, successful retry and lost rollback replies.
+[Attached journal changes](../testing/turso-sql/journal-busy.md#attached-catalogs)
+expose premature publication. Next, stage persistent journal changes
+under a single Mako attempt until the statement finishes. Keep per-catalog
+reported modes separate from stored headers. Recheck cancellation, retry,
+interrupt, commit uncertainty and mode visibility through fresh connections
+on the mock and both engines. Replace the assumption of independent
+intermediate commits in the recovery test only with equivalent fault
+coverage for the actual shared decision.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
