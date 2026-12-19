@@ -52,6 +52,7 @@ const ROUTER_COMMANDS: &str = include_str!("../tests/fixtures/router_commands.he
 const DEPLOYMENT_WIRE: &str = include_str!("../tests/fixtures/deployment_wire.hex");
 const SHARDING_COMMANDS: &str = include_str!("../tests/fixtures/sharding_commands.hex");
 const COMMIT_QUORUM: &str = include_str!("../tests/fixtures/commit_quorum.hex");
+const REINDEX: &str = include_str!("../tests/fixtures/reindex.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -453,6 +454,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn reindex_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), REINDEX, 305));
+}
+
+#[test]
+fn reindex_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), REINDEX, 305);
     });
 }
 

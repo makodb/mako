@@ -108,6 +108,7 @@ struct Cursor {
     api: command::ApiParameters,
     session: Option<crate::session::Id>,
     generation: Option<[u8; 12]>,
+    identifier: Option<[u8; 12]>,
     source: CursorSource,
     remaining: Option<usize>,
     skip: usize,
@@ -250,7 +251,8 @@ impl Cursor {
                     })
                 });
         }
-        if tx.collection_generation(&self.database, &self.collection)? != self.generation {
+        let identity = tx.collection_scan_identity(&self.database, &self.collection)?;
+        if identity.map(|(id, _)| id) != self.generation {
             return Err(Error::new(
                 175,
                 "QueryPlanKilled",
@@ -259,6 +261,9 @@ impl Cursor {
         }
         if self.generation.is_none() {
             return Ok((Vec::new(), false));
+        }
+        if self.identifier.is_some() && self.identifier != identity.map(|(_, id)| id) {
+            return Err(Error::index_dropped("_id_"));
         }
         self.find_page(tx, batch_size, first).map_err(|error| {
             if first {
@@ -723,6 +728,13 @@ impl Context {
             "createSearchIndexes" | "dropSearchIndex" | "updateSearchIndex"
         ) {
             return crate::search_index::execute(command, raw, has_document_sequences, name)
+                .unwrap_or_else(|error| error.response());
+        }
+        if name == "reIndex" {
+            return self
+                .engine
+                .store
+                .reindex(&mut self.worker, command, raw, has_document_sequences)
                 .unwrap_or_else(|error| error.response());
         }
         if name == "setIndexCommitQuorum" {
@@ -1307,6 +1319,7 @@ impl Context {
             api: command::ApiParameters::from_validated(command),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
+            identifier: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
             skip: 0,
@@ -1331,6 +1344,7 @@ impl Context {
             api: command::ApiParameters::from_validated(command),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
+            identifier: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
             skip: 0,
@@ -1930,6 +1944,7 @@ impl Context {
                 api: command::ApiParameters::from_validated(command),
                 session: crate::session::Metadata::parse(command)?.id,
                 generation: None,
+                identifier: None,
                 source: CursorSource::Operations {
                     pipeline: Box::new(pipeline),
                     source: crate::operation_source::Source::new(
@@ -2018,6 +2033,7 @@ impl Context {
                 api: command::ApiParameters::from_validated(command),
                 session: crate::session::Metadata::parse(command)?.id,
                 generation: None,
+                identifier: None,
                 source: CursorSource::Documents {
                     pipeline: Box::new(pipeline),
                     output,
@@ -2060,6 +2076,7 @@ impl Context {
             api: command::ApiParameters::from_validated(command),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
+            identifier: None,
             source: CursorSource::Aggregate {
                 pipeline: Box::new(pipeline),
                 collection: collection.into(),
@@ -2090,7 +2107,8 @@ impl Context {
                     return Err(error);
                 }
                 *physical = source;
-                cursor.generation = tx.collection_generation(database, physical)?;
+                let identity = tx.collection_scan_identity(database, physical)?;
+                cursor.generation = identity.map(|(generation, _)| generation);
                 pipeline.resolve_hint(
                     tx,
                     database,
@@ -2098,10 +2116,7 @@ impl Context {
                     &hint,
                     cursor.generation.is_some(),
                 )?;
-                if let Some(index) = cursor
-                    .generation
-                    .and_then(|id| pipeline.index_for_stats(id))
-                {
+                if let Some(index) = identity.and_then(|(_, id)| pipeline.index_for_stats(id)) {
                     tx.index_access(database, index);
                 }
                 Ok(())
@@ -2476,6 +2491,7 @@ impl Context {
                     api: command::ApiParameters::from_validated(command),
                     session: crate::session::Metadata::parse(command)?.id,
                     generation: None,
+                    identifier: None,
                     source: if secondary {
                         CursorSource::Secondary(Box::new(crate::secondary_scan::Cursor::new(
                             query, projection, sort, allow_disk, plan_eof,
@@ -2514,7 +2530,8 @@ impl Context {
                 };
                 let mut explanation = None;
                 let (batch, more) = (|| {
-                    cursor.generation = tx.collection_generation(database, collection)?;
+                    let identity = tx.collection_scan_identity(database, collection)?;
+                    cursor.generation = identity.map(|(generation, _)| generation);
                     // Identifier ordering is already encoded in the data scan.
                     // Its removed sort must not look like an unsorted request.
                     if !hint.explicit() && direction.is_none() && !plan_eof && !index_sort {
@@ -2609,10 +2626,10 @@ impl Context {
                     } else {
                         // A cursor counts once when the plan opens, including
                         // batchSize zero, and only for its selected access path.
-                        if let Some(generation) = cursor.generation {
+                        if let Some((_, identifier)) = identity {
                             let index = match &cursor.source {
                                 CursorSource::Secondary(source) => source.index_for_stats(),
-                                CursorSource::Trial(_) => Some(generation),
+                                CursorSource::Trial(_) => Some(identifier),
                                 CursorSource::Data {
                                     order,
                                     branches,
@@ -2622,11 +2639,14 @@ impl Context {
                                     || branches.is_some()
                                     || literal_point =>
                                 {
-                                    Some(generation)
+                                    Some(identifier)
                                 }
                                 _ => None,
                             };
                             if let Some(id) = index {
+                                if id == identifier {
+                                    cursor.identifier = Some(id);
+                                }
                                 tx.index_access(database, id);
                             }
                         }

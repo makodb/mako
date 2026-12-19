@@ -23,6 +23,25 @@ impl<'a> Request<'a> {
         name: &'a str,
         unsupported_sequence: bool,
     ) -> Result<Self> {
+        Self::parse_with(command, raw, name, unsupported_sequence, false)
+    }
+
+    pub fn legacy(
+        command: &'a Document,
+        raw: Option<&'a [u8]>,
+        name: &'a str,
+        sequences: bool,
+    ) -> Result<Self> {
+        Self::parse_with(command, raw, name, sequences, true)
+    }
+
+    fn parse_with(
+        command: &'a Document,
+        raw: Option<&'a [u8]>,
+        name: &'a str,
+        unsupported_sequence: bool,
+        legacy: bool,
+    ) -> Result<Self> {
         let fields = match raw {
             Some(bytes) => Fields::raw(
                 bson::RawDocument::from_bytes(bytes)
@@ -30,7 +49,11 @@ impl<'a> Request<'a> {
             )?,
             None => Fields::borrowed(command),
         };
-        let metadata = request_metadata::parse(&fields)?;
+        let metadata = if legacy {
+            request_metadata::parse_legacy(&fields)?
+        } else {
+            request_metadata::parse(&fields)?
+        };
         request_metadata::api(&metadata.command)?;
         if metadata.command.get_bool("apiStrict") == Ok(true) {
             return Err(Error::new(323,"APIStrictError",format!("Provided apiStrict:true, but the command {name} is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.")));

@@ -65,7 +65,7 @@ impl Registry {
 impl DocumentTransaction<'_> {
     pub(super) fn register_indexes(&mut self, database: &str, metadata: &Collection) {
         self.index_changes
-            .push(Change::Register(database.into(), metadata.generation));
+            .push(Change::Register(database.into(), metadata.identifier));
         for index in metadata
             .indexes
             .iter()
@@ -78,7 +78,7 @@ impl DocumentTransaction<'_> {
 
     pub(super) fn forget_indexes(&mut self, database: &str, metadata: &Collection) {
         self.index_changes
-            .push(Change::Remove(database.into(), metadata.generation));
+            .push(Change::Remove(database.into(), metadata.identifier));
         for index in &metadata.indexes {
             self.index_changes
                 .push(Change::Remove(database.into(), index.id));
@@ -99,7 +99,7 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn identifier_access(&mut self, database: &str, collection: &str) -> Result<()> {
-        if let Some(id) = self.collection_generation(database, collection)? {
+        if let Some((_, id)) = self.collection_scan_identity(database, collection)? {
             self.index_access(database, id);
         }
         Ok(())
@@ -121,7 +121,7 @@ impl DocumentTransaction<'_> {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let indexes = databases.get(database);
-            std::iter::once(metadata.generation)
+            std::iter::once(metadata.identifier)
                 .chain(metadata.indexes.iter().map(|index| index.id))
                 .map(|id| {
                     indexes
@@ -165,7 +165,7 @@ mod tests {
         store
             .read_transaction(worker, |tx| {
                 let metadata = tx.lookup_collection("usage", "c")?.unwrap();
-                let ids = [metadata.generation, metadata.indexes[0].id];
+                let ids = [metadata.identifier, metadata.indexes[0].id];
                 for id in ids {
                     tx.index_access("usage", id);
                 }
@@ -243,6 +243,52 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn snapshot_keeps_old_indexes_through_rebuild_and_cleanup() {
+        let directory = tempfile::tempdir().unwrap();
+        for store in [
+            Store::in_memory().unwrap(),
+            Store::open(directory.path()).unwrap(),
+        ] {
+            let mut reader = store.attach_worker().unwrap();
+            let old = setup(&store, &mut reader);
+            store
+                .transaction(&mut reader, |tx| {
+                    tx.insert("usage", "c", &doc! {"_id":1, "x":2})
+                })
+                .unwrap();
+            store
+                .read_transaction(&mut reader, |tx| {
+                    let next = std::thread::scope(|scope| {
+                        scope
+                            .spawn(|| -> Result<_> {
+                                let mut writer = store.attach_worker()?;
+                                store.rebuild_indexes(&mut writer, "usage", "c")?;
+                                while store.reclaim_batch(&mut writer)? {}
+                                store.read_transaction(&mut writer, |tx| {
+                                    let data = tx.lookup_collection("usage", "c")?.unwrap();
+                                    Ok([data.identifier, data.indexes[0].id])
+                                })
+                            })
+                            .join()
+                            .unwrap()
+                    })?;
+                    assert_ne!(old[0], next[0]);
+                    assert_ne!(old[1], next[1]);
+                    assert_eq!(tx.identifier_record_count("usage", "c")?, 1);
+                    tx.validate_secondary_cursor("usage", "c", &old[1])?;
+                    tx.identifier_access("usage", "c")?;
+                    tx.index_access("usage", old[1]);
+                    assert_eq!(
+                        counters(&store, "usage"),
+                        HashMap::from([(next[0], 0), (next[1], 0)])
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        }
     }
 
     #[test]

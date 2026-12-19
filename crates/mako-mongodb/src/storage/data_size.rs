@@ -186,8 +186,8 @@ fn select_index(
     request: &Request,
 ) -> Result<Selected> {
     let identifier = Collection::identifier_index_spec();
-    for (id, spec, primary, ready) in std::iter::once((&metadata.id, &identifier, true, true))
-        .chain(
+    for (id, spec, primary, ready) in
+        std::iter::once((&metadata.identifier, &identifier, true, true)).chain(
             metadata
                 .indexes
                 .iter()

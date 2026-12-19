@@ -136,6 +136,15 @@ impl Error {
         }
     }
 
+    pub(crate) fn index_dropped(name: &str) -> Self {
+        Self::new(
+            175,
+            "QueryPlanKilled",
+            format!("query plan killed :: index '{name}' dropped"),
+        )
+        .before_execution()
+    }
+
     pub fn response(&self) -> Document {
         // The BSON error envelope is constructed after expression fallbacks
         // have run. A large diagnostic must not change what onError catches.

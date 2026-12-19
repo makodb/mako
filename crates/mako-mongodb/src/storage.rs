@@ -47,6 +47,7 @@ mod index_selection_tests;
 mod index_stats;
 mod key_upgrade;
 mod record_sequence;
+pub(crate) mod reindex;
 mod sessions;
 #[cfg(test)]
 mod snapshot_read;
@@ -127,16 +128,21 @@ impl Store {
                 if active {
                     tx.register_indexes(database, &metadata);
                 }
-                Ok(Some((key, active.then_some(metadata.id))))
+                Ok(Some((
+                    key,
+                    active.then_some((metadata.id, metadata.identifier)),
+                )))
             })?;
             let Some((key, namespace)) = next else {
                 break;
             };
             start = exclusive_after(&key);
-            let Some(namespace) = namespace else {
+            let Some((namespace, identifier)) = namespace else {
                 continue;
             };
-            while !self.transaction(&mut worker, |tx| tx.build_identifier_index(namespace))? {}
+            while !self.transaction(&mut worker, |tx| {
+                tx.build_identifier_index(namespace, identifier)
+            })? {}
         }
         Ok(())
     }
@@ -182,6 +188,15 @@ impl Store {
     ) -> Result<T> {
         self.database.check_worker(worker)?;
         let mut open_databases = self.lock_gate()?;
+        self.transaction_under_gate(worker, &mut open_databases, operation)
+    }
+
+    fn transaction_under_gate<T>(
+        &self,
+        worker: &mut Worker,
+        open_databases: &mut std::sync::MutexGuard<'_, BTreeSet<String>>,
+        operation: impl FnOnce(&mut DocumentTransaction<'_>) -> Result<T>,
+    ) -> Result<T> {
         let (result, cache_invalidations, database_changes) = {
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
@@ -192,7 +207,7 @@ impl Store {
                 cache_invalidations: Vec::new(),
                 index_usage: &self.index_usage,
                 index_changes: Vec::new(),
-                open_databases: &open_databases,
+                open_databases,
                 database_changes: BTreeMap::new(),
                 bypass_validation: false,
             };
@@ -605,8 +620,12 @@ impl DocumentTransaction<'_> {
         Ok(Some(metadata))
     }
 
-    fn build_identifier_index(&mut self, namespace: [u8; 12]) -> Result<bool> {
-        let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
+    fn build_identifier_index(
+        &mut self,
+        namespace: [u8; 12],
+        identifier: [u8; 12],
+    ) -> Result<bool> {
+        let mut tree = Tree::new(&mut self.inner, self.table, identifier, false);
         let root = match tree.root()? {
             Some(root) => root,
             None => tree.initialize(false)?,
@@ -618,14 +637,14 @@ impl DocumentTransaction<'_> {
         for _ in 0..4 {
             let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop()
             else {
-                let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
+                let mut tree = Tree::new(&mut self.inner, self.table, identifier, false);
                 let mut root = tree.root()?.expect("index build root");
                 root.ready = true;
                 root.after = None;
                 tree.save_root(&root)?;
                 return Ok(true);
             };
-            let mut tree = Tree::new(&mut self.inner, self.table, namespace, false);
+            let mut tree = Tree::new(&mut self.inner, self.table, identifier, false);
             tree.insert(&decode_document(&value)?, &key)?;
             let mut root = tree.root()?.expect("index build root");
             root.after = Some(key.clone());
@@ -665,7 +684,7 @@ impl DocumentTransaction<'_> {
         let mut metadata = Collection::new();
         metadata.database_epoch = epoch;
         self.inner.put(self.table, &key, &metadata.encode()?)?;
-        Tree::new(&mut self.inner, self.table, metadata.id, false).initialize(true)?;
+        Tree::new(&mut self.inner, self.table, metadata.identifier, false).initialize(true)?;
         self.register_indexes(database, &metadata);
         self.mark_database_open(database);
         Ok(Some(metadata))
@@ -734,6 +753,9 @@ impl DocumentTransaction<'_> {
 
     fn queue_collection_cleanup(&mut self, metadata: &Collection) -> Result<()> {
         self.queue_cleanup(&metadata.id)?;
+        if metadata.identifier != metadata.id {
+            self.queue_cleanup(&metadata.identifier)?;
+        }
         for index in &metadata.indexes {
             self.queue_cleanup(&index.id)?;
         }
@@ -791,8 +813,18 @@ impl DocumentTransaction<'_> {
         collection: &str,
     ) -> Result<Option<[u8; 12]>> {
         Ok(self
+            .collection_scan_identity(database, collection)?
+            .map(|(generation, _)| generation))
+    }
+
+    pub(crate) fn collection_scan_identity(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Option<([u8; 12], [u8; 12])>> {
+        Ok(self
             .metadata(database, collection, false)?
-            .map(|collection| collection.generation))
+            .map(|collection| (collection.generation, collection.identifier)))
     }
 
     pub(crate) fn collection_read_identity(
@@ -1096,7 +1128,7 @@ impl DocumentTransaction<'_> {
                     format!("ns does not exist: {database}.{name}"),
                 )
             })?;
-        let root = Tree::new(&mut self.inner, self.table, metadata.id, true).root()?;
+        let root = Tree::new(&mut self.inner, self.table, metadata.identifier, true).root()?;
         if !root.is_some_and(|root| root.ready) {
             return Err(Error::new(
                 1,
@@ -1260,7 +1292,7 @@ impl DocumentTransaction<'_> {
         record: &[u8],
     ) -> Result<()> {
         self.remove_secondary_indexes(metadata, document, record)?;
-        Tree::new(&mut self.inner, self.table, metadata.id, false).remove(document)?;
+        Tree::new(&mut self.inner, self.table, metadata.identifier, false).remove(document)?;
         if let Some(locator) = self.record_locator(record, false)? {
             self.inner.delete(self.table, &locator)?;
             let mut forward = record_generation_key(record)?;
@@ -1335,7 +1367,7 @@ impl DocumentTransaction<'_> {
                 &doc! {"name": "_id_", "key": {"_id": 1}},
             ));
         }
-        if Tree::new(&mut self.inner, self.table, namespace, false)
+        if Tree::new(&mut self.inner, self.table, metadata.identifier, false)
             .root()?
             .is_none()
         {
@@ -1351,13 +1383,14 @@ impl DocumentTransaction<'_> {
                     "identifier index requires startup backfill",
                 ));
             }
-            Tree::new(&mut self.inner, self.table, namespace, false).initialize(true)?;
+            Tree::new(&mut self.inner, self.table, metadata.identifier, false).initialize(true)?;
         }
         let generation = self.allocate_record_id()?;
         self.inner.insert(self.table, &key, &value)?;
         self.inner
             .put(self.table, &record_generation_key(&key)?, &generation)?;
-        Tree::new(&mut self.inner, self.table, namespace, false).insert(&ordered, &key)?;
+        Tree::new(&mut self.inner, self.table, metadata.identifier, false)
+            .insert(&ordered, &key)?;
         self.insert_secondary_indexes(database, collection, &metadata, &ordered, &key, None)?;
         self.touch_collection(&metadata.id)?;
         Ok(id)
@@ -1437,10 +1470,10 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         reverse: bool,
     ) -> Result<Option<(Vec<u8>, RecordRef)>> {
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(None);
         };
-        let candidate = Tree::new(&mut self.inner, self.table, namespace, true)
+        let candidate = Tree::new(&mut self.inner, self.table, metadata.identifier, true)
             .first_reference(bounds, after, reverse)?;
         candidate
             .map(|(key, record)| self.record_reference(record).map(|record| (key, record)))
@@ -1452,10 +1485,10 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
     ) -> Result<usize> {
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(0);
         };
-        Tree::new(&mut self.inner, self.table, namespace, true).record_count()
+        Tree::new(&mut self.inner, self.table, metadata.identifier, true).record_count()
     }
 
     /// Inline keys retain the original storage format. Larger identifiers use
@@ -1813,10 +1846,10 @@ impl DocumentTransaction<'_> {
         skip: &mut usize,
         visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(true);
         };
-        let mut tree = Tree::new(&mut self.inner, self.table, namespace, true);
+        let mut tree = Tree::new(&mut self.inner, self.table, metadata.identifier, true);
         let all = crate::index_bounds::Bounds::all();
         tree.visit_bounds_skipping(
             scan.bounds.unwrap_or(&all),
@@ -4951,10 +4984,11 @@ mod tests {
                 })
                 .unwrap();
             assert!(!store
-                .transaction(&mut worker, |tx| tx.build_identifier_index(namespace))
+                .transaction(&mut worker, |tx| tx
+                    .build_identifier_index(namespace, namespace))
                 .unwrap());
             let aborted: Result<()> = store.transaction(&mut worker, |tx| {
-                tx.build_identifier_index(namespace)?;
+                tx.build_identifier_index(namespace, namespace)?;
                 Err(Error::bad_value("interrupt migration"))
             });
             assert!(aborted.is_err());

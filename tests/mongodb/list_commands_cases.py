@@ -16,7 +16,7 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
     'listCollections', 'listCommands', 'listDatabases',
     'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
-    'planCacheSetFilter', 'refreshSessions', 'renameCollection',
+    'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection',
     'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',
     'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex', 'setIndexCommitQuorum',
     'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])

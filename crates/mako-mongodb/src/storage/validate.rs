@@ -283,7 +283,7 @@ impl DocumentTransaction<'_> {
         let mut records = Records::default();
         let mut report = Report::default();
         if request.metadata {
-            let mut primary = Tree::new(&mut self.inner, self.table, collection.id, true);
+            let mut primary = Tree::new(&mut self.inner, self.table, collection.identifier, true);
             report.metadata("_id_", &mut primary, true)?;
             for index in &collection.indexes {
                 check_deadline(request.deadline)?;
@@ -346,7 +346,7 @@ impl DocumentTransaction<'_> {
         }
         // Strict ordering, verified key provenance and the independent
         // expected cardinality together detect duplicate and missing keys.
-        let mut primary = Tree::new(&mut self.inner, self.table, collection.id, true);
+        let mut primary = Tree::new(&mut self.inner, self.table, collection.identifier, true);
         report.index(
             "_id_",
             records.count,

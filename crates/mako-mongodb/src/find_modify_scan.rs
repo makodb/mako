@@ -264,7 +264,7 @@ impl Prepared<'_> {
         self.selection_indexes.clear();
         let database = self.request.database;
         let collection = self.request.collection;
-        let Some(generation) = tx.collection_generation(database, collection)? else {
+        let Some((_, identifier)) = tx.collection_scan_identity(database, collection)? else {
             if self.query.text().is_some() {
                 tx.text_entry(database, collection)
                     .map_err(Error::before_execution)?;
@@ -451,7 +451,7 @@ impl Prepared<'_> {
             if !self.query.trivially_false()
                 && (matches!(order, ScanOrder::Identifier(_)) || branches.is_some())
             {
-                tx.index_access(database, generation);
+                tx.index_access(database, identifier);
             }
             tx.visit_documents_after(
                 database,

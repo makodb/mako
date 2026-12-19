@@ -156,6 +156,7 @@ impl Context {
             api: command::ApiParameters::from_validated(command),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
+            identifier: None,
             source: CursorSource::Catalog { snapshot },
             remaining: None,
             skip: 0,

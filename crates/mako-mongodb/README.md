@@ -924,6 +924,19 @@ not claim full API support.
   UUID lookup ignores stale database generations. Remaining catalog formats,
   time-series, positive command deadlines and causal read concerns need further
   coverage.
+- `setIndexCommitQuorum` validates quorum values and index names. Standalone
+  builds have no adjustable replica-set quorum. `createIndexes` rejects a
+  specified quorum after parsing it.
+- `reIndex` rebuilds the identifier and secondary trees from stored records.
+  It keeps the collection UUID, validators, records and locators. New index
+  trees become visible in one catalog commit. Collection scans can continue
+  across a rebuild. A cursor that still needs a replaced tree can fail with
+  `QueryPlanKilled`. The local write gate spans the rebuild, so other writes
+  and new snapshots can wait, including on unrelated collections.
+  **Storage upgrade**. A successful rebuild writes a version 4 collection
+  catalog record with a separate identifier tree. Older builds that only read
+  versions 1 through 3 cannot open that catalog. Existing catalogs are
+  readable without conversion until the collection is rebuilt.
 - `collMod` updates ordinary views and changes visibility, TTL expiration or
   uniqueness on ready indexes selected by name or key pattern. Preparation blocks
   new duplicate keys, conversion checks existing duplicates, and dry runs preserve

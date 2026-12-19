@@ -57,7 +57,7 @@ impl Store {
                 if !selected.is_empty() && !selected.contains(name.as_bytes()) {
                     return Ok(());
                 }
-                let mut tree = Tree::new(&mut tx.inner, tx.table, metadata.id, true);
+                let mut tree = Tree::new(&mut tx.inner, tx.table, metadata.identifier, true);
                 let mut hash = Md5::new();
                 tree.visit_records(&Bounds::all(), true, |bytes| {
                     read_metadata::check_deadline(deadline)?;

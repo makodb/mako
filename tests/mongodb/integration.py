@@ -322,6 +322,7 @@ from router_commands_cases import router_commands_cases
 from deployment_wire_cases import deployment_wire_cases
 from sharding_commands_cases import sharding_commands_cases
 from commit_quorum_cases import commit_quorum_cases
+from reindex_cases import reindex_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1166,6 +1167,7 @@ def main():
                     deployment_wire_checks = deployment_wire_cases(addresses, client)
                     sharding_commands_checks = sharding_commands_cases(addresses, client)
                     commit_quorum_checks = commit_quorum_cases(addresses, client)
+                    reindex_checks = reindex_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2178,8 +2180,10 @@ def main():
                               "python_deployment_wire_cases": deployment_wire_checks,
                               "python_sharding_commands_cases": sharding_commands_checks,
                               "python_commit_quorum_cases": commit_quorum_checks,
+                              "python_reindex_cases": reindex_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,
+                              "node_reindex_scenarios": 1,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

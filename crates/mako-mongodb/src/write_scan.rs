@@ -20,6 +20,7 @@ mod tests;
 
 pub(crate) struct Cursor {
     generation: Option<[u8; 12]>,
+    identifier: Option<[u8; 12]>,
     query: Query,
     plan: Plan,
     updated: RecordSet,
@@ -68,13 +69,14 @@ impl Cursor {
         strict: bool,
         collation: Option<&Document>,
     ) -> Result<Self> {
-        let generation = tx.collection_generation(database, collection)?;
+        let identity = tx.collection_scan_identity(database, collection)?;
+        let generation = identity.map(|(generation, _)| generation);
         if generation.is_none() && query.text().is_some() {
             tx.text_entry(database, collection)
                 .map_err(Error::before_execution)?;
         }
         let mut plan = Plan::Empty;
-        if let Some(id) = generation {
+        if let Some((_, id)) = identity {
             query.optimize().map_err(Error::before_execution)?;
             // Optimizing a cloned query can rebuild private set/lookup caches.
             // Query execution reparses these operators without those caches.
@@ -105,6 +107,7 @@ impl Cursor {
                 tx.index_access(database, cursor.0.id);
                 return Ok(Self {
                     generation,
+                    identifier: None,
                     query,
                     plan: Plan::Text(Box::new(cursor)),
                     updated: RecordSet::new(),
@@ -120,6 +123,7 @@ impl Cursor {
                 let residual = Box::new(query.without_near());
                 return Ok(Self {
                     generation,
+                    identifier: None,
                     query,
                     plan: Plan::Proximity {
                         id: index.id,
@@ -224,6 +228,9 @@ impl Cursor {
         }
         Ok(Self {
             generation,
+            identifier: identity
+                .filter(|_| matches!(&plan, Plan::Identifier(_) | Plan::Branches(_)))
+                .map(|(_, id)| id),
             query,
             plan,
             updated: RecordSet::new(),
@@ -244,12 +251,16 @@ impl Cursor {
         database: &str,
         collection: &str,
     ) -> Result<()> {
-        if tx.collection_generation(database, collection)? != self.generation {
+        let identity = tx.collection_scan_identity(database, collection)?;
+        if identity.map(|(generation, _)| generation) != self.generation {
             return Err(Error::new(
                 175,
                 "QueryPlanKilled",
                 "collection was dropped or renamed",
             ));
+        }
+        if self.identifier.is_some() && self.identifier != identity.map(|(_, id)| id) {
+            return Err(Error::index_dropped("_id_"));
         }
         match &self.plan {
             Plan::Secondary(plan) => {

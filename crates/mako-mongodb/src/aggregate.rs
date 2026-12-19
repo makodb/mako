@@ -72,6 +72,7 @@ pub(crate) struct Pipeline {
     source_sort: Option<usize>,
     source_sort_loaded: bool,
     source_order: ScanOrder,
+    source_identifier: Option<[u8; 12]>,
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
     source_branches: Option<crate::index_branches::Cursor>,
     source_trial: Option<Box<crate::plan_trial::Executor>>,
@@ -1186,6 +1187,7 @@ impl Pipeline {
             source_sort: source_plan.sort,
             source_sort_loaded: false,
             source_order,
+            source_identifier: None,
             source_bounds: source_bounds.map(Arc::new),
             source_match_in_branches: source_branches.is_some(),
             source_branches,
@@ -1643,9 +1645,19 @@ impl Pipeline {
         if (((self.query_plan || self.search.is_some()) && !self.source_done)
             || (self.native_query && !self.done))
             && generation.is_some()
-            && tx.collection_generation(database, collection)? != generation
         {
-            return Err(self.source_dropped(tx, database, collection)?);
+            let identity = tx.collection_scan_identity(database, collection)?;
+            if identity.map(|(id, _)| id) != generation {
+                return Err(self.source_dropped(tx, database, collection)?);
+            }
+            if let Some((_, id)) = identity {
+                if self.source_identifier.is_some_and(|old| old != id) {
+                    return Err(Error::index_dropped("_id_"));
+                }
+                if first && self.index_for_stats(id) == Some(id) {
+                    self.source_identifier = Some(id);
+                }
+            }
         }
         if let Some(source) = &mut self.search {
             source.resolve(tx, database, collection, &Hint::None, self.api_strict)?;

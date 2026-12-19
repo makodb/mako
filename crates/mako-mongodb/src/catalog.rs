@@ -7,6 +7,9 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
 pub(crate) struct Collection {
     pub id: [u8; 12],
+    // Legacy catalogs kept the _id tree under the record namespace. A
+    // rebuild publishes a new tree without moving or rewriting records.
+    pub identifier: [u8; 12],
     pub generation: [u8; 12],
     pub database_epoch: [u8; 12],
     pub uuid: Uuid,
@@ -241,8 +244,10 @@ fn snapshot_io(error: std::io::Error) -> Error {
 
 impl Collection {
     pub fn new() -> Self {
+        let id = ObjectId::new().bytes();
         Self {
-            id: ObjectId::new().bytes(),
+            id,
+            identifier: id,
             generation: ObjectId::new().bytes(),
             database_epoch: [0; 12],
             uuid: Uuid::new(),
@@ -261,6 +266,7 @@ impl Collection {
             uuid[8] = (uuid[8] & 63) | 0x80;
             return Ok(Self {
                 id,
+                identifier: id,
                 generation: id,
                 database_epoch: [0; 12],
                 uuid: Uuid::from_bytes(uuid),
@@ -271,10 +277,15 @@ impl Collection {
         let invalid = || Error::new(1, "InternalError", "invalid collection catalog record");
         let document = crate::codec::decode(value).map_err(|_| invalid())?;
         let version = document.get_i32("version").map_err(|_| invalid())?;
-        if !matches!(version, 1..=3) {
+        if !matches!(version, 1..=4) {
             return Err(invalid());
         }
         let id = document.get_object_id("id").map_err(|_| invalid())?.bytes();
+        let identifier = match (version, document.get("identifier")) {
+            (4, Some(Bson::ObjectId(key))) if key.bytes() != id => key.bytes(),
+            (1..=3, None) => id,
+            _ => return Err(invalid()),
+        };
         let generation = document
             .get_object_id("generation")
             .map_err(|_| invalid())?
@@ -301,6 +312,7 @@ impl Collection {
                 let index =
                     Index::decode(value.as_document().ok_or_else(invalid)?).ok_or_else(invalid)?;
                 if index.id == id
+                    || index.id == identifier
                     || indexes.iter().any(|other| {
                         other.id == index.id || other.spec.get("name") == index.spec.get("name")
                     })
@@ -311,7 +323,7 @@ impl Collection {
             }
             indexes
         };
-        let options = if version == 3 {
+        let options = if version >= 3 {
             let information = document.get_document("options").map_err(|_| invalid())?;
             let mut parsed = crate::collection_validation_options::Options::default();
             for (field, value) in information {
@@ -335,6 +347,7 @@ impl Collection {
         Ok(Self {
             options,
             id,
+            identifier,
             generation,
             database_epoch,
             uuid,
@@ -343,13 +356,25 @@ impl Collection {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let mut value = doc! { "version": if !self.options.is_empty() {3} else if self.indexes.is_empty() {1} else {2}, "id": ObjectId::from_bytes(self.id),
+        let version = if self.identifier != self.id {
+            4
+        } else if !self.options.is_empty() {
+            3
+        } else if !self.indexes.is_empty() {
+            2
+        } else {
+            1
+        };
+        let mut value = doc! { "version": version, "id": ObjectId::from_bytes(self.id),
         "generation": ObjectId::from_bytes(self.generation), "uuid": self.uuid,
         "databaseEpoch": ObjectId::from_bytes(self.database_epoch) };
-        if !self.options.is_empty() {
+        if version == 4 {
+            value.insert("identifier", ObjectId::from_bytes(self.identifier));
+        }
+        if version >= 3 {
             value.insert("options", self.options.clone());
         }
-        if !self.indexes.is_empty() || !self.options.is_empty() {
+        if version >= 2 {
             value.insert(
                 "indexes",
                 self.indexes.iter().map(Index::encode).collect::<Vec<_>>(),

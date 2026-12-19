@@ -13,12 +13,28 @@ const KINDS: [u8; 8] = [
     COLLECTION_REVISION_KIND,
 ];
 const VERSION: u8 = 1;
+// Rebuilding a legacy _id tree must never visit the live record, locator,
+// incarnation or revision prefixes that share its storage namespace.
+const INDEX_ONLY: u8 = 2;
+const INDEX_KINDS: [u8; 3] = [
+    identifier_index::NODE_KIND,
+    identifier_index::ENTRY_KIND,
+    identifier_index::MULTIKEY_KIND,
+];
 
 fn invalid() -> Error {
     Error::new(1, "InternalError", "invalid collection cleanup marker")
 }
 
 impl DocumentTransaction<'_> {
+    pub(super) fn retire_identifier_tree(&mut self, id: &[u8; 12]) -> Result<()> {
+        let mut start = vec![INDEX_ONLY];
+        start.extend(identifier_index::prefix(INDEX_KINDS[0], id));
+        self.inner
+            .put(self.table, &identifier_index::prefix(2, id), &start)?;
+        Ok(())
+    }
+
     pub(super) fn reclaim_collection_batch(&mut self) -> Result<bool> {
         let Some((marker, resume)) = self.inner.scan(self.table, &[2], Some(&[3]), 1)?.pop() else {
             return Ok(false);
@@ -29,10 +45,16 @@ impl DocumentTransaction<'_> {
             .ok_or_else(invalid)?;
         // Empty values are the original on-disk format. New values contain a
         // format version followed by the inclusive start of the next scan.
+        let version = resume.first().copied().unwrap_or(VERSION);
+        let kinds = match version {
+            VERSION => KINDS.as_slice(),
+            INDEX_ONLY => INDEX_KINDS.as_slice(),
+            _ => return Err(invalid()),
+        };
         let mut start = if resume.is_empty() {
-            identifier_index::prefix(KINDS[0], &id)
+            identifier_index::prefix(kinds[0], &id)
         } else {
-            if resume[0] != VERSION || resume.len() > MAX_KEY_BYTES + 1 {
+            if resume.len() > MAX_KEY_BYTES + 1 {
                 return Err(invalid());
             }
             resume[1..].to_vec()
@@ -40,13 +62,13 @@ impl DocumentTransaction<'_> {
         if start.get(1..13) != Some(id.as_slice()) {
             return Err(invalid());
         }
-        let mut kind = KINDS
+        let mut kind = kinds
             .iter()
             .position(|k| *k == start[0])
             .ok_or_else(invalid)?;
         let mut deleted = 0;
-        while kind < KINDS.len() && deleted < 4 {
-            let upper = prefix_successor(&identifier_index::prefix(KINDS[kind], &id));
+        while kind < kinds.len() && deleted < 4 {
+            let upper = prefix_successor(&identifier_index::prefix(kinds[kind], &id));
             let next = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop();
             if let Some((key, _)) = next {
                 self.inner.delete(self.table, &key)?;
@@ -59,14 +81,14 @@ impl DocumentTransaction<'_> {
             // An exhausted prefix never needs to be scanned again. Namespace
             // identity checks prevent writers from restoring dropped records.
             kind += 1;
-            if let Some(kind) = KINDS.get(kind) {
+            if let Some(kind) = kinds.get(kind) {
                 start = identifier_index::prefix(*kind, &id);
             }
         }
-        if kind == KINDS.len() {
+        if kind == kinds.len() {
             self.inner.delete(self.table, &marker)?;
         } else {
-            let mut resume = vec![VERSION];
+            let mut resume = vec![version];
             resume.extend(start);
             self.inner.put(self.table, &marker, &resume)?;
         }
@@ -191,6 +213,12 @@ mod tests {
         let malformed = [
             vec![1],
             vec![2, 1],
+            [vec![INDEX_ONLY], identifier_index::prefix(1, &id)].concat(),
+            [
+                vec![INDEX_ONLY],
+                identifier_index::prefix(RECORD_GENERATION_KIND, &id),
+            ]
+            .concat(),
             [vec![1], other.clone()].concat(),
             [vec![1], identifier_index::prefix(2, &id)].concat(),
         ];

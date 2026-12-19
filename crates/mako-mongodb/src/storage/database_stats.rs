@@ -108,7 +108,7 @@ impl DocumentTransaction<'_> {
                     range_size(usage, kind, &collection.id)?,
                 )?;
             }
-            for id in std::iter::once(&collection.id)
+            for id in std::iter::once(&collection.identifier)
                 .chain(collection.indexes.iter().map(|index| &index.id))
             {
                 for kind in [

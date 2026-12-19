@@ -591,6 +591,7 @@ impl<'a> Input<'a> {
                         | b"dropSearchIndex"
                         | b"updateSearchIndex"
                         | b"setIndexCommitQuorum"
+                        | b"reIndex"
                         | b"setQuerySettings"
                         | b"removeQuerySettings"
                         | b"planCacheListFilters"

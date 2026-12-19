@@ -585,10 +585,10 @@ impl DocumentTransaction<'_> {
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
             }
             None => {
-                let Some(namespace) = self.collection(database, collection, false)? else {
+                let Some(metadata) = self.metadata(database, collection, false)? else {
                     return Ok(0);
                 };
-                Tree::new(&mut self.inner, self.table, namespace, true)
+                Tree::new(&mut self.inner, self.table, metadata.identifier, true)
             }
         };
         let deduplicate = index.is_some_and(|index| {

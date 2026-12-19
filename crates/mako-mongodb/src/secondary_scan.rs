@@ -28,6 +28,24 @@ pub(crate) struct Index {
     pub paths: Option<MultikeyPaths>,
 }
 
+impl Index {
+    pub(crate) fn restore(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
+        tx.validate_secondary_cursor(database, collection, &self.id)
+            .map_err(|error| {
+                if error.code == 175 {
+                    Error::index_dropped(self.spec.get_str("name").expect("normalized index"))
+                } else {
+                    error.before_execution()
+                }
+            })
+    }
+}
+
 pub(crate) struct Cursor {
     index: Option<Index>,
     query: Query,
@@ -285,8 +303,7 @@ impl Cursor {
         remaining: &mut Option<usize>,
     ) -> Result<(Vec<Document>, bool)> {
         let index = self.index.as_ref().expect("resolved existing collection");
-        tx.validate_secondary_cursor(database, collection, &index.id)
-            .map_err(Error::before_execution)?;
+        index.restore(tx, database, collection)?;
         if self.plan_eof {
             return Ok((Vec::new(), false));
         }

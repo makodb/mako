@@ -216,7 +216,7 @@ impl Secondary {
         database: &str,
         collection: &str,
     ) -> Result<()> {
-        tx.validate_secondary_cursor(database, collection, &self.index.id)
+        self.index.restore(tx, database, collection)
     }
 
     pub fn late_fetch(&self) -> bool {
@@ -320,12 +320,12 @@ impl Secondary {
 }
 
 impl Pipeline {
-    pub(crate) fn index_for_stats(&self, generation: [u8; 12]) -> Option<[u8; 12]> {
+    pub(crate) fn index_for_stats(&self, identifier: [u8; 12]) -> Option<[u8; 12]> {
         if let Some(source) = &self.search {
             return source.index_id();
         }
         if let Some(prefix) = &self.source_prefix {
-            return prefix.index_for_stats(generation);
+            return prefix.index_for_stats(identifier);
         }
         if let Some(secondary) = &self.secondary {
             return Some(secondary.index.id);
@@ -337,7 +337,7 @@ impl Pipeline {
                 .and_then(|s| self.identifier_direction(s))
                 .is_some()
             || self.source_branches.is_some())
-        .then_some(generation)
+        .then_some(identifier)
     }
 
     pub fn resolve_hint(

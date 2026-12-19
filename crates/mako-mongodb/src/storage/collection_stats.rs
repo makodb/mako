@@ -133,14 +133,14 @@ impl Store {
         let mut index_sizes = Document::new();
         let mut index_builds = Vec::new();
         let mut index_size = 0;
-        for (name, id) in
-            std::iter::once(("_id_", &metadata.id)).chain(metadata.indexes.iter().map(|index| {
+        for (name, id) in std::iter::once(("_id_", &metadata.identifier)).chain(
+            metadata.indexes.iter().map(|index| {
                 (
                     index.spec.get_str("name").expect("validated index name"),
                     &index.id,
                 )
-            }))
-        {
+            }),
+        ) {
             let bytes = ranges(
                 &usage,
                 id,

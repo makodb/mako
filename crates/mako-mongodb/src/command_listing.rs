@@ -66,6 +66,7 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         catalog.insert("validateDBMetadata", doc! {"help": crate::storage::validate_metadata::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("whatsmyuri", doc! {"help": "{whatsmyuri:1}", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("setIndexCommitQuorum", doc! {"help":crate::commit_quorum::HELP,"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
+        catalog.insert("reIndex", doc! {"help":crate::storage::reindex::HELP,"requiresAuth":true,"secondaryOk":true,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         for entry in crate::deployment_command::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }
