@@ -289,6 +289,12 @@ its value. The setting does not change Mako recovery log retention.
 matches SQLite's level reads, aliases and transaction restrictions. Mako's
 configured commit durability remains in force at every setting. TEMP stays OFF.
 See the [synchronous-control qualification](../docs/testing/turso-sql/synchronous.md).
+[`PRAGMA legacy_alter_table`](../docs/testing/turso-sql/legacy-alter.md)
+and `SQLITE_DBCONFIG_LEGACY_ALTER_TABLE` control table renames on the current
+connection. Legacy mode leaves views and trigger bodies referring to the
+original name. Foreign key references follow the rename in legacy mode
+only when foreign key enforcement is enabled.
+
 Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
 SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite
 WAL frames, so this value never triggers a provider checkpoint. Mako retains

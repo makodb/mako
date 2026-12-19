@@ -1,0 +1,689 @@
+From 40309ca7065de6bfeff15962a13b212ff0fefd5b Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 10:44:41 +0000
+Subject: [PATCH] sqlite: honor legacy ALTER TABLE on rename
+
+---
+ ast/lib.rs                           |   2 +
+ bindings/c/src/lib.rs                |  14 +-
+ core/connection.rs                   |  23 ++++
+ core/database.rs                     |   1 +
+ core/pragma.rs                       |   4 +
+ core/translate/alter.rs              |  43 +++---
+ core/translate/pragma.rs             |  19 ++-
+ core/vdbe/execute.rs                 | 197 +++++++++++++++++++--------
+ tests/integration/logical_storage.rs |  48 +++++++
+ 9 files changed, 274 insertions(+), 77 deletions(-)
+
+diff --git a/ast/lib.rs b/ast/lib.rs
+index f32206971..b60a8eeec 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -2492,6 +2492,8 @@ pub enum PragmaName {
+     #[strum(serialize = "hexkey")]
+     #[cfg_attr(feature = "serde", serde(rename = "hexkey"))]
+     EncryptionKey,
++    /// Compatibility rules for renaming tables.
++    LegacyAlterTable,
+     /// Noop as per SQLite docs
+     LegacyFileFormat,
+     /// Set or get the maximum number of pages in the database file.
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 05db78468..3b920f628 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2308,8 +2308,20 @@ pub unsafe extern "C" fn turso_db_config_int(
+     if db.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let _ = (value, p_out);
+     match op {
++        SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => {
++            let inner = unsafe { &*db }.inner.lock().unwrap();
++            let Some(conn) = inner.connection() else {
++                return SQLITE_MISUSE;
++            };
++            if value >= 0 {
++                conn.set_legacy_alter_table(value != 0);
++            }
++            if !p_out.is_null() {
++                unsafe { *p_out = ffi::c_int::from(conn.legacy_alter_table()) };
++            }
++            SQLITE_OK
++        }
+         // Refused rather than accepted-and-ignored, so a caller that checks
+         // the return cannot be misled into believing it toggled anything.
+         // The protections DEFENSIVE stands for are unconditionally on in
+diff --git a/core/connection.rs b/core/connection.rs
+index 2479ad6e6..c082cfde8 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -627,6 +627,7 @@ pub struct Connection {
+     pub(super) is_mvcc_bootstrap_connection: AtomicBool,
+     /// Whether pragma foreign_keys=ON for this connection
+     pub(super) fk_pragma: AtomicBool,
++    pub(super) legacy_alter_table: AtomicBool,
+     /// The namespace whose objects this connection is dropping one statement
+     /// at a time.
+     pub(super) namespace_being_dropped: RwLock<Option<NamespaceId>>,
+@@ -2310,6 +2311,28 @@ impl Connection {
+         Ok((db, encryption_key))
+     }
+ 
++    pub fn legacy_alter_table(&self) -> bool {
++        self.legacy_alter_table.load(Ordering::Acquire)
++    }
++
++    // Compiling a PRAGMA changes the flag immediately. Its Expire opcode
++    // invalidates sibling statements only when that statement executes.
++    pub(crate) fn prepare_legacy_alter_table(&self, enabled: bool) {
++        self.legacy_alter_table.store(enabled, Ordering::Release);
++    }
++
++    /// sqlite3_db_config expires other programs as soon as the flag changes.
++    pub fn set_legacy_alter_table(&self, enabled: bool) {
++        if self.legacy_alter_table.swap(enabled, Ordering::AcqRel) != enabled {
++            // Prepared renames can contain compiled TEMP trigger text.
++            self.bump_prepare_context_generation();
++        }
++    }
++
++    pub(crate) fn rename_foreign_key_targets(&self) -> bool {
++        !self.legacy_alter_table() || self.foreign_keys_enabled()
++    }
++
+     pub fn set_foreign_keys_enabled(&self, enable: bool) {
+         self.fk_pragma.store(enable, Ordering::Release);
+         self.bump_prepare_context_generation();
+diff --git a/core/database.rs b/core/database.rs
+index d5327f4af..3b8cf2095 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3213,6 +3213,7 @@ impl Database {
+             ),
+             enable_load_extension: AtomicBool::new(self.can_load_extensions()),
+             fk_pragma: AtomicBool::new(false),
++            legacy_alter_table: AtomicBool::new(false),
+             namespace_being_dropped: RwLock::new(None),
+             defer_fk_pragma: AtomicBool::new(false),
+             fk_deferred_violations: AtomicIsize::new(0),
+diff --git a/core/pragma.rs b/core/pragma.rs
+index 3d73ef8e9..296c79547 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -186,6 +186,10 @@ pub fn pragma_for(pragma: &PragmaName) -> Pragma {
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["recursive_triggers"],
+         ),
++        LegacyAlterTable => Pragma::new(
++            PragmaFlags::Result0 | PragmaFlags::NoColumns1,
++            &["legacy_alter_table"],
++        ),
+         TrustedSchema => Pragma::new(
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["trusted_schema"],
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index a497311d1..aec61f2f3 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -1372,6 +1372,7 @@ pub fn translate_alter_table(
+             }
+         }
+         ast::AlterTableBody::RenameTo(new_name) => {
++            let legacy = connection.legacy_alter_table();
+             let new_name = new_name.as_str();
+             let normalized_old_name = normalize_ident(table_name);
+             let normalized_new_name = normalize_ident(new_name);
+@@ -1395,18 +1396,21 @@ pub fn translate_alter_table(
+             }
+ 
+             for trigger_entry in collect_triggers_for_alter_target(resolver, namespace) {
+-                if let Some(missing_table) = validate_trigger_table_refs_after_rename(
+-                    &trigger_entry.trigger,
+-                    &normalized_old_name,
+-                    resolver,
+-                    trigger_entry.namespace.database_id,
+-                    database_id,
+-                )? {
+-                    return Err(LimboError::ParseError(format!(
+-                        "error in trigger {}: no such table: {}",
+-                        trigger_entry.trigger.name, missing_table
+-                    )));
++                if !legacy {
++                    if let Some(missing_table) = validate_trigger_table_refs_after_rename(
++                        &trigger_entry.trigger,
++                        &normalized_old_name,
++                        resolver,
++                        trigger_entry.namespace.database_id,
++                        database_id,
++                    )? {
++                        return Err(LimboError::ParseError(format!(
++                            "error in trigger {}: no such table: {}",
++                            trigger_entry.trigger.name, missing_table
++                        )));
++                    }
+                 }
++
+                 if trigger_entry.namespace.database_id == crate::TEMP_DB_ID {
+                     let temp_trigger_targets_renamed_table =
+                         normalize_ident(&trigger_entry.trigger.table_name) == normalized_old_name
+@@ -1427,12 +1431,16 @@ pub fn translate_alter_table(
+                     let renamed_db_name = resolver
+                         .namespace_name(database_id)
+                         .unwrap_or_else(|| "main".to_string());
++                    if legacy && !temp_trigger_targets_renamed_table {
++                        continue;
++                    }
+                     let new_sql = rewrite_trigger_sql_for_table_rename(
+                         connection.dialect().as_ref(),
+                         &trigger_entry.trigger.sql,
+                         table_name,
+                         new_name,
+                         &renamed_db_name,
++                        legacy,
+                     )?;
+                     if new_sql != trigger_entry.trigger.sql {
+                         temp_triggers_to_rewrite.push(TempTriggerOfRenamedTable {
+@@ -2998,6 +3006,7 @@ fn rewrite_trigger_sql_for_table_rename(
+     old_table_name: &str,
+     new_table_name: &str,
+     renamed_db_name: &str,
++    legacy: bool,
+ ) -> Result<String> {
+     let cmd = crate::dialect::parse_statement(dialect, trigger_sql)
+         .map_err(|e| LimboError::ParseError(format!("failed to parse trigger SQL: {e}")))?;
+@@ -3042,12 +3051,14 @@ fn rewrite_trigger_sql_for_table_rename(
+             tbl_name
+         };
+ 
+-    if let Some(ref mut when) = when_clause {
+-        rewrite_check_expr_table_refs(when, old_table_name, new_table_name);
+-    }
++    if !legacy {
++        if let Some(ref mut when) = when_clause {
++            rewrite_check_expr_table_refs(when, old_table_name, new_table_name);
++        }
+ 
+-    for cmd in &mut commands {
+-        rewrite_trigger_cmd_table_refs(cmd, old_table_name, new_table_name);
++        for cmd in &mut commands {
++            rewrite_trigger_cmd_table_refs(cmd, old_table_name, new_table_name);
++        }
+     }
+ 
+     dialect.format_renamed_schema_sql(
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 890b4d535..8935cf413 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -801,7 +801,10 @@ fn update_pragma(
+         PragmaName::ForeignKeyCheck => unreachable!("foreign_key_check cannot be set"),
+         PragmaName::ForeignKeyList => unreachable!("foreign_key_list cannot be set"),
+         PragmaName::TableList => unreachable!("table_list cannot be set"),
+-        PragmaName::QueryOnly | PragmaName::RecursiveTriggers | PragmaName::TrustedSchema => {
++        PragmaName::QueryOnly
++        | PragmaName::RecursiveTriggers
++        | PragmaName::LegacyAlterTable
++        | PragmaName::TrustedSchema => {
+             query_pragma(
+                 pragma,
+                 resolver,
+@@ -1920,6 +1923,20 @@ fn query_pragma(
+ 
+             Ok(TransactionMode::None)
+         }
++        PragmaName::LegacyAlterTable => {
++            if let Some(value_expr) = value {
++                connection.prepare_legacy_alter_table(boolean_pragma_value(
++                    &value_expr,
++                    "legacy_alter_table",
++                )?);
++                program.emit_insn(Insn::Expire { only_this: false });
++            } else {
++                program.emit_int(i64::from(connection.legacy_alter_table()), register);
++                program.emit_result_row(register, 1);
++                program.add_pragma_result_column(pragma.to_string());
++            }
++            Ok(TransactionMode::None)
++        }
+         PragmaName::TrustedSchema => {
+             if let Some(value_expr) = value {
+                 connection.set_trusted_schema(boolean_pragma_value(&value_expr, "trusted_schema")?);
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index fd485977a..7830cdd9a 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -11923,6 +11923,7 @@ pub fn op_function(
+             let (new_name, new_tbl_name, new_sql) = match alter_func {
+                 AlterTableFunc::FormatColumnSql => unreachable!("handled above"),
+                 AlterTableFunc::RenameTable => {
++                    let legacy = connection.legacy_alter_table();
+                     let rename_from = {
+                         match &state.registers[*start_reg + 5].get_value() {
+                             Value::Text(rename_from) => normalize_ident(rename_from.as_str()?),
+@@ -11956,7 +11957,7 @@ pub fn op_function(
+                     };
+                     let new_name = if let Some(index_name) = renamed_autoindex {
+                         index_name
+-                    } else if normalize_ident(&name) == rename_from {
++                    } else if entry_type.as_str()? == "table" && normalize_ident(&name) == rename_from {
+                         original_rename_to.to_string()
+                     } else {
+                         name
+@@ -11993,7 +11994,7 @@ pub fn op_function(
+                                 if_not_exists,
+                                 idx_name,
+                                 columns,
+-                                where_clause,
++                                mut where_clause,
+                                 using,
+                                 with_clause,
+                             } => {
+@@ -12002,6 +12003,16 @@ pub fn op_function(
+                                 if rename_from != table_name {
+                                     break 'sql None;
+                                 }
++                                if let Some(expr) = &mut where_clause {
++                                    rename_constraint_expr(
++                                        expr,
++                                        &rename_from,
++                                        original_rename_to.as_str()?,
++                                        legacy,
++                                        "index",
++                                        &new_name,
++                                    )?;
++                                }
+ 
+                                 Some(connection.dialect().format_renamed_schema_sql(
+                                     sql.as_str()?,
+@@ -12041,25 +12052,26 @@ pub fn op_function(
+ 
+                                 let mut any_change = false;
+ 
+-                                // Rewrite FK targets in both paths
+-                                for c in &mut constraints {
+-                                    if let ast::TableConstraint::ForeignKey { clause, .. } =
+-                                        &mut c.constraint
+-                                    {
+-                                        any_change |= rewrite_fk_parent_table_if_needed(
+-                                            clause,
++                                if connection.rename_foreign_key_targets() {
++                                    for c in &mut constraints {
++                                        if let ast::TableConstraint::ForeignKey { clause, .. } =
++                                            &mut c.constraint
++                                        {
++                                            any_change |= rewrite_fk_parent_table_if_needed(
++                                                clause,
++                                                &rename_from,
++                                                original_rename_to.as_str()?,
++                                            );
++                                        }
++                                    }
++                                    for col in &mut columns {
++                                        any_change |= rewrite_inline_col_fk_target_if_needed(
++                                            col,
+                                             &rename_from,
+                                             original_rename_to.as_str()?,
+                                         );
+                                     }
+                                 }
+-                                for col in &mut columns {
+-                                    any_change |= rewrite_inline_col_fk_target_if_needed(
+-                                        col,
+-                                        &rename_from,
+-                                        original_rename_to.as_str()?,
+-                                    );
+-                                }
+ 
+                                 // Rewrite table-qualified refs in CHECK constraints
+                                 // (e.g. t1.a > 0 → t2.a > 0)
+@@ -12070,11 +12082,14 @@ pub fn op_function(
+                                             ref mut source,
+                                         } = c.constraint
+                                         {
+-                                            rewrite_check_expr_table_refs(
++                                            rename_constraint_expr(
+                                                 expr,
+                                                 &rename_from,
+                                                 original_rename_to.as_str()?,
+-                                            );
++                                                legacy,
++                                                "table",
++                                                &new_name,
++                                            )?;
+                                             // The captured source text no longer
+                                             // matches the rewritten expression.
+                                             *source = None;
+@@ -12087,11 +12102,14 @@ pub fn op_function(
+                                                 ref mut source,
+                                             } = cc.constraint
+                                             {
+-                                                rewrite_check_expr_table_refs(
++                                                rename_constraint_expr(
+                                                     expr,
+                                                     &rename_from,
+                                                     original_rename_to.as_str()?,
+-                                                );
++                                                    legacy,
++                                                    "table",
++                                                    &new_name,
++                                                )?;
+                                                 *source = None;
+                                             }
+                                         }
+@@ -12185,6 +12203,9 @@ pub fn op_function(
+                                 mut commands,
+                             } => {
+                                 let trigger_tbl = normalize_ident(trigger_tbl_name.name.as_str());
++                                if legacy && trigger_tbl != rename_from {
++                                    break 'sql None;
++                                }
+ 
+                                 // Rewrite ON table name if it matches the renamed table
+                                 let new_trigger_tbl_name = if trigger_tbl == rename_from {
+@@ -12199,22 +12220,24 @@ pub fn op_function(
+                                     trigger_tbl_name
+                                 };
+ 
+-                                // Rewrite WHEN clause qualified refs
+-                                if let Some(ref mut when) = when_clause {
+-                                    rewrite_check_expr_table_refs(
+-                                        when,
+-                                        &rename_from,
+-                                        original_rename_to.as_str()?,
+-                                    );
+-                                }
++                                if !legacy {
++                                    // Rewrite WHEN clause qualified refs
++                                    if let Some(ref mut when) = when_clause {
++                                        rewrite_check_expr_table_refs(
++                                            when,
++                                            &rename_from,
++                                            original_rename_to.as_str()?,
++                                        );
++                                    }
+ 
+-                                // Rewrite table references in trigger body commands
+-                                for cmd in &mut commands {
+-                                    rewrite_trigger_cmd_table_refs(
+-                                        cmd,
+-                                        &rename_from,
+-                                        original_rename_to.as_str()?,
+-                                    );
++                                    // Rewrite table references in trigger body commands
++                                    for cmd in &mut commands {
++                                        rewrite_trigger_cmd_table_refs(
++                                            cmd,
++                                            &rename_from,
++                                            original_rename_to.as_str()?,
++                                        );
++                                    }
+                                 }
+ 
+                                 Some(connection.dialect().format_renamed_schema_sql(
+@@ -12233,7 +12256,7 @@ pub fn op_function(
+                                     true,
+                                 )?)
+                             }
+-                            view @ ast::Stmt::CreateView { .. } => {
++                            view @ ast::Stmt::CreateView { .. } if !legacy => {
+                                 // The view text names the table as its own SQL
+                                 // does: by its bare name, maybe with a qualifier.
+                                 let (table_namespace, from) = crate::namespace::demangle_name(
+@@ -18496,11 +18519,40 @@ fn sql_might_reference_identifier(sql: &str, ident: &str) -> bool {
+         .any(|window| window.eq_ignore_ascii_case(ident))
+ }
+ 
++// Legacy renames do not repair qualified CHECK or partial-index
++// expressions. Reject the statement before publishing an invalid schema.
++fn rename_constraint_expr(
++    expr: &mut ast::Expr,
++    from: &str,
++    to: &str,
++    legacy: bool,
++    kind: &str,
++    name: &str,
++) -> Result<()> {
++    use crate::translate::expr::{walk_expr, WalkControl};
++    if !legacy {
++        rewrite_check_expr_table_refs(expr, from, to);
++        return Ok(());
++    }
++    walk_expr(expr, &mut |part| {
++        if let ast::Expr::Qualified(table, _) | ast::Expr::DoublyQualified(_, table, _) = part {
++            if table.as_str().eq_ignore_ascii_case(from) {
++                return Err(LimboError::ParseError(format!(
++                    "error in {kind} {name} after rename: no such column: {part}"
++                )));
++            }
++        }
++        Ok(WalkControl::Continue)
++    })?;
++    Ok(())
++}
++
+ fn rewrite_trigger_for_table_rename(
+     dialect: &dyn crate::dialect::Dialect,
+     trigger: &mut crate::schema::Trigger,
+     normalized_from: &str,
+     to: &str,
++    legacy: bool,
+ ) -> Result<()> {
+     let Some(ast::Cmd::Stmt(mut stmt @ ast::Stmt::CreateTrigger { .. })) =
+         crate::dialect::parse_statement(dialect, &trigger.sql)?
+@@ -18523,12 +18575,15 @@ fn rewrite_trigger_for_table_rename(
+     {
+         tbl_name.name = tbl_name.name.renamed(to);
+     }
+-    for cmd in commands.iter_mut() {
+-        rewrite_trigger_cmd_table_refs(cmd, normalized_from, to);
+-    }
+-    if let Some(when) = when_clause {
+-        rewrite_check_expr_table_refs(when, normalized_from, to);
++    if !legacy {
++        for cmd in commands.iter_mut() {
++            rewrite_trigger_cmd_table_refs(cmd, normalized_from, to);
++        }
++        if let Some(when) = when_clause {
++            rewrite_check_expr_table_refs(when, normalized_from, to);
++        }
+     }
++
+     trigger.commands = commands.clone();
+     trigger.when_clause = when_clause.as_deref().cloned();
+     trigger.sql = dialect.format_renamed_schema_sql(&trigger.sql, &stmt, true)?;
+@@ -18554,6 +18609,8 @@ pub fn op_rename_table(
+ 
+     let normalized_from = normalize_ident(from.as_str());
+     let normalized_to = normalize_ident(to.as_str());
++    let legacy = connection.legacy_alter_table();
++    let rename_fk = connection.rename_foreign_key_targets();
+ 
+     let conn = connection.clone();
+ 
+@@ -18570,6 +18627,11 @@ pub fn op_rename_table(
+             indexes.iter_mut().for_each(|index| {
+                 let index = Arc::make_mut(index);
+                 normalized_to.clone_into(&mut index.table_name);
++                if !legacy {
++                    if let Some(expr) = &mut index.where_clause {
++                        rewrite_check_expr_table_refs(expr, &normalized_from, &normalized_to);
++                    }
++                }
+                 if let Some(name) = crate::util::renamed_automatic_index_name(
+                     &index.name,
+                     &mangled_from,
+@@ -18599,26 +18661,29 @@ pub fn op_rename_table(
+         match Arc::make_mut(&mut table) {
+             Table::BTree(btree) => {
+                 let btree = Arc::make_mut(btree);
+-                // update this table's own foreign keys
+-                for fk_arc in &mut btree.foreign_keys {
+-                    let fk = Arc::make_mut(fk_arc);
+-                    if fk.parent_namespace == *namespace
+-                        && normalize_ident(&fk.parent_table) == normalized_from
+-                    {
+-                        fk.parent_table.clone_from(&normalized_to);
++                if rename_fk {
++                    for fk_arc in &mut btree.foreign_keys {
++                        let fk = Arc::make_mut(fk_arc);
++                        if fk.parent_namespace == *namespace
++                            && normalize_ident(&fk.parent_table) == normalized_from
++                        {
++                            fk.parent_table.clone_from(&normalized_to);
++                        }
+                     }
+                 }
+ 
+-                // Rewrite table-qualified refs in CHECK constraints
+-                for check in &mut btree.check_constraints {
+-                    rewrite_check_expr_table_refs(
+-                        &mut check.expr,
+-                        &normalized_from,
+-                        &normalized_to,
+-                    );
+-                    // The captured source text no longer matches the
+-                    // rewritten expression.
+-                    check.source = None;
++                if !legacy {
++                    // Rewrite table-qualified refs in CHECK constraints
++                    for check in &mut btree.check_constraints {
++                        rewrite_check_expr_table_refs(
++                            &mut check.expr,
++                            &normalized_from,
++                            &normalized_to,
++                        );
++                        // The captured source text no longer matches the
++                        // rewritten expression.
++                        check.source = None;
++                    }
+                 }
+ 
+                 normalized_to.clone_into(&mut btree.name);
+@@ -18635,7 +18700,8 @@ pub fn op_rename_table(
+         schema.insert_table(*namespace, normalized_to.to_owned(), table);
+ 
+         let references_renamed_table = |fk: &ForeignKey| {
+-            fk.parent_namespace == *namespace
++            rename_fk
++                && fk.parent_namespace == *namespace
+                 && normalize_ident(&fk.parent_table) == normalized_from
+         };
+         for (child_namespace, tname, t_arc) in schema.all_tables_mut() {
+@@ -18671,6 +18737,7 @@ pub fn op_rename_table(
+                     trigger,
+                     &normalized_from,
+                     to,
++                    legacy,
+                 )?;
+             }
+             schema.insert_triggers(*namespace, normalized_to.to_owned(), triggers);
+@@ -18719,6 +18786,12 @@ pub fn op_rename_table(
+             }
+         }
+ 
++        // In legacy mode only the trigger target moves. Leave dependent
++        // trigger bodies and views bound to their original SQL.
++        if legacy {
++            return Ok(());
++        }
++
+         // Also update triggers on OTHER tables that reference the renamed table
+         // in their body commands (e.g., INSERT INTO old_name in a trigger on another table)
+         for trigger_arc in schema.triggers_mut(*namespace) {
+@@ -18731,6 +18804,7 @@ pub fn op_rename_table(
+                 trigger,
+                 &normalized_from,
+                 to,
++                legacy,
+             )?;
+         }
+ 
+@@ -18795,6 +18869,7 @@ pub fn op_rename_table(
+                             trigger,
+                             &normalized_from,
+                             to,
++                            legacy,
+                         )?;
+                         triggers_to_rename.push_back(trigger_arc);
+                     } else {
+@@ -18815,6 +18890,9 @@ pub fn op_rename_table(
+                 );
+             }
+ 
++            if legacy {
++                return Ok(());
++            }
+             for trigger_arc in schema.triggers_mut(NamespaceId::ROOT) {
+                 if !sql_might_reference_identifier(&trigger_arc.sql, &normalized_from) {
+                     continue;
+@@ -18825,6 +18903,7 @@ pub fn op_rename_table(
+                     trigger,
+                     &normalized_from,
+                     to,
++                    legacy,
+                 )?;
+             }
+             Ok(())
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index ab06d31ee..c91c1f188 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7552,6 +7552,54 @@ fn logical_page_size_prepared_getter_checks_failed_completion() {
+         );
+     }
+ }
++
++#[test]
++fn logical_legacy_rename_keeps_dependent_sql_and_honors_foreign_keys() {
++    for fk in ["ON", "OFF"] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup = format!(
++            "PRAGMA foreign_keys={fk}; PRAGMA legacy_alter_table=1;
++             CREATE TABLE t(k INTEGER PRIMARY KEY, v UNIQUE);
++             CREATE TABLE child(x REFERENCES t(k));
++             CREATE VIEW names AS SELECT v FROM t;
++             CREATE TRIGGER tr AFTER INSERT ON t BEGIN DELETE FROM t WHERE k<0; END;
++             INSERT INTO t VALUES(1,'first');"
++        );
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        let compare = |conn: &Arc<turso_core::Connection>| {
++            for query in [
++                "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
++                "PRAGMA foreign_key_list(child)",
++            ] {
++                assert_eq!(
++                    super::common::limbo_exec_rows(conn, query),
++                    super::common::sqlite_exec_rows(&sqlite, query),
++                    "{fk}: {query}"
++                );
++            }
++        };
++        for sql in [
++            "SAVEPOINT s; ALTER TABLE t RENAME TO r",
++            "ROLLBACK TO s; RELEASE s",
++            "ALTER TABLE t RENAME TO r",
++        ] {
++            sqlite.execute_batch(sql).unwrap();
++            conn.execute(sql).unwrap();
++            compare(&conn);
++        }
++        assert!(conn.execute("SELECT v FROM names").is_err());
++        assert!(conn.execute("INSERT INTO r VALUES(2,'second')").is_err());
++        drop(conn);
++        let fresh = model.open();
++        compare(&fresh);
++        assert!(!fresh.legacy_alter_table());
++        assert!(fresh.execute("INSERT INTO r VALUES(2,'second')").is_err());
++    }
++}
++
+ #[test]
+ fn logical_rename_source_rows_indexes_and_triggers_survive_undo_and_reopen() {
+     for without_rowid in [false, true] {
+-- 
+2.43.0
+

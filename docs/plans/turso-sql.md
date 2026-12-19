@@ -531,10 +531,14 @@ owns the outer read for table-valued PRAGMAs. The six new C histories
 match all 65 observations on the mock, RocksDB and Masstree. Mako retains
 control of its own recovery log.
 
-Next, qualify `PRAGMA legacy_alter_table` and the corresponding C database
-configuration against SQLite. Exercise table renames with dependent views,
-triggers, indexes and foreign keys. Compare both stored schema text and
-execution before rollback, after completion and on a new connection.
+[Legacy table renames](../testing/turso-sql/legacy-alter.md) now follow the
+connection's SQL and C settings. All 337 observations in 24 histories match
+SQLite on the mock, RocksDB and Masstree, including schema text, live
+dependencies, rollback and reopen.
+
+Next, test legacy table renames on two storage owners with loss of the
+attached owner before prepare and after durable commit. Verify the stored
+SQL, rows, index probes and original transaction ID from both owners.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

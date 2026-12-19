@@ -2813,5 +2813,39 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "legacy-alter",
+    "source": "adapter",
+    "file": "c_legacy_alter.c",
+    "modes": {
+      "controls": 12,
+      "modern-fkoff": 20,
+      "modern-fkon": 20,
+      "legacy-fkoff": 20,
+      "legacy-fkon": 20,
+      "legacy-config-fkon": 21,
+      "legacy-config-fkoff": 21,
+      "legacy-abort-fkoff": 20,
+      "modern-abort-fkon": 20,
+      "expiry": 9,
+      "edge-legacy-check": 11,
+      "edge-legacy-partial": 11,
+      "edge-legacy-temp": 11,
+      "edge-legacy-self-fkon": 11,
+      "edge-legacy-self-fkoff": 11,
+      "edge-legacy-unrelated": 11,
+      "edge-modern-check": 11,
+      "edge-modern-partial": 11,
+      "edge-modern-temp": 11,
+      "edge-modern-self-fkon": 11,
+      "edge-modern-self-fkoff": 11,
+      "edge-modern-unrelated": 11,
+      "edge-legacy-names": 11,
+      "edge-modern-names": 11
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]
