@@ -6,16 +6,14 @@ use crate::{
     error::{Error, Result},
     read_metadata,
     session::{Id, Metadata},
+    session_targets::Targets,
 };
 use bson::{doc, Bson, Document};
 use std::{collections::BTreeSet, time::Instant};
 
-#[path = "session_targets.rs"]
-mod targets;
-
 pub(crate) struct Request {
     pub ids: BTreeSet<Id>,
-    targets: Option<targets::Targets>,
+    targets: Option<Targets>,
     pub help: bool,
     pub deadline: Option<Instant>,
 }
@@ -107,7 +105,7 @@ impl Request {
                 ));
             }
             if matches!(name, "killAllSessions" | "killAllSessionsByPattern") {
-                targets = Some(targets::Targets::parse(name, command.get(name))?);
+                targets = Some(Targets::parse(name, command.get(name))?);
             }
             if name == "killSessions" {
                 let prefix = "KillSessionsCmd.killSessions";

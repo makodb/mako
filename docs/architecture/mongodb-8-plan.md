@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-seven aggregate stages, including `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-nine aggregate stages, including `$listLocalSessions`, `$listSessions`, `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -507,6 +507,28 @@ the interrupt. The four native crates passed 482 tests.
 This development server has no authorization checks. Any connected client
 can interrupt other clients' sessions. Tenant IDs, authorization, distributed
 interruption, raw BSON variants and exhaustive race testing remain open.
+
+## Listing cached and stored sessions
+
+`$listLocalSessions` captures eligible session IDs on cursor creation, including
+when the first batch size is zero. Fetching a row reads its latest activity
+time and skips IDs flushed from the cache. `$listSessions` uses a collection
+cursor over `config.system.sessions`. The two stages share user selection with
+the session interruption commands.
+
+Two MongoDB 8.0.38 captures of 190 cases matched byte for byte
+(`session_listing.hex`, SHA-256
+`c526f426be0361fba5784dfc7399a6dc4517f08394c2f5007678f392084a0e7e`).
+Replays passed in memory and on Mako. The 1,113 live comparisons included
+session listings, interruption, discovery, literal documents and collection
+statistics. An isolated test with automatic refresh disabled exercised 77
+additional checks across refresh, deferred ending, removal and reuse. The
+Node.js and PyMongo smoke tests passed with restart. All 484 native tests
+and strict Clippy passed.
+
+The inventory now tracks 29 partial and 18 pending aggregation stages.
+Access control, distributed execution, large ID snapshots, unsorted order,
+race testing, nested placement and malformed wire inputs remain open.
 
 ## References
 

@@ -62,6 +62,25 @@ impl Cache {
         self.touch_locked(&mut state, id.parent(), now)
     }
 
+    pub fn recent_ids(&self, accept: impl Fn(&Id) -> bool) -> Result<Vec<Id>> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        let mut ids = Vec::new();
+        for (index, id) in state.recent.keys().enumerate() {
+            if index % 256 == 0 {
+                check_interrupt()?;
+            }
+            if accept(id) {
+                ids.push(id.clone());
+            }
+        }
+        Ok(ids)
+    }
+
+    pub fn last_use(&self, id: &Id) -> Result<Option<DateTime>> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        Ok(state.recent.get(id).copied())
+    }
+
     pub fn end(&self, ids: impl IntoIterator<Item = Id>) -> Result<()> {
         self.state
             .lock()

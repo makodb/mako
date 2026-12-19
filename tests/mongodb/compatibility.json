@@ -8380,8 +8380,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listclustercatalog/"
     },
     "$listLocalSessions": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listlocalsessions/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listLocalSessions/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_listing.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/session_listing.hex",
+        "tests/mongodb/session_listing_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Memory bounds for large ID snapshots, concurrent flush races, and unsorted row order.",
+        "Authenticated identities, access control, tenants, distributed deployments, nested pipelines and raw BSON validation."
+      ]
     },
     "$listSampledQueries": {
       "status": "pending",
@@ -8392,8 +8404,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsearchindexes/"
     },
     "$listSessions": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsessions/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSessions/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_listing.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/session_listing.hex",
+        "tests/mongodb/session_listing_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Unusual system.sessions documents, collection replacement, index selection and concurrent TTL expiration.",
+        "Authenticated identities, access control, tenants, distributed deployments, nested pipelines and raw BSON validation."
+      ]
     },
     "$lookup": {
       "status": "partial",

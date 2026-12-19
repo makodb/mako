@@ -115,6 +115,12 @@ struct Cursor {
     touched: Instant,
 }
 
+enum DocumentInput {
+    Single(Option<crate::expression_value::Value>),
+    Statistics(crate::collection_stats::Stage),
+    Sessions(crate::session_listing::Local),
+}
+
 enum CursorSource {
     Aggregate {
         pipeline: Box<crate::aggregate::Pipeline>,
@@ -124,8 +130,7 @@ enum CursorSource {
     Documents {
         pipeline: Box<crate::aggregate::Pipeline>,
         output: Option<Box<out::Target>>,
-        input: Option<crate::expression_value::Value>,
-        stats: Option<crate::collection_stats::Stage>,
+        input: DocumentInput,
     },
     Operations {
         pipeline: Box<crate::aggregate::Pipeline>,
@@ -179,7 +184,11 @@ impl Cursor {
         } = &mut self.source
         {
             return pipeline
-                .page_document_source(tx, &self.database, batch_size, input)
+                .page_document_source(tx, &self.database, batch_size, || match input {
+                    DocumentInput::Single(value) => Ok(value.take()),
+                    DocumentInput::Sessions(sessions) => sessions.next(),
+                    DocumentInput::Statistics(_) => unreachable!("statistics read before paging"),
+                })
                 .map_err(|error| {
                     error.with_executor_context(if self.diagnostic.is_new() {
                         "PlanExecutor error during aggregation"
@@ -1824,7 +1833,15 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
-        let single_source = if values
+        let (local, stages) =
+            crate::session_listing::split(values, database, collection, context.api_strict())?;
+        let values = stages.as_ref();
+        let document_source = if let Some(users) = local {
+            let pipeline =
+                crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
+            let source = DocumentInput::Sessions(users.open(&self.engine.sessions)?);
+            Some(("$cmd.aggregate", pipeline, source))
+        } else if values
             .iter()
             .any(|stage| stage.as_document().unwrap().contains_key("$collStats"))
         {
@@ -1838,7 +1855,7 @@ impl Context {
             })?;
             crate::collection_stats::validate_namespace(database, collection)?;
             let pipeline = crate::aggregate::Pipeline::parse_external(tail, &context, allow_disk)?;
-            Some((collection, pipeline, Some(stats)))
+            Some((collection, pipeline, DocumentInput::Statistics(stats)))
         } else if collection.is_none()
             && values
                 .iter()
@@ -1846,11 +1863,13 @@ impl Context {
         {
             let pipeline =
                 crate::aggregate::Pipeline::parse_document_source(values, &context, allow_disk)?;
-            Some(("$cmd.aggregate", pipeline, None))
+            let source =
+                DocumentInput::Single(Some(crate::expression_value::Value::object(Vec::new())));
+            Some(("$cmd.aggregate", pipeline, source))
         } else {
             None
         };
-        if let Some((namespace, mut pipeline, stats)) = single_source {
+        if let Some((namespace, mut pipeline, input)) = document_source {
             pipeline.set_api_strict(context.api_strict());
             let mut cursor = Cursor {
                 diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
@@ -1862,10 +1881,7 @@ impl Context {
                 source: CursorSource::Documents {
                     pipeline: Box::new(pipeline),
                     output,
-                    input: stats
-                        .is_none()
-                        .then(|| crate::expression_value::Value::object(Vec::new())),
-                    stats,
+                    input,
                 },
                 remaining: None,
                 skip: 0,
@@ -2416,16 +2432,13 @@ impl Context {
         // Open a statistics snapshot only on demand. In particular a batch
         // size of zero permits catalog changes before the first getMore.
         if let CursorSource::Documents {
-            pipeline,
-            input,
-            stats,
-            ..
+            pipeline, input, ..
         } = &mut cursor.source
         {
             if batch_size > 0 && pipeline.needs_input() {
-                if let Some(stage) = stats.take() {
-                    *input = Some(
-                        stage
+                if let DocumentInput::Statistics(stage) = input {
+                    *input = DocumentInput::Single(Some(
+                        std::mem::take(stage)
                             .read(
                                 &self.engine.store,
                                 &mut self.worker,
@@ -2440,7 +2453,7 @@ impl Context {
                                     "Executor error during getMore"
                                 })
                             })?,
-                    );
+                    ));
                 }
             }
         }

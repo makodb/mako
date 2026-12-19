@@ -33,10 +33,9 @@ impl Pipeline {
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         limit: usize,
-        input: &mut Option<Value>,
+        next: impl FnMut() -> Result<Option<Value>>,
     ) -> Result<(Vec<Document>, bool)> {
-        let (rows, more) =
-            self.page_external_mode(limit, || Ok(input.take()), Some((tx, database)), false)?;
+        let (rows, more) = self.page_external_mode(limit, next, Some((tx, database)), false)?;
         Ok((rows.documents(), more))
     }
 

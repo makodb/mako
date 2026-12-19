@@ -50,6 +50,16 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         }
         result.push(['find','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
+        const local=await client.db('admin').aggregate([
+            {$listLocalSessions:{allUsers:true}},{$match:{'_id.id':session.id.id}},
+        ],{session,batchSize:1}).toArray();
+        assert.equal(local.length,1);
+        assert.deepEqual(BSON.serialize({id:local[0]._id.id}),BSON.serialize(session.id));
+        assert.ok(local[0].lastUse instanceof Date);
+        const stored=client.db('config').collection('system.sessions');
+        const filter={'_id.id':session.id.id};
+        const listed=await stored.aggregate([{$listSessions:{}},{$match:filter}],{session}).toArray();
+        assert.deepEqual(listed,await stored.find(filter,{session}).toArray());
         const rows=client.db('driver_kill_probe').collection('rows');
         await rows.insertMany([{_id:1},{_id:2}],{session});
         try {
@@ -120,6 +130,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             [{whatsmyuri:1,apiVersion:'1',apiStrict:true},323],
             [{listCommands:1,apiVersion:'1',apiStrict:true},323],
             [{getCmdLineOpts:1,apiVersion:'1',apiStrict:true},323],
+            [{aggregate:1,pipeline:[{$listLocalSessions:{}}],cursor:{},apiVersion:'1',apiStrict:true},323],
             [{getParameter:1,maxSessions:1,apiVersion:'1',apiStrict:true},323],
             [{setParameter:1,allowDiskUseByDefault:true,apiVersion:'1',apiStrict:true},323],
         ]) {

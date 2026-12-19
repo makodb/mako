@@ -9,6 +9,7 @@ const GRAPH: &str = include_str!("../tests/fixtures/graph_lookup.hex");
 const OUT: &str = include_str!("../tests/fixtures/out.hex");
 const MERGE: &str = include_str!("../tests/fixtures/merge.hex");
 const BUCKET_AUTO: &str = include_str!("../tests/fixtures/bucket_auto.hex");
+const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
@@ -94,6 +95,19 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn session_listing_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), SESSION_LISTING, 190));
+}
+
+#[test]
+fn session_listing_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), SESSION_LISTING, 190);
+    });
 }
 
 #[test]

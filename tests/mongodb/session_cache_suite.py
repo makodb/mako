@@ -7,6 +7,7 @@ from session_lifecycle_cases import session_lifecycle_commands
 from session_activity_cases import session_activity
 from plan_cache_session_cases import plan_cache_session_activity
 from session_cache_cases import session_cache_lifecycle
+from session_listing_cases import session_listing_cases, session_listing_lifecycle
 from session_background_cases import session_background, session_capacity
 from session_kill_cases import session_kill_commands, session_kill_cursors, session_kill_persistence
 from session_interrupt_cases import session_interrupt_operations, session_interrupt_cursors
@@ -48,7 +49,8 @@ def session_cache_suite(binary, mongod, results, client, process, wait_ready):
           connection_diagnostic_driver, whatsmyuri_cases, whatsmyuri_wire, whatsmyuri_sessions,
           list_commands_sessions,
           operation_validation, operation_cancellation, operation_pipeline,
-          operation_cursor_activity, operation_deadlines, operation_truncation]),
+          operation_cursor_activity, operation_deadlines, operation_truncation,
+          session_listing_cases, session_listing_lifecycle]),
         ('background', ['logicalSessionRefreshMillis=200'], [session_startup, session_background]),
         ('capacity', ['enableTestCommands=true', 'disableLogicalSessionCacheRefresh=true', 'maxSessions=2'],
          [partial(session_startup, disabled=True), session_capacity]),

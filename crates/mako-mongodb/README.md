@@ -275,6 +275,13 @@ not claim full API support.
   An empty list targets all sessions. Matching operations are interrupted
   and their cursors close. Session IDs remain reusable. The development
   server still lacks access control, so any client can interrupt sessions.
+- Use `db.aggregate([{$listLocalSessions: {}}])` for recent activity. The
+  cursor captures session IDs when it opens and reads the current `lastUse`
+  as it returns each row. A cache flush can remove a pending row. For
+  persisted activity, start an aggregation on `config.system.sessions`
+  with `$listSessions`. Both stages accept `users` or `allUsers: true`.
+  The default selects the anonymous identity. Any connected client can
+  request all session IDs until access control is implemented.
 - `buildInfo` and its `buildinfo` alias report this adapter's build, compiler,
   architecture and STO/RocksDB engine. `version` is `8.0.0-mako-<adapter version>`;
   `versionArray` denotes the MongoDB compatibility target. The native adapter

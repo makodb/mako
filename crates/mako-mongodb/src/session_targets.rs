@@ -1,4 +1,4 @@
-//! Session kill selectors for the standalone. A pattern's users and roles
+//! Session selectors for listing and interruption. A pattern's users and roles
 //! describe the requesting identity. Only uid and lsid restrict its targets.
 use crate::{
     ddl_request::{missing, unknown, wrong_type},
@@ -16,7 +16,7 @@ pub(super) struct Targets {
     sessions: BTreeSet<Id>,
 }
 
-fn documents(
+pub(crate) fn documents(
     value: &Bson,
     path: &str,
     mut visit: impl FnMut(&Document) -> Result<()>,
@@ -60,6 +60,17 @@ fn identity<'a>(doc: &'a Document, path: &str, field: &str) -> Result<(&'a [u8],
     Ok((name, db))
 }
 
+pub(crate) fn user_uid(entry: &Document, path: &str) -> Result<[u8; 32]> {
+    let (user, db) = identity(entry, path, "user")?;
+    let mut digest = Sha256::new();
+    if !user.is_empty() || !db.is_empty() {
+        digest.update(user);
+        digest.update(b"@");
+        digest.update(db);
+    }
+    Ok(digest.finalize().into())
+}
+
 impl Targets {
     pub fn parse(name: &str, value: Option<&Bson>) -> Result<Self> {
         let path = if name == "killAllSessions" {
@@ -73,14 +84,7 @@ impl Targets {
         let mut target = Self::default();
         documents(value, path, |entry| {
             if name == "killAllSessions" {
-                let (user, db) = identity(entry, path, "user")?;
-                let mut digest = Sha256::new();
-                if !user.is_empty() || !db.is_empty() {
-                    digest.update(user);
-                    digest.update(b"@");
-                    digest.update(db);
-                }
-                target.users.insert(digest.finalize().into());
+                target.users.insert(user_uid(entry, path)?);
                 Ok(())
             } else {
                 target.add_pattern(entry, path)
