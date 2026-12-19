@@ -20,6 +20,8 @@ const WINDOW_COVARIANCE: &str = include_str!("../tests/fixtures/window_covarianc
 const WINDOW_CALCULUS: &str = include_str!("../tests/fixtures/window_calculus.hex");
 const WINDOW_RANKED: &str = include_str!("../tests/fixtures/window_ranked.hex");
 const SORT_TIES: &str = include_str!("../tests/fixtures/sort_ties.hex");
+const CONVERSION_TYPES: &str = include_str!("../tests/fixtures/conversion_types.hex");
+const CONVERSION_ERRORS: &str = include_str!("../tests/fixtures/conversion_errors.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
@@ -134,6 +136,40 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn conversion_errors_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CONVERSION_ERRORS, 448));
+}
+
+#[test]
+fn conversion_errors_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CONVERSION_ERRORS,
+            448,
+        );
+    });
+}
+
+#[test]
+fn conversion_types_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CONVERSION_TYPES, 1036));
+}
+
+#[test]
+fn conversion_types_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CONVERSION_TYPES,
+            1036,
+        );
     });
 }
 

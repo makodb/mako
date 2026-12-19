@@ -23,15 +23,25 @@ fn exponent(text: &str) -> Result<i64> {
 }
 
 pub(super) fn decimal(text: &str) -> Result<Decimal128> {
+    let invalid = || {
+        super::diagnostic::number(
+            text,
+            if text.is_empty() {
+                "Empty string"
+            } else {
+                "Failed to parse string to decimal"
+            },
+        )
+    };
     let (body, negative) = unsigned(text);
     if matches!(
         body.to_ascii_lowercase().as_str(),
         "nan" | "inf" | "infinity"
     ) {
-        return text.parse().map_err(|_| error(241));
+        return text.parse().map_err(|_| invalid());
     }
     let (mantissa, mut scale) = match body.split_once(['e', 'E']) {
-        Some((mantissa, scale)) => (mantissa, exponent(scale)?),
+        Some((mantissa, scale)) => (mantissa, exponent(scale).map_err(|_| invalid())?),
         None => (body, 0),
     };
     let mut digits = String::new();
@@ -43,18 +53,18 @@ pub(super) fn decimal(text: &str) -> Result<Decimal128> {
             digits.push(char::from(byte));
             scale -= i64::from(dot);
         } else {
-            return Err(error(241));
+            return Err(invalid());
         }
     }
     if digits.is_empty() {
-        return Err(error(241));
+        return Err(invalid());
     }
     let significant = digits.trim_start_matches('0');
     if significant.is_empty() {
         scale = scale.clamp(-6176, 6111);
         return format!("{}0E{scale}", if negative { "-" } else { "" })
             .parse()
-            .map_err(|_| error(241));
+            .map_err(|_| invalid());
     }
     let mut coefficient = significant[..significant.len().min(34)].to_owned();
     scale += significant.len().saturating_sub(34) as i64;
@@ -65,7 +75,10 @@ pub(super) fn decimal(text: &str) -> Result<Decimal128> {
                 .bytes()
                 .any(|b| b != b'0')
         {
-            return Err(error(241));
+            return Err(super::diagnostic::number(
+                text,
+                "Conversion from string to decimal would underflow",
+            ));
         }
         coefficient.truncate(coefficient.len() - discard);
         scale = -6176;
@@ -73,19 +86,22 @@ pub(super) fn decimal(text: &str) -> Result<Decimal128> {
     if scale > 6111 {
         let zeros = (scale - 6111) as usize;
         if coefficient.len() + zeros > 34 {
-            return Err(error(241));
+            return Err(super::diagnostic::number(
+                text,
+                "Conversion from string to decimal would overflow",
+            ));
         }
         coefficient.extend(std::iter::repeat_n('0', zeros));
         scale = 6111;
     }
     format!("{}{coefficient}E{scale}", if negative { "-" } else { "" })
         .parse()
-        .map_err(|_| error(241))
+        .map_err(|_| invalid())
 }
 
 pub(super) fn double(text: &str) -> Result<f64> {
     if text.starts_with("0x") || text.trim() != text {
-        return Err(error(241));
+        return Err(super::diagnostic::float_text(text));
     }
     let (body, negative) = unsigned(text);
     let lower = body.to_ascii_lowercase();
@@ -94,7 +110,7 @@ pub(super) fn double(text: &str) -> Result<f64> {
             .bytes()
             .all(|v| v.is_ascii_alphanumeric() || v == b'_')
         {
-            return Err(error(241));
+            return Err(super::diagnostic::float_text(text));
         }
         let (digits, radix) = if let Some(v) = payload.strip_prefix("0x") {
             (v, 16)
@@ -104,7 +120,7 @@ pub(super) fn double(text: &str) -> Result<f64> {
             (payload, 10)
         };
         let number = if !digits.is_empty() && digits.chars().all(|v| v.is_digit(radix)) {
-            u64::from_str_radix(digits, radix).map_err(|_| error(241))?
+            u64::from_str_radix(digits, radix).map_err(|_| super::diagnostic::float_text(text))?
         } else {
             0
         };
@@ -113,9 +129,11 @@ pub(super) fn double(text: &str) -> Result<f64> {
         ));
     }
     if let Some(hex) = lower.strip_prefix("0x") {
-        return hexadecimal(hex, negative);
+        return hexadecimal(hex, negative).map_err(|_| super::diagnostic::float_text(text));
     }
-    let number = text.parse::<f64>().map_err(|_| error(241))?;
+    let number = text
+        .parse::<f64>()
+        .map_err(|_| super::diagnostic::float_text(text))?;
     if matches!(lower.as_str(), "nan" | "inf" | "infinity") {
         return Ok(number);
     }
@@ -126,7 +144,7 @@ pub(super) fn double(text: &str) -> Result<f64> {
         .bytes()
         .any(|b| matches!(b, b'1'..=b'9'));
     if !number.is_finite() || number.is_subnormal() || (number == 0.0 && nonzero) {
-        return Err(error(241));
+        return Err(super::diagnostic::number(text, "Out of range"));
     }
     Ok(number)
 }

@@ -1,5 +1,7 @@
 //! Conversion dispatch keeps validation failures separate from convertible values.
-use super::{error, Result, Value};
+use super::super::inspection::type_name;
+use super::{error, failure, Result, Value};
+use crate::command::{bson_type_name, element_name};
 use base64::{
     alphabet,
     engine::{general_purpose, DecodePaddingMode},
@@ -10,6 +12,8 @@ use std::borrow::Cow;
 
 #[path = "expression_cast_date.rs"]
 mod calendar;
+#[path = "expression_cast_diagnostic.rs"]
+mod diagnostic;
 #[path = "expression_cast_number.rs"]
 mod number;
 
@@ -58,15 +62,35 @@ pub(super) fn target(value: &Value) -> Result<Option<Target>> {
                 b"decimal" => 19,
                 b"minKey" => -1,
                 b"maxKey" => 127,
-                _ => return Err(error(2)),
+                name => {
+                    return Err(crate::error::Error::from_bytes(
+                        2,
+                        "BadValue",
+                        [b"Unknown type name: ".as_slice(), name].concat(),
+                    ))
+                }
             }
         }
-        Some(value) => i32::try_from(crate::key::numeric_integer(value)?.ok_or_else(|| error(9))?)
-            .map_err(|_| error(9))?,
-        None => return Err(error(9)),
+        Some(value) if crate::compare::rank(value) == 10 => crate::key::numeric_integer(value)?
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| failure(9, "In $convert, numeric 'to' argument is not an integer"))?,
+        _ => {
+            return Err(failure(
+                9,
+                format!(
+                    "$convert's 'to' argument must be a string or number, but is {}",
+                    type_name(Some(&kind))
+                ),
+            ))
+        }
     };
     if !matches!(kind, -1..=19 | 127) {
-        return Err(error(9));
+        return Err(failure(
+            9,
+            format!(
+                "In $convert, numeric value for 'to' does not correspond to a BSON type: {kind}"
+            ),
+        ));
     }
     Ok(Some(Target { kind, subtype }))
 }
@@ -85,10 +109,17 @@ pub(super) fn format(value: &Value) -> Result<Option<Format>> {
     if value.is_nullish() {
         return Ok(None);
     }
-    let value = value
-        .scalar()
-        .and_then(Bson::as_string_bytes)
-        .ok_or_else(|| error(4341114))?;
+    let Some(value) = value.scalar().and_then(Bson::as_string_bytes) else {
+        let mut problem = failure(
+            4341114,
+            format!(
+                "$convert requires that 'format' be a string, found: {} with value ",
+                type_name(Some(value))
+            ),
+        );
+        crate::bson_diagnostic::shared(&mut problem.message, value, false)?;
+        return Err(problem);
+    };
     Ok(Some(match value {
         b"auto" => Format::Auto,
         b"base64" => Format::Base64,
@@ -96,15 +127,39 @@ pub(super) fn format(value: &Value) -> Result<Option<Format>> {
         b"hex" => Format::Hex,
         b"utf8" => Format::Utf8,
         b"uuid" => Format::Uuid,
-        _ => return Err(error(4341125)),
+        _ => {
+            return Err(crate::error::Error::from_bytes(
+                4341125,
+                "Location4341125",
+                [
+                    b"Invalid 'format' argument for $convert: ".as_slice(),
+                    value,
+                ]
+                .concat(),
+            ))
+        }
     }))
+}
+
+fn unsupported(from: &str, to: &str) -> crate::error::Error {
+    crate::error::Error::new(
+        241,
+        "ConversionFailure",
+        format!("Unsupported conversion from {from} to {to} in $convert with no onError value"),
+    )
 }
 
 pub(super) fn convert(input: &Value, target: Target, format: Option<Format>) -> Result<Value> {
     if target.kind == 8 {
         return Value::from_bson(Bson::Boolean(super::super::control::truthy(Some(input))?));
     }
-    let value = input.scalar().ok_or_else(|| error(241))?;
+    let unsupported_pair = || {
+        // Targets have already been validated. The BSON minKey code -1
+        // is the byte 0xff and missing (0) has no element type.
+        let to = bson::spec::ElementType::from(target.kind as u8).map_or("missing", element_name);
+        unsupported(type_name(Some(input)), to)
+    };
+    let value = input.scalar().ok_or_else(unsupported_pair)?;
     if target.kind == 5 {
         return binary(value, &target.subtype, format).and_then(Value::from_bson);
     }
@@ -115,9 +170,12 @@ pub(super) fn convert(input: &Value, target: Target, format: Option<Format>) -> 
             Bson::ObjectId(_) => value.clone(),
             value if value.as_string_bytes().is_some() => {
                 let text = text(value)?;
-                Bson::ObjectId(bson::oid::ObjectId::parse_str(text).map_err(|_| error(241))?)
+                Bson::ObjectId(
+                    bson::oid::ObjectId::parse_str(text)
+                        .map_err(|_| diagnostic::object_id(text))?,
+                )
             }
-            _ => return Err(error(241)),
+            _ => return Err(unsupported_pair()),
         },
         9 => Bson::DateTime(date(value)?),
         16 => Bson::Int32(integer(value, true)? as i32),
@@ -136,9 +194,9 @@ pub(super) fn convert(input: &Value, target: Target, format: Option<Format>) -> 
             value if value.as_string_bytes().is_some() => {
                 Bson::Decimal128(number::decimal(text(value)?)?)
             }
-            _ => return Err(error(241)),
+            _ => return Err(unsupported_pair()),
         },
-        _ => return Err(error(241)),
+        _ => return Err(unsupported_pair()),
     };
     Value::from_bson(output)
 }
@@ -153,17 +211,32 @@ fn integer(value: &Bson, narrow: bool) -> Result<i64> {
         Bson::DateTime(value) if !narrow => value.timestamp_millis(),
         Bson::Double(value) if narrow => {
             if !value.is_finite() || *value < i32::MIN as f64 || *value > i32::MAX as f64 {
-                return Err(error(241));
+                return Err(diagnostic::integer(&Bson::Double(*value)));
             }
             *value as i64
         }
         value if value.as_string_bytes().is_some() => {
-            text(value)?.parse::<i64>().map_err(|_| error(241))?
+            let text = text(value)?;
+            let parsed = if narrow {
+                text.parse::<i32>().map(i64::from)
+            } else {
+                text.parse::<i64>()
+            };
+            parsed.map_err(|e| diagnostic::integer_text(text, e.kind()))?
         }
-        value => crate::key::numeric_truncated_integer(value)?.ok_or_else(|| error(241))?,
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => {
+            crate::key::numeric_truncated_integer(value)?
+                .ok_or_else(|| diagnostic::integer(value))?
+        }
+        _ => {
+            return Err(unsupported(
+                bson_type_name(value),
+                if narrow { "int" } else { "long" },
+            ))
+        }
     };
     if narrow && i32::try_from(number).is_err() {
-        return Err(error(241));
+        return Err(diagnostic::overflow(value));
     }
     Ok(number)
 }
@@ -182,13 +255,14 @@ fn double(value: &Bson) -> Result<f64> {
                 let zero = crate::key::compare_numbers(value, &Bson::Int32(0))?
                     == std::cmp::Ordering::Equal;
                 if result.is_infinite() || result.is_subnormal() || (result == 0.0 && !zero) {
-                    return Err(error(241));
+                    return Err(diagnostic::overflow(value));
                 }
             }
             Ok(result)
         }
         value if value.as_string_bytes().is_some() => number::double(text(value)?),
-        value => crate::arithmetic::as_double(value).ok_or_else(|| error(241)),
+        value => crate::arithmetic::as_double(value)
+            .ok_or_else(|| unsupported(bson_type_name(value), "double")),
     }
 }
 
@@ -204,8 +278,18 @@ fn string(value: &Bson, format: Option<Format>) -> Result<Value> {
         Bson::Decimal128(value) => value.to_string(),
         Bson::ObjectId(value) => value.to_hex(),
         Bson::DateTime(value) => super::super::string_format::date(value.timestamp_millis(), true)?,
-        Bson::Binary(value) => return binary_string(value, format.ok_or_else(|| error(4341115))?),
-        _ => return Err(error(241)),
+        Bson::Binary(value) => {
+            return binary_string(
+                value,
+                format.ok_or_else(|| {
+                    failure(
+                        4341115,
+                        "Format must be speficied when converting from 'binData' to 'string'",
+                    )
+                })?,
+            )
+        }
+        _ => return Err(unsupported(bson_type_name(value), "string")),
     };
     Value::from_bson(Bson::String(text))
 }
@@ -300,29 +384,42 @@ fn date(value: &Bson) -> Result<DateTime> {
         Bson::Timestamp(value) => DateTime::from_millis(i64::from(value.time) * 1000),
         Bson::ObjectId(value) => value.timestamp(),
         value if value.as_string_bytes().is_some() => calendar::parse(text(value)?)?,
-        _ => return Err(error(241)),
+        _ => return Err(unsupported(bson_type_name(value), "date")),
     })
 }
 
 fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson> {
     let input = value.as_string_bytes();
     let format = if input.is_some() {
-        Some(format.ok_or_else(|| error(4341115))?)
+        Some(format.ok_or_else(|| {
+            failure(
+                4341115,
+                "Format must be speficied when converting from 'string' to 'binData'",
+            )
+        })?)
     } else {
         format
     };
     if input.is_none() && !matches!(value, Bson::Binary(_)) {
-        return Err(error(241));
+        return Err(unsupported(bson_type_name(value), "binData"));
     }
-    let scalar = subtype.scalar().ok_or_else(|| error(4341108))?;
-    if crate::compare::rank(scalar) != 10 {
-        return Err(error(4341108));
-    }
+    let scalar = subtype
+        .scalar()
+        .filter(|n| crate::compare::rank(n) == 10)
+        .ok_or_else(|| {
+            failure(
+                4341108,
+                format!(
+                    "For BinData, $convert's 'subtype' argument must be a number, but is {}",
+                    type_name(Some(subtype))
+                ),
+            )
+        })?;
     let subtype =
         i32::try_from(crate::key::numeric_integer(scalar)?.ok_or_else(|| error(4341106))?)
             .map_err(|_| error(4341106))?;
     if !matches!(subtype,0..=9 | 128..=255) {
-        return Err(error(4341107));
+        return Err(failure(4341107, format!("In $convert, numeric value for 'subtype' does not correspond to a BinData type: {subtype}")));
     }
     match subtype {
         2 => return Err(error(13016800)),
@@ -337,17 +434,20 @@ fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson>
         }));
     }
     let format = format.unwrap();
-    if matches!(format, Format::Uuid) != (subtype == 4) {
-        return Err(error(241));
-    }
     let input = input.unwrap();
+    let invalid = |reason: &str| diagnostic::parse("BinData", input, reason);
+    if matches!(format, Format::Uuid) != (subtype == 4) {
+        return Err(invalid(
+            "Only the 'uuid' format is allowed with the UUID subtype",
+        ));
+    }
     let bytes = match format {
         Format::Base64 => general_purpose::GeneralPurpose::new(
             &alphabet::STANDARD,
             general_purpose::PAD.with_decode_allow_trailing_bits(true),
         )
         .decode(input)
-        .map_err(|_| error(241))?,
+        .map_err(|_| diagnostic::base64(input, false))?,
         Format::Base64Url => general_purpose::GeneralPurpose::new(
             &alphabet::URL_SAFE,
             general_purpose::NO_PAD
@@ -355,15 +455,24 @@ fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson>
                 .with_decode_allow_trailing_bits(true),
         )
         .decode(input)
-        .map_err(|_| error(241))?,
-        Format::Hex => decode_hex(input)?,
+        .map_err(|_| diagnostic::base64(input, true))?,
+        Format::Hex => decode_hex(input).map_err(|_| {
+            if !input.len().is_multiple_of(2) {
+                invalid("Hex blob with odd digit count")
+            } else {
+                let bad = input.iter().find(|v| !v.is_ascii_hexdigit()).unwrap();
+                invalid(&format!(
+                    "The character \\x{bad:02x} failed to parse from hex."
+                ))
+            }
+        })?,
         Format::Utf8 => {
             validate_utf8(input)?;
             input.to_vec()
         }
         Format::Uuid => {
             if input.len() != 36 || ![8, 13, 18, 23].iter().all(|n| input[*n] == b'-') {
-                return Err(error(241));
+                return Err(diagnostic::uuid(input));
             }
             decode_hex(
                 &input
@@ -371,12 +480,16 @@ fn binary(value: &Bson, subtype: &Value, format: Option<Format>) -> Result<Bson>
                     .enumerate()
                     .filter_map(|(n, b)| (![8, 13, 18, 23].contains(&n)).then_some(*b))
                     .collect::<Vec<_>>(),
-            )?
+            )
+            .map_err(|_| diagnostic::uuid(input))?
         }
-        Format::Auto => return Err(error(241)),
+        Format::Auto => return Err(invalid("Invalid format 'auto'")),
     };
     if matches!(subtype, 3 | 5) && bytes.len() != 16 {
-        return Err(error(13016802));
+        return Err(failure(
+            13016802,
+            format!("$convert to BinData subtype {subtype} requires exactly 16 bytes"),
+        ));
     }
     Ok(Bson::Binary(Binary {
         subtype: BinarySubtype::from(subtype as u8),

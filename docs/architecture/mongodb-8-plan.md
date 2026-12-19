@@ -869,6 +869,33 @@ limits, cancellation and distributed execution. Wide moving rankings can
 still take linear work per output. The full suite on `5133b2329` predates
 this change.
 
+## Conversion targets and diagnostics
+
+The matrix covers 18 source types, 21 named targets, numeric type codes,
+conversion aliases, constant folding, lazy fallbacks and errors after
+cursor continuation. MongoDB 8.0.38 accepts Int64 milliseconds as a date
+and reports a conversion failure for Int32. The initial matrix exposed
+494 differences in unsupported conversion diagnostics. The second suite
+found 379 differences in argument validation, number parsing, overflow,
+ObjectId, UUID and binary format diagnostics. Mako now reports both type
+names for unsupported pairs and preserves argument-specific reasons.
+
+Repeated reference captures matched for the 1,036 cases in
+`conversion_types.hex` (SHA-256
+`c3cab741a1b71b15c0cdb69644196dcf3a812fc0e39e2c8733f82f50fa62a7bf`)
+and the 448 cases in `conversion_errors.hex` (SHA-256
+`3a08b8b274910f3fddf20a00c76dbfdaa6d450dd4f514739105aa26a10dadcfa`).
+Together they replayed in 0.73 seconds in memory. Both storage backends,
+53,767 live comparisons across 11 suites, ordinary and strict PyMongo and
+Node.js checks, durable restart, 513 native tests and strict Clippy passed.
+PyMongo could not re-encode subtype 255 in the fixture recorder, so those
+cases return hex and Node.js checks the binary subtype and bytes directly.
+
+All ten conversion operators remain partial. Remaining work includes
+malformed and relative dates, unusual numeric input, raw BSON diagnostics,
+allocation and cancellation boundaries and error context across commands.
+The long-running full suite on `5133b2329` predates this change.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -22,6 +22,12 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
 from group_ranked_cases import group_ranked_parser, group_ranked_order, group_ranked_errors
 from group_ranked_sort_cases import group_ranked_array_keys, group_ranked_key_paths
 from sort_ties_cases import sort_ties_cases
+from conversion_types_cases import conversion_types_cases
+from conversion_errors_cases import conversion_errors_cases
+from expression_cast_resource_cases import (expression_cast_resources, expression_cast_input_resources,
+                                            expression_cast_cursor_resources)
+from expression_cast_cases import (expression_cast_fixtures, expression_cast_parser, expression_cast_optimization,
+                                   expression_cast_scopes, expression_cast_updates)
 from expression_quantile_cases import expression_quantile_parser, expression_quantile_values
 from group_quantile_cases import group_quantile_parser, group_quantile_values
 from expression_n_cases import expression_n_bounds, expression_n_parser, expression_n_values
@@ -58,6 +64,9 @@ SUITES = {suite.__name__: suite for suite in (
     window_covariance_cases, window_calculus_cases,
     window_ranked_cases, sort_ties_cases, group_ranked_parser, group_ranked_order, group_ranked_errors,
     group_ranked_array_keys, group_ranked_key_paths,
+    conversion_types_cases, conversion_errors_cases, expression_cast_fixtures, expression_cast_parser,
+    expression_cast_optimization, expression_cast_scopes, expression_cast_updates,
+    expression_cast_resources, expression_cast_input_resources, expression_cast_cursor_resources,
     expression_quantile_parser, expression_quantile_values,
 )}
 

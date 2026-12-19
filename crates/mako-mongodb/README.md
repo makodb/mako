@@ -472,8 +472,11 @@ not claim full API support.
   writes. Complete error payloads and the wider semantic/resource audit remain open.
 - `$convert` and the nine `$toBool`, `$toInt`, `$toLong`, `$toDouble`,
   `$toDecimal`, `$toString`, `$toDate`, `$toObjectId` and `$toUUID` aliases support
-  the tested BSON conversion matrix. Target, input and format validation retain
-  their order; `onError` catches conversion failures and `onNull` handles nullish
+  the tested BSON conversion matrix. Another 1,484 replay cases check conversion
+  pairs and diagnostics, including source and target type names, overflow and
+  binary formats. For example, `$toDate` accepts an Int64 millisecond count and
+  rejects an Int32. Target, input and format validation retain their order.
+  `onError` catches conversion failures and `onNull` handles nullish
   inputs lazily. Numeric parsing preserves range checks, decimal truncation and
   signed special values. Binary formats include Base64, Base64URL, hex, UTF-8
   and UUID, including legacy binary payloads and reference byte validation.

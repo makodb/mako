@@ -5016,6 +5016,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -5033,7 +5039,7 @@
         "crates/mako-mongodb/tests/wire.rs"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing and remaining allocation, cancellation and cross-command audit; binary-to-string allocation and aggregate diagnostic BSON limits have boundary coverage",
         "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit"
       ]
@@ -7157,6 +7163,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7167,7 +7179,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },
@@ -7177,6 +7189,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7187,7 +7205,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit",
         "remaining timelib chained and relative date grammar, extreme calendar values and parser ambiguity audit"
       ]
@@ -7198,6 +7216,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7208,7 +7232,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },
@@ -7218,6 +7242,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7228,7 +7258,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },
@@ -7262,6 +7292,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7272,7 +7308,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },
@@ -7282,6 +7318,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7292,7 +7334,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },
@@ -7328,6 +7370,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7338,7 +7386,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },
@@ -7348,6 +7396,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7365,7 +7419,7 @@
         "crates/mako-mongodb/tests/wire.rs"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing and remaining allocation, cancellation and cross-command audit; binary-to-string allocation and aggregate diagnostic BSON limits have boundary coverage"
       ]
     },
@@ -7375,6 +7429,12 @@
       "evidence": [
         "crates/mako-mongodb/src/expression_cast.rs",
         "crates/mako-mongodb/src/expression_cast_value.rs",
+        "crates/mako-mongodb/src/expression_cast_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/conversion_types.hex",
+        "crates/mako-mongodb/tests/fixtures/conversion_errors.hex",
+        "tests/mongodb/conversion_types_cases.py",
+        "tests/mongodb/conversion_errors_cases.py",
+        "tests/mongodb/smoke.mjs",
         "crates/mako-mongodb/src/expression_cast_number.rs",
         "crates/mako-mongodb/src/expression_cast_date.rs",
         "crates/mako-mongodb/src/expression_cast_zones.rs",
@@ -7385,7 +7445,7 @@
         "tests/mongodb/expression_cast_observations_provenance.json"
       ],
       "gaps": [
-        "complete error payloads and remaining expression, variable and command dependencies",
+        "remaining diagnostics for malformed dates, unusual numeric strings, raw BSON and nested expressions across commands",
         "broader numeric parsing, allocation limits, cancellation and cross-command audit"
       ]
     },

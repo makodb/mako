@@ -3,8 +3,12 @@ use crate::{MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{doc, Bson, DateTime, Document};
 
 pub(crate) fn bson_type_name(value: &Bson) -> &'static str {
+    element_name(value.element_type())
+}
+
+pub(crate) fn element_name(kind: bson::spec::ElementType) -> &'static str {
     use bson::spec::ElementType::*;
-    match value.element_type() {
+    match kind {
         Double => "double",
         String => "string",
         EmbeddedDocument => "object",

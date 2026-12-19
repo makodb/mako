@@ -67,6 +67,25 @@ for (const stable of [false, true]) {
       { _id: 1, first: 2, last: 'a', best: ['b', 'a'], tail: [2] },
       { _id: 2, first: 2, last: 'b', best: ['b'], tail: [2] },
     ]);
+    await assert.rejects(collection.aggregate([
+      { $project: { t: { $toDate: '$_id' } } },
+    ]).toArray(), error => error.code === 241 && error.codeName === 'ConversionFailure'
+      && error.message.endsWith('Unsupported conversion from int to date in $convert with no onError value'));
+    const tagged = await collection.aggregate([
+      { $limit: 1 },
+      { $project: { data: { $convert: { input: '6162', to: { type: 'binData', subtype: 255 }, format: 'hex' } } } },
+    ]).next();
+    assert.equal(tagged.data.sub_type, 255);
+    assert.equal(Buffer.from(tagged.data.value()).toString('hex'), '6162');
+    await assert.rejects(collection.aggregate([
+      { $project: { n: { $toInt: '$k' } } },
+    ]).toArray(), error => error.code === 241 && error.message.includes("Failed to parse number '")
+      && error.message.endsWith('Did not consume whole string.'));
+    const converted = await collection.aggregate([
+      { $project: { t: { $convert: { input: '$_id', to: 'date', onError: 'not a date' } } } },
+      { $sort: { _id: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(converted, [{ _id: 1, t: 'not a date' }, { _id: 2, t: 'not a date' }]);
     const measurements = await collection.aggregate([
       { $set: { t: { $toDate: { $multiply: ['$_id', Long.fromNumber(60000)] } } } },
       { $setWindowFields: { sortBy: { t: 1 }, output: {

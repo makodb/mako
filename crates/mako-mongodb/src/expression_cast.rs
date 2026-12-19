@@ -30,7 +30,12 @@ impl Function {
                 .map(|v| Expression::parse(v, context))
                 .collect::<Result<Vec<_>>>()?
                 .try_into()
-                .map_err(|_| error(50723))?;
+                .map_err(|_| {
+                    failure(
+                        50723,
+                        format!("{name} requires a single argument, got {}", values.len()),
+                    )
+                })?;
             let target = match name {
                 "$toBool" => "bool",
                 "$toInt" => "int",
@@ -64,7 +69,15 @@ impl Function {
                 on_null: None,
             });
         }
-        let fields = value.as_document().ok_or_else(|| error(9))?;
+        let fields = value.as_document().ok_or_else(|| {
+            failure(
+                9,
+                format!(
+                    "$convert expects an object of named arguments but found: {}",
+                    crate::command::bson_type_name(value)
+                ),
+            )
+        })?;
         let (mut input, mut target, mut format, mut on_error, mut on_null) =
             (None, None, None, None, None);
         for (name, value) in fields {
@@ -74,13 +87,18 @@ impl Function {
                 Some("format") => &mut format,
                 Some("onError") => &mut on_error,
                 Some("onNull") => &mut on_null,
-                _ => return Err(error(9)),
+                _ => {
+                    return Err(failure(
+                        9,
+                        format!("$convert found an unknown argument: {name}"),
+                    ))
+                }
             };
             *slot = Some(Expression::parse(value, context)?);
         }
         Ok(Self {
-            input: input.ok_or_else(|| error(9))?,
-            target: target.ok_or_else(|| error(9))?,
+            input: input.ok_or_else(|| failure(9, "Missing 'input' parameter to $convert"))?,
+            target: target.ok_or_else(|| failure(9, "Missing 'to' parameter to $convert"))?,
             format,
             on_error,
             on_null,
@@ -144,6 +162,19 @@ impl Function {
 }
 
 fn error(code: i32) -> Error {
+    failure(
+        code,
+        match code {
+            4341106 => "In $convert, numeric 'subtype' argument is not an integer",
+            13016800 => "$convert to BinData subtype ByteArrayDeprecated (2) is not allowed",
+            13016801 => "$convert to BinData subtype Encrypt (6) is not allowed",
+            12910300 => "$convert to BinData subtype Column (7) is not allowed",
+            _ => "invalid conversion argument or value",
+        },
+    )
+}
+
+fn failure(code: i32, message: impl Into<String>) -> Error {
     let name = match code {
         159 => "DurationOverflow",
         9 => "FailedToParse",
@@ -162,7 +193,7 @@ fn error(code: i32) -> Error {
         13016802 => "Location13016802",
         _ => unreachable!("registered conversion error"),
     };
-    Error::new(code, name, "invalid conversion argument or value")
+    Error::new(code, name, message)
 }
 
 #[cfg(test)]
