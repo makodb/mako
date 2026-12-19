@@ -145,5 +145,5 @@ repeat this suite. To select just the new histories, add both filters.
 --case sql_learner_promotion_during_scan_survives_rollback_and_restart
 ```
 
-This tests one replicated owner. Administration of several replicated
-owners during a distributed transaction remains open.
+This tests one replicated owner. The [distributed histories](distributed.md#promoting-a-replica-of-the-index-owner)
+also exercise manager-driven promotion on the remote index owner.

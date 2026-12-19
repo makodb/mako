@@ -2437,8 +2437,12 @@ separate owners. Removing a Raft follower during an indexed scan now
 passes for commit and rollback, including restart of both remaining
 voters. [Learner promotion](../testing/turso-sql/replication.md#learner-promotion-during-an-index-scan)
 also passes on both engines during the same scan. Recovery requires the
-new voter for quorum while the original leader stays offline. Administration
-across multiple replicated owners and full release qualification remain open.
+new voter for quorum while the original leader stays offline.
+
+[Changing the index owner's quorum](../testing/turso-sql/distributed.md#promoting-a-replica-of-the-index-owner)
+now passes during a transaction spanning two replicated owners. Both
+processors agree after commit and rollback. The new voter applies a
+later distributed write. Full release qualification remains open.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -2908,7 +2912,7 @@ and phase 5's recovery exit checks.
 | 2 Shared transaction contract | In progress | Remaining statement/cursor lifecycle, cancellation and application API mapping |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | In progress | Multi-owner administration and release qualification |
+| 5 Distributed recovery | In progress | Broader failure combinations and release qualification |
 | 6 Compatibility | In progress | Full Mako corpus, unsupported fixture forms and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 

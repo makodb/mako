@@ -117,7 +117,8 @@ pub fn child() {
         return;
     };
     let bytes = std::fs::read(file).unwrap();
-    if std::env::var("MAKO_SQL_DISTRIBUTED_ROLE").unwrap() == "manager" {
+    let role = std::env::var("MAKO_SQL_DISTRIBUTED_ROLE").unwrap();
+    if role == "manager" {
         let manager =
             manager::RunningManager::start(serde_json::from_slice(&bytes).unwrap()).unwrap();
         wait(|| manager.ready());
@@ -129,17 +130,20 @@ pub fn child() {
     }
     let backend =
         Arc::new(RuntimeBackend::open_config(serde_json::from_slice(&bytes).unwrap()).unwrap());
-    backend.wait_ready(TIMEOUT).unwrap();
+    // A new follower can report Raft progress before it can serve SQL.
+    if role != "follower" {
+        backend.wait_ready(TIMEOUT).unwrap();
+    }
 
     #[cfg(feature = "test-hooks")]
     let observed = Arc::new(Observed {
-        runtime: backend,
+        runtime: backend.clone(),
         ids: std::sync::Mutex::new(Vec::new()),
     });
     #[cfg(feature = "test-hooks")]
     let db = Database::new(observed.clone(), 1, NAMESPACE);
     #[cfg(not(feature = "test-hooks"))]
-    let db = Database::new(backend, 1, NAMESPACE);
+    let db = Database::new(backend.clone(), 1, NAMESPACE);
     #[cfg(feature = "test-hooks")]
     let mut pending_commit: Option<(
         mako_runtime::client::completion_pause::Pause,
@@ -152,6 +156,12 @@ pub fn child() {
     for line in std::io::stdin().lock().lines() {
         let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let reply = match request["command"].as_str().unwrap() {
+            "replica_status" => {
+                let mut status = backend.replica_status().unwrap();
+                status.voters.sort_unstable();
+                json!({"ok":status.healthy,"leader":status.leader_id,"commit":status.committed_index,
+                    "applied":status.applied_index,"voters":status.voters,"membership":status.membership_index})
+            }
             "connect" => {
                 #[cfg(feature = "test-hooks")]
                 if request["lose_commit_reply"] == true {
@@ -447,6 +457,7 @@ impl Drop for Directory {
 pub struct Cluster {
     pub backend: Arc<RuntimeBackend>,
     pub peer: Process,
+    index_learner: Option<Value>,
     _manager: Process,
     manager: manager::Connection,
     _directory: Directory,
@@ -467,6 +478,14 @@ impl Cluster {
     }
 
     pub fn with_migration_pause(pause: Option<&str>) -> Self {
+        Self::start(pause, false)
+    }
+
+    pub fn replicated() -> Self {
+        Self::start(None, true)
+    }
+
+    fn start(pause: Option<&str>, replicated: bool) -> Self {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -486,6 +505,9 @@ impl Cluster {
             .map(|value| value.parse().expect("ephemeral port number"))
             .collect();
         assert!(ephemeral.len() == 2 && ephemeral[0] <= ephemeral[1]);
+        // Two transaction endpoints and the manager, plus both bootstrap
+        // Raft endpoints and the learner's transaction and Raft endpoints.
+        let ports = if replicated { 7 } else { 3 };
         let (guards, sockets): (Vec<_>, Vec<_>) = (10240..=65535)
             .filter(|port| !(ephemeral[0]..=ephemeral[1]).contains(port))
             .filter_map(|p| {
@@ -493,13 +515,9 @@ impl Cluster {
                 let socket = TcpListener::bind(("127.0.0.1", p)).ok()?;
                 Some((guard, socket))
             })
-            .take(3)
+            .take(ports)
             .unzip();
-        assert_eq!(
-            sockets.len(),
-            3,
-            "three free non-ephemeral distributed ports"
-        );
+        assert_eq!(sockets.len(), ports, "free non-ephemeral distributed ports");
         let addresses: Vec<_> = sockets
             .iter()
             .map(|s| s.local_addr().unwrap().to_string())
@@ -510,8 +528,13 @@ impl Cluster {
             endpoints: vec![addresses[2].clone()],
         };
         let tables = json!([{"id":1,"name":"sql","kind":"governed","warehouse":false,"initial_owner":0,"access":"sql"}]);
+        let groups: BTreeMap<_, _> = peers
+            .iter()
+            .filter(|_| replicated)
+            .map(|(&owner, endpoint)| (owner, json!({"group":87010+owner,"endpoints":[endpoint]})))
+            .collect();
         let manager_config = json!({"cluster":manager.cluster,"listen":addresses[2],"directory":root.join("manager"),"create":true,
-            "manifest":{"workers":4,"nodes":2,"tables":tables,"warehouses_per_shard":0,"peers":peers,"durable_shards":true}});
+            "manifest":{"workers":4,"nodes":2,"tables":tables,"warehouses_per_shard":0,"peers":peers,"replica_groups":groups,"durable_shards":true}});
         drop(sockets);
         let mut manager_process = Process::spawn(&root, "manager", "manager", manager_config, None);
         manager_process.ready();
@@ -521,11 +544,30 @@ impl Cluster {
             other => panic!("invalid SQL engine: {other:?}"),
         };
         let config = |owner: u32| {
-            json!({"owner":owner,"nodes":2,"listen":peers[&owner],"workers":4,"gateway_workers":1,"queue_capacity":64,
-            "tables":tables,"engine":{"kind":"rocksdb","directory":root.join(format!("node-{owner}/data")),"masstree":masstree},
-            "persistence":{"directory":root.join(format!("node-{owner}")),"create":true,"sync_writes":true},
-            "manager":manager,"peers":peers,"migration":true})
+            let mut config = json!({"owner":owner,"nodes":2,"listen":peers[&owner],"workers":4,"gateway_workers":1,"queue_capacity":64,
+                "tables":tables,"engine":{"kind":"rocksdb","directory":root.join(format!("node-{owner}/data")),"masstree":masstree},
+                "manager":manager,"peers":peers,"migration":true});
+            if replicated {
+                let raft = &addresses[3 + owner as usize];
+                config["replica_groups"] = json!(groups);
+                config["replication"] = json!({"group":groups[&owner]["group"],"id":1,"listen":raft,
+                    "peers":[{"id":1,"address":raft}],"directory":root.join(format!("node-{owner}/log")),
+                    "create":true,"sync_writes":true});
+            } else {
+                config["persistence"] = json!({"directory":root.join(format!("node-{owner}")),"create":true,"sync_writes":true});
+            }
+            config
         };
+        let index_learner = replicated.then(|| {
+            let mut learner = config(1);
+            learner["listen"] = json!(addresses[5]);
+            learner["engine"]["directory"] = json!(root.join("index-replica/data"));
+            let replica = &mut learner["replication"];
+            replica["listen"] = json!(addresses[6]);
+            replica["id"] = json!(2);
+            replica["directory"] = json!(root.join("index-replica/log"));
+            learner
+        });
         let mut peer = Process::spawn(&root, "node-1", "node", config(1), pause);
         let node: node::Config = serde_json::from_value(config(0)).unwrap();
         let backend = Arc::new(RuntimeBackend::open_config(node).unwrap());
@@ -534,6 +576,7 @@ impl Cluster {
         Self {
             backend,
             peer,
+            index_learner,
             _manager: manager_process,
             manager,
             _directory: Directory(root),
@@ -581,6 +624,90 @@ impl Cluster {
         (observed.clone(), move || {
             observed.ids.lock().unwrap().clone()
         })
+    }
+
+    pub fn promote_index_replica(&mut self) -> Process {
+        use mako_runtime::{
+            manager::registry::{Action, Change},
+            replication::ReplicaChange,
+        };
+        let config = self.index_learner.take().unwrap();
+        let change = |sequence, action| {
+            let before = self.manager.replication(1).unwrap();
+            let request = Change {
+                client: 87004,
+                sequence,
+                expected_version: self.manager.registry().unwrap().version,
+                action: Action::Replica {
+                    id: 1,
+                    expected_index: before.index,
+                    change: action,
+                },
+            };
+            // Keep the same manager identity and version while the remote
+            // group catches up. A pending receipt keeps its original identity.
+            wait(|| self.manager.change(&request).unwrap().complete);
+            let after = self.manager.replication(1).unwrap();
+            assert_eq!(after.group, before.group);
+            assert!(after.index > before.index);
+            std::fs::write(
+                self._directory
+                    .0
+                    .join(format!("membership-{sequence}.json")),
+                serde_json::to_vec_pretty(
+                    &json!({"before":before,"request":request,"after":after}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            after
+        };
+        let table_group = self.manager.replication(0).unwrap();
+        let added = change(
+            1,
+            ReplicaChange::AddLearner {
+                id: 2,
+                raft: config["replication"]["listen"].as_str().unwrap().into(),
+                endpoint: config["listen"].as_str().unwrap().into(),
+            },
+        );
+        assert_ne!(added.group, table_group.group);
+        assert_eq!(added.voters.len(), 1);
+        assert_eq!(added.learners.len(), 1);
+        assert_eq!(added.learners[0].id, 2);
+        let mut learner = Process::spawn(
+            &self._directory.0,
+            "index-replica",
+            "follower",
+            config,
+            None,
+        );
+        learner.ready();
+        let promoted = change(2, ReplicaChange::Promote(2));
+        assert!(promoted.learners.is_empty());
+        assert_eq!(promoted.voters.len(), 2);
+        assert!(promoted.voters.contains(&added.learners[0]));
+        assert!(promoted.voters.contains(&added.voters[0]));
+        assert_eq!(self.manager.replication(0).unwrap(), table_group);
+        learner
+    }
+
+    pub fn verify_index_replica(&mut self, voter: &mut Process) {
+        let leader = self.peer.ok(json!({"command":"replica_status"}));
+        assert_eq!(leader["leader"], 1);
+        assert_eq!(leader["voters"], json!([1, 2]));
+        let target = leader["commit"].as_u64().unwrap();
+        assert!(target > leader["membership"].as_u64().unwrap());
+        wait(|| {
+            let status = voter.ok(json!({"command":"replica_status"}));
+            if status["applied"].as_u64().unwrap() < target {
+                return false;
+            }
+            assert_eq!(status["voters"], leader["voters"]);
+            assert_eq!(status["membership"], leader["membership"]);
+            assert_eq!(status["leader"], 1);
+            true
+        });
     }
 
     pub fn database(&self) -> Database {

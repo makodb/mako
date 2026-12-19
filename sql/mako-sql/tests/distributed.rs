@@ -245,6 +245,77 @@ fn sql_writer_admitted_before_range_freeze_commits_rows_index_and_schema() {
     compare_scans(&db.connect().unwrap());
 }
 
+fn change_index_membership(commit: bool) {
+    let mut cluster = Cluster::replicated();
+    let (db, conn, index) = seed(&cluster);
+    let table = root(&conn, "t");
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    assert_eq!(owner(&tree_prefix(table)), 0);
+    assert_eq!(owner(&tree_prefix(index)), 1);
+
+    conn.execute("BEGIN; INSERT INTO t VALUES(129,'first',999); CREATE TABLE marker(n); INSERT INTO marker VALUES(7)").unwrap();
+    let mut scan = conn
+        .prepare("SELECT id FROM t INDEXED BY t_k ORDER BY k")
+        .unwrap();
+    assert!(matches!(scan.step().unwrap(), StepResult::Row));
+    assert_eq!(scan.row().unwrap().get::<i64>(0).unwrap(), 129);
+
+    // Change the remote participant's quorum while its index cursor
+    // and the coordinator's table and catalog writes are still private.
+    let mut voter = cluster.promote_index_replica();
+    for expected in 1..=128 {
+        assert!(matches!(scan.step().unwrap(), StepResult::Row));
+        assert_eq!(scan.row().unwrap().get::<i64>(0).unwrap(), expected);
+    }
+    assert!(matches!(scan.step().unwrap(), StepResult::Done));
+    drop(scan);
+    conn.execute(if commit { "COMMIT" } else { "ROLLBACK" })
+        .unwrap();
+    drop(conn);
+
+    let conn = db.connect().unwrap();
+    compare_scans(&conn);
+    let find = "SELECT id,v FROM t INDEXED BY t_k WHERE k='first'";
+    let expected = if commit {
+        json!([[129, 999]])
+    } else {
+        json!([])
+    };
+    assert_eq!(json!(query(&conn, find)), expected);
+    if commit {
+        assert_eq!(query(&conn, "SELECT n FROM marker"), vec![vec![json!(7)]]);
+    } else {
+        assert!(query(&conn, "SELECT 1 FROM sqlite_schema WHERE name='marker'").is_empty());
+    }
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster.peer.ok(json!({"command":"query","sql":find}))["rows"],
+        expected
+    );
+
+    // Require a new distributed commit, including after a rollback.
+    conn.execute("INSERT INTO t VALUES(130,'later',1000)")
+        .unwrap();
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":"SELECT id FROM t INDEXED BY t_k WHERE k='later'"}))
+            ["rows"],
+        json!([[130]])
+    );
+    cluster.verify_index_replica(&mut voter);
+}
+
+#[test]
+fn sql_remote_index_promotion_during_scan_preserves_commit() {
+    change_index_membership(true);
+}
+
+#[test]
+fn sql_remote_index_promotion_during_scan_preserves_rollback() {
+    change_index_membership(false);
+}
+
 #[test]
 fn sql_retained_index_reader_drains_before_migration_finishes() {
     let mut cluster = Cluster::new();

@@ -220,3 +220,44 @@ distributed target passed strict Clippy. The
 fixture inventory. It includes checks of the restarted processor's row
 sets and transaction journal. These are targeted additions to the previous
 distributed runs. A combined recovery run remains due before release.
+
+## Promoting a replica of the index owner
+
+Two histories exercise a manager and two Raft groups. Each starts with
+one voter. The SQL processor on owner 0 creates a table and a unique
+index, inserts 128 rows and moves the whole index to owner 1. The tests
+check the routes before starting another transaction. That transaction
+inserts row 129, creates a marker table and reads its own new row first
+through the index.
+
+While the scan is paused, the manager registers a learner for owner 1.
+The fixture starts that process with the original voter as its bootstrap
+configuration and asks the manager to promote it. It checks the membership
+index after both changes, the resulting voters and the unchanged membership
+of owner 0. The original cursor then returns rows 1 through 128 exactly
+once before the transaction commits or rolls back.
+
+Both SQL processors must see row 129 only after commit. The coordinator
+also checks the marker table, integrity and agreement between table
+scans and forward, reverse and covering index scans. A later insert must
+be visible through the remote index in both histories. The new voter must
+apply through the leader's saved commit index with the new membership.
+
+The focused runs passed on RocksDB and Masstree. The complete distributed
+suite passed 18 entries per engine, including the child process entry.
+Formatting and strict Clippy checks passed for the target. The [manifest](index-voter-logs.sha256)
+records the source, binaries, logs, two manager membership transitions
+and both replicas' replies. These histories cover quorum growth while
+both leaders remain available. They leave failover during a pending
+membership change for separate testing.
+
+Use the native link environment inside the build container. Repeat for
+each value of `MAKO_KV_HISTORY_ENGINE`, `rocksdb` and `masstree`. Omit
+the two case filters for the full distributed target.
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+    --package mako-sql --features test-hooks,masstree-engine --test distributed \
+    --case sql_remote_index_promotion_during_scan_preserves_commit \
+    --case sql_remote_index_promotion_during_scan_preserves_rollback
+```
