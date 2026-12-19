@@ -245,6 +245,25 @@ fn sql_writer_admitted_before_range_freeze_commits_rows_index_and_schema() {
     compare_scans(&db.connect().unwrap());
 }
 
+fn start_index_scan(conn: &Connection) -> turso_core::Statement {
+    conn.execute("BEGIN; INSERT INTO t VALUES(129,'first',999); CREATE TABLE marker(n); INSERT INTO marker VALUES(7)").unwrap();
+    let mut scan = conn
+        .prepare("SELECT id FROM t INDEXED BY t_k ORDER BY k")
+        .unwrap();
+    assert!(matches!(scan.step().unwrap(), StepResult::Row));
+    assert_eq!(scan.row().unwrap().get::<i64>(0).unwrap(), 129);
+    scan
+}
+
+fn finish_index_scan(mut scan: turso_core::Statement) {
+    for expected in 1..=128 {
+        assert!(matches!(scan.step().unwrap(), StepResult::Row));
+        assert_eq!(scan.row().unwrap().get::<i64>(0).unwrap(), expected);
+    }
+    assert!(matches!(scan.step().unwrap(), StepResult::Done));
+    drop(scan);
+}
+
 fn change_index_membership(commit: bool) {
     let mut cluster = Cluster::replicated();
     let (db, conn, index) = seed(&cluster);
@@ -253,22 +272,11 @@ fn change_index_membership(commit: bool) {
     assert_eq!(owner(&tree_prefix(table)), 0);
     assert_eq!(owner(&tree_prefix(index)), 1);
 
-    conn.execute("BEGIN; INSERT INTO t VALUES(129,'first',999); CREATE TABLE marker(n); INSERT INTO marker VALUES(7)").unwrap();
-    let mut scan = conn
-        .prepare("SELECT id FROM t INDEXED BY t_k ORDER BY k")
-        .unwrap();
-    assert!(matches!(scan.step().unwrap(), StepResult::Row));
-    assert_eq!(scan.row().unwrap().get::<i64>(0).unwrap(), 129);
-
+    let scan = start_index_scan(&conn);
     // Change the remote participant's quorum while its index cursor
     // and the coordinator's table and catalog writes are still private.
     let mut voter = cluster.promote_index_replica();
-    for expected in 1..=128 {
-        assert!(matches!(scan.step().unwrap(), StepResult::Row));
-        assert_eq!(scan.row().unwrap().get::<i64>(0).unwrap(), expected);
-    }
-    assert!(matches!(scan.step().unwrap(), StepResult::Done));
-    drop(scan);
+    finish_index_scan(scan);
     conn.execute(if commit { "COMMIT" } else { "ROLLBACK" })
         .unwrap();
     drop(conn);
@@ -314,6 +322,122 @@ fn sql_remote_index_promotion_during_scan_preserves_commit() {
 #[test]
 fn sql_remote_index_promotion_during_scan_preserves_rollback() {
     change_index_membership(false);
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_lost_commit_survives_index_leader_loss_with_pending_promotion() {
+    let mut cluster = Cluster::replicated();
+    let (db, conn, index) = seed(&cluster);
+    let table = root(&conn, "t");
+    cluster.move_range(tree_prefix(index), tree_prefix(index + 1), 0, 1);
+    assert_eq!(owner(&tree_prefix(table)), 0);
+    assert_eq!(owner(&tree_prefix(index)), 1);
+    let mut followers = [
+        cluster.promote_index_replica(),
+        cluster.promote_index_replica(),
+    ];
+    let scan = start_index_scan(&conn);
+    let status = || json!({"command":"replica_status"});
+    let (mut fourth, (original, elected)) = cluster.promote_index_with(|first| {
+        // The manager has accepted promotion, but voter 4 is still offline.
+        let before = first.ok(status());
+        assert_eq!(before["leader"], 1);
+        assert_eq!(before["voters"], json!([1, 2, 3]));
+        assert_eq!(before["learners"], json!([4]));
+        finish_index_scan(scan);
+        mako_kv::runtime::drop_next_commit_reply();
+        conn.execute("COMMIT").unwrap_err();
+        let error = conn.last_storage_error().unwrap();
+        assert_eq!(error.kind(), mako_kv::ErrorKind::UnknownCommit);
+        let id = error.transaction_id().unwrap();
+        first.crash();
+
+        let mut elected = None;
+        wait(|| {
+            for (i, peer) in followers.iter_mut().enumerate() {
+                let current = peer.ok(status());
+                if current["serving"] == true {
+                    assert_eq!(current["leader"], i + 2);
+                    assert!(current["term"].as_u64().unwrap() > before["term"].as_u64().unwrap());
+                    assert_eq!(current["membership"], before["membership"]);
+                    assert_eq!(current["voters"], before["voters"]);
+                    assert_eq!(current["learners"], before["learners"]);
+                    elected = Some(i);
+                    return true;
+                }
+            }
+            false
+        });
+        assert_eq!(db.resolve(id).unwrap(), mako_kv::Outcome::Commit);
+        (id, elected.unwrap())
+    });
+
+    assert_eq!(db.resolve(original).unwrap(), mako_kv::Outcome::Commit);
+    conn.execute("INSERT INTO t VALUES(130,'replay',0)")
+        .unwrap_err();
+    assert_eq!(
+        conn.last_storage_error().unwrap().transaction_id(),
+        Some(original)
+    );
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    let find = "SELECT id,v FROM t INDEXED BY t_k WHERE k='first'";
+    assert_eq!(json!(query(&fresh, find)), json!([[129, 999]]));
+    assert_eq!(json!(query(&fresh, "SELECT n FROM marker")), json!([[7]]));
+    fresh
+        .execute("INSERT INTO t VALUES(130,'later',1000)")
+        .unwrap();
+    let leader = &mut followers[elected];
+    // Resolution belongs to owner 0. Owner 1 can verify the participant
+    // record for that same transaction but cannot resolve it as coordinator.
+    let refused = leader.call(json!({"command":"resolve","id":original}));
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["kind"], "InvalidArgument");
+    let lookup = json!({"command":"participant","id":original});
+    let saved = leader.ok(lookup.clone());
+    assert_eq!(saved["id"], json!(original));
+    assert_eq!(saved["outcome"], "Commit");
+    leader.ok(json!({"command":"connect"}));
+    assert_eq!(
+        leader.ok(json!({"command":"query","sql":find}))["rows"],
+        json!([[129, 999]])
+    );
+    assert_eq!(
+        leader.ok(json!({"command":"query","sql":"SELECT n FROM marker"}))["rows"],
+        json!([[7]])
+    );
+    assert_eq!(
+        leader
+            .ok(json!({"command":"query","sql":"SELECT id FROM t INDEXED BY t_k WHERE k='later'"}))
+            ["rows"],
+        json!([[130]])
+    );
+    let after = leader.ok(status());
+    assert_eq!(after["voters"], json!([1, 2, 3, 4]));
+    assert_eq!(after["learners"], json!([]));
+    let target = after["commit"].as_u64().unwrap();
+    assert!(target > after["membership"].as_u64().unwrap());
+    wait(|| {
+        let caught_up = fourth.ok(status());
+        if caught_up["applied"].as_u64().unwrap() < target {
+            return false;
+        }
+        assert_eq!(caught_up["membership"], after["membership"]);
+        assert_eq!(caught_up["voters"], after["voters"]);
+        true
+    });
+    // Applying the committed prefix does not authorize a follower to
+    // serve journal reads, even for a transaction known to be complete.
+    let denied = fourth.call(lookup);
+    assert_eq!(denied["ok"], false);
+    assert_eq!(denied["kind"], "TryAgain");
+    assert!(denied["error"]
+        .as_str()
+        .unwrap()
+        .contains("replica is not leader"));
+    assert!(denied["outcome"].is_null());
+    assert_eq!(db.resolve(original).unwrap(), mako_kv::Outcome::Commit);
 }
 
 #[test]

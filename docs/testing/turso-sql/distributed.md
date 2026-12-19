@@ -231,8 +231,10 @@ inserts row 129, creates a marker table and reads its own new row first
 through the index.
 
 While the scan is paused, the manager registers a learner for owner 1.
-The fixture starts that process with the original voter as its bootstrap
-configuration and asks the manager to promote it. It checks the membership
+The original fixture started the learner before requesting promotion.
+The current fixture submits the promotion while the learner is offline,
+checks the pending receipt, then starts the learner with the original
+voter as its bootstrap configuration. It checks the membership
 index after both changes, the resulting voters and the unchanged membership
 of owner 0. The original cursor then returns rows 1 through 128 exactly
 once before the transaction commits or rolls back.
@@ -249,8 +251,8 @@ Formatting and strict Clippy checks passed for the target. The [manifest](index-
 records the source, binaries, logs, two manager membership transitions
 and both replicas' replies. These histories cover quorum growth while
 both leaders remain available. The [single-owner failure histories](replication.md#leader-loss-during-an-uncommitted-promotion)
-cover leader loss during a pending promotion. The corresponding
-manager-driven failure across multiple owners remains open.
+cover leader loss after Raft admits a promotion. The following
+history covers a pending manager request across multiple owners.
 
 Use the native link environment inside the build container. Repeat for
 each value of `MAKO_KV_HISTORY_ENGINE`, `rocksdb` and `masstree`. Omit
@@ -262,3 +264,61 @@ python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
     --case sql_remote_index_promotion_during_scan_preserves_commit \
     --case sql_remote_index_promotion_during_scan_preserves_rollback
 ```
+
+## Index leader loss with a pending promotion
+
+This history runs the table and catalog on owner 0 and the unique
+index on owner 1. The manager grows the index group from one voter
+to three. The coordinator inserts row 129, creates and populates a
+marker table and pauses a scan after the new row. The manager adds
+replica 4 as a learner and accepts a promotion request before the
+learner starts. The scan must deliver each remaining key in order.
+
+The fixture drops the distributed commit reply and saves the transaction
+ID from `UnknownCommit`. It kills the index leader and requires one of
+the remaining two voters to serve in a higher term with the same
+membership index. The coordinator must resolve Commit before the
+learner starts. The original promotion receipt must still be pending.
+After starting replica 4 the same request must complete with four
+voters. All six membership changes preserve their client ID, sequence,
+expected version and expected membership index through completion.
+The table owner keeps its original group.
+
+The old SQL connection must refuse a write and report the original
+transaction ID. A new connection compares table and index scans,
+checks integrity and reads the inserted row and marker. A new write
+must succeed with the original index leader still down. Both SQL
+processors check the results. Replica 4 must apply through the saved
+commit index, including the new write.
+
+Two early checks exposed mistakes in the test. The first tried to
+resolve owner 0's transaction on owner 1. The second unwrapped a journal
+read on a follower. Both engines rejected both operations. The final
+test checks all three roles.
+
+| Role | Required observation |
+| --- | --- |
+| Owner 0 coordinator | Resolve the original ID as Commit before and after promotion and after a later write |
+| Replacement index leader | Reject coordinator resolution with InvalidArgument and report Commit in its participant record for the same ID |
+| Promoted follower | Report the applied prefix and reject the journal lookup with TryAgain and no outcome |
+
+The [manifest](index-leader-loss-logs.sha256) preserves the initial
+RocksDB run, both failed checks on each engine, the corrected runs,
+source snapshots, manager receipts and child commands and replies.
+The focused history and the full distributed suite passed on RocksDB
+and Masstree. Each suite includes 18 SQL tests and the child entry.
+Formatting and strict Clippy passed for the target.
+
+Run with the native link environment and each storage engine selected
+through `MAKO_KV_HISTORY_ENGINE`. Omit the case filter for the suite.
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+    --package mako-sql --features test-hooks,masstree-engine --test distributed \
+    --case sql_lost_commit_survives_index_leader_loss_with_pending_promotion
+```
+
+The interruption here precedes admission of the promotion by Raft.
+The [single-owner test](replication.md#leader-loss-during-an-uncommitted-promotion)
+isolates voters after the learner has caught up and observes an
+uncertain Raft proposal.

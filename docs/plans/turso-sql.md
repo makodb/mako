@@ -2472,7 +2472,11 @@ Both private writes and a lost commit reply are covered through restart.
 [Changing the index owner's quorum](../testing/turso-sql/distributed.md#promoting-a-replica-of-the-index-owner)
 now passes during a transaction spanning two replicated owners. Both
 processors agree after commit and rollback. The new voter applies a
-later distributed write. Full release qualification remains open.
+later distributed write. [Losing the index leader](../testing/turso-sql/distributed.md#index-leader-loss-with-a-pending-promotion)
+while a manager promotion is pending also passes on both engines.
+The original coordinator resolves the lost commit, the replacement
+confirms the participant decision and the original promotion completes.
+Full release qualification remains open.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.

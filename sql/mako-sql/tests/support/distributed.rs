@@ -160,7 +160,8 @@ pub fn child() {
                 let mut status = backend.replica_status().unwrap();
                 status.voters.sort_unstable();
                 json!({"ok":status.healthy,"leader":status.leader_id,"commit":status.committed_index,
-                    "applied":status.applied_index,"voters":status.voters,"membership":status.membership_index})
+                    "applied":status.applied_index,"voters":status.voters,"membership":status.membership_index,
+                    "term":status.term,"serving":status.serving,"learners":status.learners})
             }
             "connect" => {
                 #[cfg(feature = "test-hooks")]
@@ -250,15 +251,18 @@ pub fn child() {
             #[cfg(feature = "test-hooks")]
             "participant" => {
                 let id = serde_json::from_value(request["id"].clone()).unwrap();
-                let entry = observed
-                    .runtime
-                    .test_transaction_entry(id)
-                    .unwrap()
-                    .unwrap();
-                let participant = entry.participant.unwrap();
-                json!({"ok":true, "id":entry.transaction.id,
-                    "prepared":participant.rows.is_some(),
-                    "outcome":participant.outcome.map(|o|format!("{o:?}"))})
+                match observed.runtime.test_transaction_entry(id) {
+                    Ok(Some(entry)) => {
+                        let participant = entry.participant.unwrap();
+                        json!({"ok":true, "id":entry.transaction.id,
+                            "prepared":participant.rows.is_some(),
+                            "outcome":participant.outcome.map(|o|format!("{o:?}"))})
+                    }
+                    Ok(None) => json!({"ok":false,"kind":"Missing"}),
+                    Err(error) => {
+                        json!({"ok":false,"kind":format!("{:?}",error.kind()),"error":error.to_string()})
+                    }
+                }
             }
             #[cfg(feature = "test-hooks")]
             "route" => {
@@ -457,7 +461,7 @@ impl Drop for Directory {
 pub struct Cluster {
     pub backend: Arc<RuntimeBackend>,
     pub peer: Process,
-    index_learner: Option<Value>,
+    index_learners: Vec<Value>,
     _manager: Process,
     manager: manager::Connection,
     _directory: Directory,
@@ -506,8 +510,8 @@ impl Cluster {
             .collect();
         assert!(ephemeral.len() == 2 && ephemeral[0] <= ephemeral[1]);
         // Two transaction endpoints and the manager, plus both bootstrap
-        // Raft endpoints and the learner's transaction and Raft endpoints.
-        let ports = if replicated { 7 } else { 3 };
+        // Raft endpoints and transaction/Raft endpoints for up to three learners.
+        let ports = if replicated { 11 } else { 3 };
         let (guards, sockets): (Vec<_>, Vec<_>) = (10240..=65535)
             .filter(|port| !(ephemeral[0]..=ephemeral[1]).contains(port))
             .filter_map(|p| {
@@ -558,16 +562,20 @@ impl Cluster {
             }
             config
         };
-        let index_learner = replicated.then(|| {
-            let mut learner = config(1);
-            learner["listen"] = json!(addresses[5]);
-            learner["engine"]["directory"] = json!(root.join("index-replica/data"));
-            let replica = &mut learner["replication"];
-            replica["listen"] = json!(addresses[6]);
-            replica["id"] = json!(2);
-            replica["directory"] = json!(root.join("index-replica/log"));
-            learner
-        });
+        let mut index_learners = Vec::new();
+        if replicated {
+            for id in (2..=4).rev() {
+                let mut learner = config(1);
+                let dir = root.join(format!("index-replica-{id}"));
+                learner["listen"] = json!(addresses[2 * id + 1]);
+                learner["engine"]["directory"] = json!(dir.join("data"));
+                let replica = &mut learner["replication"];
+                replica["listen"] = json!(addresses[2 * id + 2]);
+                replica["id"] = json!(id);
+                replica["directory"] = json!(dir.join("log"));
+                index_learners.push(learner);
+            }
+        }
         let mut peer = Process::spawn(&root, "node-1", "node", config(1), pause);
         let node: node::Config = serde_json::from_value(config(0)).unwrap();
         let backend = Arc::new(RuntimeBackend::open_config(node).unwrap());
@@ -576,7 +584,7 @@ impl Cluster {
         Self {
             backend,
             peer,
-            index_learner,
+            index_learners,
             _manager: manager_process,
             manager,
             _directory: Directory(root),
@@ -627,12 +635,23 @@ impl Cluster {
     }
 
     pub fn promote_index_replica(&mut self) -> Process {
+        self.promote_index_with(|_| ()).0
+    }
+
+    // The manager can durably accept the intent before the learner starts.
+    // Keep the same request, including its version, across any leader change.
+    pub fn promote_index_with<T>(
+        &mut self,
+        pending: impl FnOnce(&mut Process) -> T,
+    ) -> (Process, T) {
         use mako_runtime::{
-            manager::registry::{Action, Change},
-            replication::ReplicaChange,
+            manager::registry::{Action, Change, Receipt},
+            replication::{ReplicaChange, Report},
         };
-        let config = self.index_learner.take().unwrap();
-        let change = |sequence, action| {
+        let config = self.index_learners.pop().unwrap();
+        let id = u16::try_from(config["replication"]["id"].as_u64().unwrap()).unwrap();
+        let sequence = 2 * u64::from(id - 1);
+        let submit = |sequence, action| {
             let before = self.manager.replication(1).unwrap();
             let request = Change {
                 client: 87004,
@@ -644,52 +663,62 @@ impl Cluster {
                     change: action,
                 },
             };
-            // Keep the same manager identity and version while the remote
-            // group catches up. A pending receipt keeps its original identity.
-            wait(|| self.manager.change(&request).unwrap().complete);
+            let accepted = self.manager.change(&request).unwrap();
+            assert!(!accepted.complete);
+            assert_eq!(accepted.request, request);
+            (before, accepted)
+        };
+        let finish = |(before, accepted): (Report, Receipt)| {
+            let request = &accepted.request;
+            let sequence = request.sequence;
+            wait(|| self.manager.change(request).unwrap().complete);
+            let finished = self.manager.change(request).unwrap();
+            assert_eq!(&finished.request, request);
+            assert!(finished.complete);
             let after = self.manager.replication(1).unwrap();
             assert_eq!(after.group, before.group);
             assert!(after.index > before.index);
             std::fs::write(
-                self._directory
-                    .0
-                    .join(format!("membership-{sequence}.json")),
+                self._directory.0.join(format!("membership-{sequence}.json")),
                 serde_json::to_vec_pretty(
-                    &json!({"before":before,"request":request,"after":after}),
-                )
-                .unwrap(),
-            )
-            .unwrap();
+                    &json!({"before":before,"request":request,"accepted":accepted,"finished":finished,"after":after}),
+                ).unwrap(),
+            ).unwrap();
             after
         };
         let table_group = self.manager.replication(0).unwrap();
-        let added = change(
-            1,
+        let added = finish(submit(
+            sequence - 1,
             ReplicaChange::AddLearner {
-                id: 2,
+                id,
                 raft: config["replication"]["listen"].as_str().unwrap().into(),
                 endpoint: config["listen"].as_str().unwrap().into(),
             },
-        );
+        ));
         assert_ne!(added.group, table_group.group);
-        assert_eq!(added.voters.len(), 1);
+        assert_eq!(added.voters.len(), usize::from(id - 1));
         assert_eq!(added.learners.len(), 1);
-        assert_eq!(added.learners[0].id, 2);
+        assert_eq!(added.learners[0].id, id);
+        let intent = submit(sequence, ReplicaChange::Promote(id));
+        let result = pending(&mut self.peer);
+        let still_pending = self.manager.change(&intent.1.request).unwrap();
+        assert_eq!(still_pending, intent.1);
+        assert_eq!(self.manager.replication(1).unwrap(), added);
         let mut learner = Process::spawn(
             &self._directory.0,
-            "index-replica",
+            &format!("index-replica-{id}"),
             "follower",
             config,
             None,
         );
         learner.ready();
-        let promoted = change(2, ReplicaChange::Promote(2));
+        let promoted = finish(intent);
         assert!(promoted.learners.is_empty());
-        assert_eq!(promoted.voters.len(), 2);
+        assert_eq!(promoted.voters.len(), usize::from(id));
         assert!(promoted.voters.contains(&added.learners[0]));
-        assert!(promoted.voters.contains(&added.voters[0]));
+        assert!(added.voters.iter().all(|v| promoted.voters.contains(v)));
         assert_eq!(self.manager.replication(0).unwrap(), table_group);
-        learner
+        (learner, result)
     }
 
     pub fn verify_index_replica(&mut self, voter: &mut Process) {
