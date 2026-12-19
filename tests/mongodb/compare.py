@@ -30,6 +30,7 @@ from validate_cases import validate_cases
 from catalog_stage_cases import catalog_stage_cases
 from index_stats_cases import index_stats_cases
 from plan_cache_stats_cases import plan_cache_stats_cases
+from plan_cache_filters_cases import plan_cache_filters_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -74,6 +75,7 @@ SUITES = {suite.__name__: suite for suite in (
     catalog_stage_cases,
     index_stats_cases,
     plan_cache_stats_cases,
+    plan_cache_filters_cases,
     plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
     plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
     plan_cache_duplicate_fields,

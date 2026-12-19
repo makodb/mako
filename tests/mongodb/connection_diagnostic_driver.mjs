@@ -46,12 +46,14 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 50 : 49);
+                listing.commands.refreshLogicalSessionCacheNow ? 53 : 52);
         }
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
         result.push(listing.commands.validate);
         result.push(listing.commands.validateDBMetadata);
+        result.push(['planCacheClearFilters','planCacheListFilters','planCacheSetFilter']
+            .map(name=>listing.commands[name]));
         const local=await client.db('admin').aggregate([
             {$listLocalSessions:{allUsers:true}},{$match:{'_id.id':session.id.id}},
         ],{session,batchSize:1}).toArray();
@@ -106,6 +108,19 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.deepEqual(checked.uuid,catalog.info.uuid);
             delete checked.uuid;
             result.push(checked);
+            const listFilters=async()=> (await db.command({planCacheListFilters:'rows'},{session})).filters;
+            assert.deepEqual(await listFilters(),[]);
+            for (const [indexes,stage] of [[['unavailable'],'COLLSCAN'],[[{feature:1}],'FETCH']]) {
+                await db.command({planCacheSetFilter:'rows',query:{feature:42},indexes},{session});
+                assert.deepEqual(await listFilters(),[{query:{feature:42},sort:{},projection:{},indexes}]);
+                const {queryPlanner}=await rows.find({feature:3},{hint:'absent',session}).explain('queryPlanner');
+                assert.equal(queryPlanner.indexFilterSet,true);
+                assert.equal(queryPlanner.winningPlan.stage,stage);
+                if (stage==='FETCH') assert.equal(queryPlanner.winningPlan.inputStage.indexName,'optional');
+                assert.deepEqual(await rows.find({feature:3},{hint:'absent',session}).toArray(),[]);
+            }
+            await db.command({planCacheClearFilters:'rows',query:{feature:1}},{session});
+            assert.deepEqual(await listFilters(),[]);
             await rows.dropIndex('optional',{session});
             assert.deepEqual((await checkMetadata()).apiVersionErrors,[]);
             const competing={$and:[{$or:[{_id:{$gte:1,$lt:5}},{_id:{$gte:6,$lt:11}}]},

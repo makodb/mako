@@ -13,7 +13,8 @@ NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'coll
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
     'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
     'listCollections', 'listCommands', 'listDatabases',
-    'listIndexes', 'ping', 'planCacheClear', 'refreshSessions', 'renameCollection',
+    'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
+    'planCacheSetFilter', 'refreshSessions', 'renameCollection',
     'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])
 
 

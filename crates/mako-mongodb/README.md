@@ -1191,6 +1191,16 @@ estimates are specific to Mako. The plan descriptions are partial.
 Optional query and trial details are limited to 64 KiB per entry and 64 MiB
 per process. Diagnostics can include literal values from earlier queries.
 
+`planCacheSetFilter`, `planCacheListFilters` and `planCacheClearFilters`
+manage allowed index names and key patterns for a query shape. MongoDB 8.0
+deprecates these commands. A matching filter takes precedence over a hint.
+The planner can still use a collection scan. The explain and cache diagnostic
+rows report `indexFilterSet`. Filters survive index changes and same-database
+renames. Dropping a collection, moving it to another database or restarting
+the process removes its filters. The size of a collection's filter list is
+bounded by one BSON response. Coverage still depends on Mako's shape
+canonicalization and supported index plans.
+
 `planCacheClear` removes all entries in a collection or entries matching the
 implemented query, projection-dependency and sort shape. Shape removal covers
 both strict API modes and inactive entries. Explicit binary collation matches
@@ -1204,7 +1214,7 @@ The collection-size work allowance currently counts index nodes after the fixed
 10,000-step budget; this avoids decoding documents but remains a linear traversal.
 Remaining per-operator index tightness, general Boolean/common predicate rewrites,
 multiple OR choices, covered and blocking-sort candidates, canonical query and
-aggregation dependency rewrites, remaining cache commands,
+aggregation dependency rewrites, query settings,
 automatic secondary planning, collation and the broader resource audit remain separate work.
 Natural-scan tests use each engine's own physical order, as the API does not
 require natural order to agree between instances. Snapshot point reads

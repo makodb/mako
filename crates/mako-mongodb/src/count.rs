@@ -178,7 +178,16 @@ impl<'a> Request<'a> {
         let Some(collection) = collection else {
             return Ok(0);
         };
-        if self.query.match_all() && !self.hint.explicit() {
+        let policy = tx.index_filter(
+            database,
+            collection,
+            &self.query,
+            None,
+            Vec::new,
+            &self.hint,
+        )?;
+        let hint = policy.hint(&self.hint);
+        if self.query.match_all() && !hint.explicit() {
             let count = (tx.identifier_record_count(database, collection)? as u64)
                 .saturating_sub(self.skip);
             return Ok(self.limit.map_or(count, |limit| count.min(limit)));
@@ -188,8 +197,8 @@ impl<'a> Request<'a> {
             limit: self.limit,
             count: 0,
         };
-        let index = if self.hint.secondary() {
-            let Hint::Index(value) = &self.hint else {
+        let index = if hint.secondary() {
+            let Hint::Index(value) = hint else {
                 unreachable!()
             };
             tx.resolve_secondary_hint(database, collection, value, self.api_strict)
@@ -202,8 +211,8 @@ impl<'a> Request<'a> {
                         .format()
                     })
                 })?
-        } else if !self.hint.explicit() {
-            tx.automatic_read_index(database, collection, &self.query, self.api_strict)?
+        } else if !hint.explicit() {
+            tx.automatic_read_index(database, collection, &self.query, self.api_strict, &policy)?
         } else {
             None
         };
@@ -271,10 +280,10 @@ impl<'a> Request<'a> {
             }
             return Ok(counter.count);
         }
-        if self.hint.secondary() {
+        if hint.secondary() {
             return Ok(0);
         }
-        self.hint.validate_collection(true).map_err(|error| {
+        hint.validate_collection(true).map_err(|error| {
             error.with_plan_context(|| {
                 crate::query::PlanContext {
                     collation: self.collation,
@@ -283,20 +292,22 @@ impl<'a> Request<'a> {
                 .format()
             })
         })?;
-        let natural = self.hint.natural_direction()?;
+        let natural = if policy.identifier() {
+            hint.natural_direction()?
+        } else {
+            Some(false)
+        };
         let bounds = if natural.is_none() {
             self.query.identifier_bounds()?
         } else {
             None
         };
-        if natural.is_none()
-            && !self.query.trivially_false()
-            && (self.hint.index() || bounds.is_some())
+        if natural.is_none() && !self.query.trivially_false() && (hint.index() || bounds.is_some())
         {
             tx.identifier_access(database, collection)?;
         }
         if natural.is_none()
-            && (self.hint.index() || bounds.is_some())
+            && (hint.index() || bounds.is_some())
             && self.query.count_identifier_exact()
         {
             let bounds = bounds.clone().unwrap_or_else(Bounds::all);
@@ -326,7 +337,7 @@ impl<'a> Request<'a> {
         } else {
             None
         };
-        if branches.is_none() && (self.hint.index() || bounds.is_some()) {
+        if branches.is_none() && (hint.index() || bounds.is_some()) {
             let mut scan = crate::index_scan::Scan::new(bounds.unwrap_or_else(Bounds::all));
             loop {
                 match scan.work(tx, database, collection, false)? {
@@ -343,7 +354,7 @@ impl<'a> Request<'a> {
             }
             return Ok(counter.count);
         }
-        let order = if self.hint.index() || bounds.is_some() {
+        let order = if hint.index() || bounds.is_some() {
             ScanOrder::Identifier(false)
         } else {
             ScanOrder::Natural(natural.unwrap_or(false))

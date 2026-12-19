@@ -252,7 +252,7 @@ impl Store {
         }
     }
 
-    fn cache_epoch(&self) -> Result<Arc<()>> {
+    fn cache_epoch(&self) -> Result<Arc<crate::plan_cache::filters::Snapshot>> {
         Ok(self
             .plan_cache
             .lock()
@@ -359,7 +359,7 @@ pub struct DocumentTransaction<'worker> {
     table: u64,
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
-    cache_epoch: Arc<()>,
+    cache_epoch: Arc<crate::plan_cache::filters::Snapshot>,
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     index_usage: &'worker index_stats::Registry,
     index_changes: Vec<index_stats::Change>,
@@ -527,6 +527,15 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn index_filters(&self) -> &crate::plan_cache::filters::Snapshot {
+        &self.cache_epoch
+    }
+
+    pub(crate) fn queue_cache_change(&mut self, change: crate::plan_cache::filters::Change) {
+        self.cache_invalidations
+            .push(crate::plan_cache::Invalidation::Command(Box::new(change)));
+    }
+
     pub(crate) fn plan_cache(&self) -> Result<crate::plan_cache::Access<'_>> {
         let cache = self
             .plan_cache
@@ -832,7 +841,7 @@ impl DocumentTransaction<'_> {
         self.queue_collection_cleanup(&metadata)?;
         self.forget_indexes(database, &metadata);
         self.cache_invalidations
-            .push(crate::plan_cache::Invalidation::Collection(
+            .push(crate::plan_cache::Invalidation::Drop(
                 database.into(),
                 collection.into(),
             ));
@@ -930,7 +939,7 @@ impl DocumentTransaction<'_> {
         } else {
             for (database, collection) in [source, target] {
                 self.cache_invalidations
-                    .push(crate::plan_cache::Invalidation::Collection(
+                    .push(crate::plan_cache::Invalidation::Drop(
                         database.into(),
                         collection.into(),
                     ));

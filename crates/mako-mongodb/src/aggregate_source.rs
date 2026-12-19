@@ -394,7 +394,7 @@ impl Pipeline {
                 .any(|stage| matches!(stage, Stage::Skip(_)))
     }
 
-    fn identifier_direction(&self, index: usize) -> Option<bool> {
+    pub(super) fn identifier_direction(&self, index: usize) -> Option<bool> {
         if self.natural_hint || self.secondary_hint || self.point_sort_elided() {
             return None;
         }

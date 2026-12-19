@@ -329,6 +329,10 @@ impl Pipeline {
         }
         (matches!(self.source_order, ScanOrder::Identifier(_))
             || self.source_trial.is_some()
+            || self
+                .source_sort
+                .and_then(|s| self.identifier_direction(s))
+                .is_some()
             || self.source_branches.is_some())
         .then_some(generation)
     }
@@ -354,6 +358,54 @@ impl Pipeline {
                 Stage::Sort(sort) => sort.index_pattern(),
                 _ => unreachable!(),
             });
+        let policy = tx.index_filter(
+            database,
+            collection,
+            &query,
+            sort,
+            || {
+                let transform = self.stages[..self.source_end]
+                    .iter()
+                    .rev()
+                    .find_map(|stage| {
+                        if let Stage::Transform(value) = stage {
+                            Some(value.clone())
+                        } else {
+                            None
+                        }
+                    });
+                crate::plan_trial::Output::Pipeline {
+                    transform,
+                    projection: self.source_projection.clone(),
+                    empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
+                    materialized: self.source_materialized,
+                }
+                .cache_fields()
+            },
+            hint,
+        )?;
+        if policy.active() {
+            // The initial pipeline parse precedes view and collection resolution.
+            // Replace its hinted scan before opening any executor or trial.
+            self.secondary_hint = false;
+            self.natural_hint = !policy.identifier();
+            self.hinted = hint.explicit() || !policy.identifier();
+            if !policy.identifier() {
+                self.source_bounds = None;
+                self.source_branches = None;
+                self.source_match_in_branches = false;
+                self.source_trial = None;
+                self.source_order = ScanOrder::Natural(false);
+            } else if hint.explicit() {
+                self.source_bounds = query.identifier_bounds()?.map(Arc::new);
+                self.source_order = if self.source_bounds.is_some() {
+                    ScanOrder::Identifier(false)
+                } else {
+                    ScanOrder::Natural(false)
+                };
+            }
+        }
+        let hint = policy.hint(hint);
         let index = if self.secondary_hint {
             let Hint::Index(value) = hint else {
                 unreachable!()
@@ -366,10 +418,17 @@ impl Pipeline {
             && !query.trivially_false()
         {
             match sort {
-                Some(sort) => {
-                    tx.automatic_sort_index(database, collection, &query, sort, self.api_strict)?
+                Some(sort) => tx.automatic_sort_index(
+                    database,
+                    collection,
+                    &query,
+                    sort,
+                    self.api_strict,
+                    &policy,
+                )?,
+                None => {
+                    tx.automatic_read_index(database, collection, &query, self.api_strict, &policy)?
                 }
-                None => tx.automatic_read_index(database, collection, &query, self.api_strict)?,
             }
         } else {
             None

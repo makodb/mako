@@ -30,9 +30,22 @@ fn check_selection(fixtures: &str, expected_count: usize) {
             .read_transaction(&mut worker, |tx| {
                 let index = if let Ok(pattern) = fixture.get_document("sort") {
                     let sort = crate::sort::Sort::parse(pattern)?.unwrap();
-                    tx.automatic_sort_index("selection", &collection, &query, &sort, false)?
+                    tx.automatic_sort_index(
+                        "selection",
+                        &collection,
+                        &query,
+                        &sort,
+                        false,
+                        &Default::default(),
+                    )?
                 } else {
-                    tx.automatic_read_index("selection", &collection, &query, false)?
+                    tx.automatic_read_index(
+                        "selection",
+                        &collection,
+                        &query,
+                        false,
+                        &Default::default(),
+                    )?
                 };
                 if let Ok(expected) = fixture.get_i32("trial_candidates") {
                     let plans = query.secondary_read_trial_plans(index.as_ref().unwrap())?;

@@ -345,13 +345,19 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
         && command.keys().next().is_some_and(|name| {
             matches!(
                 name.as_str(),
-                Some("renameCollection") | Some("planCacheClear")
+                Some(
+                    "renameCollection"
+                        | "planCacheClear"
+                        | "planCacheListFilters"
+                        | "planCacheSetFilter"
+                        | "planCacheClearFilters"
+                )
             )
         })
     {
         let name = command.keys().next().unwrap();
-        let message = if name == "planCacheClear" {
-            "Provided apiStrict:true, but the command planCacheClear is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.".to_owned()
+        let message = if name != "renameCollection" {
+            format!("Provided apiStrict:true, but the command {name} is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.")
         } else {
             format!("{name} is not in API Version 1")
         };

@@ -580,6 +580,9 @@ impl<'a> Input<'a> {
                             | b"currentOp"
                             | b"killOp"
                             | b"planCacheClear"
+                            | b"planCacheSetFilter"
+                            | b"planCacheListFilters"
+                            | b"planCacheClearFilters"
                     )
                 ));
         let ordered_documents = if ordered.is_some()

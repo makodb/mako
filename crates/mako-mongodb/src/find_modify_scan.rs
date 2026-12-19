@@ -273,10 +273,23 @@ impl Prepared<'_> {
             )
             .before_execution());
         }
-        let natural = natural_sort.or(natural_hint);
+        let policy = tx.index_filter(
+            database,
+            collection,
+            &self.query,
+            self.sort.as_ref(),
+            || {
+                self.projection
+                    .as_ref()
+                    .map_or_else(Vec::new, Projection::cache_fields)
+            },
+            &self.request.hint,
+        )?;
+        let hint = policy.hint(&self.request.hint);
+        let natural = natural_sort.or(hint.natural_direction()?);
         let mut indexes = Vec::new();
-        if self.request.hint.secondary() {
-            let Hint::Index(value) = &self.request.hint else {
+        if hint.secondary() {
+            let Hint::Index(value) = hint else {
                 unreachable!()
             };
             if let Some(index) = tx
@@ -285,9 +298,9 @@ impl Prepared<'_> {
             {
                 indexes.push(index);
             }
-        } else if !self.request.hint.explicit()
+        } else if !hint.explicit()
             && natural.is_none()
-            && self.query.identifier_bounds()?.is_none()
+            && (!policy.identifier() || self.query.identifier_bounds()?.is_none())
         {
             if let Some(sort) = self.sort.as_ref() {
                 if let Some(index) = tx.automatic_sort_index(
@@ -296,11 +309,12 @@ impl Prepared<'_> {
                     &self.query,
                     sort,
                     self.request.strict,
+                    &policy,
                 )? {
                     indexes.push(index);
                 }
             } else {
-                for index in tx.ordered_read_indexes(database, collection)? {
+                for index in tx.filtered_read_indexes(database, collection, &policy)? {
                     if self
                         .query
                         .secondary_index_bounds(&index, 0)?
@@ -323,16 +337,14 @@ impl Prepared<'_> {
         if !indexes.is_empty() {
             self.select_secondary(tx, &indexes, &identity, &mut sorter, &mut selected)?;
         } else {
-            self.request
-                .hint
-                .validate_collection(true)
+            hint.validate_collection(true)
                 .map_err(|error| self.plan_error(error))?;
-            let bounds = if natural.is_none() {
+            let bounds = if policy.identifier() && natural.is_none() {
                 self.query.identifier_bounds()?
             } else {
                 None
             };
-            let mut branches = if natural.is_none() {
+            let mut branches = if policy.identifier() && natural.is_none() {
                 self.query.identifier_branches()?.map(|plans| {
                     crate::index_branches::Cursor::new(
                         plans,
@@ -345,7 +357,7 @@ impl Prepared<'_> {
             if self.query.uses_expression() {
                 self.query.prepare_expression_constants(bounds.is_some());
             }
-            let order = if natural.is_none() && (self.request.hint.index() || bounds.is_some()) {
+            let order = if natural.is_none() && (hint.index() || bounds.is_some()) {
                 ScanOrder::Identifier(false)
             } else {
                 ScanOrder::Natural(natural.unwrap_or(false))

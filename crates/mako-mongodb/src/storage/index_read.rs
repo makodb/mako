@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan_cache::filters::Policy;
 
 fn killed() -> Error {
     Error::new(
@@ -14,6 +15,15 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
     ) -> Result<Vec<crate::secondary_scan::Index>> {
+        self.filtered_read_indexes(database, collection, &Policy::default())
+    }
+
+    pub(crate) fn filtered_read_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+        policy: &Policy,
+    ) -> Result<Vec<crate::secondary_scan::Index>> {
         let Some(metadata) = self.lookup_collection(database, collection)? else {
             return Ok(Vec::new());
         };
@@ -22,6 +32,7 @@ impl DocumentTransaction<'_> {
             if entry.build.is_some()
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || entry.spec.contains_key("partialFilterExpression")
+                || !policy.secondary(&entry.spec)?
             {
                 continue;
             }
@@ -48,8 +59,9 @@ impl DocumentTransaction<'_> {
         collection: &str,
         query: &crate::query::Query,
         api_strict: bool,
+        policy: &Policy,
     ) -> Result<Option<crate::secondary_scan::Index>> {
-        if query.trivially_false() || query.identifier_bounds()?.is_some() {
+        if query.trivially_false() || policy.identifier() && query.identifier_bounds()?.is_some() {
             return Ok(None);
         }
         let Some(metadata) = self.lookup_collection(database, collection)? else {
@@ -60,6 +72,7 @@ impl DocumentTransaction<'_> {
             crate::session_cache::check_interrupt()?;
             if entry.build.is_some()
                 || entry.spec.get_bool("hidden").unwrap_or(false)
+                || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?
                 || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
             {
@@ -96,8 +109,10 @@ impl DocumentTransaction<'_> {
         query: &crate::query::Query,
         sort: &crate::sort::Sort,
         api_strict: bool,
+        policy: &Policy,
     ) -> Result<Option<crate::secondary_scan::Index>> {
-        if sort.sorts_identifier() || query.identifier_bounds()?.is_some() {
+        if policy.identifier() && (sort.sorts_identifier() || query.identifier_bounds()?.is_some())
+        {
             return Ok(None);
         }
         let Some(metadata) = self.lookup_collection(database, collection)? else {
@@ -108,6 +123,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             if entry.build.is_some()
                 || entry.spec.get_bool("hidden").unwrap_or(false)
+                || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?
                 || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
             {

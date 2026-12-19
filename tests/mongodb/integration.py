@@ -298,6 +298,7 @@ from validate_cases import validate_cases
 from catalog_stage_cases import catalog_stage_cases
 from index_stats_cases import index_stats_cases
 from plan_cache_stats_cases import plan_cache_stats_cases
+from plan_cache_filters_cases import plan_cache_filters_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1118,6 +1119,7 @@ def main():
                     catalog_stage_checks = catalog_stage_cases(addresses, client)
                     index_stats_checks = index_stats_cases(addresses, client)
                     plan_cache_stats_checks = plan_cache_stats_cases(addresses, client)
+                    plan_cache_filters_checks = plan_cache_filters_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2106,6 +2108,7 @@ def main():
                               "python_catalog_stage_cases": catalog_stage_checks,
                               "python_index_stats_cases": index_stats_checks,
                               "python_plan_cache_stats_cases": plan_cache_stats_checks,
+                              "python_plan_cache_filters_cases": plan_cache_filters_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

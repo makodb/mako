@@ -3312,16 +3312,64 @@
       ]
     },
     "planCacheClearFilters": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancacheclearfilters/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/planCacheClearFilters/",
+      "evidence": [
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/plan_cache_filters.hex",
+        "tests/mongodb/plan_cache_filters_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Partial coverage of query canonicalization, projections, nonbinary collations, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
+        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work."
+      ]
     },
     "planCacheListFilters": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancachelistfilters/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/planCacheListFilters/",
+      "evidence": [
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/plan_cache_filters.hex",
+        "tests/mongodb/plan_cache_filters_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Partial coverage of query canonicalization, projections, nonbinary collations, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
+        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work."
+      ]
     },
     "planCacheSetFilter": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancachesetfilter/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/planCacheSetFilter/",
+      "evidence": [
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/plan_cache_filters.hex",
+        "tests/mongodb/plan_cache_filters_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Partial coverage of query canonicalization, projections, nonbinary collations, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
+        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work."
+      ]
     },
     "profile": {
       "status": "pending",

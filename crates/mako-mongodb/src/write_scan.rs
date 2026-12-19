@@ -68,6 +68,8 @@ impl Cursor {
             // Optimizing a cloned query can rebuild private set/lookup caches.
             // Query execution reparses these operators without those caches.
             query.clear_expression_caches();
+            let policy = tx.index_filter(database, collection, &query, None, Vec::new, hint)?;
+            let hint = policy.hint(hint);
             let natural = hint.natural_direction()?;
             let mut indexes = Vec::new();
             if let Hint::Index(value) = hint {
@@ -78,8 +80,10 @@ impl Cursor {
                         indexes.push(index);
                     }
                 }
-            } else if !hint.explicit() && query.identifier_bounds()?.is_none() {
-                for index in tx.ordered_read_indexes(database, collection)? {
+            } else if !hint.explicit()
+                && (!policy.identifier() || query.identifier_bounds()?.is_none())
+            {
+                for index in tx.filtered_read_indexes(database, collection, &policy)? {
                     if !(strict && index.spec.get_bool("sparse").unwrap_or(false))
                         && query.secondary_index_bounds(&index, 0)?.bounds.is_some()
                     {
@@ -89,12 +93,12 @@ impl Cursor {
             }
             plan = if indexes.is_empty() {
                 hint.validate_collection(true)?;
-                let bounds = if natural.is_none() {
+                let bounds = if policy.identifier() && natural.is_none() {
                     query.identifier_bounds()?
                 } else {
                     None
                 };
-                let branches = if natural.is_none() {
+                let branches = if policy.identifier() && natural.is_none() {
                     query.identifier_branches()?
                 } else {
                     None

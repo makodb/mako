@@ -5,6 +5,7 @@ use bson::FieldPath;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, MutexGuard};
 
+pub(crate) mod filters;
 pub(crate) mod stats;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -75,7 +76,9 @@ pub(crate) struct Namespace {
 }
 
 pub(crate) enum Invalidation {
+    Command(Box<filters::Change>),
     Database(String),
+    Drop(String, String),
     Collection(String, String),
     Rename(String, String, String),
 }
@@ -86,9 +89,11 @@ pub(crate) struct Plan {
     pub works: usize,
 }
 
+#[derive(Clone)]
 struct Entry {
     plan: Plan,
     active: bool,
+    filtered: bool,
     touched: u64,
     info: Arc<stats::Info>,
 }
@@ -97,7 +102,7 @@ pub(crate) struct Cache {
     collections: HashMap<Namespace, HashMap<Key, Entry>>,
     sequence: u64,
     capacity: usize,
-    epoch: Arc<()>,
+    epoch: Arc<filters::Snapshot>,
 }
 
 impl Default for Cache {
@@ -106,13 +111,13 @@ impl Default for Cache {
             collections: HashMap::new(),
             sequence: 0,
             capacity: 5000,
-            epoch: Arc::new(()),
+            epoch: Arc::default(),
         }
     }
 }
 
 impl Cache {
-    pub fn epoch(&self) -> Arc<()> {
+    pub fn epoch(&self) -> Arc<filters::Snapshot> {
         Arc::clone(&self.epoch)
     }
     fn tick(&mut self) -> u64 {
@@ -140,6 +145,10 @@ impl Cache {
         info: Arc<stats::Info>,
     ) {
         let touched = self.tick();
+        let filtered = self
+            .epoch
+            .get(&namespace)
+            .is_some_and(|filters| filters.contains(&key));
         let entries = self.collections.entry(namespace).or_default();
         if let Some(entry) = entries.get_mut(&key) {
             entry.touched = touched;
@@ -173,6 +182,7 @@ impl Cache {
             Entry {
                 plan,
                 active: false,
+                filtered,
                 touched,
                 info,
             },
@@ -190,7 +200,7 @@ impl Cache {
     }
 
     pub fn clear(&mut self, namespace: &Namespace, key: Option<&Key>) {
-        self.epoch = Arc::new(());
+        self.epoch = Arc::new((*self.epoch).clone());
         let Some(key) = key else {
             self.collections.remove(namespace);
             return;
@@ -211,13 +221,25 @@ impl Cache {
     }
 
     pub fn invalidate(&mut self, change: &Invalidation) {
-        self.epoch = Arc::new(());
+        if let Invalidation::Command(command) = change {
+            command.apply(self);
+            return;
+        }
+        self.epoch = Arc::new((*self.epoch).clone());
+        Self::invalidate_namespaces(&mut self.collections, change);
+        // Building, dropping or hiding an index invalidates the plans, but
+        // leaves the allowed names and key patterns on this collection.
+        if !matches!(change, Invalidation::Collection(..)) {
+            Self::invalidate_namespaces(Arc::make_mut(&mut self.epoch), change);
+        }
+    }
+
+    fn invalidate_namespaces<T>(items: &mut HashMap<Namespace, T>, change: &Invalidation) {
         if let Invalidation::Rename(database, source, target) = change {
-            self.collections.retain(|namespace, _| {
+            items.retain(|namespace, _| {
                 namespace.database != *database || namespace.collection != *target
             });
-            let sources: Vec<_> = self
-                .collections
+            let sources: Vec<_> = items
                 .keys()
                 .filter(|namespace| {
                     namespace.database == *database && namespace.collection == *source
@@ -225,8 +247,8 @@ impl Cache {
                 .cloned()
                 .collect();
             for namespace in sources {
-                let entries = self.collections.remove(&namespace).unwrap();
-                self.collections.insert(
+                let entries = items.remove(&namespace).unwrap();
+                items.insert(
                     Namespace {
                         collection: target.clone(),
                         ..namespace
@@ -236,12 +258,13 @@ impl Cache {
             }
             return;
         }
-        self.collections.retain(|namespace, _| match change {
+        items.retain(|namespace, _| match change {
             Invalidation::Database(database) => namespace.database != *database,
-            Invalidation::Collection(database, collection) => {
+            Invalidation::Collection(database, collection)
+            | Invalidation::Drop(database, collection) => {
                 namespace.database != *database || namespace.collection != *collection
             }
-            Invalidation::Rename(..) => unreachable!(),
+            Invalidation::Rename(..) | Invalidation::Command(..) => unreachable!(),
         });
     }
 }
@@ -251,11 +274,11 @@ impl Cache {
 /// for that transaction; its query can still finish from its native snapshot.
 pub(crate) struct Access<'a> {
     cache: MutexGuard<'a, Cache>,
-    epoch: Arc<()>,
+    epoch: Arc<filters::Snapshot>,
 }
 
 impl<'a> Access<'a> {
-    pub fn new(cache: MutexGuard<'a, Cache>, epoch: Arc<()>) -> Self {
+    pub fn new(cache: MutexGuard<'a, Cache>, epoch: Arc<filters::Snapshot>) -> Self {
         Self { cache, epoch }
     }
 
@@ -290,13 +313,6 @@ impl<'a> Access<'a> {
     pub fn deactivate(&mut self, namespace: &Namespace, key: &Key) {
         if self.current() {
             self.cache.deactivate(namespace, key);
-        }
-    }
-
-    pub fn clear(&mut self, namespace: &Namespace, key: Option<&Key>) {
-        if self.current() {
-            self.cache.clear(namespace, key);
-            self.epoch = self.cache.epoch();
         }
     }
 }

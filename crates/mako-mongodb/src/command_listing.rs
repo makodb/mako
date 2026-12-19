@@ -48,6 +48,9 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         catalog.insert("listIndexes", doc! {"help": "list indexes for a collection", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("ping", doc! {"help": "a way to check that the server is alive. responds immediately even if server is in a db lock.", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("planCacheClear", doc! {"help": "Drops one or all plan cache entries in a collection.", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": [], "deprecatedApiVersions": []});
+        for name in ["planCacheClearFilters", "planCacheListFilters", "planCacheSetFilter"] {
+            catalog.insert(name, doc! {"help": crate::plan_cache::filters::help(name), "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "secondaryOverrideOk": true, "apiVersions": [], "deprecatedApiVersions": []});
+        }
         catalog.insert("refreshSessions", doc! {"help": "renew a set of logical sessions", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("renameCollection", doc! {"help": " example: { renameCollection: foo.a, to: bar.b }", "requiresAuth": true, "secondaryOk": false, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("setParameter", doc! {"help": crate::parameters::help("setParameter"), "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});

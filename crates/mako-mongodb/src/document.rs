@@ -796,6 +796,9 @@ impl Context {
                 | "createIndexes"
                 | "dropIndexes"
                 | "planCacheClear"
+                | "planCacheClearFilters"
+                | "planCacheListFilters"
+                | "planCacheSetFilter"
                 | "drop"
                 | "dropDatabase"
                 | "renameCollection"
@@ -806,10 +809,15 @@ impl Context {
             name,
             "find" | "aggregate" | "count" | "distinct" | "getMore"
         );
-        let legacy_read = matches!(
+        let cache_command = matches!(
             name,
-            "planCacheClear" | "filemd5" | "dbHash" | "dbhash" | "validate"
+            "planCacheClear"
+                | "planCacheClearFilters"
+                | "planCacheListFilters"
+                | "planCacheSetFilter"
         );
+        let legacy_read =
+            cache_command || matches!(name, "filemd5" | "dbHash" | "dbhash" | "validate");
         let prepared_metadata = collection_read || legacy_read || name == "validateDBMetadata";
         let prepared = if prepared_metadata {
             let parse = || {
@@ -854,7 +862,7 @@ impl Context {
         }
         let help = if matches!(name, "distinct" | "findAndModify" | "findandmodify") {
             crate::distinct::help_requested(command)
-        } else if matches!(name, "planCacheClear" | "count") {
+        } else if cache_command || name == "count" {
             crate::plan_cache_clear::help_requested(command)
         } else {
             Ok(false)
@@ -877,7 +885,7 @@ impl Context {
                 | "create" | "collMod" | "drop" | "dropDatabase") {
                 session.validate(name)?;
             }
-            if name == "planCacheClear" {
+            if cache_command {
                 crate::plan_cache_clear::validate_namespace_prefix(command)?;
             }
             if help {
@@ -886,6 +894,10 @@ impl Context {
                 }
                 if name == "distinct" {
                     return Ok(doc! {"help": "help for: distinct { distinct : 'collection name' , key : 'a.b' , query : {} }", "ok": 1.0});
+                }
+                if cache_command && name != "planCacheClear" {
+                    let message = crate::plan_cache::filters::help(name);
+                    return Ok(doc! { "help": format!("help for: {name} {message}"), "ok": 1.0 });
                 }
                 let help = if name == "count" {
                     "help for: count count objects in collection"
@@ -1029,7 +1041,10 @@ impl Context {
                     )
                 })?
             }
-            "planCacheClear" => self.clear_plan_cache(command, raw),
+            "planCacheClear"
+            | "planCacheClearFilters"
+            | "planCacheListFilters"
+            | "planCacheSetFilter" => self.plan_cache_command(name, command, raw),
             "drop" => self.drop_collection(command),
             "dropDatabase" => self.drop_database(command),
             "renameCollection" => self.rename_collection(command),
@@ -1124,8 +1139,13 @@ impl Context {
         Ok(doc! {"n": count, "ok": if is_view {Bson::Int32(1)} else {Bson::Double(1.0)}})
     }
 
-    fn clear_plan_cache(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
-        use crate::plan_cache_clear::{Request, Selection};
+    fn plan_cache_command(
+        &mut self,
+        name: &str,
+        command: &Document,
+        raw: Option<&[u8]>,
+    ) -> Result<Document> {
+        use crate::plan_cache_clear::Request;
         let request = Request::parse(command, raw)?;
         crate::operation::set_deadline(request.deadline);
         crate::session_cache::check_interrupt()?;
@@ -1136,21 +1156,9 @@ impl Context {
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .for_query();
         self.engine.store.transaction(&mut self.worker, |tx| {
-            let Some(namespace) = tx.plan_cache_namespace(request.database, request.collection)?
-            else {
-                return Ok(());
-            };
-            // Collection lookup precedes shape parsing. The gate serializes
-            // catalog changes; the cache epoch prevents old reads repopulating it.
-            let selection = Selection::parse(command, &context)?;
-            crate::session_cache::check_interrupt()?;
-            match selection {
-                Selection::All => tx.plan_cache()?.clear(&namespace, None),
-                Selection::Shape(key) => tx.plan_cache()?.clear(&namespace, Some(&key)),
-            }
-            Ok(())
-        })?;
-        Ok(doc! { "ok": 1.0 })
+            let namespace = tx.plan_cache_namespace(request.database, request.collection)?;
+            crate::plan_cache::filters::execute(tx, name, command, namespace, &context)
+        })
     }
 
     fn drop_database(&mut self, command: &Document) -> Result<Document> {
@@ -2212,9 +2220,7 @@ impl Context {
                 "$natural hint and sort must use the same direction",
             ));
         }
-        let direction = natural_sort.or(natural_hint);
-        let reverse = direction.unwrap_or(false);
-        let disable_point = direction.is_some() || hint.explicit();
+        let disable_point = natural_sort.is_some() || hint.explicit();
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let mut query = Query::parse_unoptimized(filter, &context)?;
         // Empty membership selects EOF before sort validation. Folding a
@@ -2250,245 +2256,263 @@ impl Context {
         if let Some(field) = view_option {
             return Err(crate::ddl_request::unknown("FindCommandRequest", field));
         }
-        // The reference's literal _id fast path does not evaluate a sort.
-        // Explicit $eq and a nonzero skip still use the ordinary sort plan.
-        let literal_id = filter.get("_id").is_some_and(
+        let (cursor, explanation, batch, more) =
+            self.engine.store.read_transaction(&mut self.worker, |tx| {
+                let policy = tx.index_filter(
+                    database,
+                    collection,
+                    &query,
+                    sort.as_ref(),
+                    || projection.cache_fields(),
+                    &hint,
+                )?;
+                let hint = policy.hint(&hint);
+                let direction = natural_sort.or(hint.natural_direction()?);
+                let reverse = direction.unwrap_or(false);
+                let disable_point = disable_point || !policy.identifier();
+                // The reference's literal _id fast path does not evaluate a sort.
+                // Explicit $eq and a nonzero skip still use the ordinary sort plan.
+                let literal_id = filter.get("_id").is_some_and(
             |value| !matches!(value, Bson::Document(document) if document.contains_key("$eq")),
         );
-        let sort = if !disable_point
-            && skip == 0
-            && filter.len() == 1
-            && literal_id
-            && query.fast_point_id().is_some()
-        {
-            None
-        } else {
-            sort
-        };
-        let secondary = hint.secondary();
-        let index_sort =
-            !secondary && direction.is_none() && sort.as_ref().is_some_and(Sort::sorts_identifier);
-        let trial =
-            if !secondary && !plan_eof && direction.is_none() && (sort.is_none() || index_sort) {
-                query.identifier_trials()?
-            } else {
-                None
-            };
-        let trial_reverse = index_sort.then(|| !sort.as_ref().unwrap().fields[0].1);
-        let branches = if !secondary && direction.is_none() {
-            query.identifier_branches()?.map(|branches| {
-                let order = if index_sort {
-                    crate::index_branches::Order::Sorted(!sort.as_ref().unwrap().fields[0].1)
+                let sort = if !disable_point
+                    && skip == 0
+                    && filter.len() == 1
+                    && literal_id
+                    && query.fast_point_id().is_some()
+                {
+                    None
                 } else {
-                    crate::index_branches::Order::Sequential
+                    sort
                 };
-                crate::index_branches::Cursor::new(branches, order)
-            })
-        } else {
-            None
-        };
-        let bounds = if !secondary && direction.is_none() {
-            query.identifier_bounds()?.map(Arc::new)
-        } else {
-            None
-        };
-        let order = if index_sort {
-            ScanOrder::Identifier(
-                !sort.as_ref().unwrap().fields[0].1
-                    && !(explain.is_some()
-                        && bounds.as_ref().is_some_and(|bounds| bounds.is_point())),
-            )
-        } else if hint.index() || bounds.is_some() {
-            ScanOrder::Identifier(false)
-        } else {
-            ScanOrder::Natural(reverse)
-        };
-        // EOF and literal identifier plans do not clone expression trees.
-        // Other plans serialize them only after resolving an existing source.
-        let literal_point = !disable_point
-            && skip == 0
-            && filter.len() == 1
-            && literal_id
-            && query.fast_point_id().is_some();
-        let serialization_error = if plan_eof || literal_point {
-            None
-        } else {
-            query
-                .validate_expression_serialization()
-                .and_then(|_| projection.validate_serialization(false))
-                .err()
-        };
-        if !secondary {
-            query.prepare_expression_constants(bounds.is_some());
-        }
-        let sort = sort.filter(|_| !index_sort);
-        // An explained sorted/skipped point uses the identifier scan that its
-        // FETCH/IXSCAN plan describes. It must consume a row before skipping.
-        let disable_point = disable_point || explain.is_some() && (skip != 0 || index_sort);
-        let cache_key = if explain.is_none() && trial.is_some() && !hint.explicit() {
-            Some(crate::plan_cache::Key::new(
-                &query,
-                projection.cache_fields(),
-                trial_reverse,
-                command.get_bool("apiStrict").unwrap_or(false),
-            )?)
-        } else {
-            None
-        };
-        let mut cursor = Cursor {
-            diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
-            database: database.into(),
-            collection: collection.into(),
-            api: command::ApiParameters::from_validated(command),
-            session: crate::session::Metadata::parse(command)?.id,
-            generation: None,
-            source: if secondary {
-                CursorSource::Secondary(Box::new(crate::secondary_scan::Cursor::new(
-                    query, projection, sort, allow_disk, plan_eof,
-                )))
-            } else if let Some(plans) = trial {
-                CursorSource::Trial(Box::new(
-                    crate::plan_trial::Executor::new(
-                        plans,
-                        trial_reverse,
-                        query,
-                        projection,
-                        skip,
-                        limit,
-                    )
-                    .with_cache(cache_key),
-                ))
-            } else {
-                CursorSource::Data {
-                    query,
-                    projection: Box::new(projection),
-                    after: None,
-                    pending: None,
-                    sort: sort.map(Box::new),
-                    allow_disk,
-                    order,
-                    bounds,
-                    branches,
-                    plan_eof,
-                    disable_point,
-                }
-            },
-            remaining: (limit > 0).then_some(limit),
-            skip,
-            remaining_time: None,
-            touched: Instant::now(),
-        };
-        let mut explanation = None;
-        let (batch, more) = self
-            .engine
-            .store
-            .read_transaction(&mut self.worker, |tx| {
-                cursor.generation = tx.collection_generation(database, collection)?;
-                // Identifier ordering is already encoded in the data scan.
-                // Its removed sort must not look like an unsorted request.
-                if !hint.explicit() && direction.is_none() && !plan_eof && !index_sort {
-                    if let CursorSource::Data {
-                        query,
-                        projection,
-                        sort,
-                        allow_disk,
-                        bounds: None,
-                        ..
-                    } = &cursor.source
-                    {
-                        let api_strict = command.get_bool("apiStrict").unwrap_or(false);
-                        let index = match sort {
-                            Some(sort) => tx.automatic_sort_index(
-                                database, collection, query, sort, api_strict,
-                            )?,
-                            None => {
-                                tx.automatic_read_index(database, collection, query, api_strict)?
-                            }
+                let secondary = hint.secondary();
+                let primary = !secondary && policy.identifier() && direction.is_none();
+                let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
+                let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
+                    query.identifier_trials()?
+                } else {
+                    None
+                };
+                let trial_reverse = index_sort.then(|| !sort.as_ref().unwrap().fields[0].1);
+                let branches = if primary {
+                    query.identifier_branches()?.map(|branches| {
+                        let order = if index_sort {
+                            crate::index_branches::Order::Sorted(
+                                !sort.as_ref().unwrap().fields[0].1,
+                            )
+                        } else {
+                            crate::index_branches::Order::Sequential
                         };
-                        if let Some(index) = index {
-                            let mut source = crate::secondary_scan::Cursor::new(
-                                query.clone(),
-                                (**projection).clone(),
-                                sort.as_deref().cloned(),
-                                *allow_disk,
-                                false,
-                            );
-                            source.resolve_automatic_index(
-                                index,
+                        crate::index_branches::Cursor::new(branches, order)
+                    })
+                } else {
+                    None
+                };
+                let bounds = if primary {
+                    query.identifier_bounds()?.map(Arc::new)
+                } else {
+                    None
+                };
+                let order = if index_sort {
+                    ScanOrder::Identifier(
+                        !sort.as_ref().unwrap().fields[0].1
+                            && !(explain.is_some()
+                                && bounds.as_ref().is_some_and(|bounds| bounds.is_point())),
+                    )
+                } else if hint.index() || bounds.is_some() {
+                    ScanOrder::Identifier(false)
+                } else {
+                    ScanOrder::Natural(reverse)
+                };
+                // EOF and literal identifier plans do not clone expression trees.
+                // Other plans serialize them only after resolving an existing source.
+                let literal_point = !disable_point
+                    && skip == 0
+                    && filter.len() == 1
+                    && literal_id
+                    && query.fast_point_id().is_some();
+                let serialization_error = if plan_eof || literal_point {
+                    None
+                } else {
+                    query
+                        .validate_expression_serialization()
+                        .and_then(|_| projection.validate_serialization(false))
+                        .err()
+                };
+                if !secondary {
+                    query.prepare_expression_constants(bounds.is_some());
+                }
+                let sort = sort.filter(|_| !index_sort);
+                // An explained sorted/skipped point uses the identifier scan that its
+                // FETCH/IXSCAN plan describes. It must consume a row before skipping.
+                let disable_point = disable_point || explain.is_some() && (skip != 0 || index_sort);
+                let cache_key = if explain.is_none() && trial.is_some() && !hint.explicit() {
+                    Some(crate::plan_cache::Key::new(
+                        &query,
+                        projection.cache_fields(),
+                        trial_reverse,
+                        command.get_bool("apiStrict").unwrap_or(false),
+                    )?)
+                } else {
+                    None
+                };
+                let mut cursor = Cursor {
+                    diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
+                    database: database.into(),
+                    collection: collection.into(),
+                    api: command::ApiParameters::from_validated(command),
+                    session: crate::session::Metadata::parse(command)?.id,
+                    generation: None,
+                    source: if secondary {
+                        CursorSource::Secondary(Box::new(crate::secondary_scan::Cursor::new(
+                            query, projection, sort, allow_disk, plan_eof,
+                        )))
+                    } else if let Some(plans) = trial {
+                        CursorSource::Trial(Box::new(
+                            crate::plan_trial::Executor::new(
+                                plans,
+                                trial_reverse,
+                                query,
+                                projection,
+                                skip,
+                                limit,
+                            )
+                            .with_cache(cache_key),
+                        ))
+                    } else {
+                        CursorSource::Data {
+                            query,
+                            projection: Box::new(projection),
+                            after: None,
+                            pending: None,
+                            sort: sort.map(Box::new),
+                            allow_disk,
+                            order,
+                            bounds,
+                            branches,
+                            plan_eof,
+                            disable_point,
+                        }
+                    },
+                    remaining: (limit > 0).then_some(limit),
+                    skip,
+                    remaining_time: None,
+                    touched: Instant::now(),
+                };
+                let mut explanation = None;
+                let (batch, more) = (|| {
+                    cursor.generation = tx.collection_generation(database, collection)?;
+                    // Identifier ordering is already encoded in the data scan.
+                    // Its removed sort must not look like an unsorted request.
+                    if !hint.explicit() && direction.is_none() && !plan_eof && !index_sort {
+                        if let CursorSource::Data {
+                            query,
+                            projection,
+                            sort,
+                            allow_disk,
+                            bounds: None,
+                            ..
+                        } = &cursor.source
+                        {
+                            let api_strict = command.get_bool("apiStrict").unwrap_or(false);
+                            let index = match sort {
+                                Some(sort) => tx.automatic_sort_index(
+                                    database, collection, query, sort, api_strict, &policy,
+                                )?,
+                                None => tx.automatic_read_index(
+                                    database, collection, query, api_strict, &policy,
+                                )?,
+                            };
+                            if let Some(index) = index {
+                                let mut source = crate::secondary_scan::Cursor::new(
+                                    query.clone(),
+                                    (**projection).clone(),
+                                    sort.as_deref().cloned(),
+                                    *allow_disk,
+                                    false,
+                                );
+                                source.resolve_automatic_index(
+                                    index,
+                                    command.get_bool("apiStrict").unwrap_or(false),
+                                )?;
+                                cursor.source = CursorSource::Secondary(Box::new(source));
+                            }
+                        }
+                    }
+                    if let CursorSource::Secondary(source) = &mut cursor.source {
+                        if secondary {
+                            source.resolve(
+                                tx,
+                                database,
+                                collection,
+                                hint,
                                 command.get_bool("apiStrict").unwrap_or(false),
                             )?;
-                            cursor.source = CursorSource::Secondary(Box::new(source));
+                        }
+                    } else {
+                        hint.validate_collection(cursor.generation.is_some())?;
+                    }
+                    if cursor.generation.is_some() {
+                        if let Some(error) = &serialization_error {
+                            return Err(error.clone());
                         }
                     }
-                }
-                if let CursorSource::Secondary(source) = &mut cursor.source {
-                    if secondary {
-                        source.resolve(
-                            tx,
-                            database,
-                            collection,
-                            &hint,
-                            command.get_bool("apiStrict").unwrap_or(false),
-                        )?;
-                    }
-                } else {
-                    hint.validate_collection(cursor.generation.is_some())?;
-                }
-                if cursor.generation.is_some() {
-                    if let Some(error) = &serialization_error {
-                        return Err(error.clone());
-                    }
-                }
-                if let Some(request) = explain {
-                    explanation = Some(cursor.explain(tx, request)?);
-                    Ok((Vec::new(), false))
-                } else {
-                    // A cursor counts once when the plan opens, including
-                    // batchSize zero, and only for its selected access path.
-                    if let Some(generation) = cursor.generation {
-                        let index = match &cursor.source {
-                            CursorSource::Secondary(source) => source.index_for_stats(),
-                            CursorSource::Trial(_) => Some(generation),
-                            CursorSource::Data {
-                                order,
-                                branches,
-                                plan_eof: false,
-                                ..
-                            } if matches!(order, ScanOrder::Identifier(_))
-                                || branches.is_some()
-                                || literal_point =>
-                            {
-                                Some(generation)
+                    if let Some(request) = explain {
+                        let mut response = cursor.explain(tx, request)?;
+                        if let Ok(planner) = response.get_document_mut("queryPlanner") {
+                            planner.insert("indexFilterSet", policy.active());
+                        }
+                        explanation = Some(response);
+                        Ok((Vec::new(), false))
+                    } else {
+                        // A cursor counts once when the plan opens, including
+                        // batchSize zero, and only for its selected access path.
+                        if let Some(generation) = cursor.generation {
+                            let index = match &cursor.source {
+                                CursorSource::Secondary(source) => source.index_for_stats(),
+                                CursorSource::Trial(_) => Some(generation),
+                                CursorSource::Data {
+                                    order,
+                                    branches,
+                                    plan_eof: false,
+                                    ..
+                                } if matches!(order, ScanOrder::Identifier(_))
+                                    || branches.is_some()
+                                    || literal_point =>
+                                {
+                                    Some(generation)
+                                }
+                                _ => None,
+                            };
+                            if let Some(id) = index {
+                                tx.index_access(database, id);
                             }
-                            _ => None,
-                        };
-                        if let Some(id) = index {
-                            tx.index_access(database, id);
                         }
+                        cursor.data_page(tx, batch_size, true)
                     }
-                    cursor.data_page(tx, batch_size, true)
-                }
-            })
-            .map_err(|error| {
-                error.with_plan_context(|| {
-                    crate::query::PlanContext {
-                        batch_size: command
-                            .get("batchSize")
-                            .filter(|value| !matches!(value, Bson::Null | Bson::Undefined))
-                            .map(|_| batch_size),
-                        limit: (limit != 0).then_some(limit as u64),
-                        skip: skip as u64,
-                        sort: sort_spec,
-                        projection: Some(crate::query::ProjectionSpec::Bson(projection_spec)),
-                        collation: collation.filter(|spec| !spec.is_empty()),
-                        ..crate::query::PlanContext::new(
-                            database,
-                            collection,
-                            cursor.diagnostic_query(),
-                        )
-                    }
-                    .format()
-                })
+                })()
+                .map_err(|error| {
+                    error.with_plan_context(|| {
+                        crate::query::PlanContext {
+                            batch_size: command
+                                .get("batchSize")
+                                .filter(|value| !matches!(value, Bson::Null | Bson::Undefined))
+                                .map(|_| batch_size),
+                            limit: (limit != 0).then_some(limit as u64),
+                            skip: skip as u64,
+                            sort: sort_spec,
+                            projection: Some(crate::query::ProjectionSpec::Bson(projection_spec)),
+                            collation: collation.filter(|spec| !spec.is_empty()),
+                            ..crate::query::PlanContext::new(
+                                database,
+                                collection,
+                                cursor.diagnostic_query(),
+                            )
+                        }
+                        .format()
+                    })
+                })?;
+                Ok((cursor, explanation, batch, more))
             })?;
         if let Some(explanation) = explanation {
             return Ok(explanation);

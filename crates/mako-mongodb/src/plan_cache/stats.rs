@@ -77,7 +77,7 @@ impl Info {
         })
     }
 
-    fn row(&self, active: bool, plan: Plan, host: &str) -> Result<Document> {
+    fn row(&self, active: bool, plan: Plan, host: &str, filtered: bool) -> Result<Document> {
         let shape = format!("{:08X}", self.shape);
         let mut row = doc! {
             "version":"1","queryHash":&shape,"planCacheShapeHash":&shape,
@@ -88,7 +88,7 @@ impl Info {
             row.extend(crate::codec::decode(&details.0)?);
         }
         row.extend(
-            doc! {"indexFilterSet":false,"estimatedSizeBytes":self.estimate,
+            doc! {"indexFilterSet":filtered,"estimatedSizeBytes":self.estimate,
             "solutionHash":hash((self.key,plan.index)) as i64,"host":host},
         );
         Ok(row)
@@ -96,7 +96,7 @@ impl Info {
 }
 
 impl Access<'_> {
-    fn entries(&self, namespace: &super::Namespace) -> Vec<(bool, Plan, Arc<Info>)> {
+    fn entries(&self, namespace: &super::Namespace) -> Vec<Entry> {
         if !self.current() {
             return Vec::new();
         }
@@ -105,7 +105,7 @@ impl Access<'_> {
             .get(namespace)
             .into_iter()
             .flat_map(|entries| entries.values())
-            .map(|entry| (entry.active, entry.plan, Arc::clone(&entry.info)))
+            .cloned()
             .collect()
     }
 }
@@ -128,9 +128,14 @@ pub(crate) fn snapshot(
     // Do not hold the cache mutex during file I/O or BSON encoding.
     let entries = tx.plan_cache()?.entries(&namespace);
     let mut writer = SnapshotWriter::new()?;
-    for (active, plan, info) in entries {
+    for entry in entries {
         crate::session_cache::check_interrupt()?;
-        writer.push(&info.row(active, plan, operation.host())?)?;
+        writer.push(&entry.info.row(
+            entry.active,
+            entry.plan,
+            operation.host(),
+            entry.filtered,
+        )?)?;
     }
     writer.finish()
 }
@@ -327,8 +332,8 @@ mod tests {
             &key,
             Some(doc! {"createdFromQuery":{"query":{"k":"x".repeat(ENTRY_BYTES)}}}),
         );
-        let compact = compact.row(true, plan, "localhost").unwrap();
-        let large = large.row(true, plan, "localhost").unwrap();
+        let compact = compact.row(true, plan, "localhost", false).unwrap();
+        let large = large.row(true, plan, "localhost", false).unwrap();
         assert!(compact.contains_key("createdFromQuery"));
         assert!(!large.contains_key("createdFromQuery"));
         for name in [

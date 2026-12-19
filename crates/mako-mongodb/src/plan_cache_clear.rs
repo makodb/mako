@@ -31,7 +31,7 @@ pub(crate) fn validate_namespace_prefix(command: &Document) -> Result<()> {
         .and_then(Bson::as_string_bytes)
         .expect("generic metadata parser validated the database");
     crate::request_metadata::validate_database(database)?;
-    let collection = match command.get("planCacheClear") {
+    let collection = match command.values().next() {
         Some(Bson::String(value) | Bson::Symbol(value)) => value.as_bytes(),
         Some(Bson::RawString(value)) => value.as_slice(),
         _ => return Ok(()),
@@ -62,7 +62,12 @@ impl<'a> Request<'a> {
         // Generic metadata, routing and session attachment precede this parser.
         crate::command::validate_database_field(command)?;
         let deadline = crate::read_metadata::deadline(command)?;
-        crate::read_metadata::local_concern(command, "planCacheClear", raw)?;
+        let name = command
+            .keys()
+            .next()
+            .and_then(|name| name.as_str())
+            .unwrap();
+        crate::read_metadata::local_concern(command, name, raw)?;
         if command.contains_key("writeConcern") {
             return Err(Error::new(
                 72,
@@ -70,11 +75,18 @@ impl<'a> Request<'a> {
                 "Command does not support writeConcern",
             ));
         }
-        let collection = match command.get("planCacheClear") {
+        let collection = match command.get(name) {
             Some(Bson::String(name) | Bson::Symbol(name))
                 if !name.is_empty() && !name.starts_with('.') && !name.contains('\0') =>
             {
                 name
+            }
+            Some(Bson::Binary(value)) if value.subtype == bson::spec::BinarySubtype::Uuid => {
+                return Err(Error::new(
+                    73,
+                    "InvalidNamespace",
+                    "Collection name must be provided. UUID is not valid in this context",
+                ))
             }
             Some(value) if !matches!(value, Bson::String(_) | Bson::Symbol(_)) => {
                 return Err(Error::new(
@@ -134,7 +146,8 @@ impl Selection {
                     "optional field collation cannot be an empty object",
                 ));
             }
-            crate::collation::binary(&collation)?;
+            crate::collation::binary(&collation)
+                .map_err(|e| e.with_context("unable to parse collation"))?;
         }
         let mut query = Query::parse_unoptimized(&filter, context)?;
         let mut projection = Projection::parse_unoptimized(&projection_spec, context)?;
@@ -172,7 +185,7 @@ impl Selection {
     }
 }
 
-fn object(command: &Document, field: &str) -> Result<Document> {
+pub(crate) fn object(command: &Document, field: &str) -> Result<Document> {
     match command.get(field) {
         None => Ok(Document::new()),
         Some(Bson::Document(value)) => Ok(value.clone()),
@@ -183,7 +196,11 @@ fn object(command: &Document, field: &str) -> Result<Document> {
             .collect()),
         _ => Err(Error::bad_value(format!(
             "{}field {field} must be an object",
-            if field == "query" { "required " } else { "" }
+            if field == "query" {
+                "required "
+            } else {
+                "optional "
+            }
         ))),
     }
 }

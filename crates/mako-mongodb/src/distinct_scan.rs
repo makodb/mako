@@ -32,14 +32,23 @@ impl Request<'_> {
         collection: &str,
         values: &mut Values,
     ) -> Result<()> {
-        let index = if self.hint.secondary() {
-            let Hint::Index(value) = &self.hint else {
+        let policy = tx.index_filter(
+            database,
+            collection,
+            &self.query,
+            None,
+            Vec::new,
+            &self.hint,
+        )?;
+        let hint = policy.hint(&self.hint);
+        let index = if hint.secondary() {
+            let Hint::Index(value) = hint else {
                 unreachable!()
             };
             tx.resolve_secondary_hint(database, collection, value, false)
                 .map_err(|error| self.plan_error(error, database, collection))?
-        } else if !self.hint.explicit() {
-            let mut indexes = tx.ordered_read_indexes(database, collection)?;
+        } else if !hint.explicit() {
+            let mut indexes = tx.filtered_read_indexes(database, collection, &policy)?;
             if self.empty_query {
                 indexes.retain(|index| {
                     index
@@ -106,10 +115,13 @@ impl Request<'_> {
             }
             return self.secondary(tx, database, collection, &index, values);
         }
-        self.hint
-            .validate_collection(true)
+        hint.validate_collection(true)
             .map_err(|error| self.plan_error(error, database, collection))?;
-        let natural = self.hint.natural_direction()?;
+        let natural = if policy.identifier() {
+            hint.natural_direction()?
+        } else {
+            Some(false)
+        };
         let bounds = if natural.is_none() {
             self.query.identifier_bounds()?
         } else {
@@ -122,9 +134,9 @@ impl Request<'_> {
         } else {
             None
         };
-        let order = if self.hint.index()
+        let order = if hint.index()
             || bounds.is_some()
-            || (!self.hint.explicit() && self.empty_query && self.key == b"_id")
+            || (policy.identifier() && !hint.explicit() && self.empty_query && self.key == b"_id")
         {
             ScanOrder::Identifier(false)
         } else {

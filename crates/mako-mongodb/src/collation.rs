@@ -85,13 +85,7 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
                     return Err(Error::bad_value(format!("invalid collation.{field}")));
                 }
             }
-            _ => {
-                return Err(Error::new(
-                    40415,
-                    "IDLUnknownField",
-                    format!("unknown collation field {field}"),
-                ))
-            }
+            _ => return Err(crate::ddl_request::unknown("collation", field)),
         }
     }
     let locale = locale.ok_or_else(|| {
