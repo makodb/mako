@@ -198,6 +198,11 @@ fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
 
+Patch 0158 exposes result column names, declared types, and source database,
+table and column names in UTF-8 and native UTF-16. Copy metadata strings
+needed after automatic reprepare or finalization. See the
+[column metadata tests](../../docs/testing/turso-sql/column-metadata.md).
+
 Patch 0157 adds `sqlite3_complete16` and `sqlite3_is_interrupted`.
 An idle interrupt is observable until a new prepare or execution starts
 with no active statements. See the [statement state tests](../../docs/testing/turso-sql/statement-state.md).

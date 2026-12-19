@@ -156,3 +156,4 @@
 0155-roll-back-transaction-on-logical-commit-admission-io-errors.patch
 0156-register-application-functions-by-name-and-preferred-encoding.patch
 0157-expose-interrupt-state-and-utf16-statement-completion.patch
+0158-expose-column-origin-and-utf16-result-metadata.patch

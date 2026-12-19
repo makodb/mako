@@ -309,9 +309,15 @@ model and both production engines match SQLite on the eight new cases.
 
 [Statement completion and interrupt state](../testing/turso-sql/statement-state.md)
 now match SQLite on the KV model and both engines for UTF-16 input and
-interrupts before and during execution. The [C inventory](../testing/turso-sql/c-api-symbols.md)
-counts 144 of 278 reference functions. Next, compare UTF-16 result column
-metadata across prepare, schema changes and automatic reprepare.
+interrupts before and during execution.
+
+[Result column metadata](../testing/turso-sql/column-metadata.md) now exposes
+source database and column names, plus all five UTF-16 metadata accessors.
+The model and both engines match 228 SQLite observations on the focused
+selection. The [C inventory](../testing/turso-sql/c-api-symbols.md) counts
+151 of 278 reference functions. Next, compare UTF-16 text and byte counts
+for result columns and callback values, including repeated conversions,
+BLOBs, embedded NULs and allocation failure.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

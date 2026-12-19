@@ -1254,6 +1254,7 @@ fixtures! {
         empty_table: "empty-table",
         reprepare: "reprepare",
         reuse: "reuse",
+        unicode: "unicode",
     },
     table_metadata: "table-metadata" {
         all: "all",

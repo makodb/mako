@@ -121,7 +121,8 @@
       "empty-alias": 7,
       "empty-table": 4,
       "reprepare": 16,
-      "reuse": 11
+      "reuse": 11,
+      "unicode": 7
     },
     "guard": null,
     "paths": 0,
