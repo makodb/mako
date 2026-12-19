@@ -1578,7 +1578,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/count/",
       "gaps": [
-        "remaining query/expression and index-family compatibility, competing automatic secondary indexes and covered key filters",
+        "remaining query/expression and index-family compatibility, additional competing index plans and covered key filters",
         "general OR/intersection plans, full index-tightness, plan caching and candidate/resource/concurrency audits",
         "causal read concerns, remaining collation behavior, sessions, transactions, authorization and distributed counts",
         "queryable encryption and query-analysis sampling options",
@@ -1592,7 +1592,9 @@
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
-        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
+        "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, views, errors and precise work accounting remain open.",
+        "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1793,7 +1795,21 @@
         "crates/mako-mongodb/src/aggregate_secondary.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
         "tests/mongodb/clustered_bounds_cases.py",
-        "tests/mongodb/text_explain_cases.py"
+        "tests/mongodb/text_explain_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_count.hex",
+        "tests/mongodb/explain_count_cases.py",
+        "tests/mongodb/explain_reads_driver.mjs",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_intersection.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_trials.hex",
+        "tests/mongodb/explain_trials_cases.py"
       ]
     },
     "create": {
@@ -2553,7 +2569,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/distinct/",
       "gaps": [
-        "remaining competing-index and OR plan alternatives, identifier competition, cache behavior, DISTINCT_SCAN skipping and explain; bounded secondary FETCH cold trials and eligible indexed OR are covered by the query matrix",
+        "remaining competing-index and OR plan alternatives, identifier competition, cache behavior and DISTINCT_SCAN eligibility beyond tested leading and compound fields. Bounded secondary FETCH cold trials and eligible indexed OR have query coverage.",
         "remaining collation behavior, remaining view options, time series and unsupported index families",
         "sessions, transactions, authorization, distributed execution, yielding and complete deadline/cancellation behavior",
         "remaining namespace and UUID validation, generic command options, full error-order and legacy BSON/resource audits",
@@ -2564,7 +2580,9 @@
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
-        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
+        "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, views and exact work counters still need testing.",
+        "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -2746,7 +2764,20 @@
         "crates/mako-mongodb/src/aggregate_secondary.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
         "tests/mongodb/clustered_bounds_cases.py",
-        "tests/mongodb/text_explain_cases.py"
+        "tests/mongodb/text_explain_cases.py",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_distinct.hex",
+        "tests/mongodb/explain_distinct_cases.py",
+        "tests/mongodb/explain_reads_driver.mjs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_intersection.rs",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_trials.hex",
+        "tests/mongodb/explain_trials_cases.py"
       ]
     },
     "drop": {
@@ -3175,18 +3206,39 @@
         "crates/mako-mongodb/src/find_modify_scan.rs",
         "crates/mako-mongodb/src/write_scan.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
-        "tests/mongodb/clustered_bounds_cases.py"
+        "tests/mongodb/clustered_bounds_cases.py",
+        "crates/mako-mongodb/src/count/explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/query_secondary.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_count.hex",
+        "tests/mongodb/explain_count_cases.py",
+        "tests/mongodb/explain_reads_driver.mjs",
+        "crates/mako-mongodb/src/distinct.rs",
+        "crates/mako-mongodb/src/distinct/explain.rs",
+        "crates/mako-mongodb/src/distinct/seek.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_distinct.hex",
+        "tests/mongodb/explain_distinct_cases.py",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_intersection.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_trials.hex",
+        "tests/mongodb/explain_trials_cases.py"
       ],
       "gaps": [
         "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, trial plans and merge shapes beyond the verified hinted point-prefix products",
-        "Explain for aggregate, count, distinct, update, delete, findAndModify and other commands",
+        "Explain for aggregate, update, delete, findAndModify and other commands",
         "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
         "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar, multikey and hinted merged secondary scans, security and distributed execution",
         "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics",
         "Text plans with alternate OR branches, larger resource and failure cases, precise work counters, and complete plan-cache metadata.",
         "Clustered find explain includes real visits, direction, projection, sorts and stopping limits. More trial plans, cache details, conflicting collations and exact work counters remain open.",
-        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
+        "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, views, errors and precise work accounting remain open.",
+        "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, views and exact work counters still need testing.",
+        "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes."
       ]
     },
     "filemd5": {

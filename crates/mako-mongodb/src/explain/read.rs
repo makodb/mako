@@ -1,0 +1,443 @@
+//! Read stages shared by explanations that consume a stream of records or
+//! index entries. Planning never opens a cursor or publishes a cache entry.
+use crate::{
+    clustered::scan::Range,
+    error::{Error, Result},
+    hint::ScanOrder,
+    index_bounds::Bounds,
+    index_scan::{self, Step},
+    merge_slots::Slots,
+    query::Query,
+    secondary_bounds,
+    secondary_scan::Index,
+    storage::{DocumentTransaction, Scan},
+};
+use bson::{doc, Bson, Document, FieldPath};
+use std::time::Instant;
+
+pub(crate) fn number(n: u64) -> Bson {
+    i32::try_from(n).map_or_else(|_| Bson::Int64(n as i64), Bson::Int32)
+}
+
+#[derive(Default)]
+pub(crate) struct Stats {
+    pub intersection: Option<Box<IntersectionStats>>,
+    pub docs: u64,
+    pub keys: u64,
+    pub matched: u64,
+    pub stopped: bool,
+    pub visited: u64,
+    pub works: u64,
+    pub seeks: u64,
+    pub checks: u64,
+    pub duplicates: u64,
+    pub ms: u64,
+}
+
+pub(crate) struct IntersectionStats {
+    pub failed: [u64; 2],
+    pub scans: [Stats; 2],
+}
+
+pub(crate) struct Source {
+    path: Path,
+    filter: Document,
+}
+
+enum Path {
+    Eof,
+    Point(Bson),
+    Documents {
+        reverse: bool,
+        cluster: Option<Box<Range>>,
+    },
+    Index(Box<Indexed>),
+}
+
+struct Indexed {
+    metadata: Document,
+    // A secondary plan carries both logical components and physical spans.
+    secondary: Option<(Index, secondary_bounds::Plan)>,
+    primary: Bounds,
+    fetch: bool,
+    count: bool,
+}
+
+pub(crate) fn stage(
+    kind: &str,
+    filter: &Document,
+    stats: Option<&Stats>,
+    works: u64,
+    returned: u64,
+    eof: bool,
+) -> Document {
+    let mut stage = doc! {"stage":kind};
+    if !filter.is_empty() {
+        stage.insert("filter", filter);
+    }
+    if let Some(s) = stats {
+        stage.extend(
+            doc! {"nReturned":number(returned), "executionTimeMillisEstimate":number(s.ms),
+            "works":number(works),"advanced":number(returned),
+            "needTime":number(works.saturating_sub(returned + u64::from(eof))),
+            "needYield":0,"saveState":0,"restoreState":0,"isEOF":i32::from(eof)},
+        );
+    }
+    stage
+}
+
+impl Source {
+    pub fn eof() -> Self {
+        Self {
+            path: Path::Eof,
+            filter: Document::new(),
+        }
+    }
+    pub fn point(id: &Bson) -> Self {
+        Self {
+            path: Path::Point(id.clone()),
+            filter: Document::new(),
+        }
+    }
+    pub fn documents(
+        query: &Query,
+        parsed: &Document,
+        reverse: bool,
+        clustered: bool,
+    ) -> Result<Self> {
+        let cluster = if clustered {
+            Some(Box::new(Range::from_parsed(parsed)?))
+        } else {
+            None
+        };
+        let filter = if let Some(range) = &cluster {
+            range.filter.clone()
+        } else {
+            let mut query = query.clone();
+            query.normalize();
+            query.order_secondary_explain_filter(None);
+            query.explain_ordered_filter()?
+        };
+        Ok(Self {
+            path: Path::Documents { reverse, cluster },
+            filter,
+        })
+    }
+    pub fn identifier(query: &Query, bounds: Bounds, count: bool) -> Result<Self> {
+        let fetch = !count || !query.count_identifier_exact() && !query.match_all();
+        let count = !fetch && bounds.intervals.len() == 1;
+        let filter = if fetch {
+            query.identifier_residual().explain_filter()?
+        } else {
+            Document::new()
+        };
+        let index_bounds = if count {
+            query.explain_count_bounds(&bounds, None)?
+        } else {
+            query
+                .explain_identifier_plan(Some(&bounds), false)?
+                .get_document("inputStage")
+                .unwrap()
+                .get_document("indexBounds")
+                .unwrap()
+                .clone()
+        };
+        let metadata = index_fields(
+            &crate::collation::identifier_spec(),
+            None,
+            count,
+            index_bounds,
+        )?;
+        Ok(Self {
+            path: Path::Index(Box::new(Indexed {
+                metadata,
+                secondary: None,
+                primary: bounds,
+                fetch,
+                count,
+            })),
+            filter,
+        })
+    }
+    pub fn secondary(query: &Query, index: Index, count: bool) -> Result<Self> {
+        let plan = secondary_bounds::Plan::new(&index, query)?;
+        let fetch = !count || !query.count_secondary_exact(&plan, &index)?;
+        let count = !fetch && plan.step_single();
+        let filter = if fetch {
+            let mut residual = query.clone();
+            residual.normalize();
+            let mut residual = residual.secondary_residual(&plan)?;
+            residual.simplify_explain_residual();
+            residual.order_secondary_explain_filter(None);
+            residual.explain_ordered_filter()?
+        } else {
+            Document::new()
+        };
+        let index_bounds = if count {
+            query.explain_count_bounds(&plan.scan, Some(&plan))?
+        } else {
+            query.explain_secondary_bounds(&plan, false)?
+        };
+        let metadata = index_fields(&index.spec, Some(&index), count, index_bounds)?;
+        Ok(Self {
+            path: Path::Index(Box::new(Indexed {
+                metadata,
+                secondary: Some((index, plan)),
+                primary: Bounds::empty(),
+                fetch,
+                count,
+            })),
+            filter,
+        })
+    }
+
+    pub fn render(&self, stats: Option<&Stats>) -> Document {
+        let empty = Stats::default();
+        let s = stats.unwrap_or(&empty);
+        let eof = !s.stopped;
+        let node = |kind| stage(kind, &self.filter, stats, s.works, s.matched, eof);
+        match &self.path {
+            Path::Eof => node("EOF"),
+            Path::Point(_) => {
+                let mut doc = node("IDHACK");
+                if stats.is_some() {
+                    doc.insert("keysExamined", number(s.keys));
+                    doc.insert("docsExamined", number(s.docs));
+                }
+                doc
+            }
+            Path::Documents { cluster, reverse } => {
+                let mut doc = node(if cluster.as_ref().is_some_and(|r| r.bounded()) {
+                    "CLUSTERED_IXSCAN"
+                } else {
+                    "COLLSCAN"
+                });
+                doc.insert("direction", if *reverse { "backward" } else { "forward" });
+                if let Some(range) = cluster {
+                    range.describe(&mut doc);
+                }
+                if stats.is_some() {
+                    doc.insert("docsExamined", number(s.docs));
+                }
+                doc
+            }
+            Path::Index(index) => index_stage(
+                &index.metadata,
+                index.count,
+                index.fetch.then_some(&self.filter),
+                stats,
+            ),
+        }
+    }
+
+    /// False from the visitor stops immediately. Keep the terminal work step
+    /// separate from early termination so that limits report accurate isEOF.
+    pub fn visit(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        query: &Query,
+        stats: &mut Stats,
+        mut visit: impl FnMut(Option<Document>) -> Result<bool>,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let (db, name) = ns;
+        let mut matched = |s: &mut Stats, row: Option<Document>| -> Result<bool> {
+            if let Some(doc) = row.as_ref() {
+                s.docs += 1;
+                if !self.filter.is_empty() && !query.matches(doc)? {
+                    return Ok(true);
+                }
+            }
+            s.matched += 1;
+            s.stopped = !visit(row)?;
+            Ok(!s.stopped)
+        };
+        match &self.path {
+            Path::Eof => stats.works = 1,
+            Path::Point(id) => {
+                stats.works = 1;
+                if let Some(doc) = tx.get(db, name, id)? {
+                    stats.keys += 1;
+                    matched(stats, Some(doc))?;
+                    stats.stopped = false;
+                }
+            }
+            Path::Documents { cluster, reverse } => {
+                let bounds = cluster.as_ref().map(|r| r.seek(*reverse));
+                let mut crossed = false;
+                let scan = Scan {
+                    order: if cluster.is_some() {
+                        ScanOrder::Identifier(*reverse)
+                    } else {
+                        ScanOrder::Natural(*reverse)
+                    },
+                    bounds: bounds.as_ref(),
+                    branches: None,
+                };
+                tx.visit_documents_after(db, name, None, scan, |key, doc| {
+                    crate::session_cache::check_interrupt()?;
+                    stats.works += 1;
+                    if cluster.as_ref().is_some_and(|r| r.past(key, *reverse)) {
+                        stats.docs += 1;
+                        crossed = true;
+                        return Ok(false);
+                    }
+                    matched(stats, Some(doc))
+                })?;
+                if !stats.stopped && !crossed {
+                    stats.works += 1;
+                }
+            }
+            Path::Index(index) => {
+                let fetch = index.fetch;
+                if let Some((index, plan)) = &index.secondary {
+                    let mut scan =
+                        crate::secondary_step::Scan::new(plan.clone(), false, index.dedup(), 0);
+                    let mut slots = Slots::new(1);
+                    loop {
+                        stats.works += 1;
+                        match scan.work(tx, index, &mut slots)? {
+                            Step::Eof => break,
+                            Step::NeedTime => continue,
+                            Step::Advanced((key, record)) => {
+                                stats.visited += 1;
+                                let row = if fetch {
+                                    let Some(row) =
+                                        tx.fetch_secondary_reference(index, &key, &record)?
+                                    else {
+                                        continue;
+                                    };
+                                    Some(row)
+                                } else {
+                                    None
+                                };
+                                if !matched(stats, row)? {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    stats.keys = scan.stats.keys as u64;
+                    stats.seeks = scan.stats.seeks as u64;
+                    stats.checks = scan.stats.duplicate_checks as u64;
+                    stats.duplicates = scan.stats.duplicates as u64;
+                } else {
+                    let mut scan = index_scan::Scan::new(index.primary.clone());
+                    loop {
+                        stats.works += 1;
+                        match scan.work(tx, db, name, false)? {
+                            Step::Eof => break,
+                            Step::NeedTime => continue,
+                            Step::Advanced((_, record)) => {
+                                stats.visited += 1;
+                                let row = if index.fetch {
+                                    let Some(row) = tx.fetch_reference(&record)? else {
+                                        continue;
+                                    };
+                                    Some(row)
+                                } else {
+                                    None
+                                };
+                                if !matched(stats, row)? {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    stats.keys = scan.keys_examined as u64;
+                    stats.seeks = scan.seeks as u64;
+                }
+                // COUNT_SCAN accounts for the final next() that reached EOF.
+                if index.count && !stats.stopped {
+                    stats.keys += 1;
+                }
+            }
+        }
+        stats.ms = start.elapsed().as_millis() as u64;
+        Ok(())
+    }
+}
+
+pub(crate) fn index_stage(
+    fields: &Document,
+    count: bool,
+    filter: Option<&Document>,
+    stats: Option<&Stats>,
+) -> Document {
+    let empty = Stats::default();
+    let s = stats.unwrap_or(&empty);
+    let eof = !s.stopped;
+
+    let mut scan = stage(
+        if count { "COUNT_SCAN" } else { "IXSCAN" },
+        &Document::new(),
+        stats,
+        s.works,
+        s.visited,
+        eof,
+    );
+    if count && stats.is_some() {
+        scan.insert("keysExamined", number(s.keys));
+    }
+    scan.extend(fields.clone());
+    if !count && stats.is_some() {
+        scan.extend(doc! {"keysExamined":number(s.keys),"seeks":number(s.seeks),
+        "dupsTested":number(s.checks),"dupsDropped":number(s.duplicates)});
+    }
+    if let Some(filter) = filter {
+        let mut fetched = stage("FETCH", filter, stats, s.works, s.matched, eof);
+        if stats.is_some() {
+            fetched.insert("docsExamined", number(s.docs));
+            fetched.insert("alreadyHasObj", 0);
+        }
+        fetched.insert("inputStage", scan);
+        fetched
+    } else {
+        scan
+    }
+}
+
+pub(crate) fn index_fields(
+    spec: &Document,
+    index: Option<&Index>,
+    count: bool,
+    bounds: Document,
+) -> Result<Document> {
+    let key = spec.get_document("key").expect("catalog key pattern");
+    let mut out = doc! {"keyPattern":key,"indexName":spec.get_str("name").expect("catalog name")};
+    if let Ok(locale) = spec.get_document("collation") {
+        out.insert("collation", locale);
+    }
+    out.insert("isMultiKey", index.is_some_and(Index::dedup));
+    if let Some(index) = index {
+        let multikey = index
+            .paths
+            .as_ref()
+            .ok_or_else(|| Error::unsupported("missing index multikey paths"))?;
+        if !key.values().any(|v| v.as_str() == Some("hashed")) {
+            let mut paths = Document::new();
+            for (name, offsets) in key.keys().zip(multikey) {
+                let parts: Vec<_> = name.split('.').collect();
+                let names: Vec<_> = offsets
+                    .iter()
+                    .map(|i| Bson::from(parts[..=*i].join_names(".")))
+                    .collect();
+                paths.insert(name, names);
+            }
+            out.insert("multiKeyPaths", paths);
+        }
+    }
+    out.insert(
+        "isUnique",
+        index.is_none() || spec.get_bool("unique") == Ok(true),
+    );
+    out.insert("isSparse", spec.get_bool("sparse") == Ok(true));
+    out.insert("isPartial", spec.contains_key("partialFilterExpression"));
+    out.insert("indexVersion", spec.get_i32("v").unwrap_or(2));
+    if !count {
+        out.insert("direction", "forward");
+    }
+    out.insert("indexBounds", bounds);
+    Ok(out)
+}

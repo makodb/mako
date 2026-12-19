@@ -103,6 +103,91 @@ impl Query {
         Ok(result)
     }
 
+    /// COUNT_SCAN exposes the original BSON endpoints instead of the text
+    /// intervals used by IXSCAN. Preserve the index direction for each field.
+    pub(crate) fn explain_count_bounds(
+        &self,
+        bounds: &Bounds,
+        plan: Option<&crate::secondary_bounds::Plan>,
+    ) -> Result<Document> {
+        let mut start = Document::new();
+        let mut end = Document::new();
+        let mut left = true;
+        let mut right = true;
+        let mut append = |name: &bson::FieldName,
+                          bounds: &Bounds,
+                          hashed: bool,
+                          descending: bool|
+         -> Result<()> {
+            let [interval] = bounds.intervals.as_slice() else {
+                return Err(Error::unsupported("count scan needs a single interval"));
+            };
+            let mut values = BTreeMap::new();
+            collect_expression(&self.root, &mut values, name.as_bytes(), hashed)?;
+            if !crate::collation::simple() {
+                for value in values.values().cloned().collect::<Vec<_>>() {
+                    let key = crate::collation::comparison_value(&value)?;
+                    values.insert(crate::ordered_key::encode(&key)?, key);
+                }
+            }
+            for value in [
+                Bson::MinKey,
+                Bson::MaxKey,
+                Bson::Null,
+                Bson::Undefined,
+                Bson::Double(f64::NEG_INFINITY),
+                Bson::Double(f64::INFINITY),
+            ] {
+                values
+                    .entry(crate::ordered_key::encode(&value)?)
+                    .or_insert(value);
+            }
+            let endpoint = |point: &crate::index_bounds::Endpoint,
+                            lower: bool|
+             -> Result<(Bson, bool)> {
+                if let Some(value) = values.get(point.key.as_ref()) {
+                    return Ok((value.clone(), point.inclusive));
+                }
+                // Type-only endpoints delimit a whole BSON bracket. Its upper
+                // edge can be inclusive (booleans) or the next type (strings).
+                for value in values.values() {
+                    let rank = crate::compare::rank(value);
+                    let tag = (rank + if lower { 2 } else { 3 }) as u8;
+                    if point.key.as_ref() == [tag] {
+                        if let Some((low, high, inclusive)) = crate::clustered::scan::bracket(value)
+                        {
+                            return Ok(if lower {
+                                (low, true)
+                            } else {
+                                (high, inclusive)
+                            });
+                        }
+                    }
+                }
+                Err(Error::unsupported("cannot render this count scan endpoint"))
+            };
+            let low = endpoint(&interval.lower, true)?;
+            let high = endpoint(&interval.upper, false)?;
+            let ((a, inclusive_a), (b, inclusive_b)) =
+                if descending { (high, low) } else { (low, high) };
+            // At an exclusive compound boundary skip all keys sharing
+            // that prefix, even when the next component runs backwards.
+            start.insert(name, if left { a.clone() } else { b.clone() });
+            end.insert(name, if right { b } else { a });
+            left &= inclusive_a;
+            right &= inclusive_b;
+            Ok(())
+        };
+        if let Some(plan) = plan {
+            for field in &plan.components {
+                append(&field.name, &field.logical, field.hashed, field.descending)?;
+            }
+        } else {
+            append(&"_id".into(), bounds, false, false)?;
+        }
+        Ok(doc! {"startKey":start,"startKeyInclusive":left,"endKey":end,"endKeyInclusive":right})
+    }
+
     pub fn explain_identifier_plan(
         &self,
         bounds: Option<&Bounds>,

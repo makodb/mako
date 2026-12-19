@@ -11,8 +11,10 @@ use crate::{
 };
 use bson::{spec::BinarySubtype, Bson, Document, Uuid};
 
+mod explain;
 #[path = "count_view.rs"]
 mod view;
+pub(crate) use explain::explain_target;
 
 pub(crate) fn target(command: &Document) -> Result<Target> {
     validate_database_field(command)?;
@@ -174,6 +176,35 @@ impl<'a> Request<'a> {
         })
     }
 
+    fn indexes(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        (db, collection): (&str, &str),
+        policy: &crate::plan_cache::filters::Policy,
+        hint: &Hint,
+    ) -> Result<Vec<crate::secondary_scan::Index>> {
+        if hint.secondary() {
+            let Hint::Index(value) = hint else {
+                unreachable!()
+            };
+            Ok(tx
+                .resolve_query_hint(db, collection, value, self.api_strict, &self.query)?
+                .into_iter()
+                .collect())
+        } else if !hint.explicit() {
+            tx.bounded_read_indexes(
+                db,
+                collection,
+                &self.query,
+                self.api_strict,
+                policy,
+                usize::MAX,
+            )
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
     pub fn execute(
         &self,
         tx: &mut DocumentTransaction<'_>,
@@ -258,25 +289,34 @@ impl<'a> Request<'a> {
             crate::geo::near::visit(tx, &index, &self.query, |_| Ok(counter.accept()))?;
             return Ok(counter.count);
         }
-        let index = if hint.secondary() {
-            let Hint::Index(value) = hint else {
-                unreachable!()
-            };
-            tx.resolve_query_hint(database, collection, value, self.api_strict, &self.query)
-                .map_err(|error| {
-                    error.with_plan_context(|attempted| {
-                        crate::query::PlanContext {
-                            collation: self.collation,
-                            ..crate::query::PlanContext::new(database, collection, &self.query)
-                        }
-                        .format_count(tx, attempted)
-                    })
-                })?
-        } else if !hint.explicit() {
-            tx.automatic_read_index(database, collection, &self.query, self.api_strict, &policy)?
-        } else {
-            None
-        };
+        let mut indexes = self
+            .indexes(tx, (database, collection), &policy, hint)
+            .map_err(|error| {
+                error.with_plan_context(|attempted| {
+                    crate::query::PlanContext {
+                        collation: self.collation,
+                        ..crate::query::PlanContext::new(database, collection, &self.query)
+                    }
+                    .format_count(tx, attempted)
+                })
+            })?;
+        if indexes.len() > 1 {
+            let mut trial = crate::secondary_trial::Executor::read_choices(
+                &self.query,
+                &indexes,
+                &(0..indexes.len()).collect::<Vec<_>>(),
+                output(),
+            )?;
+            trial.prepare_across(tx, &indexes, database, collection)?;
+            trial.register_access(tx, database, &indexes);
+            while trial.next_across(tx, &indexes)?.is_some() {
+                if !counter.accept() {
+                    break;
+                }
+            }
+            return Ok(counter.count);
+        }
+        let index = indexes.pop();
         if let Some(index) = index {
             let mut query = self.query.clone();
             query.prepare_secondary_expression_constants(&index)?;

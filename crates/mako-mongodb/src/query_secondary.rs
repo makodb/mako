@@ -21,6 +21,30 @@ pub(crate) struct FieldBounds {
 }
 
 impl Query {
+    /// Exact numeric intervals survive a locale mismatch. String, object and
+    /// array predicates may instead require fetching the original document.
+    pub(crate) fn collation_independent(&self) -> bool {
+        fn check(expr: &Expression) -> bool {
+            match expr {
+                Expression::And(nodes) | Expression::Or(nodes) => nodes.iter().all(check),
+                Expression::Field(_, condition) => independent(condition),
+                Expression::Always(_) => true,
+                _ => false,
+            }
+        }
+        check(&self.root)
+    }
+
+    pub(crate) fn usable_ordering(&self, spec: &bson::Document) -> bool {
+        crate::collation::matches_index(spec)
+            || (!spec.contains_key("partialFilterExpression")
+                && self.collation_independent()
+                && spec.get_document("key").is_ok_and(|key| {
+                    key.iter()
+                        .all(|(name, value)| !name.ends_with("$**") && value.as_str().is_none())
+                }))
+    }
+
     /// A standalone regex has no useful string bounds on an ICU index.
     /// Explicit hints can still choose a path scan with a FETCH filter.
     pub(crate) fn regex_needs_binary_index(&self, spec: &bson::Document) -> bool {
@@ -138,7 +162,8 @@ impl Query {
         index: &crate::secondary_scan::Index,
         count: bool,
     ) -> Result<bool> {
-        if !crate::collation::matches_index(&index.spec)
+        if !(crate::collation::matches_index(&index.spec)
+            || count && self.usable_ordering(&index.spec))
             || index.wildcard.as_ref().is_some_and(|access| access.broad)
         {
             return Ok(false);

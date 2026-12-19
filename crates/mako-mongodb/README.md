@@ -258,6 +258,9 @@ selects the registered command and cursor traces. Up to four workers
 run independent traces in fresh stores. Each worker preserves the order
 of commands within its trace. Use `env MAKO_MONGODB_REPLAY_JOBS=1`
 before `bash` inside the container for serial replay.
+Set `MAKO_MONGODB_REPLAY_DIFFS=1` to print the first differing BSON
+field or array position for every mismatch. The comparison still checks
+the entire encoded reply, including field order and numeric types.
 The library tests also read large fixtures on demand. Edits to these
 files can reuse the compiled test binary.
 Use `focused window_reference` to check the committed window cases on both
@@ -720,6 +723,17 @@ and exact syntax and stack diagnostics remain open.
   sorts. Execution statistics count the records visited by the scan,
   including a record that ends a bounded scan. Competing plans, cache
   diagnostics and the complete set of execution counters remain partial.
+- `explain` accepts `count` and `distinct` at all three verbosity levels.
+  Count plans report fast counts, indexed ranges, documents examined,
+  skips and limits. Eligible distinct scans seek past duplicate key
+  prefixes. A covered plan reports visited index entries before the
+  distinct set is assembled. With two eligible point scans, the planner
+  can also intersect the streams by record ID (`AND_SORTED`). The winning
+  plan continues from its buffered results. Explaining the command leaves
+  index access counters unchanged. Specialized indexes, views, broader plan competition,
+  cache details and exact work counters still need testing.
+  Run `bash scripts/test_mongodb.sh compare explain_count_cases explain_distinct_cases explain_trials_cases node_explain_reads`
+  in the test container to compare these paths with MongoDB 8.0.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate

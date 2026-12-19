@@ -13,6 +13,7 @@ pub(crate) enum Step<T> {
 
 pub(crate) struct Scan {
     pub keys_examined: usize,
+    pub seeks: usize,
     bounds: Bounds,
     after: Option<Vec<u8>>,
     interval: usize,
@@ -24,6 +25,7 @@ impl Scan {
     pub fn new(bounds: Bounds) -> Self {
         Self {
             keys_examined: 0,
+            seeks: 0,
             bounds,
             after: None,
             interval: 0,
@@ -44,6 +46,7 @@ impl Scan {
         reverse: bool,
     ) -> Result<Step<(Vec<u8>, RecordRef)>> {
         crate::session_cache::check_interrupt()?;
+        self.seeks += usize::from(self.seek && !self.exhausted);
         if self.exhausted || self.bounds.intervals.is_empty() {
             self.exhausted = true;
             return Ok(Step::Eof);

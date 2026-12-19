@@ -22,7 +22,11 @@ pub(crate) struct IdentifierBranches {
 
 impl Query {
     pub fn count_identifier_exact(&self) -> bool {
-        crate::collation::matches_identifier() && filter_kind(&self.root) == FilterKind::Exact
+        // Every stored document has an _id. An equality to null cannot
+        // include missing fields here, so a count can stay on the index.
+        matches!(self.point_id(), Some(Bson::Null))
+            || filter_kind(&self.root) == FilterKind::Exact
+                && (crate::collation::matches_identifier() || self.collation_independent())
     }
 
     /// Bounds already enforce exact identifier terms. Keep the predicates

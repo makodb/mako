@@ -278,7 +278,7 @@ fn physical(bounds: &Bounds, descending: bool) -> Bounds {
     result
 }
 
-fn successor(prefix: &[u8]) -> Vec<u8> {
+pub(crate) fn successor(prefix: &[u8]) -> Vec<u8> {
     let mut next = prefix.to_vec();
     while next.last() == Some(&255) {
         next.pop();

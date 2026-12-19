@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "replay_diff.rs"]
+mod replay_diff;
+
 const UNION: &str = "union_with.hex";
 const REDACT: &str = "redact.hex";
 const SAMPLE: &str = "sample.hex";
@@ -109,6 +112,9 @@ const CLUSTERED_TAILABLE: &str = "clustered_tailable.hex";
 const CLUSTERED_EXPLAIN: &str = "clustered_explain.hex";
 const CLUSTERED_BOUNDS: &str = "clustered_bounds.hex";
 const CLUSTERED_METRICS: &str = "clustered_metrics.hex";
+const EXPLAIN_COUNT: &str = "explain_count.hex";
+const EXPLAIN_DISTINCT: &str = "explain_distinct.hex";
+const EXPLAIN_TRIALS: &str = "explain_trials.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -145,10 +151,27 @@ fn explain_result(reply: &Document) -> Document {
         Bson::Document(output)
     }
     let planner = reply.get_document("queryPlanner").unwrap();
-    let mut result = bson::doc! {
-        "parsedQuery": planner.get_document("parsedQuery").unwrap().clone(),
-        "winningPlan": stage(planner.get_document("winningPlan").unwrap()),
-    };
+    let mut result = Document::new();
+    if let Ok(query) = planner.get_document("parsedQuery") {
+        result.insert("parsedQuery", query.clone());
+    }
+    result.insert(
+        "winningPlan",
+        stage(planner.get_document("winningPlan").unwrap()),
+    );
+    if let Ok(plans) = planner.get_array("rejectedPlans") {
+        if !plans.is_empty() {
+            result.insert(
+                "rejectedPlans",
+                Bson::Array(
+                    plans
+                        .iter()
+                        .map(|plan| stage(plan.as_document().unwrap()))
+                        .collect(),
+                ),
+            );
+        }
+    }
     if let Ok(execution) = reply.get_document("executionStats") {
         for field in ["nReturned", "totalKeysExamined", "totalDocsExamined"] {
             result.insert(field, execution.get(field).unwrap().clone());
@@ -157,6 +180,31 @@ fn explain_result(reply: &Document) -> Document {
             "executionStages",
             stage(execution.get_document("executionStages").unwrap()),
         );
+        if let Ok(trials) = execution.get_array("allPlansExecution") {
+            if !trials.is_empty() {
+                let plans = trials
+                    .iter()
+                    .map(|value| {
+                        let t = value.as_document().unwrap();
+                        let mut out = Document::new();
+                        for field in [
+                            "nReturned",
+                            "totalKeysExamined",
+                            "totalDocsExamined",
+                            "score",
+                        ] {
+                            out.insert(field, t.get(field).unwrap().clone());
+                        }
+                        out.insert(
+                            "executionStages",
+                            stage(t.get_document("executionStages").unwrap()),
+                        );
+                        Bson::Document(out)
+                    })
+                    .collect();
+                result.insert("allPlansExecution", Bson::Array(plans));
+            }
+        }
     }
     result
 }
@@ -428,6 +476,7 @@ fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) {
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
     let mut examples = Vec::new();
+    let report = std::env::var_os("MAKO_MONGODB_REPLAY_DIFFS").is_some();
     for line in fixture.lines() {
         assert!(line.len().is_multiple_of(2), "incomplete hex byte");
         let bytes = line
@@ -446,6 +495,9 @@ fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) {
         let expected = row.get_document("expected").unwrap();
         if crate::codec::encode(&actual).unwrap() != crate::codec::encode(expected).unwrap() {
             differences.push(case.to_owned());
+            if report {
+                replay_diff::report(case, &actual, expected);
+            }
             if examples.len() < 5 {
                 examples.push(format!("{case}: {actual:?} expected {expected:?}"));
             }
@@ -793,6 +845,49 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_trials_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_TRIALS, 1320));
+}
+
+#[test]
+fn explain_trials_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_TRIALS, 1320);
+    });
+}
+
+#[test]
+fn explain_distinct_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_DISTINCT, 2230));
+}
+
+#[test]
+fn explain_distinct_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_DISTINCT,
+            2230,
+        );
+    });
+}
+
+#[test]
+fn explain_count_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_COUNT, 2196));
+}
+
+#[test]
+fn explain_count_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_COUNT, 2196);
     });
 }
 

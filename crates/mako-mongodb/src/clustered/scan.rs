@@ -32,7 +32,7 @@ impl Bound {
     }
 }
 
-fn bracket(value: &Bson) -> Option<(Bson, Bson, bool)> {
+pub(crate) fn bracket(value: &Bson) -> Option<(Bson, Bson, bool)> {
     use Bson::*;
     let binary = || {
         Binary(bson::Binary {

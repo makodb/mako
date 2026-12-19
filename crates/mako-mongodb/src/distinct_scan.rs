@@ -8,7 +8,88 @@ use crate::{
 };
 use bson::Bson;
 
+pub(super) enum Selection {
+    Single(Option<Box<Index>>),
+    Competing(Vec<Index>, Vec<usize>),
+    Remaining(Vec<Index>),
+}
+
 impl Request<'_> {
+    pub(super) fn select(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        policy: &crate::plan_cache::filters::Policy,
+        hint: &Hint,
+    ) -> Result<Selection> {
+        let index = if hint.secondary() {
+            let Hint::Index(value) = hint else {
+                unreachable!()
+            };
+            tx.resolve_query_hint(database, collection, value, false, &self.query)
+                .map_err(|error| self.plan_error(tx, error, database, collection))?
+        } else if !hint.explicit() {
+            let mut indexes = tx.filtered_read_indexes(database, collection, policy)?;
+            if self.empty_query {
+                indexes.retain(|index| {
+                    index
+                        .spec
+                        .get_document("key")
+                        .expect("normalized index")
+                        .keys()
+                        .next()
+                        .is_some_and(|key| key == self.key)
+                });
+                indexes.into_iter().min_by_key(|index| {
+                    index
+                        .spec
+                        .get_document("key")
+                        .expect("normalized index")
+                        .len()
+                })
+            } else {
+                let mut fallback = Vec::new();
+                let mut covered = None;
+                for (position, index) in indexes.iter().enumerate() {
+                    let bounded = self
+                        .query
+                        .secondary_index_bounds(index, 0)?
+                        .bounds
+                        .is_some();
+                    if bounded {
+                        fallback.push(position);
+                        let pattern = index.spec.get_document("key").expect("normalized index");
+                        let field = pattern.keys().position(|name| name == self.key);
+                        if field.is_some_and(|field| {
+                            index
+                                .paths
+                                .as_ref()
+                                .is_some_and(|paths| paths[field].is_empty())
+                        }) {
+                            let plan = crate::secondary_bounds::Plan::new(index, &self.query)?;
+                            if self.query.distinct_secondary_exact(&plan, index)? {
+                                covered = Some(position);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if covered.is_none() && fallback.len() > 1 {
+                    return Ok(Selection::Competing(indexes, fallback));
+                }
+                if let Some(position) = covered.or_else(|| fallback.first().copied()) {
+                    Some(indexes.swap_remove(position))
+                } else {
+                    return Ok(Selection::Remaining(indexes));
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Selection::Single(index.map(Box::new)))
+    }
+
     pub(crate) fn requires_text_index(&self) -> bool {
         self.query.text().is_some()
     }
@@ -86,73 +167,18 @@ impl Request<'_> {
                 Ok(true)
             });
         }
-        let index = if hint.secondary() {
-            let Hint::Index(value) = hint else {
-                unreachable!()
-            };
-            tx.resolve_query_hint(database, collection, value, false, &self.query)
-                .map_err(|error| self.plan_error(tx, error, database, collection))?
-        } else if !hint.explicit() {
-            let mut indexes = tx.filtered_read_indexes(database, collection, &policy)?;
-            if self.empty_query {
-                indexes.retain(|index| {
-                    index
-                        .spec
-                        .get_document("key")
-                        .expect("normalized index")
-                        .keys()
-                        .next()
-                        .is_some_and(|key| key == self.key)
-                });
-                indexes.into_iter().min_by_key(|index| {
-                    index
-                        .spec
-                        .get_document("key")
-                        .expect("normalized index")
-                        .len()
-                })
-            } else {
-                let mut fallback = Vec::new();
-                let mut covered = None;
-                for (position, index) in indexes.iter().enumerate() {
-                    let bounded = self
-                        .query
-                        .secondary_index_bounds(index, 0)?
-                        .bounds
-                        .is_some();
-                    if bounded {
-                        fallback.push(position);
-                        let pattern = index.spec.get_document("key").expect("normalized index");
-                        let field = pattern.keys().position(|name| name == self.key);
-                        if field.is_some_and(|field| {
-                            index
-                                .paths
-                                .as_ref()
-                                .is_some_and(|paths| paths[field].is_empty())
-                        }) {
-                            let plan = crate::secondary_bounds::Plan::new(index, &self.query)?;
-                            if self.query.distinct_secondary_exact(&plan, index)? {
-                                covered = Some(position);
-                                break;
-                            }
-                        }
-                    }
-                }
-                if covered.is_none() && fallback.len() > 1 {
-                    self.competing_indexes(tx, database, collection, &indexes, &fallback, values)?;
+        let index = match self.select(tx, database, collection, &policy, hint)? {
+            Selection::Competing(indexes, positions) => {
+                return self
+                    .competing_indexes(tx, database, collection, &indexes, &positions, values)
+            }
+            Selection::Remaining(indexes) => {
+                if self.indexed_disjunction(tx, database, &indexes, values)? {
                     return Ok(());
                 }
-                if let Some(position) = covered.or_else(|| fallback.first().copied()) {
-                    Some(indexes.swap_remove(position))
-                } else {
-                    if self.indexed_disjunction(tx, database, &indexes, values)? {
-                        return Ok(());
-                    }
-                    None
-                }
+                None
             }
-        } else {
-            None
+            Selection::Single(index) => index,
         };
         if let Some(index) = index {
             if !self.query.trivially_false() {
@@ -282,23 +308,14 @@ impl Request<'_> {
         positions: &[usize],
         values: &mut Values,
     ) -> Result<()> {
-        let mut plans = Vec::new();
-        let mut assignments = Vec::new();
-        for position in positions {
-            let index = &indexes[*position];
-            let mut query = self.query.clone();
-            query.prepare_secondary_expression_constants(index)?;
-            for (plan, prefix, filter) in query.secondary_fetch_plans(index)? {
-                plans.push((plan, prefix, false, filter));
-                assignments.push(*position);
-            }
-        }
-        let output = crate::plan_trial::Output::raw(false);
-        let mut trial =
-            crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new())
-                .with_index_positions(&assignments);
+        let mut trial = crate::secondary_trial::Executor::read_choices(
+            &self.query,
+            indexes,
+            positions,
+            crate::plan_trial::Output::raw(false),
+        )?;
         trial.prepare_across(tx, indexes, database, collection)?;
-        tx.index_access(database, trial.selected_index(indexes).id);
+        trial.register_access(tx, database, indexes);
         while let Some(value) = trial.next_across(tx, indexes)? {
             self.check_deadline()?;
             let Bson::Document(document) = value.materialize(crate::insert::MAX_STORED_BYTES)?
@@ -310,25 +327,19 @@ impl Request<'_> {
         Ok(())
     }
 
-    fn secondary(
+    pub(super) fn distinct_field(
         &self,
-        tx: &mut DocumentTransaction<'_>,
-        database: &str,
-        collection: &str,
+        query: &crate::query::Query,
         index: &Index,
-        values: &mut Values,
-    ) -> Result<()> {
-        let mut query = self.query.clone();
-        query.prepare_secondary_expression_constants(index)?;
-        let plan = crate::secondary_bounds::Plan::new(index, &query)?;
-        let pattern = crate::index_key::Pattern::new(index.catalog_spec())?;
+        plan: &crate::secondary_bounds::Plan,
+    ) -> Result<Option<usize>> {
         let field = index
             .spec
             .get_document("key")
             .expect("normalized index")
             .keys()
             .position(|field| field == self.key);
-        let exact = query.distinct_secondary_exact(&plan, index)?;
+        let exact = query.distinct_secondary_exact(plan, index)?;
         let covered = field.is_some_and(|field| {
             if plan.components[field].hashed
                 || crate::geo::index::geographic(&index.spec)
@@ -347,6 +358,23 @@ impl Request<'_> {
                         .is_some_and(|paths| paths[field].is_empty())
             }
         });
+        Ok(field.filter(|_| covered))
+    }
+
+    fn secondary(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        index: &Index,
+        values: &mut Values,
+    ) -> Result<()> {
+        let mut query = self.query.clone();
+        query.prepare_secondary_expression_constants(index)?;
+        let plan = crate::secondary_bounds::Plan::new(index, &query)?;
+        let pattern = crate::index_key::Pattern::new(index.catalog_spec())?;
+        let field = self.distinct_field(&query, index, &plan)?;
+        let covered = field.is_some();
         if !covered {
             if let Some(plans) = query.secondary_trial_plans(index)? {
                 let plans = plans
@@ -372,36 +400,33 @@ impl Request<'_> {
         // A collated DISTINCT_SCAN must fetch the original spelling. For an
         // unfiltered leading key it visits the first record in each class
         // and contributes every value from that record's distinct path.
-        let fetch_prefix = covered && self.empty_query && !crate::collation::simple();
-        let descending = plan.components[0].descending;
-        let mut last_prefix = Vec::new();
-        let mut scan = crate::secondary_step::Scan::new(plan, false, !covered, 0);
+        if let Some(field) = field {
+            let fetch_prefix = self.empty_query && !crate::collation::simple();
+            let mut cursor = super::seek::Secondary::new(&plan, field);
+            while let Some((key, record)) = cursor.next(tx, index)? {
+                self.check_deadline()?;
+                let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
+                    continue;
+                };
+                if fetch_prefix {
+                    values.document(&document, &self.path)?;
+                } else {
+                    let value = pattern.value_for_key(&document, &key, field)?;
+                    values.terminal(self.path.last().expect("nonempty path"), &value)?;
+                }
+            }
+            return Ok(());
+        }
+        let mut scan = crate::secondary_step::Scan::new(plan, false, true, 0);
         let mut positions = crate::merge_slots::Slots::new(1);
         loop {
             self.check_deadline()?;
             match scan.work(tx, index, &mut positions)? {
                 Step::Advanced((key, record)) => {
-                    if fetch_prefix {
-                        let length = crate::ordered_key::component_len(&key, descending)?;
-                        if last_prefix == key[..length] {
-                            continue;
-                        }
-                        last_prefix.clear();
-                        last_prefix.extend_from_slice(&key[..length]);
-                    }
                     let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
                         continue;
                     };
-                    if fetch_prefix {
-                        values.document(&document, &self.path)?;
-                    } else if covered {
-                        let value = pattern.value_for_key(
-                            &document,
-                            &key,
-                            field.expect("covered field"),
-                        )?;
-                        values.terminal(self.path.last().expect("nonempty path"), &value)?;
-                    } else if query.matches(&document)? {
+                    if query.matches(&document)? {
                         values.document(&document, &self.path)?;
                     }
                 }

@@ -2602,6 +2602,60 @@ security checks in 23 minutes 19 seconds. The binary SHA-256 was
 `34b4580f8a86376f8a2558ce3af950c4ebe371a92ee2babcd4b35ec218aa0faf`.
 The compatibility inventory continues to report incomplete support.
 
+## Explaining counts and distinct values
+
+The [count command](https://www.mongodb.com/docs/v8.0/reference/command/count/) and [distinct command](https://www.mongodb.com/docs/v8.0/reference/command/distinct/)
+accept all three [explain levels](https://www.mongodb.com/docs/v8.0/reference/command/explain/).
+Both use the current transaction, collection order and index catalog.
+They report the input stream before a count or distinct result is
+returned to the client. Planning leaves access counters unchanged.
+
+A count can use collection metadata, a point lookup, an index interval,
+a filtered scan or an empty plan. Execution tracks examined keys,
+fetched documents, skips and early limit stops. Multikey trial
+snapshots retain the rejected scans and the winner continues from
+its buffered results. A distinct index scan seeks to the end of
+each key prefix, ahead of trailing keys and record identifiers.
+This also applies to the ordinary distinct command. A collated
+scan can fetch original spellings from the collection.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_count | 2,196 | `34355fd53bb968e05393322fb6970fa1c54bddaa0be4446b9344be1b1ddd36c7` |
+| explain_distinct | 2,230 | `806e383ca5ff6d9932172b8f4e9f098e5247c2ae8e4152dd2fffa544661e4ef9` |
+
+Two ordinary single-field point scans can produce an `AND_SORTED`
+alternative. It walks both streams in record order and fetches only
+records that appear on both sides. The clustered order suffix takes
+precedence over the local sequence number. The comparison checks
+rejected plans, access counters, actual replies and work before and
+after the 101-result trial budget.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_trials | 1,320 | `4539bbf7430f10868a5040eccb3503038a24c76db2f3d7000605a95434558561` |
+
+An optional `MAKO_MONGODB_REPLAY_DIFFS=1` diagnostic prints the first
+differing path in each mismatched case. The test still compares the
+full ordered BSON. This localized discrepancies in intersection
+filter order, score reporting and position of the rejected plans.
+
+All 105,731 cases in 113 traces passed on four workers in
+117.51 seconds. The first driver comparison passed 36,472 checks
+in 13 PyMongo suites. Node verified plan shapes, examined counts,
+index usage and strict Stable API behavior. A strict outer explain
+allows a nested distinct command while a strict direct distinct
+request returns code 323. Remaining gaps include other query
+shapes, larger intersections, plan cache promotion, specialized scans, views, distributed
+plans, plan identifiers, exact work counters and resource auditing.
+
+Tree `461bcece88b9951cae5c5711adb1a2f8371ed30b` passed formatting, strict
+Clippy, 781 native tests, 84,680 comparisons in 66 live suites,
+PyMongo and Node durable restart tests and 655 security checks in
+31 minutes 25 seconds. The binary SHA-256 was
+`5150af607017cd91e2c21d06622faa7575a6dbbbd4e09cded34e0e26cb447b2b`.
+The inventory still reports incomplete compatibility.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

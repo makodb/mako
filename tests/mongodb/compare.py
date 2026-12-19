@@ -12,6 +12,8 @@ import tempfile
 from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
                          client, coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
                          collection_stats_lifecycle, collection_stats_phases, database_stats,
+                         count_builtin_clocks, count_builtin_plans,
+                         distinct_paths, distinct_validation, distinct_response_limits,
                          database_stats_lifecycle, database_stats_phases,
                          explain_envelopes, explain_find, explain_wire, explain_nested_find,
                          explain_sort, explain_sort_options, explain_sort_paths, explain_sort_bounds,
@@ -126,6 +128,9 @@ from clustered_tailable_cases import clustered_tailable_cases
 from clustered_explain_cases import clustered_explain_cases
 from clustered_bounds_cases import clustered_bounds_cases
 from clustered_metrics_cases import clustered_metrics_cases
+from explain_count_cases import explain_count_cases
+from explain_distinct_cases import explain_distinct_cases
+from explain_trials_cases import explain_trials_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -197,6 +202,10 @@ def node_clustered(addresses, client):
     return node_driver(addresses, "clustered_driver.mjs")
 
 
+def node_explain_reads(addresses, client):
+    return node_driver(addresses, "explain_reads_driver.mjs")
+
+
 def node_read_collation(addresses, client):
     return node_driver(addresses, "read_collation_driver.mjs")
 
@@ -233,6 +242,8 @@ SUITES = {suite.__name__: suite for suite in (
     aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases, coll_stats_stage_cases,
     collection_stats, database_hash_cases, data_size, documents_source_cases,
     collection_stats_lifecycle, collection_stats_phases, database_stats,
+    count_builtin_clocks, count_builtin_plans,
+    distinct_paths, distinct_validation, distinct_response_limits,
     database_stats_lifecycle, database_stats_phases,
     explain_envelopes, explain_find, explain_wire, explain_nested_find,
     explain_sort, explain_sort_options, explain_sort_paths, explain_sort_bounds,
@@ -329,6 +340,9 @@ SUITES = {suite.__name__: suite for suite in (
     clustered_explain_cases,
     clustered_bounds_cases,
     clustered_metrics_cases,
+    explain_count_cases,
+    explain_distinct_cases,
+    explain_trials_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,
@@ -338,6 +352,7 @@ SUITES = {suite.__name__: suite for suite in (
     node_tailable,
     node_record_ids,
     node_clustered,
+    node_explain_reads,
     read_collation_parser,
     read_collation_phases,
     read_collation_binary,

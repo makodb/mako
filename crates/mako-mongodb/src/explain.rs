@@ -10,6 +10,84 @@ use std::{cell::Cell, collections::HashSet};
 
 #[path = "explain_find_fields.rs"]
 mod find_fields;
+pub(crate) mod read;
+
+/// Assemble a single winning plan from a prepared command. The caller
+/// provides execution data only when the requested verbosity runs it.
+pub(crate) struct Response<'a> {
+    request: &'a Request,
+    body: Document,
+}
+
+impl<'a> Response<'a> {
+    pub fn plan(
+        request: &'a Request,
+        ns: (&str, &str),
+        parsed: Option<Document>,
+        filtered: bool,
+        started: std::time::Instant,
+        winning: Document,
+    ) -> Self {
+        let mut planner = doc! {"namespace":format!("{}.{}",ns.0,ns.1)};
+        if let Some(parsed) = parsed {
+            planner.insert("parsedQuery", parsed);
+            if let Some(locale) = crate::collation::current().spec() {
+                planner.insert("collation", locale);
+            }
+            planner.insert("indexFilterSet", filtered);
+        }
+        planner.extend(
+            doc! {"optimizationTimeMillis":read::number(started.elapsed().as_millis() as u64),
+            "maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,
+            "maxScansToExplodeReached":false,"prunedSimilarIndexes":false,
+            "winningPlan":winning,"rejectedPlans":[]},
+        );
+        Self {
+            request,
+            body: doc! {"explainVersion":"1","queryPlanner":planner},
+        }
+    }
+
+    pub fn execution(
+        &mut self,
+        stats: &read::Stats,
+        returned: u64,
+        stages: Document,
+        failure: Option<Error>,
+    ) {
+        let mut exec = doc! {"executionSuccess":failure.is_none(),"nReturned":read::number(returned),
+        "executionTimeMillis":read::number(stats.ms),"totalKeysExamined":read::number(stats.keys),
+        "totalDocsExamined":read::number(stats.docs),"executionStages":stages};
+        if let Some(error) = failure {
+            exec.insert("errorMessage", error.response().remove("errmsg").unwrap());
+            exec.insert("errorCode", error.code);
+            exec.insert("failed", true);
+        }
+        if self.request.verbosity == Verbosity::AllPlansExecution {
+            exec.insert("allPlansExecution", bson::Bson::Array(Vec::new()));
+        }
+        self.body.insert("executionStats", exec);
+    }
+
+    pub(crate) fn alternatives(&mut self, rejected: Vec<Document>, trials: Vec<Document>) {
+        self.body
+            .get_document_mut("queryPlanner")
+            .unwrap()
+            .insert("rejectedPlans", rejected);
+        if self.request.verbosity == Verbosity::AllPlansExecution {
+            self.body
+                .get_document_mut("executionStats")
+                .unwrap()
+                .insert("allPlansExecution", trials);
+        }
+    }
+
+    pub fn finish(mut self) -> Document {
+        self.body.insert("command", &self.request.command);
+        self.body.insert("ok", 1.0);
+        self.body
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verbosity {

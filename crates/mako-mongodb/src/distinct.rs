@@ -9,8 +9,10 @@ use crate::{
 use bson::{spec::BinarySubtype, Bson, Document, Uuid};
 use std::time::{Duration, Instant};
 
+mod explain;
 #[path = "distinct_scan.rs"]
 mod scan;
+mod seek;
 #[path = "distinct_values.rs"]
 mod values;
 
@@ -119,6 +121,15 @@ impl<'a> Request<'a> {
         command: &'a Document,
         context: &crate::expression::Context,
         raw: Option<&[u8]>,
+    ) -> Result<Self> {
+        Self::parse_options(command, context, raw, true)
+    }
+
+    pub(crate) fn parse_options(
+        command: &'a Document,
+        context: &crate::expression::Context,
+        raw: Option<&[u8]>,
+        plan_scan: bool,
     ) -> Result<Self> {
         let mut key = None;
         let mut query = None;
@@ -241,11 +252,14 @@ impl<'a> Request<'a> {
             crate::read_metadata::collection_concern(command, "distinct", raw)?;
         }
         let path = path(key)?;
-        hint.natural_direction()?;
-        if query.uses_expression() && !hint.secondary() {
-            let bounded =
-                hint.natural_direction()?.is_none() && query.identifier_bounds()?.is_some();
-            query.prepare_expression_constants(bounded);
+        // An explain on an absent namespace stops at EOF after parsing
+        // the hint shape. No scan direction is selected in that case.
+        if plan_scan {
+            let natural = hint.natural_direction()?;
+            if query.uses_expression() && !hint.secondary() {
+                let bounded = natural.is_none() && query.identifier_bounds()?.is_some();
+                query.prepare_expression_constants(bounded);
+            }
         }
         Ok(Self {
             ordering,

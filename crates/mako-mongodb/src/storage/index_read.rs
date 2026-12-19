@@ -413,10 +413,7 @@ impl DocumentTransaction<'_> {
         Ok(indexes)
     }
 
-    /// Resolve one bounded secondary access path for an unsorted read.
-    /// Multikey range alternatives share the existing trial executor.
-    /// Identifier competition and other multiple-candidate families retain the
-    /// prior planner until their trial and cache behavior is covered.
+    /// Existing one-index callers defer competition to their own planners.
     pub(crate) fn automatic_read_index(
         &mut self,
         database: &str,
@@ -425,17 +422,37 @@ impl DocumentTransaction<'_> {
         api_strict: bool,
         policy: &Policy,
     ) -> Result<Option<crate::secondary_scan::Index>> {
+        let mut indexes =
+            self.bounded_read_indexes(database, collection, query, api_strict, policy, 2)?;
+        Ok(if indexes.len() == 1 {
+            indexes.pop()
+        } else {
+            None
+        })
+    }
+
+    /// Enumerate eligible scans in catalog order. A caller interested only
+    /// in an unambiguous single index can stop as soon as two qualify.
+    pub(crate) fn bounded_read_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &crate::query::Query,
+        api_strict: bool,
+        policy: &Policy,
+        maximum: usize,
+    ) -> Result<Vec<crate::secondary_scan::Index>> {
         if query.trivially_false() || policy.identifier() && query.identifier_bounds()?.is_some() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let Some(metadata) = self.lookup_collection(database, collection)? else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let mut selected = None;
+        let mut selected = Vec::new();
         for entry in metadata.indexes {
             crate::session_cache::check_interrupt()?;
             if entry.build.is_some()
-                || !crate::collation::matches_index(&entry.spec)
+                || !query.usable_ordering(&entry.spec)
                 || query.regex_needs_binary_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
@@ -463,10 +480,10 @@ impl DocumentTransaction<'_> {
             if query.secondary_index_bounds(&index, 0)?.bounds.is_none() {
                 continue;
             }
-            if selected.is_some() {
-                return Ok(None);
+            selected.push(index);
+            if selected.len() >= maximum {
+                break;
             }
-            selected = Some(index);
         }
         Ok(selected)
     }

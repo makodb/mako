@@ -1,6 +1,10 @@
 //! Secondary-plan trials, including blocking and ordered sort alternatives.
 #[path = "secondary_trial_cache.rs"]
 mod cache;
+#[path = "secondary_trial_explain.rs"]
+mod explain;
+#[path = "secondary_intersection.rs"]
+mod intersection;
 use crate::{
     cursor_batch::Budget,
     error::{Error, Result},
@@ -32,6 +36,7 @@ struct Identifier {
 
 struct Candidate {
     identifier: Option<Box<Identifier>>,
+    intersection: Option<Box<intersection::Intersection>>,
     emit_index_key: bool,
     index_position: usize,
     scan: Scan,
@@ -53,6 +58,10 @@ impl Candidate {
             return sort.exhausted();
         }
         self.limit == Some(0)
+            || self
+                .intersection
+                .as_ref()
+                .is_some_and(|both| both.scan.exhausted())
             || self
                 .cardinality
                 .iter()
@@ -117,7 +126,9 @@ impl Candidate {
         index: &Index,
         slots: &mut Slots,
     ) -> Result<Step<crate::secondary_scan::Fetched>> {
-        let step = if let Some(id) = &mut self.identifier {
+        let step = if let Some(both) = &mut self.intersection {
+            both.work(tx, &mut self.scan, index, slots)?
+        } else if let Some(id) = &mut self.identifier {
             id.scan
                 .work(tx, &id.database, &id.collection, self.scan.reversed())?
         } else {
@@ -153,7 +164,7 @@ impl Candidate {
         let advanced = self.results.len();
         let epsilon = (1.0 / (10 * advanced.max(1)) as f64).min(0.0001);
         1.0 + advanced as f64 / self.works.max(1) as f64
-            + (1.0 + f64::from(self.sort.is_none())) * epsilon
+            + (f64::from(self.intersection.is_none()) + f64::from(self.sort.is_none())) * epsilon
             + f64::from(self.exhausted())
     }
 }
@@ -210,6 +221,7 @@ impl Executor {
                 .enumerate()
                 .map(|(slot, (plan, prefix, reverse, filter))| Candidate {
                     identifier: None,
+                    intersection: None,
                     emit_index_key,
                     index_position: 0,
                     scan: Scan::new(plan, reverse, dedup, slot),
@@ -381,18 +393,7 @@ impl Executor {
             return Ok(());
         }
         let best = self.prepare_choice(tx, indexes, database, collection, skip, limit)?;
-        // Slots retain original candidate identities even after ranking.
-        for i in 0..self.candidates.len() {
-            if i != best {
-                self.slots.remove(i);
-            }
-        }
-        self.candidates.swap(0, best);
-        for candidate in self.candidates.drain(1..) {
-            for row in candidate.results {
-                self.rows.discard(row);
-            }
-        }
+        self.keep_winner(best);
         if let Some(cardinality) = self.replay.take() {
             let candidate = &mut self.candidates[0];
             candidate.scan = candidate.scan.restart();
@@ -408,6 +409,21 @@ impl Executor {
         }
         self.prepared = true;
         Ok(())
+    }
+
+    fn keep_winner(&mut self, best: usize) {
+        // Slots retain original candidate identities even after ranking.
+        for i in 0..self.candidates.len() {
+            if i != best {
+                self.slots.remove(i);
+            }
+        }
+        self.candidates.swap(0, best);
+        for candidate in self.candidates.drain(1..) {
+            for row in candidate.results {
+                self.rows.discard(row);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

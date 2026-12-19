@@ -379,6 +379,9 @@ from clustered_tailable_cases import clustered_tailable_cases
 from clustered_explain_cases import clustered_explain_cases
 from clustered_bounds_cases import clustered_bounds_cases
 from clustered_metrics_cases import clustered_metrics_cases
+from explain_count_cases import explain_count_cases
+from explain_distinct_cases import explain_distinct_cases
+from explain_trials_cases import explain_trials_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1282,6 +1285,9 @@ def main():
                     clustered_explain_checks = clustered_explain_cases(addresses, client)
                     clustered_bounds_checks = clustered_bounds_cases(addresses, client)
                     clustered_metrics_checks = clustered_metrics_cases(addresses, client)
+                    explain_count_checks = explain_count_cases(addresses, client)
+                    explain_distinct_checks = explain_distinct_cases(addresses, client)
+                    explain_trials_checks = explain_trials_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2353,10 +2359,14 @@ def main():
                               "python_clustered_explain_cases": clustered_explain_checks,
                               "python_clustered_bounds_cases": clustered_bounds_checks,
                               "python_clustered_metrics_cases": clustered_metrics_checks,
+                              "python_explain_count_cases": explain_count_checks,
+                              "python_explain_distinct_cases": explain_distinct_checks,
+                              "python_explain_trials_cases": explain_trials_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,
                               "node_clustered_scenarios": 1,
+                              "node_explain_reads_scenarios": 1,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

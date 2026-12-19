@@ -13,8 +13,11 @@ def normalize(db, command, reply):
         return
     assert reply["explainVersion"] == "1" and reply["ok"] == 1
     planner = reply["queryPlanner"]
-    assert planner["namespace"] == f"{db.name}.{command['explain']['find']}"
-    assert planner["indexFilterSet"] is False and planner["rejectedPlans"] == []
+    nested = command["explain"]
+    assert planner["namespace"] == f"{db.name}.{next(iter(nested.values()))}"
+    if "parsedQuery" in planner:
+        assert planner["indexFilterSet"] is False
+    assert isinstance(planner["rejectedPlans"], list)
     assert planner["winningPlan"]["isCached"] is False
     assert isinstance(planner["optimizationTimeMillis"], int) and planner["optimizationTimeMillis"] >= 0
     expected = {**command["explain"], "$db": db.name}
@@ -35,15 +38,28 @@ def normalize(db, command, reply):
             result[key] = value
         return result
 
-    normalized = {"parsedQuery": planner["parsedQuery"], "winningPlan": stage(planner["winningPlan"])}
+    normalized = {}
+    if "parsedQuery" in planner:
+        normalized["parsedQuery"] = planner["parsedQuery"]
+    normalized["winningPlan"] = stage(planner["winningPlan"])
+    if planner["rejectedPlans"]:
+        normalized["rejectedPlans"] = [stage(plan) for plan in planner["rejectedPlans"]]
     if "executionStats" in reply:
         execution = reply["executionStats"]
         assert execution["executionSuccess"] and isinstance(execution["executionTimeMillis"], int)
         for key in ("nReturned", "totalKeysExamined", "totalDocsExamined"):
             normalized[key] = execution[key]
         normalized["executionStages"] = stage(execution["executionStages"])
-        if command["verbosity"] == "allPlansExecution":
-            assert execution["allPlansExecution"] == []
+        if command.get("verbosity", "allPlansExecution") == "allPlansExecution":
+            if execution["allPlansExecution"]:
+                normalized["allPlansExecution"] = []
+                for trial in execution["allPlansExecution"]:
+                    assert isinstance(trial["score"], float) and trial["score"] >= 0
+                    assert trial["executionTimeMillisEstimate"] >= 0
+                    entry = {key: trial[key] for key in ("nReturned", "totalKeysExamined",
+                                                        "totalDocsExamined", "score")}
+                    entry["executionStages"] = stage(trial["executionStages"])
+                    normalized["allPlansExecution"].append(entry)
     reply.clear()
     reply.update(normalized)
 

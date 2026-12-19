@@ -21,7 +21,7 @@ impl Context {
         }
         let name = command::command_name(&request.command)?;
         match name {
-            "find" => {
+            "find" | "count" | "distinct" => {
                 let mut nested = request.command.clone();
                 for key in crate::session::FIELDS.iter().copied().chain([
                     "apiVersion",
@@ -35,10 +35,14 @@ impl Context {
                         nested.insert(key, value.clone());
                     }
                 }
-                self.find(&nested, None, Some(&request))
+                if name != "find" {
+                    self.explain_read(nested, &request)
+                } else {
+                    self.find(&nested, None, Some(&request))
+                }
             }
-            "aggregate" | "count" | "distinct" | "update" | "delete" | "findAndModify"
-            | "findandmodify" | "mapReduce" | "mapreduce" => Err(Error::unsupported(format!(
+            "aggregate" | "update" | "delete" | "findAndModify" | "findandmodify" | "mapReduce"
+            | "mapreduce" => Err(Error::unsupported(format!(
                 "explain for {name} is not implemented"
             ))),
             _ => Err(Error::new(
@@ -47,6 +51,54 @@ impl Context {
                 format!("Cannot explain cmd: {name}"),
             )),
         }
+    }
+
+    fn explain_read(&mut self, mut command: Document, request: &Request) -> Result<Document> {
+        let distinct = command::command_name(&command)? == "distinct";
+        let target = if distinct {
+            command.remove("writeConcern");
+            crate::distinct::target(&command)?
+        } else {
+            crate::count::explain_target(&mut command)?
+        };
+        let db = string(&command, "$db")?;
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_database(db)
+            .with_api_strict(command.get_bool("apiStrict") == Ok(true));
+        self.engine.store.read_transaction(&mut self.worker, |tx| {
+            let resolved = tx.resolve_collection_name(db, &target)?;
+            let name = match (&target, &resolved) {
+                (_, Some(name)) | (crate::index_catalog::Target::Name(name), None) => name.as_str(),
+                _ => {
+                    return Err(Error::new(
+                        26,
+                        "NamespaceNotFound",
+                        "collection UUID not found",
+                    ))
+                }
+            };
+            if tx.view_definition(db, name)?.is_some() {
+                return Err(Error::unsupported(
+                    "view explanation requires aggregation planning",
+                ));
+            }
+            let _default = tx.namespace_ordering(db, name)?.enter();
+            if distinct {
+                let parsed = crate::distinct::Request::parse_options(
+                    &command,
+                    &context.for_query(),
+                    None,
+                    resolved.is_some(),
+                )?;
+                parsed.explain(tx, (db, name), resolved.is_some(), request)
+            } else {
+                let parsed = crate::count::Request::parse(&command, &context.for_count_query())?;
+                parsed.explain(tx, (db, name), resolved.is_some(), request)
+            }
+        })
     }
 }
 
