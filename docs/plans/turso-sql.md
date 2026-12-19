@@ -306,9 +306,12 @@ current at `a265ba514`.
 [Application function registration](../testing/turso-sql/function-registration.md)
 now covers `sqlite3_create_function` and `sqlite3_create_function16`. The KV
 model and both production engines match SQLite on the eight new cases.
-The [C inventory](../testing/turso-sql/c-api-symbols.md) counts 142 of 278
-reference functions. Next, check UTF-16 statement completeness and the
-connection interrupt flag against SQLite on the KV model.
+
+[Statement completion and interrupt state](../testing/turso-sql/statement-state.md)
+now match SQLite on the KV model and both engines for UTF-16 input and
+interrupts before and during execution. The [C inventory](../testing/turso-sql/c-api-symbols.md)
+counts 144 of 278 reference functions. Next, compare UTF-16 result column
+metadata across prepare, schema changes and automatic reprepare.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

@@ -1372,4 +1372,18 @@ fixtures! {
         case_1: "1",
         case_2: "2",
     },
+    complete16: "complete16" {
+        case_0: "0",
+        case_1: "1",
+        case_2: "2",
+        case_3: "3",
+    },
+    interrupt_state: "interrupt-state" {
+        case_0: "0",
+        case_1: "1",
+        case_2: "2",
+    },
+    interrupt_thread: "interrupt-thread" {
+        interrupt: "interrupt",
+    },
 }

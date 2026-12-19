@@ -2325,5 +2325,40 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "complete16",
+    "file": "sqlite3_complete16_tests.c",
+    "modes": {
+      "0": 20,
+      "1": 20,
+      "2": 20,
+      "3": 20
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "interrupt-state",
+    "file": "sqlite3_interrupt_state_tests.c",
+    "modes": {
+      "0": 12,
+      "1": 12,
+      "2": 12
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "interrupt-thread",
+    "file": "sqlite3_serialized_calls_tests.c",
+    "modes": {
+      "interrupt": 1
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

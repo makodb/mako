@@ -198,6 +198,10 @@ fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
 
+Patch 0157 adds `sqlite3_complete16` and `sqlite3_is_interrupted`.
+An idle interrupt is observable until a new prepare or execution starts
+with no active statements. See the [statement state tests](../../docs/testing/turso-sql/statement-state.md).
+
 Patch 0156 adds `sqlite3_create_function` and `sqlite3_create_function16`.
 The latter reads a NUL-terminated UTF-16 function name. Both accept scalar
 or aggregate callbacks and leave application data ownership with the caller.
