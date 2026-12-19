@@ -828,7 +828,7 @@
         "complete parser, field ordering, option precedence, BSON, namespace and error/resource audits",
         "remaining multi-write planner alternatives, cache, explain, interruption and yielding/resource audits",
         "collection UUIDs, encryption and other namespace metadata options",
-        "remaining query and update operators, locale-sensitive collations and index families",
+        "remaining query and update operators, collection defaults, locale-sensitive indexes and remaining collation interactions and index families",
         "schema validation, concern variants and command option combinations",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
@@ -922,7 +922,17 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/find_modify_scan.rs",
+        "crates/mako-mongodb/src/storage/deletion.rs",
+        "crates/mako-mongodb/src/storage/find_modify.rs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/update_array.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_writes.hex",
+        "tests/mongodb/collation_writes_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ]
     },
     "checkMetadataConsistency": {
@@ -1930,12 +1940,12 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/delete/",
       "gaps": [
         "remaining query operators and predicate validation",
-        "nonbinary collation",
+        "collection defaults, locale-sensitive indexes and remaining collation interactions",
         "custom staging and yield parameters",
         "remaining planner alternatives, cache/explain, natural-order resource bounds and full concurrency/resource audit",
         "cancellation, timeouts and distributed delete execution",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
-        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
+        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and the full collection validation audit remain open; namespace, statement-ID and generic-option audits remain open",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open"
       ],
       "evidence": [
@@ -2052,7 +2062,17 @@
         "tests/mongodb/backup_commands_cases.py",
         "crates/mako-mongodb/src/storage/record_address.rs",
         "crates/mako-mongodb/src/catalog.rs",
-        "tests/mongodb/natural_cases.py"
+        "tests/mongodb/natural_cases.py",
+        "crates/mako-mongodb/src/find_modify.rs",
+        "crates/mako-mongodb/src/storage/find_modify.rs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/update_array.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_writes.hex",
+        "tests/mongodb/collation_writes_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ]
     },
     "distinct": {
@@ -3138,7 +3158,7 @@
       "gaps": [
         "complete parser, option precedence, BSON, namespace and error/resource audits",
         "general planner competition, OR alternatives, cache, explain and interruption/yield semantics",
-        "locale-sensitive collations and other index families",
+        "collection defaults, locale-sensitive indexes and remaining collation interactions and other index families",
         "remaining query, update and projection operators",
         "schema validation, document validation bypass and write concern variants",
         "sessions, retryable writes, transactions, authorization and distributed deployments",
@@ -3241,7 +3261,16 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
         "tests/mongodb/text_commands_cases.py",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/storage/deletion.rs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/update_array.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_writes.hex",
+        "tests/mongodb/collation_writes_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ]
     },
     "flushRouterConfig": {
@@ -5221,14 +5250,14 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/update/",
       "gaps": [
         "remaining pipeline expressions, stage validation, array-path, filter and error ordering audit",
-        "nonbinary collation, remaining command options, and complete let/constants, sort/hint validation and resource audit",
+        "collection defaults, locale-sensitive indexes and remaining collation interactions, remaining command options, and complete let/constants, sort/hint validation and resource audit",
         "complete parser, BSON, immutable-field and path-error audit",
         "upsert equality extraction after remaining query optimizer rewrites",
         "sessions, retryable writes, transactions and replicated write concerns",
         "exact array-expression memory accounting for object caches and opaque BSON types",
         "remaining write diagnostic fields, validation precedence and protocol metadata audit; oversized error truncation and nested/whole-reply bounds have boundary coverage",
         "ordinary and bulk writes share index-aware selection; remaining competing planner alternatives, cache/explain, yielding, interruption and concurrency/resource audits remain open",
-        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and collection validators remain unsupported; namespace, statement-ID and generic-option audits remain open",
+        "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and the full collection validation audit remain open; namespace, statement-ID and generic-option audits remain open",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit"
       ],
@@ -5548,7 +5577,18 @@
         "tests/mongodb/backup_commands_cases.py",
         "crates/mako-mongodb/src/storage/record_address.rs",
         "crates/mako-mongodb/src/catalog.rs",
-        "tests/mongodb/natural_cases.py"
+        "tests/mongodb/natural_cases.py",
+        "crates/mako-mongodb/src/find_modify.rs",
+        "crates/mako-mongodb/src/storage/deletion.rs",
+        "crates/mako-mongodb/src/storage/find_modify.rs",
+        "crates/mako-mongodb/src/update.rs",
+        "crates/mako-mongodb/src/update_array.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_writes.hex",
+        "tests/mongodb/collation_writes_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ]
     },
     "updateRole": {

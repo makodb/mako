@@ -24,6 +24,7 @@ impl Prepared<'_> {
 
     /// Ordinary write commands return the underlying execution error directly.
     pub fn execute_write(&mut self, store: &Store, worker: &mut Worker) -> Result<Applied> {
+        let _collation = self.ordering.enter();
         loop {
             self.check_deadline()?;
             let (selected, guard, change) = store.read_transaction(worker, |tx| {
@@ -112,6 +113,7 @@ impl Prepared<'_> {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
     ) -> Result<crate::write_scan::Cursor> {
+        let _collation = self.ordering.enter();
         self.check_deadline()?;
         let cursor = crate::write_scan::Cursor::new(
             tx,
@@ -138,6 +140,7 @@ impl Prepared<'_> {
         cursor: &mut crate::write_scan::Cursor,
         upsert: bool,
     ) -> Result<Option<Applied>> {
+        let _collation = self.ordering.enter();
         loop {
             self.check_deadline()?;
             let selected = store.read_transaction(worker, |tx| {
@@ -255,6 +258,7 @@ impl Prepared<'_> {
         plan: crate::write_scan::Cursor,
         one: bool,
     ) -> Result<crate::storage::DeleteCursor> {
+        let _collation = self.ordering.enter();
         let mut query = self.query.clone();
         query.optimize()?;
         crate::storage::DeleteCursor::with_plan(query, plan, one)

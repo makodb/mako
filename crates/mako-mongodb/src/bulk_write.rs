@@ -181,14 +181,17 @@ impl Context {
             remaining_time: None,
         };
         let (batch, more) = self.page(&mut cursor, request.batch_size)?;
-        let mut response = self.first_batch(cursor, batch, more)?;
-        response.insert("nErrors", count(summary.errors as i64));
-        response.insert("nInserted", count(summary.inserted));
-        response.insert("nMatched", count(summary.matched));
-        response.insert("nModified", count(summary.modified));
-        response.insert("nUpserted", count(summary.upserted));
-        response.insert("nDeleted", count(summary.deleted));
-        Ok(response)
+        let id = self.register_cursor(cursor, batch.len(), more)?;
+        Ok(doc! {
+            "cursor": {"id":id, "firstBatch":batch, "ns":"admin.$cmd.bulkWrite"},
+            "nErrors": count(summary.errors as i64),
+            "nInserted": count(summary.inserted),
+            "nMatched": count(summary.matched),
+            "nModified": count(summary.modified),
+            "nUpserted": count(summary.upserted),
+            "nDeleted": count(summary.deleted),
+            "ok": 1.0,
+        })
     }
 
     fn flush_bulk_inserts(

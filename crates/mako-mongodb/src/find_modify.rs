@@ -45,6 +45,7 @@ pub(crate) struct Request<'a> {
 
 pub(crate) struct Prepared<'a> {
     request: Request<'a>,
+    ordering: crate::collation::Collation,
     query: Query,
     update: Option<Update>,
     projection: Option<Projection>,
@@ -398,9 +399,8 @@ impl<'a> Request<'a> {
         multi: bool,
     ) -> Result<Prepared<'a>> {
         let empty = Document::new();
-        if let Some(spec) = self.collation.filter(|spec| !spec.is_empty()) {
-            crate::collation::binary(spec)?;
-        }
+        let ordering = crate::collation::Collation::for_read(self.collation)?;
+        let _collation = ordering.enter();
         let mut context = base
             .with_api_strict(self.strict)
             .bind_let(self.variables.unwrap_or(&empty))?;
@@ -459,6 +459,7 @@ impl<'a> Request<'a> {
         self.hint.natural_direction()?;
         Ok(Prepared {
             request: self,
+            ordering,
             query,
             update,
             projection: None,
@@ -528,6 +529,7 @@ impl Prepared<'_> {
     }
 
     pub fn finish(&self, applied: Applied) -> Result<Document> {
+        let _collation = self.ordering.enter();
         let mut last = doc! {"n": i32::from(applied.matched || applied.inserted.is_some())};
         if !self.request.remove {
             last.insert("updatedExisting", applied.matched);

@@ -3205,14 +3205,25 @@ impl Context {
 
     fn first_batch(
         &mut self,
-        mut cursor: Cursor,
+        cursor: Cursor,
         batch: Vec<Document>,
         more: bool,
     ) -> Result<Document> {
-        cursor.diagnostic.returned(batch.len());
         let database = cursor.database.clone();
         let collection = cursor.collection.clone();
-        let id = if more {
+        let id = self.register_cursor(cursor, batch.len(), more)?;
+        Ok(cursor_response(
+            &database,
+            &collection,
+            id,
+            "firstBatch",
+            batch,
+        ))
+    }
+
+    fn register_cursor(&mut self, mut cursor: Cursor, returned: usize, more: bool) -> Result<i64> {
+        cursor.diagnostic.returned(returned);
+        if more {
             let mut cursors = self
                 .engine
                 .cursors
@@ -3237,17 +3248,10 @@ impl Context {
             }
             cursors.opened += 1;
             cursors.active.insert(id, cursor);
-            id
+            Ok(id)
         } else {
-            0
-        };
-        Ok(cursor_response(
-            &database,
-            &collection,
-            id,
-            "firstBatch",
-            batch,
-        ))
+            Ok(0)
+        }
     }
 
     fn page(&mut self, cursor: &mut Cursor, batch_size: usize) -> Result<(Vec<Document>, bool)> {

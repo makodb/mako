@@ -2256,6 +2256,30 @@ Staged tree `0aff019c5` passed 712 native tests, formatting, strict Clippy,
 scenarios with durable restart, and 625 security and scripting checks
 including TLS and X.509. Full compatibility remains open.
 
+## Locale-sensitive write selection
+
+Single and multi-statement `update`, `delete`, `findAndModify` and `bulkWrite`
+commands retain their individual ordering through retries, scan batches,
+array filter parsing, mutation and result projection. A separate binary
+scope protects immutable identifiers. Collection validators and index keys
+are evaluated independently of the statement. The reference trace also
+compares the cursor and counter field order in a `bulkWrite` response.
+
+The 1,392 cases in `collation_writes` (SHA-256
+`a61e557fdf057b2c8434a6b2f840a725ea660f8369e4c96147cb8112f8c3fe96`)
+bring the 84 replay suites to 69,765 cases. They include unordered writes
+with different locales, conflicting partial unique indexes, rejected
+changes to validated fields, upserts, replacement identifiers and array
+set membership. The incremental binary `50231252` passed these comparisons,
+422 previous Python cases, two Node suites and four smoke scenarios with
+restart. Remaining work includes collection and index defaults, concurrent
+catalog changes, planner equivalence, error precedence, transaction
+semantics and the resource audit.
+
+Staged tree `df11c42fd` passed formatting, strict Clippy, 714 native tests,
+32,497 live comparisons across 30 suites, four driver smoke scenarios with
+restart and all 625 security and scripting checks.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

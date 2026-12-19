@@ -89,6 +89,7 @@ from collation_options_cases import collation_options_cases
 from collation_reads_cases import collation_reads_cases
 from collation_commands_cases import collation_commands_cases
 from collation_raw_cases import collation_raw_cases
+from collation_writes_cases import collation_writes_cases
 from read_collation_cases import read_collation_parser, read_collation_phases, read_collation_binary
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
@@ -234,6 +235,7 @@ SUITES = {suite.__name__: suite for suite in (
     collation_reads_cases,
     collation_commands_cases,
     collation_raw_cases,
+    collation_writes_cases,
     tailable_runtime,
     node_tailable,
     node_record_ids,

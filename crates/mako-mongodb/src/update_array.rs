@@ -1,13 +1,22 @@
 //! Array mutations and their value-level semantics. Path creation and immutable
 //! fields are handled by the document updater.
 use crate::{
+    collation,
     compare::compare,
     error::{Error, Result},
-    key::{encode_id as equality_key, numeric_integer},
+    key::numeric_integer,
     query::PullMatcher,
 };
 use bson::{Bson, Document};
 use std::{cmp::Ordering, collections::BTreeSet};
+
+fn equality_key(value: &Bson) -> Result<Vec<u8>> {
+    if collation::simple() {
+        crate::key::encode_id(value)
+    } else {
+        crate::key::encode_id(&collation::comparison_value(value)?)
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Effects {

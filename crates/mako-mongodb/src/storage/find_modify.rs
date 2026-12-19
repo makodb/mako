@@ -136,6 +136,9 @@ impl DocumentTransaction<'_> {
         old: Document,
         new: crate::update::Applied,
     ) -> Result<(Applied, bool)> {
+        // Statement collation belongs to selection and update expressions.
+        // Index membership and collection validation use their own rules.
+        let _storage = crate::collation::Collation::default().enter();
         let metadata = self
             .metadata(database, collection, false)?
             .expect("selected collection");
@@ -182,6 +185,7 @@ impl DocumentTransaction<'_> {
         upsert: bool,
         return_new: bool,
     ) -> Result<Applied> {
+        let _storage = crate::collation::Collation::default().enter();
         if let Some(old) = selected {
             let metadata = self
                 .metadata(database, collection, false)?

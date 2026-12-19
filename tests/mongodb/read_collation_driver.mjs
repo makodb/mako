@@ -41,6 +41,18 @@ for (const address of JSON.parse(process.argv[2])) {
                 collation: english, hint: 'candidate', batchSize: 1,
             });
             assert.deepEqual((await numeric.toArray()).map(row => row._id), [2, 4, 0, 3, 1, 5]);
+            const updated = await rows.updateMany({k: 'a'}, {$set: {match: true}}, {
+                collation: english, hint: 'candidate',
+            });
+            assert.equal(updated.modifiedCount, 2);
+            assert.equal(await rows.countDocuments({match: true, k: 'a'}), 1);
+            const changed = await rows.findOneAndUpdate({k: 'e'}, {$inc: {n: 1}}, {
+                collation: english, sort: {_id: -1}, returnDocument: 'after',
+            });
+            assert.deepEqual(changed, {_id: 5, k: 'e\u0301', n: 1});
+            const removed = await rows.deleteMany({k: 'e'}, {collation: english});
+            assert.equal(removed.deletedCount, 2);
+            assert.equal(await rows.countDocuments({}), 4);
             await assert.rejects(rows.find({}).collation({locale: 1}).toArray(), {code: 14});
             await assert.rejects(rows.aggregate([], {collation: {locale: 'simple', strength: 6}}).toArray(), {code: 2});
         } finally {
@@ -49,4 +61,4 @@ for (const address of JSON.parse(process.argv[2])) {
         }
     }
 }
-console.log('Node binary and locale collation, cursor continuation and Stable API passed');
+console.log('Node collation reads, writes, cursor continuation and Stable API passed');

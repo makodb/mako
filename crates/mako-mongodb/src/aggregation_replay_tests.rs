@@ -82,6 +82,7 @@ const COLLATION_OPTIONS: &str = "collation_options.hex";
 const COLLATION_READS: &str = "collation_reads.hex";
 const COLLATION_COMMANDS: &str = "collation_commands.hex";
 const COLLATION_RAW: &str = "collation_raw.hex";
+const COLLATION_WRITES: &str = "collation_writes.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -638,6 +639,23 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn collation_writes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_WRITES, 1392));
+}
+
+#[test]
+fn collation_writes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_WRITES,
+            1392,
+        );
     });
 }
 

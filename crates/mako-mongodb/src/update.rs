@@ -322,6 +322,9 @@ impl Update {
                         validate_id(id)?;
                     }
                     if let Some(old_id) = old_id {
+                        // Equivalence under a query locale does not allow a
+                        // replacement to alter the immutable identifier.
+                        let _binary = crate::collation::Collation::default().enter();
                         if compare(id, old_id)? != Ordering::Equal {
                             let mut message = b"After applying the update, the (immutable) field '_id' was found to have been altered to _id: ".to_vec();
                             crate::bson_diagnostic::value(&mut message, id)?;

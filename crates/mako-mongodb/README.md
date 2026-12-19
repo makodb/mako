@@ -492,8 +492,13 @@ and exact syntax and stack diagnostics remain open.
   worker. A query with a different ordering from a hinted index can scan
   and filter the entries. Tests cover predicate equality, range filters,
   grouping, sorting, set membership, strict API reads and raw sort keys.
-  Field names still compare bytewise. Locale-specific collection, view and
-  index definitions and several planner optimizations remain open.
+  Field names still compare bytewise. Writes in `update`, `delete`,
+  `findAndModify` and `bulkWrite` use the individual statement's collation
+  for selection and update expressions, including array filters, `$pullAll`
+  and `$addToSet`. A replacement cannot change the spelling of an immutable
+  identifier. Index membership and collection validators remain independent
+  of a write's locale. Collection, view and index collation definitions and
+  several planner optimizations remain open.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
   checksum validation and checksummed replies, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with

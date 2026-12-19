@@ -20,6 +20,7 @@ struct Batch {
 }
 
 pub(crate) struct DeleteCursor {
+    ordering: crate::collation::Collation,
     original: Query,
     query: Query,
     generation: Option<[u8; 12]>,
@@ -50,6 +51,7 @@ impl DeleteCursor {
             scan.prepare_expression_constants(scan.identifier_bounds()?.is_some());
         }
         Ok(Self {
+            ordering: crate::collation::current(),
             original: query,
             query: scan,
             generation,
@@ -84,6 +86,7 @@ impl DeleteCursor {
         database: &str,
         collection: &str,
     ) -> Result<DeleteProgress> {
+        let _collation = self.ordering.enter();
         let mut batch =
             store.read_transaction(worker, |tx| self.prepare(tx, database, collection))?;
         loop {
@@ -165,6 +168,9 @@ impl DeleteCursor {
         collection: &str,
         batch: &Batch,
     ) -> Result<Option<usize>> {
+        // Erase entries with the catalog's ordering, independently of the
+        // predicate used to select and recheck this batch.
+        let _storage = crate::collation::Collation::default().enter();
         let metadata = self
             .validate(tx, database, collection)?
             .expect("selected collection");
