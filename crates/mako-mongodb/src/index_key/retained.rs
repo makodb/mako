@@ -32,25 +32,21 @@ pub(super) fn normalized_nan(value: &Bson) -> Bson {
 impl Pattern {
     fn typed_keys(&self, document: &Document) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         let mut result = BTreeMap::new();
-        self.expand(
-            vec![Cursor::Object(Some(document), 0); self.fields.len()],
-            &mut self.empty_paths(),
-            &mut |key, cursors| {
-                if let std::collections::btree_map::Entry::Vacant(entry) = result.entry(key) {
-                    let values: Vec<Bson> = cursors
-                        .iter()
-                        .map(|cursor| {
-                            let Cursor::Value(value) = cursor else {
-                                unreachable!("complete index tuple")
-                            };
-                            normalized_nan(value.unwrap_or(&Bson::Null))
-                        })
-                        .collect();
-                    entry.insert(crate::codec::encode(&bson::doc! {"values":values})?);
-                }
-                Ok(true)
-            },
-        )?;
+        self.visit(document, &mut self.empty_paths(), &mut |key, cursors| {
+            if let std::collections::btree_map::Entry::Vacant(entry) = result.entry(key) {
+                let values: Vec<Bson> = cursors
+                    .iter()
+                    .map(|cursor| {
+                        let Cursor::Value(value) = cursor else {
+                            unreachable!("complete index tuple")
+                        };
+                        normalized_nan(value.unwrap_or(&Bson::Null))
+                    })
+                    .collect();
+                entry.insert(crate::codec::encode(&bson::doc! {"values":values})?);
+            }
+            Ok(true)
+        })?;
         Ok(result)
     }
 

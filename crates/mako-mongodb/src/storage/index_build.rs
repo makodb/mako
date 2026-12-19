@@ -348,7 +348,10 @@ impl DocumentTransaction<'_> {
                 let different_options = ["hidden", "prepareUnique"].iter().any(|field| {
                     other.get_bool(field).unwrap_or(false) != spec.get_bool(field).unwrap_or(false)
                 }) || other.get("expireAfterSeconds")
-                    != spec.get("expireAfterSeconds");
+                    != spec.get("expireAfterSeconds")
+                    || crate::geo::index::OPTIONS
+                        .iter()
+                        .any(|field| other.get(field) != spec.get(field));
                 if different_options {
                     let prefix = if different_name {
                         "An equivalent index already exists with a different name and options."
@@ -405,7 +408,7 @@ impl DocumentTransaction<'_> {
         if existing.len() > before {
             let uuid = Uuid::new();
             for spec in &existing[before..] {
-                crate::index_spec::validate_hashed(spec).map_err(|error| {
+                crate::index_spec::validate_plugin(spec).map_err(|error| {
                     if created {
                         return error;
                     }

@@ -1,6 +1,10 @@
 //! MongoDB's legacy coordinate-pair and GeoJSON predicates.
 //! Parse the request once. Match stored objects as a single geometry, leaving
 //! traversal of arrays of separate geometries to the shared query walker.
+mod bounds;
+mod cover;
+pub(crate) mod index;
+pub(crate) mod keys;
 mod parse;
 mod polygon;
 mod sphere;

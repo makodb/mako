@@ -10,6 +10,53 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn geographic_read_index(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &crate::query::Query,
+        api_strict: bool,
+        policy: &Policy,
+    ) -> Result<Option<crate::secondary_scan::Index>> {
+        use bson::FieldPath;
+        let Some((path, predicate)) = query.geographic_predicate() else {
+            return Ok(None);
+        };
+        if query.identifier_bounds()?.is_some() {
+            return Ok(None);
+        }
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(None);
+        };
+        let field = path.join_names(".");
+        for entry in metadata.indexes {
+            if entry.build.is_some()
+                || entry.spec.get_bool("hidden").unwrap_or(false)
+                || api_strict && entry.spec.get_bool("sparse").unwrap_or(false)
+                || !entry
+                    .spec
+                    .get_document("key")
+                    .unwrap()
+                    .get(&field)
+                    .is_some_and(|v| predicate.supports(v))
+                || !policy.secondary(&entry.spec)?
+                || !query.permits_partial_index(&entry.spec)?
+            {
+                continue;
+            }
+            let mut tree =
+                Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
+            if tree.root()?.is_some_and(|root| root.ready) {
+                return Ok(Some(crate::secondary_scan::Index {
+                    id: entry.id,
+                    spec: entry.spec,
+                    paths: tree.multikey_paths()?,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn ordered_read_indexes(
         &mut self,
         database: &str,
@@ -30,6 +77,7 @@ impl DocumentTransaction<'_> {
         let mut indexes = Vec::new();
         for entry in metadata.indexes {
             if entry.build.is_some()
+                || crate::geo::index::geographic(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || entry.spec.contains_key("partialFilterExpression")
                 || !policy.secondary(&entry.spec)?
@@ -71,6 +119,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             crate::session_cache::check_interrupt()?;
             if entry.build.is_some()
+                || crate::geo::index::geographic(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?
@@ -122,6 +171,7 @@ impl DocumentTransaction<'_> {
         let mut candidates = 0;
         for entry in metadata.indexes {
             if entry.build.is_some()
+                || crate::geo::index::geographic(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?

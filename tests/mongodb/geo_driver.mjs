@@ -34,6 +34,30 @@ for (const uri of JSON.parse(process.argv[2])) {
                 error => error.code === 2);
             assert.equal((await rows.deleteMany(within)).deletedCount, 4);
             assert.equal(await rows.countDocuments({}), 2);
+
+            const world = db.collection('world');
+            await world.insertMany([
+                {_id: 1, loc: point([179, 0])}, {_id: 2, loc: [-179, 1]},
+                {_id: 3, loc: [15, 1]}, {_id: 4}, {_id: 5, loc: null},
+            ]);
+            const sphere = await world.createIndex({loc: '2dsphere'}, {name: 'globe'});
+            const indexes = await world.listIndexes({batchSize: 1}).toArray();
+            assert.equal(indexes.find(i => i.name === sphere)['2dsphereIndexVersion'], 3);
+            assert.deepEqual(await ids(world.find(dateLine).sort({_id: 1}).batchSize(1)), [1, 2]);
+            assert.deepEqual(await ids(world.find(dateLine).hint(sphere).sort({_id: 1}).batchSize(1)), [1, 2]);
+            await assert.rejects(world.updateOne({_id: 1}, {$set: {loc: [0, 99]}}),
+                error => error.code === 16755);
+            await world.updateOne({_id: 3}, {$set: {loc: point([178, 2])}});
+            assert.deepEqual(await ids(world.find(dateLine).hint(sphere).sort({_id: 1})), [1, 2, 3]);
+            await world.dropIndex(sphere);
+
+            const plane = db.collection('plane');
+            const grid = await plane.createIndex({loc: '2d'}, {bits: 16, min: -200, max: 200, unique: true});
+            await plane.insertMany([{_id: 1, loc: [0, 0]}, {_id: 2, loc: [2, 3]}, {_id: 3}, {_id: 4, loc: [80, 40]}]);
+            await assert.rejects(plane.insertOne({_id: 5, loc: [2, 3]}), error => error.code === 11000);
+            assert.deepEqual(await ids(plane.find(within).hint(grid).sort({_id: 1}).batchSize(1)), [1, 2]);
+            assert.deepEqual(await ids(plane.find({}).hint(grid).sort({_id: 1})), [1, 2, 4]);
+            await plane.dropIndex(grid);
         } finally {
             await db.dropDatabase();
             await client.close();

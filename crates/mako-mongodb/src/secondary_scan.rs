@@ -41,6 +41,7 @@ pub(crate) struct Cursor {
     positions: Slots,
     bounds: crate::secondary_bounds::Plan,
     pending: Option<Document>,
+    sorted_trial: bool,
     plan_eof: bool,
 }
 
@@ -79,6 +80,7 @@ impl Cursor {
             positions: Slots::new(1),
             bounds: crate::secondary_bounds::Plan::empty(),
             pending: None,
+            sorted_trial: false,
             plan_eof,
         }
     }
@@ -153,6 +155,13 @@ impl Cursor {
             trial.set_cache(key);
         }
         Ok(())
+    }
+
+    pub fn resolve_geographic(&mut self, index: Index) -> Result<()> {
+        // A competing _id scan makes the planner trial the blocking sort.
+        // A complete trial already knows EOF on a full last batch.
+        self.sorted_trial = self.sort.as_ref().is_some_and(Sort::sorts_identifier);
+        self.resolve_index(index)
     }
 
     pub fn resolve_index(&mut self, index: Index) -> Result<()> {
@@ -322,7 +331,9 @@ impl Cursor {
             if let Some(remaining) = remaining {
                 *remaining -= batch.len();
             }
-            let more = more && (*remaining != Some(0) || batch.len() == batch_size);
+            let more = more
+                && (!self.sorted_trial || sorted.has_more())
+                && (*remaining != Some(0) || batch.len() == batch_size);
             return Ok((batch, more));
         }
         let mut budget = Budget::find(first);
@@ -385,6 +396,9 @@ pub(crate) fn index_order(
     sort: &Sort,
     plan: &crate::secondary_bounds::Plan,
 ) -> Result<Option<bool>> {
+    if crate::geo::index::geographic(&index.spec) {
+        return Ok(None);
+    }
     let Some(paths) = &index.paths else {
         return Ok(None);
     };

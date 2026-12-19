@@ -34,6 +34,7 @@ const QUERY_CONTROLS: &str = include_str!("../tests/fixtures/query_controls.hex"
 const DEPLOYMENT_STAGES: &str = include_str!("../tests/fixtures/deployment_stages.hex");
 const SEARCH_INDEXES: &str = include_str!("../tests/fixtures/search_indexes.hex");
 const GEO_PREDICATES: &str = include_str!("../tests/fixtures/geo_predicates.hex");
+const GEO_INDEXES: &str = include_str!("../tests/fixtures/geo_indexes.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -49,7 +50,7 @@ fn observe(context: &mut Context, row: &Document) -> Document {
             );
             let row = list
                 .get_document("cursor")
-                .unwrap()
+                .unwrap_or_else(|_| panic!("listCollections for {name}: {list:?}"))
                 .get_array("firstBatch")
                 .unwrap()[0]
                 .as_document()
@@ -149,6 +150,91 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
 }
 
 #[test]
+fn geographic_index_reopen_and_rollback() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        for step in 0..3 {
+            let engine = Engine::new(Store::open(directory.path()).unwrap());
+            let mut context = Context::new(Arc::clone(&engine)).unwrap();
+            let mut exec = |mut command: Document| {
+                command.insert("$db", "maps");
+                let reply = context.execute(&command, 1);
+                assert_eq!(reply.get_f64("ok"), Ok(1.), "{command:?}: {reply:?}");
+                reply
+            };
+            if step == 0 {
+                // MongoDB preserves a numeric option intended for the other
+                // index family, including a non-reflexive NaN.
+                let reply = exec(doc! {"createIndexes":"places","indexes":[
+                    {"key":{"p":"2dsphere"},"name":"world","min":f64::NAN,"unique":true},
+                    {"key":{"p":"2d"},"name":"plane","bits":20}
+                ]});
+                assert_eq!(reply.get_i32("numIndexesAfter"), Ok(3));
+                let inserted = exec(doc! {"insert":"places","documents":[
+                    {"_id":1,"p":[0,0]},{"_id":2,"p":[1,1]},{"_id":3}
+                ]});
+                assert_eq!(inserted.get_i32("n"), Ok(3));
+                continue;
+            }
+            let listing = exec(doc! {"listIndexes":"places"});
+            let indexes = listing
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            assert_eq!(indexes.len(), 3);
+            assert_eq!(
+                indexes[1]
+                    .as_document()
+                    .unwrap()
+                    .get_i32("2dsphereIndexVersion"),
+                Ok(3)
+            );
+            assert_eq!(indexes[2].as_document().unwrap().get_i32("bits"), Ok(20));
+            if step == 1 {
+                for (pair, code) in [([0, 0], 11000), ([190, 20], 16755)] {
+                    let error = exec(doc! {"update":"places","updates":[
+                        {"q":{"_id":2},"u":{"$set":{"p":pair.to_vec()}}}
+                    ]});
+                    assert_eq!(error.get_i32("n"), Ok(0));
+                    assert_eq!(
+                        error.get_array("writeErrors").unwrap()[0]
+                            .as_document()
+                            .unwrap()
+                            .get_i32("code"),
+                        Ok(code)
+                    );
+                }
+            }
+            let report = exec(doc! {"validate":"places"});
+            assert_eq!(report.get_bool("valid"), Ok(true));
+            for hint in ["world", "plane"] {
+                assert_eq!(
+                    report.get_document("keysPerIndex").unwrap().get_i32(hint),
+                    Ok(2)
+                );
+                let listing = exec(doc! {"find":"places","hint":hint,"filter":{
+                    "p":{"$geoWithin":{"$centerSphere":[[0,0],0.04]}}
+                },"sort":{"_id":1}});
+                let rows = listing
+                    .get_document("cursor")
+                    .unwrap()
+                    .get_array("firstBatch")
+                    .unwrap();
+                assert_eq!(rows.len(), if step == 1 { 2 } else { 1 });
+                assert_eq!(rows[0].as_document().unwrap().get_i32("_id"), Ok(1));
+            }
+            if step == 1 {
+                let reply = exec(doc! {"update":"places","updates":[
+                    {"q":{"_id":2},"u":{"$set":{"p":[75,40]}}}
+                ]});
+                assert_eq!(reply.get_i32("nModified"), Ok(1));
+            }
+        }
+    });
+}
+
+#[test]
 fn session_listing_reference_in_memory() {
     on_worker(|| replay(Store::in_memory().unwrap(), SESSION_LISTING, 190));
 }
@@ -173,6 +259,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn geo_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GEO_INDEXES, 1499));
+}
+
+#[test]
+fn geo_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), GEO_INDEXES, 1499);
     });
 }
 

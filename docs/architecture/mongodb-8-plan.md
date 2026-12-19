@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic containment and intersection work in the shared matcher. Distance ordering, server-side JavaScript, remaining options and mutation audits are pending. |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, 2d and 2dsphere keys share durable builds, transaction maintenance and unique enforcement. Partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans are implemented. Text, wildcard, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 46 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. This includes standalone deployment errors for replication, sharding and search features. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. See the inventory for remaining options and execution gaps. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
@@ -1170,6 +1170,37 @@ and Node cases included geospatial reads and writes. The smoke suite also
 verified durable restart. The inventory has 28 partial and three pending
 query operators. Distance queries, spatial indexes, numerical edge cases,
 degenerate topology and resource limits remain open at this checkpoint.
+
+## Geographic secondary indexes
+
+The ordinary durable secondary tree now builds, maintains and validates
+`2d` and `2dsphere` entries. Grid keys interleave scaled coordinates and
+preserve binary subtype 128. Spherical index versions 1 and 2 store cell
+strings. Version 3 uses signed 64-bit S2 cell IDs. Geographic components
+drive sparse membership, except for version 1. Compound trailing columns,
+partial filters, unique keys and dotted arrays are covered by the write
+and validation cases. The catalog preserves raw numeric options across
+restart and distinguishes the typed first batch from later cursor pages.
+
+Positive conjunctions in `find` can select a geographic index. The planner
+narrows planar scans with a 16-cell grid and version 3 spherical scans
+with descendant intervals and ancestor keys. Every candidate is fetched
+and checked against the original geometry. Disjunction and negation alone
+cannot justify a sparse scan. Old spherical versions use the full index.
+A durable regression checks that a uniqueness error and a coordinate
+error preserve both indexes, and that a subsequent move survives reopen.
+
+The 1,499-case MongoDB 8.0.38 trace has SHA-256
+`a59351c0fffa967a20083dce03c239494576677c4055946957933ca6ae148800`.
+All 36 traces regenerated identically and replayed 18,658 cases in memory.
+The native suite passed 552 tests and strict Clippy. Binary
+`69f6eb871d22b9502a59b5e12a39cd9afd2cd5e169edd246fc491a78cbc338e4`
+passed 31,263 comparisons in 16 suites, including 1,515 geographic index
+checks and Node.js tests with and without strict API mode. Both drivers
+also passed the restart smoke suite. The longer run on `5133b2329`
+predates these changes. Remaining work includes proximity queries,
+covering edge cases, automatic selection across commands, plan competition,
+diagnostics and resource limits on large or complex keys.
 
 ## References
 

@@ -21,6 +21,29 @@ pub(crate) struct FieldBounds {
 }
 
 impl Query {
+    // An affirmative field predicate in a conjunction establishes the
+    // presence of a location. A negated or disjunctive predicate cannot
+    // justify scanning a sparse geographic index by itself.
+    pub(crate) fn geographic_predicate(
+        &self,
+    ) -> Option<(&[bson::FieldName], &crate::geo::Predicate)> {
+        fn predicate(value: &Condition) -> Option<&crate::geo::Predicate> {
+            match value {
+                Condition::Geo(p) => Some(p),
+                Condition::And(children) => children.iter().find_map(predicate),
+                _ => None,
+            }
+        }
+        fn find(expr: &Expression) -> Option<(&[bson::FieldName], &crate::geo::Predicate)> {
+            match expr {
+                Expression::And(children) => children.iter().find_map(find),
+                Expression::Field(path, condition) => Some((path, predicate(condition)?)),
+                _ => None,
+            }
+        }
+        find(&self.root)
+    }
+
     pub fn distinct_disjuncts(&self) -> Result<Option<Vec<Query>>> {
         let root = self.root.clone().normalize_membership()?;
         let Expression::Or(children) = root else {
@@ -189,6 +212,21 @@ impl Query {
         index: &crate::secondary_scan::Index,
         position: usize,
     ) -> Result<FieldBounds> {
+        if let Some(kind) = crate::geo::index::Kind::parse(&index.spec)? {
+            if let Some((path, predicate)) = self.geographic_predicate() {
+                if let Some((key, direction)) =
+                    index.spec.get_document("key").unwrap().iter().nth(position)
+                {
+                    if path.join_names(".") == *key && predicate.supports(direction) {
+                        return Ok(FieldBounds {
+                            bounds: Some(predicate.bounds(kind)?),
+                            scope: None,
+                        });
+                    }
+                }
+            }
+            return Ok(FieldBounds::default());
+        }
         if !self.permits_partial_index(&index.spec)? {
             return Ok(FieldBounds::default());
         }

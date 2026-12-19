@@ -15,7 +15,22 @@ impl Part {
     fn hits_point(&self, point: Point) -> bool {
         match self {
             Self::Point(p) => CellId::from_point(p) == CellId::from_point(&point),
-            Self::Line(line) => line.intersects_cell(&Cell::from_point(point)),
+            Self::Line(line) => {
+                let cell = Cell::from_point(point);
+                // An equatorial arc coincides with a row of cell edges.
+                // The reference assigns its interior to the northern side,
+                // including when the arc crosses longitude 180. Each vertex
+                // still matches the leaf that owns it.
+                if point.z() == 0.
+                    && cell.center().z() < 0.
+                    && line.iter().all(|vertex| vertex.z() == 0.)
+                {
+                    return line
+                        .iter()
+                        .any(|vertex| CellId::from_point(vertex) == cell.id());
+                }
+                line.intersects_cell(&cell)
+            }
             Self::Area { polygon, .. } => {
                 // A point just outside the polygon belongs to the boundary
                 // if its projection falls in the same leaf cell. Adjacent

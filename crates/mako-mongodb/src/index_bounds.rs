@@ -89,7 +89,31 @@ impl Bounds {
     }
 
     pub fn union(mut self, other: Self) -> Self {
+        // Physical scans often append hundreds of ordered, disjoint cells.
+        // They are already normalized when their endpoints do not touch.
+        if let Some((last, first)) = self.intervals.last().zip(other.intervals.first()) {
+            if last.upper.key < first.lower.key {
+                self.intervals.extend(other.intervals);
+                return self;
+            }
+        } else if self.intervals.is_empty() {
+            return other;
+        } else {
+            return self;
+        }
         self.intervals.extend(other.intervals);
+        self.normalized()
+    }
+
+    pub(crate) fn union_all(bounds: impl IntoIterator<Item = Self>) -> Self {
+        let intervals = bounds
+            .into_iter()
+            .flat_map(|bounds| bounds.intervals)
+            .collect();
+        Self { intervals }.normalized()
+    }
+
+    fn normalized(mut self) -> Self {
         self.intervals
             .sort_unstable_by(|a, b| a.lower.lower_cmp(&b.lower));
         let mut merged: Vec<Interval> = Vec::with_capacity(self.intervals.len());

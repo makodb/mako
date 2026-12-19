@@ -638,7 +638,7 @@ impl Sorted {
             .map(|bytes| crate::codec::decode(&bytes))
             .transpose()
     }
-    fn has_more(&self) -> bool {
+    pub(crate) fn has_more(&self) -> bool {
         self.pending.is_some()
             || match &self.source {
                 Source::Memory(documents) => !documents.is_empty(),

@@ -20,6 +20,7 @@ pub(crate) struct Keys {
 pub(crate) struct Pattern {
     fields: Vec<(Vec<bson::FieldName>, bool)>,
     hashed: Option<usize>,
+    geographic: Option<crate::geo::keys::Pattern>,
     sparse: bool,
     partial: Option<Box<crate::query::Query>>,
 }
@@ -51,6 +52,7 @@ impl Pattern {
             .collect::<Result<_>>()?;
         Ok(Self {
             fields,
+            geographic: crate::geo::keys::Pattern::new(spec)?,
             hashed: key
                 .values()
                 .position(|kind| kind.as_str() == Some("hashed")),
@@ -98,7 +100,6 @@ impl Pattern {
     }
 
     pub fn keys_with_paths(&self, document: &Document) -> Result<Keys> {
-        let cursors = vec![Cursor::Object(Some(document), 0); self.fields.len()];
         let mut keys = Keys {
             values: BTreeSet::new(),
             multikey: self.empty_paths(),
@@ -108,7 +109,7 @@ impl Pattern {
                 return Ok(keys);
             }
         }
-        self.expand(cursors, &mut keys.multikey, &mut |key, _| {
+        self.visit(document, &mut keys.multikey, &mut |key, _| {
             keys.values.insert(key);
             Ok(true)
         })?;
@@ -124,8 +125,8 @@ impl Pattern {
             .checked_sub(12)
             .ok_or_else(|| Error::new(1, "InternalError", "invalid secondary index key"))?;
         let mut found = None;
-        self.expand(
-            vec![Cursor::Object(Some(document), 0); self.fields.len()],
+        self.visit(
+            document,
             &mut self.empty_paths(),
             &mut |candidate, cursors| {
                 if candidate == key[..end] {
@@ -144,8 +145,8 @@ impl Pattern {
     /// Recover the incoming typed tuple before a unique key gains its locator.
     pub fn document_for_key(&self, document: &Document, key: &[u8]) -> Result<Document> {
         let mut found = None;
-        self.expand(
-            vec![Cursor::Object(Some(document), 0); self.fields.len()],
+        self.visit(
+            document,
             &mut self.empty_paths(),
             &mut |candidate, cursors| {
                 if candidate != key {
@@ -191,6 +192,52 @@ impl Pattern {
             object = value.as_document();
         }
         Cursor::Value(None)
+    }
+
+    fn visit(
+        &self,
+        document: &Document,
+        paths: &mut MultikeyPaths,
+        visitor: &mut impl FnMut(Vec<u8>, &[Cursor<'_>]) -> Result<bool>,
+    ) -> Result<()> {
+        let Some(geographic) = &self.geographic else {
+            self.expand(
+                vec![Cursor::Object(Some(document), 0); self.fields.len()],
+                paths,
+                visitor,
+            )?;
+            return Ok(());
+        };
+        let Some(columns) = geographic.columns(document, &self.fields, paths)? else {
+            return Ok(());
+        };
+        // Geographic components are independent. Visit their product without
+        // allocating all tuples, and use the ordinary BSON encoder for each.
+        let mut offsets = vec![0; columns.len()];
+        loop {
+            crate::session_cache::check_interrupt()?;
+            let cursors = columns
+                .iter()
+                .zip(&offsets)
+                .map(|(values, &offset)| Cursor::Value(Some(&values[offset])))
+                .collect();
+            if !self.expand(cursors, paths, visitor)? {
+                break;
+            }
+            let mut i = columns.len();
+            loop {
+                if i == 0 {
+                    return Ok(());
+                }
+                i -= 1;
+                offsets[i] += 1;
+                if offsets[i] < columns[i].len() {
+                    break;
+                }
+                offsets[i] = 0;
+            }
+        }
+        Ok(())
     }
 
     fn expand(

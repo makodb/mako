@@ -1320,7 +1320,16 @@ impl Context {
             remaining_time: None,
             touched: Instant::now(),
         };
-        let (batch, more) = self.page(&mut cursor, request.batch_size)?;
+        let (mut batch, more) = self.page(&mut cursor, request.batch_size)?;
+        for row in &mut batch {
+            let spec = if request.build_info {
+                row.get_document_mut("spec")
+                    .expect("index build information")
+            } else {
+                row
+            };
+            crate::geo::index::first_batch(spec)?;
+        }
         self.first_batch(cursor, batch, more)
     }
 
@@ -2305,7 +2314,18 @@ impl Context {
                 } else {
                     sort
                 };
-                let secondary = hint.secondary();
+                let geographic = if !hint.explicit() && direction.is_none() && !plan_eof {
+                    tx.geographic_read_index(
+                        database,
+                        collection,
+                        &query,
+                        command.get_bool("apiStrict").unwrap_or(false),
+                        &policy,
+                    )?
+                } else {
+                    None
+                };
+                let secondary = hint.secondary() || geographic.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
                 let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
@@ -2460,7 +2480,9 @@ impl Context {
                         }
                     }
                     if let CursorSource::Secondary(source) = &mut cursor.source {
-                        if secondary {
+                        if let Some(index) = geographic {
+                            source.resolve_geographic(index)?;
+                        } else if secondary {
                             source.resolve(
                                 tx,
                                 database,

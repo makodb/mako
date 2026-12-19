@@ -1106,10 +1106,15 @@ impl DocumentTransaction<'_> {
                     "inconsistent secondary index readiness",
                 ));
             }
-            snapshot.push(&if build_info {
-                doc! {"spec": &index.spec}
+            let spec = if crate::geo::index::geographic(&index.spec) {
+                index.information()
             } else {
                 index.spec.clone()
+            };
+            snapshot.push(&if build_info {
+                doc! {"spec": spec}
+            } else {
+                spec
             })?;
         }
         Ok((name, snapshot.finish()?))

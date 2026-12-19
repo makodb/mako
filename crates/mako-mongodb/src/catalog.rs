@@ -82,7 +82,12 @@ impl Index {
             Some(Bson::Document(information)) => {
                 let normalized = crate::index_spec::normalize(information).ok()?;
                 let mut information = information.clone();
-                if normalized != spec {
+                // A numeric option ignored by this index type can be NaN.
+                // IEEE comparisons reject even a byte-identical stored value.
+                if normalized != spec
+                    && crate::codec::encode(&normalized).ok()?
+                        != crate::codec::encode(&spec).ok()?
+                {
                     // The first ordered-information format left this field stale
                     // when session maintenance repaired a custom TTL duration.
                     // Recover that exact case from the authoritative specification;

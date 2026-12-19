@@ -1,6 +1,7 @@
-//! Validation and catalog normalization for ordered and hashed index definitions.
+//! Validation and catalog normalization for ordered, hashed and geographic indexes.
 //! Index construction and key maintenance are separate from this representation.
 use crate::error::{Error, Result};
+use crate::geo::index as geo;
 use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
 
@@ -82,28 +83,25 @@ fn key_pattern(pattern: &Document) -> Result<()> {
             "index key pattern is empty or exceeds 2048 bytes",
         ));
     }
-    let hashed = pattern
+    let plugin = pattern
         .values()
-        .filter(|kind| kind.as_str() == Some("hashed"))
-        .count();
-    if hashed != 0
-        && pattern
+        .filter_map(Bson::as_str)
+        .find(|kind| matches!(*kind, "hashed" | "2dsphere" | "2d"));
+    if plugin.is_some_and(|first| {
+        pattern
             .values()
             .filter_map(Bson::as_str)
-            .any(|kind| kind != "hashed")
-    {
+            .any(|kind| kind != first)
+    }) {
         return Err(cannot_create(
             "Can't use more than one index plugin for a single index.",
         ));
     }
     for (name, direction) in pattern {
         if let Bson::String(plugin) = direction {
-            if plugin != "hashed" {
+            if !matches!(plugin.as_str(), "hashed" | "2d" | "2dsphere") {
                 return Err(
-                    if matches!(
-                        plugin.as_str(),
-                        "text" | "2d" | "2dsphere" | "hashed" | "columnstore" | "2dsphere_bucket"
-                    ) {
+                    if matches!(plugin.as_str(), "text" | "columnstore" | "2dsphere_bucket") {
                         Error::unsupported(format!("{plugin} indexes are not implemented"))
                     } else {
                         cannot_create(format!("unknown index plugin {plugin}"))
@@ -111,9 +109,9 @@ fn key_pattern(pattern: &Document) -> Result<()> {
                 );
             }
         }
-        if direction.as_str() != Some("hashed") {
+        if direction.as_str().is_none() {
             if !numeric(direction) {
-                return Err(cannot_create(if hashed != 0 {
+                return Err(cannot_create(if plugin.is_some() {
                     format!("Values in v:2 index key pattern cannot be of type {}. Only numbers > 0, numbers < 0, and strings are allowed.", crate::command::bson_type_name(direction))
                 } else {
                     "index direction must be nonzero numeric".to_owned()
@@ -123,14 +121,14 @@ fn key_pattern(pattern: &Document) -> Result<()> {
             // including underflowing Decimal128 values and signed zero.
             let as_double = number_double(direction);
             if as_double.is_nan() || as_double == 0.0 {
-                return Err(cannot_create(if hashed != 0 && as_double == 0.0 {
+                return Err(cannot_create(if plugin.is_some() && as_double == 0.0 {
                     "Values in the index key pattern cannot be 0."
                 } else {
                     "index direction cannot be zero or NaN"
                 }));
             }
         }
-        if hashed == 0 && (name == "$**" || name.ends_with(".$**")) {
+        if plugin.is_none() && (name == "$**" || name.ends_with(".$**")) {
             return Err(Error::unsupported("wildcard indexes are not implemented"));
         }
         if name == "_fts" || name.contains('\0') {
@@ -153,12 +151,13 @@ fn key_pattern(pattern: &Document) -> Result<()> {
     Ok(())
 }
 
-fn finish_hashed(output: Document) -> Result<Document> {
-    validate_hashed(&output)?;
+fn finish_plugin(output: Document) -> Result<Document> {
+    validate_plugin(&output)?;
     Ok(output)
 }
 
-pub(crate) fn validate_hashed(spec: &Document) -> Result<()> {
+pub(crate) fn validate_plugin(spec: &Document) -> Result<()> {
+    geo::Kind::parse(spec)?;
     let pattern = spec.get_document("key").expect("normalized index");
     let hashed = pattern
         .values()
@@ -199,9 +198,9 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
-    finish_hashed(finish_partial(
+    finish_plugin(geo::catalog(
         input,
-        finish_ttl(input, normalize_base(input)?)?,
+        finish_partial(input, finish_ttl(input, normalize_base(input)?)?)?,
     )?)
 }
 
@@ -228,7 +227,7 @@ impl CommandSpec {
     }
 
     pub fn finish_catalog(&self, collection_exists: bool) -> Result<Document> {
-        if collection_exists {
+        let output = if collection_exists {
             finish_ttl(
                 &self.original,
                 finish_partial(&self.original, self.normalized.clone())?,
@@ -238,12 +237,13 @@ impl CommandSpec {
                 &self.original,
                 finish_ttl(&self.original, self.normalized.clone())?,
             )
-        }
+        }?;
+        geo::catalog(&self.original, output)
     }
 
     #[cfg(test)]
     pub fn finish(&self, collection_exists: bool) -> Result<Document> {
-        finish_hashed(self.finish_catalog(collection_exists)?)
+        finish_plugin(self.finish_catalog(collection_exists)?)
     }
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn normalize_command(input: &Document) -> Result<Document> {
     CommandSpec::parse(input)?.finish(false)
 }
 
-fn specification_context(spec: &Document, error: Error) -> Error {
+pub(crate) fn specification_context(spec: &Document, error: Error) -> Error {
     let mut context = b"Error in specification ".to_vec();
     match crate::bson_diagnostic::document(&mut context, spec) {
         Ok(()) => error.with_context_bytes(&context),
@@ -434,6 +434,21 @@ fn normalize_base(input: &Document) -> Result<Document> {
             Some("ns") | Some("_id") => (),
             // TTL validation follows ordinary index and _id-index validation.
             Some("expireAfterSeconds") => (),
+            Some(name) if geo::OPTIONS.contains(&name) && geo::geographic(input) => {
+                if !numeric(value) {
+                    return Err(specification_context(
+                        input,
+                        Error::new(
+                            14,
+                            "TypeMismatch",
+                            format!(
+                                "The field '{name}' must be a number, but got {}",
+                                crate::command::bson_type_name(value)
+                            ),
+                        ),
+                    ));
+                }
+            }
             Some("collation") => {
                 let value = value
                     .as_document()
@@ -489,7 +504,11 @@ fn normalize_base(input: &Document) -> Result<Document> {
         }
     };
     let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
-    if pattern.len() == 1 && pattern.contains_key("_id") && !hashed(input) {
+    if pattern.len() == 1
+        && pattern.contains_key("_id")
+        && !hashed(input)
+        && !geo::geographic(input)
+    {
         for field in input.keys() {
             if !field.as_str().is_some_and(|field| {
                 ["key", "name", "v", "ns", "_id", "collation"].contains(&field)

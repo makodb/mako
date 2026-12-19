@@ -304,6 +304,7 @@ from query_controls_cases import query_controls_cases
 from deployment_stages_cases import deployment_stages_cases
 from search_indexes_cases import search_indexes_cases
 from geo_predicates_cases import geo_predicates_cases
+from geo_indexes_cases import geo_indexes_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1130,6 +1131,7 @@ def main():
                     deployment_stages_checks = deployment_stages_cases(addresses, client)
                     search_indexes_checks = search_indexes_cases(addresses, client)
                     geo_predicates_checks = geo_predicates_cases(addresses, client)
+                    geo_indexes_checks = geo_indexes_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2124,6 +2126,7 @@ def main():
                               "python_deployment_stages_cases": deployment_stages_checks,
                               "python_search_indexes_cases": search_indexes_checks,
                               "python_geo_predicates_cases": geo_predicates_checks,
+                              "python_geo_indexes_cases": geo_indexes_checks,
                               "node_geo_scenarios": 1,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,

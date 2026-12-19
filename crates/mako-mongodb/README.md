@@ -477,6 +477,15 @@ not claim full API support.
   have every point inside a region to satisfy containment.
   These predicates also work in partial filters on ordinary indexes.
   Degenerate shapes and numerical boundary behavior still need more tests.
+- `2d` stores interleaved grid coordinates, with configurable `bits`, `min`
+  and `max`. `2dsphere` stores S2 keys for legacy points and GeoJSON with
+  index versions 1, 2 and 3. Ordinary and compound definitions share the
+  secondary tree's build, unique enforcement and transactional key updates.
+  `find` can select a geographic index for a positive field predicate or
+  use an explicit hint. It checks each candidate against the original
+  geometry. The older spherical versions scan the index without narrowing
+  the range. More work remains on competing plans, exact range selection,
+  explain output and key limits for large shapes and arrays.
 - `count` and driver `estimatedDocumentCount` support collection names and UUIDs,
   numeric skip/limit conversions, simple collation, standalone local/available/
   majority reads and explicit ordinary index hints. Exact single-interval counts
@@ -3622,9 +3631,9 @@ unsorted reads, counts, distinct, writes,
 lookup and competition with identifier or additional indexes remains pending.
 General OR plans, RID self-intersection and broader compound/merge alternatives
 also need further coverage. This checkpoint does not complete index support,
-explain output or MongoDB 8.0 compatibility. The original 624 hashed-index option
-cases, specialized index families, nonbinary collation and geospatial predicates
-remain open.
+explain output or MongoDB 8.0 compatibility. The later hashed and geographic
+index checkpoints cover additional index definitions and geographic predicates.
+Nonbinary collation remains open.
 
 The registered full expectation is 2008970 Python checks, including 24 safety
 checks, and 89 Node scenarios. This is an expectation for a separate full run,

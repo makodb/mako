@@ -30,14 +30,14 @@ fn kind(item: Option<&Bson>) -> &'static str {
     item.map_or("missing", bson_type_name)
 }
 
-fn elements(item: &Bson) -> impl Iterator<Item = &Bson> {
+pub(super) fn elements(item: &Bson) -> impl Iterator<Item = &Bson> {
     item.as_array()
         .into_iter()
         .flatten()
         .chain(item.as_document().into_iter().flat_map(Document::values))
 }
 
-fn pair(item: Option<&Bson>, exact: bool) -> Result<Pair> {
+pub(super) fn pair(item: Option<&Bson>, exact: bool) -> Result<Pair> {
     let Some(item @ (Bson::Array(_) | Bson::Document(_))) = item else {
         return Err(Error::bad_value(format!(
             "Point must be an array or object, instead got type {}",
