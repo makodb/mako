@@ -293,6 +293,7 @@ from sort_ties_cases import sort_ties_cases
 from conversion_types_cases import conversion_types_cases
 from conversion_errors_cases import conversion_errors_cases
 from densify_cases import densify_cases, densify_resources
+from validate_metadata_cases import validate_metadata_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1108,6 +1109,7 @@ def main():
                     conversion_errors_checks = conversion_errors_cases(addresses, client)
                     densify_checks = densify_cases(addresses, client)
                     densify_resource_checks = densify_resources(addresses, client)
+                    validate_metadata_checks = validate_metadata_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2091,6 +2093,7 @@ def main():
                               "python_conversion_errors_cases": conversion_errors_checks,
                               "python_densify_cases": densify_checks,
                               "python_densify_resources": densify_resource_checks,
+                              "python_validate_metadata_cases": validate_metadata_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

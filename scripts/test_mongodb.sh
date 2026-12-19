@@ -7,8 +7,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | capture NAME..
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
-  replay FILE     Run aggregation traces in memory without either server.
-  capture NAME    Capture aggregation cases twice on the pinned reference
+  replay FILE     Run command and cursor traces in memory without either server.
+  capture NAME    Capture command or cursor cases twice on the pinned reference
                   server, then replay in memory. Requires provisioned tools.
   compare SUITE   Run selected PyMongo suites against Mako and MongoDB 8.0.
                   Requires the reference server and drivers from the full suite.

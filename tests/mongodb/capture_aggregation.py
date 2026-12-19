@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record reproducible aggregation traces without starting a Mako server."""
+"""Record reproducible command and cursor traces without starting a Mako server."""
 import argparse
 from hashlib import sha256
 import importlib
@@ -12,7 +12,7 @@ import tempfile
 
 from bson import BSON
 
-from aggregation_replay import capture_pipeline
+from aggregation_replay import capture_commands, capture_pipeline
 from integration import client, process, wait_ready
 
 
@@ -32,7 +32,7 @@ def capture(trace, reference, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suites", nargs="+", help="base name of an aggregation module such as fill or window")
+    parser.add_argument("suites", nargs="+", help="base name of a capture module such as fill or window")
     suites = list(dict.fromkeys(parser.parse_args().suites))
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         parser.error("reference capture requires a container")
@@ -40,10 +40,12 @@ def main():
     for name in suites:
         module = Path(__file__).with_name(f"{name}_cases.py") if name.isidentifier() else None
         if not module or not module.is_file():
-            parser.error(f"unknown aggregation capture suite {name}")
+            parser.error(f"unknown capture suite {name}")
         source = importlib.import_module(module.stem)
-        if getattr(source, "capture_pipeline", None) is not capture_pipeline or not callable(getattr(source, "capture", None)):
-            parser.error(f"{name} does not define an aggregation trace")
+        supported = (getattr(source, "capture_pipeline", None) is capture_pipeline
+                     or getattr(source, "capture_commands", None) is capture_commands)
+        if not supported or not callable(getattr(source, "capture", None)):
+            parser.error(f"{name} does not define a replayable trace")
         traces[name] = source.capture
 
     target = Path(os.environ["CARGO_TARGET_DIR"])

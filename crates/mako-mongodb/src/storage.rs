@@ -32,6 +32,7 @@ mod database_list;
 mod database_stats;
 mod deletion;
 mod find_modify;
+pub(crate) mod validate_metadata;
 pub(crate) use deletion::DeleteCursor;
 mod collection_validation;
 mod index_build;

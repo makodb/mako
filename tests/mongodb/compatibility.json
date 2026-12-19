@@ -3964,8 +3964,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validate/"
     },
     "validateDBMetadata": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validatedbmetadata/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validateDBMetadata/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/validate_metadata.rs",
+        "crates/mako-mongodb/src/storage/database_list.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/validate_metadata.hex",
+        "tests/mongodb/validate_metadata_cases.py",
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Unsupported catalog definitions, deprecated features, nested validator and view checks, and error ordering across multiple namespaces.",
+        "Oversized error array truncation and hasMoreErrors boundaries, raw BSON and duplicate fields, concurrent DDL, authorization and distributed catalogs."
+      ]
     },
     "whatsmyuri": {
       "status": "partial",

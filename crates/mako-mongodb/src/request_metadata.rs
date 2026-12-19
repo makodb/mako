@@ -150,7 +150,7 @@ fn parse_fields(fields: &Fields<'_>, legacy: bool) -> Result<Request> {
     })
 }
 
-fn database_name(bytes: &[u8]) -> Result<()> {
+pub(crate) fn database_name(bytes: &[u8]) -> Result<()> {
     let length = bytes
         .iter()
         .position(|byte| *byte == b'.')

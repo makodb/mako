@@ -21,6 +21,28 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
+    // Catalog records survive a database drop until background cleanup.
+    // Consumers must check the active epoch before using any collections.
+    pub(super) fn next_catalog_database(&mut self, start: &[u8]) -> Result<Option<String>> {
+        let mut first_key = None;
+        self.inner
+            .visit_read_only(self.table, start, Some(&[1]), false, |key, _| {
+                first_key = Some(key.to_vec());
+                false
+            })?;
+        let Some(key) = first_key else {
+            return Ok(None);
+        };
+        let end = key[1..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or_else(|| Error::new(1, "InternalError", "invalid catalog namespace"))?
+            + 1;
+        let name = std::str::from_utf8(&key[1..end])
+            .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
+        Ok(Some(name.to_owned()))
+    }
+
     fn list_databases(&mut self, request: &Request, usage: Option<&DiskUsage>) -> Result<Document> {
         let mut databases = Vec::new();
         let mut total_size = 0_i64;
@@ -29,22 +51,10 @@ impl DocumentTransaction<'_> {
         let mut start = vec![0];
         loop {
             request.check_deadline()?;
-            let mut first_key = None;
-            self.inner
-                .visit_read_only(self.table, &start, Some(&[1]), false, |key, _| {
-                    first_key = Some(key.to_vec());
-                    false
-                })?;
-            let Some(key) = first_key else {
+            let Some(database) = self.next_catalog_database(&start)? else {
                 break;
             };
-            let end = key[1..]
-                .iter()
-                .position(|byte| *byte == 0)
-                .ok_or_else(|| Error::new(1, "InternalError", "invalid catalog namespace"))?
-                + 1;
-            let name = std::str::from_utf8(&key[1..end])
-                .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
+            let name = database.as_str();
             let prefix = catalog_prefix(name)?;
             let upper = prefix_successor(&prefix);
             let generation_key = database_key(name)?;

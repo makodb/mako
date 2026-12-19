@@ -46,10 +46,11 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 48 : 47);
+                listing.commands.refreshLogicalSessionCacheNow ? 49 : 48);
         }
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
+        result.push(listing.commands.validateDBMetadata);
         const local=await client.db('admin').aggregate([
             {$listLocalSessions:{allUsers:true}},{$match:{'_id.id':session.id.id}},
         ],{session,batchSize:1}).toArray();
@@ -65,6 +66,17 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         try {
             const db=client.db('driver_kill_probe');
             const [catalog]=await db.listCollections({name:'rows'},{session}).toArray();
+            const checkMetadata=()=>db.command({
+                validateDBMetadata:1, db:db.databaseName, collection:'rows',
+                apiParameters:{version:'1',strict:true,deprecationErrors:true},
+            },{session});
+            assert.deepEqual((await checkMetadata()).apiVersionErrors,[]);
+            await rows.createIndex({feature:1},{name:'optional',sparse:true,session});
+            const metadata=await checkMetadata();
+            assert.equal(metadata.apiVersionErrors[0].code,323);
+            result.push(metadata);
+            await rows.dropIndex('optional',{session});
+            assert.deepEqual((await checkMetadata()).apiVersionErrors,[]);
             for (const name of ['dbHash','dbhash']) {
                 const checksums=await db.command({[name]:1,collections:['rows']},{session});
                 assert.deepEqual(checksums.uuids.rows,catalog.info.uuid);

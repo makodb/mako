@@ -148,8 +148,8 @@ and pip. Tests run inside the container, as required by `CLAUDE.md`:
 # While editing: select a test module or test name.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_tests
 
-# Generate new aggregation traces on MongoDB and replay them in memory.
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh capture window fill
+# Capture cursor and single-reply commands on MongoDB and replay them in memory.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh capture window fill densify validate_metadata
 
 # Repeat a captured trace without starting a database server.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay /mako-target/mongodb-captures/window.hex
@@ -355,6 +355,11 @@ not claim full API support.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.
+- `validateDBMetadata` checks a catalog snapshot for Stable API v1 compatibility.
+  Use `apiParameters: {version: "1", strict: true, deprecationErrors: true}`
+  and optionally select `db` and `collection`. Sparse indexes appear in
+  `apiVersionErrors`. A view with a disallowed stage such as `$fill` can fail
+  the command itself. The command is outside strict Stable API v1.
 - `getCmdLineOpts` on the `admin` database reports the standalone server's
   arguments and explicit network, storage and server settings. A requested
   port of zero stays zero in this reply. Embedded engines report empty

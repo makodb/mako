@@ -750,6 +750,7 @@ impl Context {
                 | "delete"
                 | "listCollections"
                 | "listDatabases"
+                | "validateDBMetadata"
                 | "dbHash"
                 | "dbhash"
                 | "dbStats"
@@ -774,7 +775,7 @@ impl Context {
             "find" | "aggregate" | "count" | "distinct" | "getMore"
         );
         let legacy_read = matches!(name, "planCacheClear" | "filemd5" | "dbHash" | "dbhash");
-        let prepared_metadata = collection_read || legacy_read;
+        let prepared_metadata = collection_read || legacy_read || name == "validateDBMetadata";
         let prepared = if prepared_metadata {
             let parse = || {
                 let fields = match raw {
@@ -836,6 +837,7 @@ impl Context {
             // fields. Legacy commands do so before their run-time parsers.
             if !matches!(name, "find" | "insert" | "update" | "delete" | "dataSize" | "datasize"
                 | "dbStats" | "dbstats" | "collStats" | "collstats" | "listDatabases"
+                | "validateDBMetadata"
                 | "aggregate" | "listCollections" | "listIndexes" | "createIndexes" | "dropIndexes"
                 | "create" | "collMod" | "drop" | "dropDatabase") {
                 session.validate(name)?;
@@ -935,6 +937,11 @@ impl Context {
                 } else {
                     self.engine.store.list_databases(&mut self.worker, &request)
                 }
+            }
+            "validateDBMetadata" => {
+                self.engine
+                    .store
+                    .validate_db_metadata(&mut self.worker, command, raw)
             }
             "dbHash" | "dbhash" => self
                 .engine

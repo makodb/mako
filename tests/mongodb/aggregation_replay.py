@@ -50,6 +50,32 @@ def capture_pipeline(address, client, database, setup, cases):
     return records
 
 
+def capture_commands(address, client, database, cases):
+    """Record complete non-cursor replies and the changes that precede each request."""
+    records = []
+    with client(address) as connection:
+        def execute(request):
+            db = connection[request["$db"]]
+            return db.command({k: v for k, v in request.items() if k != "$db"})
+
+        for name, changes, command in cases:
+            setup = []
+            for change in changes:
+                action = {**change, "$db": change.get("$db", database)}
+                reply = execute(action)
+                assert not reply.get("writeErrors"), (action, reply)
+                setup.append(action)
+            request = {**command, "$db": command.get("$db", database)}
+            try:
+                reply = execute(request)
+            except OperationFailure as error:
+                reply = error.details
+            assert "cursor" not in reply, name
+            records.append(deepcopy({"case": name, "setup": setup, "command": request,
+                                     "reply": True, "expected": reply}))
+    return records
+
+
 def compare_pipeline(addresses, client, capture):
     actual, reference = [capture(address, client) for address in addresses]
     for left, right in zip(actual, reference, strict=True):

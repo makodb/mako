@@ -928,6 +928,33 @@ at runtime, cancellation under load, sort spills, complex multikey paths,
 collation, nested plan rewrites, time series and distributed execution
 remain open. The full regression run on `5133b2329` predates this change.
 
+## Stable API catalog validation and command replay
+
+`validateDBMetadata` accepts an optional database and collection scope.
+Its [API parameters](https://www.mongodb.com/docs/v8.0/reference/command/validateDBMetadata/)
+describe the metadata being checked. The command itself is unavailable
+under strict Stable API v1. Strict checks of stored sparse indexes report
+code 323 in `apiVersionErrors`. A view containing `$fill` can instead fail
+the whole command. Scoped validation uses the stored definition directly.
+An unscoped scan shares catalog enumeration with `listDatabases` and
+ignores dropped database generations.
+
+The capture tool now accepts complete single-command replies alongside
+cursor traces. It runs each sequence twice against the pinned server and
+compares ordered BSON before replay. The 171 cases in
+`validate_metadata.hex` (SHA-256
+`1213f31b579710f1d9a457b9a1bf7b642213f638c8e6152869c17bc912efd5f7`)
+cover command options, sparse and ordinary indexes, views and catalog
+changes. They passed both in memory and on durable Mako. The live run
+passed 1,979 comparisons in eight suites including Node.js discovery and
+index changes. Ordinary and strict driver smoke tests, durable restart,
+517 native tests and strict Clippy also passed.
+
+Remaining work includes catalog types outside the current implementation,
+deprecation checks, ordering across namespaces, truncation at the BSON
+boundary, concurrent changes and authorization. The earlier full run on
+`5133b2329` does not exercise this command.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

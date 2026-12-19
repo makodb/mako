@@ -53,6 +53,7 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         catalog.insert("setParameter", doc! {"help": crate::parameters::help("setParameter"), "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("startSession", doc! {"help": "start a logical session", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("update", doc! {"help": "update documents", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
+        catalog.insert("validateDBMetadata", doc! {"help": crate::storage::validate_metadata::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("whatsmyuri", doc! {"help": "{whatsmyuri:1}", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog
     }).clone();

@@ -23,7 +23,54 @@ const SORT_TIES: &str = include_str!("../tests/fixtures/sort_ties.hex");
 const CONVERSION_TYPES: &str = include_str!("../tests/fixtures/conversion_types.hex");
 const CONVERSION_ERRORS: &str = include_str!("../tests/fixtures/conversion_errors.hex");
 const DENSIFY: &str = include_str!("../tests/fixtures/densify.hex");
+const VALIDATE_METADATA: &str = include_str!("../tests/fixtures/validate_metadata.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
+
+fn observe(context: &mut Context, row: &Document) -> Document {
+    let command = row.get_document("command").unwrap();
+    let mut reply = context.execute(command, 1);
+    if row.get_bool("reply") == Ok(true) {
+        return reply;
+    }
+    let mut rows = Vec::new();
+    let mut batches = Vec::new();
+    let mut batch = "firstBatch";
+    while let Ok(cursor) = reply.get_document("cursor") {
+        let page = cursor.get_array(batch).unwrap();
+        rows.extend_from_slice(page);
+        batches.push(page.len() as i32);
+        if batch == "firstBatch" {
+            for item in row.get_array("between").unwrap() {
+                let changed = context.execute(item.as_document().unwrap(), 1);
+                assert_eq!(changed.get_f64("ok"), Ok(1.0), "{item:?}: {changed:?}");
+            }
+        }
+        let id = cursor.get_i64("id").unwrap();
+        if id == 0 {
+            break;
+        }
+        let (db, collection) = cursor.get_str("ns").unwrap().split_once('.').unwrap();
+        let mut get_more = bson::doc! {"getMore":id,"collection":collection,"batchSize":2,"$db":db};
+        for key in ["apiVersion", "apiStrict"] {
+            if let Some(value) = command.get(key) {
+                get_more.insert(key, value.clone());
+            }
+        }
+        reply = context.execute(&get_more, 1);
+        batch = "nextBatch";
+    }
+    let mut actual = bson::doc! { "ok":reply.get_f64("ok").unwrap() };
+    if reply.get_f64("ok") != Ok(1.0) {
+        for key in ["code", "codeName", "errmsg"] {
+            if let Some(value) = reply.get(key) {
+                actual.insert(key, value.clone());
+            }
+        }
+    }
+    actual.insert("batches", batches);
+    actual.insert("rows", rows);
+    actual
+}
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
@@ -42,47 +89,9 @@ fn replay(store: Arc<Store>, fixture: &str, count: usize) {
         for item in row.get_array("setup").unwrap() {
             let reply = context.execute(item.as_document().unwrap(), 1);
             assert_eq!(reply.get_f64("ok"), Ok(1.0), "{item:?}: {reply:?}");
+            assert!(!reply.contains_key("writeErrors"), "{item:?}: {reply:?}");
         }
-        let command = row.get_document("command").unwrap();
-        let mut reply = context.execute(command, 1);
-        let mut rows = Vec::new();
-        let mut batches = Vec::new();
-        let mut batch = "firstBatch";
-        while let Ok(cursor) = reply.get_document("cursor") {
-            let page = cursor.get_array(batch).unwrap();
-            rows.extend_from_slice(page);
-            batches.push(page.len() as i32);
-            if batch == "firstBatch" {
-                for item in row.get_array("between").unwrap() {
-                    let changed = context.execute(item.as_document().unwrap(), 1);
-                    assert_eq!(changed.get_f64("ok"), Ok(1.0), "{item:?}: {changed:?}");
-                }
-            }
-            let id = cursor.get_i64("id").unwrap();
-            if id == 0 {
-                break;
-            }
-            let (db, collection) = cursor.get_str("ns").unwrap().split_once('.').unwrap();
-            let mut get_more =
-                bson::doc! {"getMore":id,"collection":collection,"batchSize":2,"$db":db};
-            for key in ["apiVersion", "apiStrict"] {
-                if let Some(value) = command.get(key) {
-                    get_more.insert(key, value.clone());
-                }
-            }
-            reply = context.execute(&get_more, 1);
-            batch = "nextBatch";
-        }
-        let mut actual = bson::doc! { "ok":reply.get_f64("ok").unwrap() };
-        if reply.get_f64("ok") != Ok(1.0) {
-            for key in ["code", "codeName", "errmsg"] {
-                if let Some(value) = reply.get(key) {
-                    actual.insert(key, value.clone());
-                }
-            }
-        }
-        actual.insert("batches", batches);
-        actual.insert("rows", rows);
+        let actual = observe(&mut context, &row);
         let expected = row.get_document("expected").unwrap();
         if crate::codec::encode(&actual).unwrap() != crate::codec::encode(expected).unwrap() {
             differences.push(case.to_owned());
@@ -137,6 +146,23 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn validate_metadata_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), VALIDATE_METADATA, 171));
+}
+
+#[test]
+fn validate_metadata_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            VALIDATE_METADATA,
+            171,
+        );
     });
 }
 
