@@ -10,6 +10,11 @@ dependency bundles SQLite 3.50.2 through `libsqlite3-sys` 0.35.0. Upstream
 Rust tests remain useful regression checks, but they do not replace our
 versioned 3.50.4 oracle.
 
+The [public SQLite Tcl survey](sqlite-tcl.md) compares the original
+3.50.4 files with a standalone SQLite control and Mako's KV model.
+The [per-file table](sqlite-tcl.tsv) separates SQL differences from
+control gaps and interrupted runs.
+
 Initial native histories now exercise ordinary tables, indexes, SQL mutations,
 savepoints, retained readers, schema rollback and engine reopen over Mako. See
 [the adapter checkpoint](native-sql.md) and [ownership/reopen evidence](sql-ownership.md).

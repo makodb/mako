@@ -42,6 +42,25 @@ run() {
 turso() { (cd "$source_dir" && "$@"); }
 conformance() { (cd "$source_dir/sqlite/conformance" && "$@"); }
 
+build_model_fixture() {
+    run model-fixture-library cargo build --locked --manifest-path sql/Cargo.toml \
+        -p mako-sql-capi --no-default-features --example c_fixture_model
+    mkdir "$run_dir/model-fixture-library"
+    cp "$CARGO_TARGET_DIR/debug/examples/libc_fixture_model.so" "$run_dir/model-fixture-library/"
+    run model-fixture-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
+        -p mako-sql-capi --no-default-features -e normal,build,dev
+    if grep -Eq '(mako-runtime|librocksdb-sys|masstree|srpc)' "$run_dir/model-fixture-dependencies.log"; then
+        echo 'SQL C fixture model includes a native runtime dependency' >&2
+        exit 1
+    fi
+    # The fixture builder verifies the pinned source, header and library
+    # identity on every run. Compile the reference only when it is absent.
+    if [[ ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
+        run model-fixture-oracle python3 scripts/sql/build_sqlite_oracle.py \
+            --output "$sql_build_dir/sqlite-oracle" --build-shared
+    fi
+}
+
 run compiler rustc --version
 if ! grep -q '^rustc 1.97.1 ' "$run_dir/compiler.log"; then
     echo 'Use the Mako Rust 1.97.1 toolchain' >&2
@@ -76,7 +95,7 @@ if [[ "${1:-core}" == dev ]]; then
     echo "sql: development tests PASS; $run_dir"
     exit 0
 fi
-if [[ "${1:-core}" == dev-c-fixtures || "${1:-core}" == dev-corpus ]]; then
+if [[ "${1:-core}" == dev-tcl || "${1:-core}" == dev-c-fixtures || "${1:-core}" == dev-corpus ]]; then
     # Cargo links the installed frontend. Read fixtures from the same checkout.
     source_dir="$root/build_sql/turso"
     if [[ ! -f "$source_dir/core/Cargo.toml" ]]; then
@@ -231,23 +250,21 @@ case "${1:-core}" in
         run adapter-model-capi cargo test --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --no-default-features --lib --test model "${@:2}" -- --test-threads=1
         ;;
+    dev-tcl|adapter-model-tcl)
+        build_model_fixture
+        tcl_args=("${@:2}")
+        if [[ ${#tcl_args[@]} == 0 ]]; then
+            tcl_args=(insert.test unique.test)
+        fi
+        run sqlite-tcl python3 scripts/sql/run_sqlite_tcl.py \
+            --cache "$sql_build_dir/sqlite-tcl" \
+            --sqlite-directory "$sql_build_dir/sqlite-oracle" \
+            --library "$run_dir/model-fixture-library/libc_fixture_model.so" \
+            --output "$run_dir/sqlite-tcl" "${tcl_args[@]}"
+        cat "$run_dir/sqlite-tcl.log"
+        ;;
     dev-c-fixtures|adapter-model-c-fixtures)
-        run model-fixture-library cargo build --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql-capi --no-default-features --example c_fixture_model
-        mkdir "$run_dir/model-fixture-library"
-        cp "$CARGO_TARGET_DIR/debug/examples/libc_fixture_model.so" "$run_dir/model-fixture-library/"
-        run model-fixture-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
-            -p mako-sql-capi --no-default-features -e normal,build,dev
-        if grep -Eq '(mako-runtime|librocksdb-sys|masstree|srpc)' "$run_dir/model-fixture-dependencies.log"; then
-            echo 'SQL C fixture model includes a native runtime dependency' >&2
-            exit 1
-        fi
-        # The fixture builder verifies the pinned source, header and library
-        # identity on every run. Compile the reference only when it is absent.
-        if [[ ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
-            run model-fixture-oracle python3 scripts/sql/build_sqlite_oracle.py \
-                --output "$sql_build_dir/sqlite-oracle" --build-shared
-        fi
+        build_model_fixture
         if [[ "$1" == dev-c-fixtures ]]; then
             fixture_options=()
             for suite in "${@:2}"; do
@@ -410,6 +427,6 @@ SUMMARY
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|dev-tcl [file.test ...]|adapter-model-tcl [file.test ...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

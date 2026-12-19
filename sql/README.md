@@ -61,6 +61,18 @@ describes test selection and the provider's limits. It does not model networking
 durability or recovery. Run `bash ci/sql.sh adapter` at integration checkpoints
 with the native build environment configured.
 
+For [SQLite's public Tcl regressions](../docs/testing/turso-sql/sqlite-tcl.md),
+use the Ubuntu build container with `tcl-dev`. The default smoke selection
+runs `insert.test` and `unique.test`. Named files run in isolated processes
+against SQLite testfixture, a stock binding control and the KV mock.
+The first run downloads the pinned sources and builds testfixture.
+
+```sh
+bash ci/sql.sh dev-tcl
+bash ci/sql.sh dev-tcl insert.test altertrig.test select3.test
+bash ci/sql.sh adapter-model-tcl insert.test unique.test
+```
+
 For SQL corpus tests against the installed frontend and shared KV mock,
 run the following in the build container.
 

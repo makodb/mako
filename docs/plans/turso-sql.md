@@ -151,6 +151,16 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+[SQLite's original Tcl regressions](../testing/turso-sql/sqlite-tcl.md)
+now run against the production adapter on the shared KV mock. The first
+50-file survey matched 2,294 of 2,921 stock assertions, with 200 failures
+specific to the model path, 386 control gaps and 41 incomplete model
+assertions. Fifteen files passed end to end. Use `bash ci/sql.sh dev-tcl`
+for the smoke selection and supply original filenames for focused replays.
+Prioritize the six model differences in `index.test`, the diagnostics in
+`alterdropcol2.test` and the missing testfixture helpers before expanding
+the survey. Native Tcl qualification and the remaining suite are open.
+
 The shared KV contract now exposes a lease-free identity for a confirmed catalog
 base. It includes each owner's process incarnation, storage epoch and captured
 generation. Three model cases, the protocol codec case and two fresh native
