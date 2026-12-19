@@ -8,8 +8,8 @@ Statements	CHECK	✅ Yes		partial	sql-differential.md; dqs.md
 Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; dqs.md
 Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; dqs.md
 Statements	CREATE TABLE ... STRICT	✅ Yes		unqualified	
-Statements	CREATE TRIGGER	✅ Yes		partial	sql-cli.md; sql-differential.md; legacy-alter.md; object-config.md
-Statements	CREATE VIEW	✅ Yes		partial	legacy-alter.md; object-config.md
+Statements	CREATE TRIGGER	✅ Yes		partial	sql-cli.md; sql-differential.md; legacy-alter.md; object-config.md; alter-dqs.md
+Statements	CREATE VIEW	✅ Yes		partial	legacy-alter.md; object-config.md; alter-dqs.md
 Statements	CREATE VIRTUAL TABLE	✅ Yes		unqualified	
 Statements	DELETE	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
 Statements	DETACH DATABASE	✅ Yes		partial	catalog-aliases.md

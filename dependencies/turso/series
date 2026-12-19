@@ -204,3 +204,4 @@
 0203-fix-schema-literals-before-dropping-columns.patch
 0204-bind-quoted-literals-inside-values-expressions.patch
 0205-preserve-view-and-trigger-literals-on-column-changes.patch
+0206-resolve-temp-views-and-restore-their-schema-on-rollback.patch

@@ -321,7 +321,9 @@ connection. Use single quotes for string literals.
 resolves quoted names against the original table. When DQS_DDL is on, a legacy string
 in a CHECK, generated column or index expression becomes single-quoted.
 When DQS_DDL is off, the same expression can block either operation.
-Quoted strings in views and triggers still have known differences.
+[Views and triggers](../docs/testing/turso-sql/alter-dqs.md#views-and-triggers)
+use DQS_DML for these strings. A TEMP view with an explicit database
+qualifier continues to read that database even if a local table shadows it.
 
 Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
 SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite

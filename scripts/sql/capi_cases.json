@@ -2977,7 +2977,13 @@
       "source-zr": 12,
       "source-zd": 12,
       "source-wr": 12,
-      "source-wd": 12
+      "source-wd": 12,
+      "temp-r": 18,
+      "temp-d": 18,
+      "temp-m": 21,
+      "temp-ms": 23,
+      "temp-a": 21,
+      "temp-as": 23
     },
     "guard": null,
     "paths": 2,

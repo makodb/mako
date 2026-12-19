@@ -165,3 +165,44 @@ The [evidence](view-trigger-dqs-logs.sha256) covers tree
 `dcb053b07c5a6e93f3b087078c79460ade68e192`. A follow-up probe found
 that renaming a column in main can leave a TEMP view referring to its
 old name and advance the TEMP schema version.
+
+## TEMP views
+
+Patch 0206 uses the view definition resolved during preparation for
+both the catalog update and execution. A TEMP view that names `main.t`
+follows a rename on that table even when TEMP also contains a table
+called `t`. An unqualified `t` in the same connection follows normal
+lookup order. The checks include both main and an attached database.
+
+The first draft matched a direct rename but failed after a transaction
+rollback. The original rows in `temp.sqlite_schema` returned, while the
+connection kept the edited definition. Retrying the rename could turn
+`"tag"` into a second string and produce `tagtag` for every row. The
+fix records the TEMP schema change for commit and rollback by writing
+its existing schema cookie. Only the altered database advances its
+schema version.
+
+Six new cases failed on the previous build. Four check views with and
+without a shadowing table. Two check TEMP trigger writes on column rename
+and drop. All six compare rollback, retry, stored SQL, schema version
+and results with DQS_DML disabled after the change.
+
+| Check | Result |
+| --- | --- |
+| ALTER TABLE on mock, RocksDB and Masstree | 40 cases and 883 observations matched per backend |
+| Mock with five related suites | 115 cases and 2,009 observations matched |
+| Native with all DQS cases | 51 cases and 1,156 observations matched per engine |
+| Two-owner recovery | 12 passed per engine |
+| Turso logical storage | 280 passed |
+| Turso ALTER TABLE integration | 15 passed |
+| Turso core | 1,906 passed, nine ignored |
+
+The [evidence](temp-view-dqs-logs.sha256) covers tree
+`ba0692b37aed6f1bdf42fbbc31dba1e4098ac141`, including both failing
+runs of the rollback regression and the passing rerun. Repeat the C
+comparisons with the commands above. Run the extra frontend tests from
+the prepared Turso checkout.
+
+```sh
+cargo test --locked -p core_tester --features io_memory_yield --test integration_tests alter_table::
+```

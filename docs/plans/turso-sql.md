@@ -587,9 +587,15 @@ now preserve quoted strings during column changes in 17 additional
 cases. The two-owner checks recover both the rewritten schema and
 trigger writes after a durable commit, or undo both before prepare.
 
-Next, correct column references in TEMP views that read another catalog.
-Check the TEMP schema version, lookup with same-named tables in main,
-TEMP and attached catalogs, and rollback.
+[TEMP views](../testing/turso-sql/alter-dqs.md#temp-views) now resolve
+column renames against the source catalog and retain their visible schema
+version. The mock and both engines match SQLite after rollback and retry
+with same-named tables in main, TEMP and attached catalogs.
+
+Next, qualify SQLITE_DBCONFIG_DEFENSIVE against the pinned SQLite build.
+Check schema version assignments, journal mode OFF, prepared statement
+expiration and direct writes to protected objects. Compare writable schema
+configuration separately, including its interaction with defensive mode.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

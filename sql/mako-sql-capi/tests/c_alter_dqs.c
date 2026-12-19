@@ -263,11 +263,76 @@ static void sources(sqlite3 *db, const char *mode) {
     run(db, "PRAGMA integrity_check");
 }
 
+static void temp_views(sqlite3 *db, const char *mode, const char *path) {
+    const char *alter = mode[0] == 'm'
+        ? "ALTER TABLE main.t RENAME x TO tag"
+        : "ALTER TABLE aux.t RENAME x TO tag";
+    sqlite3_stmt *s = NULL;
+    assert(sqlite3_prepare_v2(db, "ATTACH ? AS aux", -1, &s, NULL) == SQLITE_OK);
+    assert(sqlite3_bind_text(s, 1, path, -1, SQLITE_STATIC) == SQLITE_OK);
+    assert(sqlite3_step(s) == SQLITE_DONE);
+    assert(sqlite3_finalize(s) == SQLITE_OK);
+    run(db, "CREATE TABLE main.t(x, extra)");
+    run(db, "CREATE TABLE aux.t(x, extra)");
+    run(db, "INSERT INTO main.t VALUES('main',11)");
+    run(db, "INSERT INTO aux.t VALUES('aux',12)");
+    if (mode[1] == 's') {
+        run(db, "CREATE TEMP TABLE t(x, extra)");
+        run(db, "INSERT INTO temp.t VALUES('temp',13)");
+    }
+    run(db, "CREATE TEMP VIEW z AS SELECT \"x\"||\"tag\" AS val FROM main.t");
+    run(db, "CREATE TEMP VIEW a AS SELECT \"x\"||\"tag\" AS val FROM aux.t");
+    run(db, "CREATE TEMP VIEW b AS SELECT \"x\"||\"tag\" AS val FROM t");
+    run(db, "PRAGMA temp.schema_version");
+    run(db, "BEGIN");
+    run(db, alter);
+    run(db, "SELECT sql FROM temp.sqlite_schema ORDER BY name");
+    run(db, "ROLLBACK");
+    run(db, "SELECT sql FROM temp.sqlite_schema ORDER BY name");
+    run(db, alter);
+    run(db, "PRAGMA temp.schema_version");
+    run(db, "SELECT sql FROM temp.sqlite_schema ORDER BY name");
+    config(db, SQLITE_DBCONFIG_DQS_DML, 0, 1);
+    run(db, "SELECT val FROM z");
+    run(db, "SELECT val FROM a");
+    run(db, "SELECT val FROM b");
+    run(db, "PRAGMA integrity_check");
+}
+
+static void temp_trigger(sqlite3 *db, int rename) {
+    const char *alter = rename ? "ALTER TABLE t RENAME x TO tag" : "ALTER TABLE t DROP COLUMN extra";
+    run(db, "CREATE TABLE t(x, extra)");
+    run(db, "CREATE TABLE log(v)");
+    run(db, "CREATE TEMP VIEW z AS SELECT \"x\"||\"tag\" AS val FROM main.t");
+    run(db, "CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN INSERT INTO log VALUES(new.x||\"tag\"); END");
+    run(db, "INSERT INTO t VALUES('yes','old')");
+    run(db, "PRAGMA temp.schema_version");
+    run(db, "BEGIN");
+    run(db, alter);
+    run(db, "ROLLBACK");
+    run(db, "SELECT sql FROM temp.sqlite_schema ORDER BY name");
+    run(db, alter);
+    run(db, "PRAGMA temp.schema_version");
+    run(db, "SELECT sql FROM temp.sqlite_schema ORDER BY name");
+    config(db, SQLITE_DBCONFIG_DQS_DML, 0, 1);
+    run(db, rename ? "INSERT INTO t VALUES('next',0)" : "INSERT INTO t VALUES('next')");
+    run(db, "SELECT val FROM z ORDER BY val");
+    run(db, "SELECT v FROM log ORDER BY rowid");
+    run(db, "PRAGMA integrity_check");
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4);
     sqlite3 *db = open_db(argv[2]);
     if ((argv[1][0] == 'v' || argv[1][0] == 'c') && strlen(argv[1]) == 3) {
         objects(db, argv[1], argv[2]);
+        return 0;
+    }
+    if (!strncmp(argv[1], "temp-", 5)) {
+        const char *mode = argv[1] + 5;
+        if (mode[0] == 'r' || mode[0] == 'd') temp_trigger(db, mode[0] == 'r');
+        else temp_views(db, mode, argv[3]);
+        assert(sqlite3_close(db) == SQLITE_OK);
         return 0;
     }
     if (!strncmp(argv[1], "source-", 7)) {
