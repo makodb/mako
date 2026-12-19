@@ -116,7 +116,11 @@ impl ArrayFilter {
             let mut name = None;
             root.filter_identifier(&mut name)?;
             let name = name.ok_or_else(|| {
-                Error::new(9, "FailedToParse", "array filter needs an identifier")
+                Error::new(
+                    9,
+                    "FailedToParse",
+                    "Cannot use an expression without a top-level field name in arrayFilters",
+                )
             })?;
             if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                 || !name.bytes().all(|byte| byte.is_ascii_alphanumeric())

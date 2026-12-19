@@ -14,6 +14,12 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          collection_stats_lifecycle, collection_stats_phases, database_stats,
                          count_builtin_clocks, count_builtin_plans,
                          distinct_paths, distinct_validation, distinct_response_limits,
+                         update_cases, array_update_cases, positional_cases,
+                         find_modify_selection, find_modify_diagnostics, find_modify_field_order,
+                         update_command_let, binding_error_contexts, bulk_write_commands, bulk_write_phases,
+                         statement_hints, statement_options, statement_scans, write_envelopes, write_envelope_phases,
+                         write_acknowledgment, write_controls, timestamp_write_cases, pipeline_update_cases,
+                         collection_validator_writes, index_unique_writes, index_partial_writes,
                          database_stats_lifecycle, database_stats_phases,
                          explain_envelopes, explain_find, explain_wire, explain_nested_find,
                          explain_sort, explain_sort_options, explain_sort_paths, explain_sort_bounds,
@@ -131,6 +137,10 @@ from clustered_metrics_cases import clustered_metrics_cases
 from explain_count_cases import explain_count_cases
 from explain_distinct_cases import explain_distinct_cases
 from explain_trials_cases import explain_trials_cases
+from explain_writes_cases import explain_writes_cases
+from explain_write_sorts_cases import explain_write_sorts_cases
+from write_selection_cases import write_selection_cases
+from explain_write_options_cases import explain_write_options_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -204,6 +214,10 @@ def node_clustered(addresses, client):
 
 def node_explain_reads(addresses, client):
     return node_driver(addresses, "explain_reads_driver.mjs")
+
+
+def node_explain_writes(addresses, client):
+    return node_driver(addresses, "explain_writes_driver.mjs")
 
 
 def node_read_collation(addresses, client):
@@ -343,6 +357,10 @@ SUITES = {suite.__name__: suite for suite in (
     explain_count_cases,
     explain_distinct_cases,
     explain_trials_cases,
+    explain_writes_cases,
+    explain_write_sorts_cases,
+    write_selection_cases,
+    explain_write_options_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,
@@ -353,6 +371,7 @@ SUITES = {suite.__name__: suite for suite in (
     node_record_ids,
     node_clustered,
     node_explain_reads,
+    node_explain_writes,
     read_collation_parser,
     read_collation_phases,
     read_collation_binary,
@@ -371,6 +390,12 @@ SUITES = {suite.__name__: suite for suite in (
     count_trial_errors, count_exact_depth, count_identifier_depth, automatic_sparse_api_counts,
     distinct_commands, distinct_indexes, distinct_numeric_updates, distinct_query_plans,
     find_modify_commands, find_modify_phases,
+    update_cases, array_update_cases, positional_cases,
+    find_modify_selection, find_modify_diagnostics, find_modify_field_order,
+    update_command_let, binding_error_contexts, bulk_write_commands, bulk_write_phases,
+    statement_hints, statement_options, statement_scans, write_envelopes, write_envelope_phases,
+    write_acknowledgment, write_controls, timestamp_write_cases, pipeline_update_cases,
+    collection_validator_writes, index_unique_writes, index_partial_writes,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery, node_geo, node_text, node_reindex, node_maintenance, node_write_reply,
     node_javascript,

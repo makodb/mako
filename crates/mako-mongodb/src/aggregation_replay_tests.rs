@@ -115,6 +115,10 @@ const CLUSTERED_METRICS: &str = "clustered_metrics.hex";
 const EXPLAIN_COUNT: &str = "explain_count.hex";
 const EXPLAIN_DISTINCT: &str = "explain_distinct.hex";
 const EXPLAIN_TRIALS: &str = "explain_trials.hex";
+const EXPLAIN_WRITES: &str = "explain_writes.hex";
+const EXPLAIN_WRITE_SORTS: &str = "explain_write_sorts.hex";
+const WRITE_SELECTION: &str = "write_selection.hex";
+const EXPLAIN_WRITE_OPTIONS: &str = "explain_write_options.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -152,6 +156,14 @@ fn explain_result(reply: &Document) -> Document {
     }
     let planner = reply.get_document("queryPlanner").unwrap();
     let mut result = Document::new();
+    if let Ok(command) = reply.get_document("command") {
+        if matches!(
+            command.keys().next().and_then(|k| k.as_str()),
+            Some("update" | "delete" | "findAndModify" | "findandmodify")
+        ) {
+            result.insert("command", command.clone());
+        }
+    }
     if let Ok(query) = planner.get_document("parsedQuery") {
         result.insert("parsedQuery", query.clone());
     }
@@ -173,6 +185,13 @@ fn explain_result(reply: &Document) -> Document {
         }
     }
     if let Ok(execution) = reply.get_document("executionStats") {
+        if execution.get_bool("executionSuccess") == Ok(false) {
+            for key in ["executionSuccess", "errorCode", "errorMessage", "failed"] {
+                if let Some(value) = execution.get(key) {
+                    result.insert(key, value.clone());
+                }
+            }
+        }
         for field in ["nReturned", "totalKeysExamined", "totalDocsExamined"] {
             result.insert(field, execution.get(field).unwrap().clone());
         }
@@ -845,6 +864,70 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_write_options_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_WRITE_OPTIONS, 2028));
+}
+
+#[test]
+fn explain_write_options_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_WRITE_OPTIONS,
+            2028,
+        );
+    });
+}
+
+#[test]
+fn write_selection_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), WRITE_SELECTION, 1302));
+}
+
+#[test]
+fn write_selection_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            WRITE_SELECTION,
+            1302,
+        );
+    });
+}
+
+#[test]
+fn explain_write_sorts_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_WRITE_SORTS, 2484));
+}
+
+#[test]
+fn explain_write_sorts_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_WRITE_SORTS,
+            2484,
+        );
+    });
+}
+
+#[test]
+fn explain_writes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_WRITES, 1998));
+}
+
+#[test]
+fn explain_writes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_WRITES, 1998);
     });
 }
 

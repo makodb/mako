@@ -348,9 +348,7 @@ impl Update {
                     None
                 };
                 if positional && position.is_none() && !fields.dynamic {
-                    return Err(Error::bad_value(
-                        "positional update has no matching array element",
-                    ));
+                    return Err(missing_position());
                 }
                 let mut execution = Execution {
                     output: Bson::Document(old.clone()),
@@ -876,6 +874,10 @@ fn validate_root(
 fn parse_error(message: impl Into<String>) -> Error {
     Error::new(9, "FailedToParse", message)
 }
+fn missing_position() -> Error {
+    Error::bad_value("The positional operator did not find the match needed from the query.")
+}
+
 fn conflict() -> Error {
     Error::new(40, "ConflictingUpdateOperators", "conflicting update paths")
 }

@@ -2656,6 +2656,49 @@ PyMongo and Node durable restart tests and 655 security checks in
 `5150af607017cd91e2c21d06622faa7575a6dbbbd4e09cded34e0e26cb447b2b`.
 The inventory still reports incomplete compatibility.
 
+## Write explain and sorted selection
+
+The [update command](https://www.mongodb.com/docs/v8.0/reference/command/update/),
+[delete command](https://www.mongodb.com/docs/v8.0/reference/command/delete/) and
+[findAndModify command](https://www.mongodb.com/docs/v8.0/reference/command/findAndModify/)
+share statement preparation with their explained forms. The explain
+path accepts one statement, applies it to transient values inside a
+read transaction and reports simulated effects. It does not start
+a write, publish cursor state, reserve an identifier, advance the
+update clock or record index access. Planning and execution errors
+are compared separately. A failed positional update can stop a
+running scan after the first candidate.
+
+A descending index can also supply the reverse order for a sorted
+single write. The first differential run found a case where an
+unnecessary blocking sort chose a different document with the same
+sort key. The corrected path uses index order and the same trial
+winner for eligible competing scans in explain and actual writes.
+The reference tests compare the chosen row, remaining documents,
+old and new images, rejected alternatives and scan counts.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_writes | 1,998 | `48724cef065c0a535f72f38ae51d0224e5df080262f2e8f2a9b5027708217914` |
+| explain_write_sorts | 2,484 | `83b6d3a0c4ab04ac650bfbd28fd64e32029a144ca1d9aad0ba795f32d62a09c0` |
+| write_selection | 1,302 | `5124b3b41a96dcac54b035cf74c87b8bf4e48fb5439a2fea31da03309d1ef89f` |
+| explain_write_options | 2,028 | `9cb3078d7a7367e93ffd09479820bfa0d9440b65f284223c72d1b916f5cfc661` |
+
+The memory backend replayed all 113,543 cases in 117 traces in
+148.55 seconds on four workers. Focused live comparison now also
+accepts 22 existing write suites. The new Node check covers strict
+Stable API mode, dry runs, errors, index usage and unchanged data.
+Gaps include view expansion, complex index competition, disjunctions,
+specialized indexes, additional collation and metadata cases, precise
+work counters, cache promotion, cancellation and distributed writes.
+
+Tree `73bd05501077048d07171b4af8a8fdc91a84a9ad` passed formatting, strict
+Clippy, 789 native tests, 68,072 comparisons in 69 live suites,
+PyMongo and Node durable restart tests and 655 security checks in
+50 minutes 32 seconds. The binary SHA-256 was
+`0e9f6a871b4bc703d6854d9995a2c98f38394ad00bafeb07dcd505f9e4ef4381`.
+The compatibility inventory continues to report partial support.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

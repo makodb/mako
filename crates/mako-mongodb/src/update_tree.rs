@@ -1,8 +1,8 @@
 //! Recursive plans for dynamic array paths. Leaves reference parsed mutations;
 //! merging plans shares unaffected branches and never clones BSON operands.
-use super::{array_identifier, conflict, path_order, Execution};
+use super::{array_identifier, conflict, missing_position, path_order, Execution};
 use crate::error::{Error, Result};
-use bson::{Bson, Document};
+use bson::{Bson, Document, FieldPath};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]
@@ -18,17 +18,35 @@ impl Node {
     }
 
     pub fn insert(&mut self, path: &[bson::FieldName], mutation: Option<usize>) -> Result<()> {
+        self.insert_at(path, 0, mutation)
+    }
+
+    fn insert_at(
+        &mut self,
+        full: &[bson::FieldName],
+        depth: usize,
+        mutation: Option<usize>,
+    ) -> Result<()> {
+        let path = &full[depth..];
+        let collision = |through| {
+            let mut message = b"Updating the path '".to_vec();
+            message.extend_from_slice(full.join_names(".").as_bytes());
+            message.extend_from_slice(b"' would create a conflict at '");
+            message.extend_from_slice(full[..through].join_names(".").as_bytes());
+            message.push(b'\'');
+            Error::from_bytes(40, "ConflictingUpdateOperators", message)
+        };
         let array = matches!(self, Self::Array(_));
         let children = match self {
             Self::Object(children) | Self::Array(children) => children,
-            Self::Leaf(_) => return Err(conflict()),
+            Self::Leaf(_) => return Err(collision(depth)),
         };
         if array != array_identifier(&path[0]) {
-            return Err(conflict());
+            return Err(collision(depth));
         }
         if path.len() == 1 {
             if children.contains_key(&path[0]) {
-                return Err(conflict());
+                return Err(collision(depth + 1));
             }
             children.insert(path[0].clone(), Arc::new(Self::Leaf(mutation)));
             return Ok(());
@@ -42,7 +60,7 @@ impl Node {
         });
         Arc::get_mut(child)
             .expect("parsed tree is not shared yet")
-            .insert(&path[1..], mutation)
+            .insert_at(full, depth + 1, mutation)
     }
 
     fn merge(left: &Arc<Self>, right: &Arc<Self>) -> Result<Arc<Self>> {
@@ -82,9 +100,7 @@ impl Node {
                 let mut ordered = Vec::with_capacity(children.len());
                 for (name, child) in children {
                     let name = if name == "$" {
-                        execution.position.as_ref().ok_or_else(|| {
-                            Error::bad_value("positional update has no matching array element")
-                        })?
+                        execution.position.as_ref().ok_or_else(missing_position)?
                     } else {
                         name
                     };

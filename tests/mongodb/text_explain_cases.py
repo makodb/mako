@@ -21,7 +21,9 @@ def normalize(db, command, reply):
     assert planner["winningPlan"]["isCached"] is False
     assert isinstance(planner["optimizationTimeMillis"], int) and planner["optimizationTimeMillis"] >= 0
     expected = {**command["explain"], "$db": db.name}
-    assert BSON.encode(reply["command"]) == BSON.encode(expected), (reply["command"], expected)
+    write = next(iter(nested)) in {"update", "delete", "findAndModify", "findandmodify"}
+    if not write:
+        assert BSON.encode(reply["command"]) == BSON.encode(expected), (reply["command"], expected)
 
     def stage(node):
         result = {}
@@ -39,6 +41,9 @@ def normalize(db, command, reply):
         return result
 
     normalized = {}
+    if write:
+        # findAndModify serializes its parsed options in a canonical order.
+        normalized["command"] = reply["command"]
     if "parsedQuery" in planner:
         normalized["parsedQuery"] = planner["parsedQuery"]
     normalized["winningPlan"] = stage(planner["winningPlan"])
@@ -46,7 +51,12 @@ def normalize(db, command, reply):
         normalized["rejectedPlans"] = [stage(plan) for plan in planner["rejectedPlans"]]
     if "executionStats" in reply:
         execution = reply["executionStats"]
-        assert execution["executionSuccess"] and isinstance(execution["executionTimeMillis"], int)
+        assert isinstance(execution["executionTimeMillis"], int)
+        if not execution["executionSuccess"]:
+            assert write and isinstance(execution["errorMessage"], str)
+            for key in ("executionSuccess", "errorCode", "errorMessage", "failed"):
+                if key in execution:
+                    normalized[key] = execution[key]
         for key in ("nReturned", "totalKeysExamined", "totalDocsExamined"):
             normalized[key] = execution[key]
         normalized["executionStages"] = stage(execution["executionStages"])

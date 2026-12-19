@@ -16,6 +16,28 @@ pub(super) struct Request<'a> {
 }
 
 impl<'a> Request<'a> {
+    pub fn write(&self, statement: &Statement<'a>) -> crate::find_modify::Write<'a> {
+        let fields = statement.document;
+        crate::find_modify::Write {
+            database: self.database,
+            collection: self.collection,
+            query: fields.get_document("q").expect("validated write predicate"),
+            update: fields.get("u"),
+            array_filters: fields.get_array("arrayFilters").ok().map(Vec::as_slice),
+            sort: fields.get_document("sort").ok(),
+            hint: fields.get("hint"),
+            variables: self.variables,
+            constants: fields.get_document("c").ok(),
+            collation: fields.get_document("collation").ok(),
+            multi: statement.multi,
+            upsert: statement.upsert,
+            strict: self.strict,
+            bypass_timestamps: self.bypass_timestamps,
+            bypass_validation: self.bypass_validation,
+            deadline: None,
+        }
+    }
+
     pub fn parse(command: &'a Document, kind: &str) -> Result<Self> {
         command::validate_generic_fields(command)?;
         let batch = match kind {

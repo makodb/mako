@@ -55,14 +55,23 @@ impl<'a> Response<'a> {
         stages: Document,
         failure: Option<Error>,
     ) {
-        let mut exec = doc! {"executionSuccess":failure.is_none(),"nReturned":read::number(returned),
-        "executionTimeMillis":read::number(stats.ms),"totalKeysExamined":read::number(stats.keys),
-        "totalDocsExamined":read::number(stats.docs),"executionStages":stages};
+        let mut exec = doc! {"executionSuccess":failure.is_none()};
+        let failed = failure.is_some()
+            && !matches!(
+                stages.get_str("stage"),
+                Ok("EXPRESS_UPDATE" | "EXPRESS_DELETE")
+            );
         if let Some(error) = failure {
             exec.insert("errorMessage", error.response().remove("errmsg").unwrap());
             exec.insert("errorCode", error.code);
+        }
+        exec.extend(doc! {"nReturned":read::number(returned),
+        "executionTimeMillis":read::number(stats.ms),"totalKeysExamined":read::number(stats.keys),
+        "totalDocsExamined":read::number(stats.docs)});
+        if failed {
             exec.insert("failed", true);
         }
+        exec.insert("executionStages", stages);
         if self.request.verbosity == Verbosity::AllPlansExecution {
             exec.insert("allPlansExecution", bson::Bson::Array(Vec::new()));
         }
@@ -82,8 +91,13 @@ impl<'a> Response<'a> {
         }
     }
 
-    pub fn finish(mut self) -> Document {
-        self.body.insert("command", &self.request.command);
+    pub fn finish(self) -> Document {
+        let command = &self.request.command;
+        self.finish_as(command)
+    }
+
+    pub fn finish_as(mut self, command: &Document) -> Document {
+        self.body.insert("command", command);
         self.body.insert("ok", 1.0);
         self.body
     }

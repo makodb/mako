@@ -31,6 +31,7 @@ const MAX_RESULTS: usize = 101;
 struct Identifier {
     database: String,
     collection: String,
+    clustered: bool,
     scan: crate::index_scan::Scan,
 }
 
@@ -44,6 +45,7 @@ struct Candidate {
     prefix: u64,
     works: usize,
     fetched: usize,
+    accepted: usize,
     skip: usize,
     limit: Option<usize>,
     cardinality: Vec<Cardinality>,
@@ -153,6 +155,7 @@ impl Candidate {
         if !self.filter.matches(&document)? {
             return Ok(Step::NeedTime);
         }
+        self.accepted += 1;
         let projected = self
             .emit_index_key
             .then(|| index.key_document(&document, &key, &self.scan.plan))
@@ -163,8 +166,13 @@ impl Candidate {
     fn score(&self) -> f64 {
         let advanced = self.results.len();
         let epsilon = (1.0 / (10 * advanced.max(1)) as f64).min(0.0001);
+        // A clustered record scan has no separate FETCH stage.
+        let no_fetch = self.identifier.as_ref().is_some_and(|id| id.clustered);
         1.0 + advanced as f64 / self.works.max(1) as f64
-            + (f64::from(self.intersection.is_none()) + f64::from(self.sort.is_none())) * epsilon
+            + (f64::from(self.intersection.is_none())
+                + f64::from(self.sort.is_none())
+                + f64::from(no_fetch))
+                * epsilon
             + f64::from(self.exhausted())
     }
 }
@@ -229,6 +237,7 @@ impl Executor {
                     prefix,
                     works: 0,
                     fetched: 0,
+                    accepted: 0,
                     skip: 0,
                     limit: None,
                     cardinality: cardinality.clone(),
@@ -280,6 +289,16 @@ impl Executor {
         skip: usize,
         limit: Option<usize>,
     ) -> Result<usize> {
+        let clustered =
+            indexes.iter().any(Index::identifier) && tx.record_layout(namespace.0, namespace.1)?.1;
+        self.configure_sorted(indexes, namespace, clustered);
+        let indexes: Vec<_> = indexes.iter().collect();
+        self.prepare_inner(tx, &indexes, namespace.0, namespace.1, skip, limit)
+            .map_err(Error::before_execution)?;
+        Ok(self.candidates[0].index_position)
+    }
+
+    fn configure_sorted(&mut self, indexes: &[Index], namespace: (&str, &str), clustered: bool) {
         let (database, collection) = namespace;
         for candidate in &mut self.candidates {
             let index = &indexes[candidate.index_position];
@@ -288,16 +307,13 @@ impl Executor {
                 candidate.identifier = Some(Box::new(Identifier {
                     database: database.into(),
                     collection: collection.into(),
+                    clustered,
                     scan: crate::index_scan::Scan::new(
                         candidate.scan.plan.components[0].logical.clone(),
                     ),
                 }));
             }
         }
-        let indexes: Vec<_> = indexes.iter().collect();
-        self.prepare_inner(tx, &indexes, database, collection, skip, limit)
-            .map_err(Error::before_execution)?;
-        Ok(self.candidates[0].index_position)
     }
 
     pub fn prepare_across(

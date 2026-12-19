@@ -56,6 +56,7 @@ enum Path {
 
 struct Indexed {
     metadata: Document,
+    reverse: bool,
     // A secondary plan carries both logical components and physical spans.
     secondary: Option<(Index, secondary_bounds::Plan)>,
     primary: Bounds,
@@ -151,6 +152,7 @@ impl Source {
         Ok(Self {
             path: Path::Index(Box::new(Indexed {
                 metadata,
+                reverse: false,
                 secondary: None,
                 primary: bounds,
                 fetch,
@@ -182,6 +184,7 @@ impl Source {
         Ok(Self {
             path: Path::Index(Box::new(Indexed {
                 metadata,
+                reverse: false,
                 secondary: Some((index, plan)),
                 primary: Bounds::empty(),
                 fetch,
@@ -189,6 +192,42 @@ impl Source {
             })),
             filter,
         })
+    }
+
+    /// Select the physical direction together with its displayed bounds.
+    /// The logical intervals always stay in ascending order.
+    pub fn order_index(&mut self, query: &Query, sort: &crate::sort::Sort) -> Result<bool> {
+        let Path::Index(index) = &mut self.path else {
+            return Ok(false);
+        };
+        debug_assert!(!index.count);
+        let reverse = if let Some((key, plan)) = &index.secondary {
+            let Some(reverse) = crate::secondary_scan::index_order(key, sort, plan)? else {
+                return Ok(false);
+            };
+            reverse
+        } else if sort.sorts_identifier() && crate::collation::matches_identifier() {
+            !sort.fields[0].1
+        } else {
+            return Ok(false);
+        };
+        if reverse {
+            let bounds = if let Some((_, plan)) = &index.secondary {
+                query.explain_secondary_bounds(plan, true)?
+            } else {
+                query
+                    .explain_identifier_plan(Some(&index.primary), true)?
+                    .get_document("inputStage")
+                    .unwrap()
+                    .get_document("indexBounds")
+                    .unwrap()
+                    .clone()
+            };
+            index.reverse = true;
+            index.metadata.insert("direction", "backward");
+            index.metadata.insert("indexBounds", bounds);
+        }
+        Ok(true)
     }
 
     pub fn render(&self, stats: Option<&Stats>) -> Document {
@@ -291,9 +330,10 @@ impl Source {
             }
             Path::Index(index) => {
                 let fetch = index.fetch;
+                let reverse = index.reverse;
                 if let Some((index, plan)) = &index.secondary {
                     let mut scan =
-                        crate::secondary_step::Scan::new(plan.clone(), false, index.dedup(), 0);
+                        crate::secondary_step::Scan::new(plan.clone(), reverse, index.dedup(), 0);
                     let mut slots = Slots::new(1);
                     loop {
                         stats.works += 1;
@@ -326,7 +366,7 @@ impl Source {
                     let mut scan = index_scan::Scan::new(index.primary.clone());
                     loop {
                         stats.works += 1;
-                        match scan.work(tx, db, name, false)? {
+                        match scan.work(tx, db, name, reverse)? {
                             Step::Eof => break,
                             Step::NeedTime => continue,
                             Step::Advanced((_, record)) => {

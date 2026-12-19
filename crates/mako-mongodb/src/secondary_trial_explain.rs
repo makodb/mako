@@ -146,3 +146,64 @@ impl Executor {
         self.candidates[0].measured(consumed)
     }
 }
+
+/// A write with a sort requests just one document. Retain the input
+/// counters separately from the LIMIT or blocking sort above each scan.
+pub(crate) struct SortedTrial {
+    pub index: usize,
+    pub stats: Stats,
+    pub score: f64,
+    pub blocking: bool,
+    pub loading: bool,
+}
+
+impl Candidate {
+    fn sort_input(&self, clustered: bool) -> Stats {
+        let mut stats = self.measured(0);
+        stats.matched = self.accepted as u64;
+        if let Some(id) = &self.identifier {
+            stats.stopped = !id.scan.exhausted();
+            if !clustered {
+                stats.keys = id.scan.keys_examined as u64;
+                stats.seeks = id.scan.seeks as u64;
+            }
+        } else {
+            stats.stopped = !self.scan.exhausted();
+        }
+        stats
+    }
+}
+
+impl Executor {
+    pub(crate) fn explain_sorted(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        indexes: &[Index],
+        ns: (&str, &str),
+        clustered: bool,
+    ) -> Result<Vec<SortedTrial>> {
+        self.set_cache(None);
+        self.configure_sorted(indexes, ns, clustered);
+        let refs: Vec<_> = indexes.iter().collect();
+        let best = self.prepare_choice(tx, &refs, ns.0, ns.1, 0, Some(1))?;
+        let mut snapshots: Vec<_> = self
+            .candidates
+            .iter()
+            .map(|c| SortedTrial {
+                index: c.index_position,
+                stats: c.sort_input(clustered),
+                score: c.score(),
+                blocking: c.sort.is_some(),
+                loading: c.sort.is_some() && !c.exhausted() && c.results.is_empty(),
+            })
+            .collect();
+        snapshots.swap(0, best);
+        self.keep_winner(best);
+        self.prepared = true;
+        Ok(snapshots)
+    }
+
+    pub(crate) fn sorted_winner_stats(&self, clustered: bool) -> Stats {
+        self.candidates[0].sort_input(clustered)
+    }
+}

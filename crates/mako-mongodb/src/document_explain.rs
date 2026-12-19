@@ -1,4 +1,4 @@
-//! Explain consumes a prepared find cursor without registering a client cursor.
+//! Explain runs a prepared plan without publishing a cursor or applying a write.
 use super::*;
 use crate::explain::{Request, Verbosity};
 #[path = "document_explain_clustered.rs"]
@@ -21,7 +21,8 @@ impl Context {
         }
         let name = command::command_name(&request.command)?;
         match name {
-            "find" | "count" | "distinct" => {
+            "find" | "count" | "distinct" | "update" | "delete" | "findAndModify"
+            | "findandmodify" => {
                 let mut nested = request.command.clone();
                 for key in crate::session::FIELDS.iter().copied().chain([
                     "apiVersion",
@@ -35,14 +36,13 @@ impl Context {
                         nested.insert(key, value.clone());
                     }
                 }
-                if name != "find" {
-                    self.explain_read(nested, &request)
-                } else {
-                    self.find(&nested, None, Some(&request))
+                match name {
+                    "find" => self.find(&nested, None, Some(&request)),
+                    "count" | "distinct" => self.explain_read(nested, &request),
+                    _ => self.explain_write(nested, name, &request),
                 }
             }
-            "aggregate" | "update" | "delete" | "findAndModify" | "findandmodify" | "mapReduce"
-            | "mapreduce" => Err(Error::unsupported(format!(
+            "aggregate" | "mapReduce" | "mapreduce" => Err(Error::unsupported(format!(
                 "explain for {name} is not implemented"
             ))),
             _ => Err(Error::new(
@@ -51,6 +51,45 @@ impl Context {
                 format!("Cannot explain cmd: {name}"),
             )),
         }
+    }
+
+    fn explain_write(
+        &mut self,
+        mut command: Document,
+        kind: &str,
+        request: &Request,
+    ) -> Result<Document> {
+        use crate::find_modify::{explain::Mode, Request as Modify};
+        for field in ["writeConcern", "readConcern", "maxTimeMS"] {
+            command.remove(field);
+        }
+        let (write, constants, mode) = if matches!(kind, "findAndModify" | "findandmodify") {
+            (Modify::parse_explain(&command)?, None, Mode::Modify)
+        } else {
+            let batch = write_request::Request::parse(&command, kind)?;
+            let [statement] = batch.statements.as_slice() else {
+                return Err(Error::new(
+                    16,
+                    "InvalidLength",
+                    "explained write batches must be of size 1",
+                ));
+            };
+            let w = batch.write(statement);
+            (
+                w.request()?,
+                w.constants,
+                if w.multi { Mode::Many } else { Mode::One },
+            )
+        };
+        crate::operation::set_deadline(request.deadline);
+        let context = self
+            .engine
+            .store
+            .expression_context()
+            .with_database(write.database);
+        self.engine.store.read_transaction(&mut self.worker, |tx| {
+            write.explain(tx, context, constants, mode, request)
+        })
     }
 
     fn explain_read(&mut self, mut command: Document, request: &Request) -> Result<Document> {

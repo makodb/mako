@@ -15,6 +15,10 @@ pub(crate) struct Competition {
 }
 
 impl Competition {
+    pub(crate) fn two_scans(&self) -> bool {
+        self.plans.len() == 2 && self.positions == [0, 1]
+    }
+
     pub(crate) fn plan(
         tx: &mut DocumentTransaction<'_>,
         database: &str,

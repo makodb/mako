@@ -262,6 +262,51 @@ impl Prepared<'_> {
         crate::storage::DeleteCursor::with_plan(plan, one)
     }
 
+    pub(super) fn selection_trial(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        policy: &crate::plan_cache::filters::Policy,
+    ) -> Result<
+        Option<(
+            Vec<crate::secondary_scan::Index>,
+            crate::secondary_trial::Executor,
+        )>,
+    > {
+        let Some(sort) = &self.sort else {
+            return Ok(None);
+        };
+        if policy.hint(&self.request.hint).explicit()
+            || sort.natural_reverse.is_some()
+            || self.query.near().is_some()
+            || self.query.text().is_some()
+            || self.query.literal_id && self.query.fast_point_id().is_some()
+        {
+            return Ok(None);
+        }
+        let Some(competition) = crate::secondary_scan::Competition::plan(
+            tx,
+            self.request.database,
+            self.request.collection,
+            &self.query,
+            sort,
+            policy,
+            self.request.strict,
+        )?
+        .filter(|c| c.two_scans()) else {
+            return Ok(None);
+        };
+        let (indexes, mut trial) = competition.trial(
+            &self.query,
+            sort,
+            crate::plan_trial::Output::raw(false),
+            Vec::new(),
+            false,
+        )?;
+        // Single-document writes do not reuse a read cursor's cached plan.
+        trial.set_cache(None);
+        Ok(Some((indexes, trial)))
+    }
+
     fn select(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {
         self.selection_indexes.clear();
         let database = self.request.database;
@@ -374,6 +419,24 @@ impl Prepared<'_> {
                 rows = sorted.finish()?;
             }
             return rows.next();
+        }
+        if let Some((indexes, mut trial)) = self.selection_trial(tx, &policy)? {
+            let pos = trial.prepare_sorted(tx, &indexes, (database, collection), 0, Some(1))?;
+            let selected = &indexes[pos];
+            if !selected.identifier() {
+                self.selection_indexes.push(selected.id);
+            }
+            tx.index_access(database, selected.id);
+            return trial
+                .next(tx, selected)?
+                .map(|value| {
+                    let Bson::Document(row) = value.materialize(crate::insert::MAX_STORED_BYTES)?
+                    else {
+                        unreachable!("write selection returns documents")
+                    };
+                    Ok(row)
+                })
+                .transpose();
         }
         let mut indexes = Vec::new();
         if hint.secondary() {
@@ -536,7 +599,20 @@ impl Prepared<'_> {
             if !query.trivially_false() {
                 tx.index_access(self.request.database, index.id);
             }
-            let mut scan = crate::secondary_step::Scan::new(plan, false, true, 0);
+            // A reverse index walk reverses the record-address tie break,
+            // too. A forward walk with a stable sort would pick a different
+            // document when several entries have the same key.
+            let order = self
+                .sort
+                .as_ref()
+                .map(|sort| crate::secondary_scan::index_order(index, sort, &plan))
+                .transpose()?
+                .flatten();
+            if order.is_some() {
+                *sorter = None;
+            }
+            let mut scan =
+                crate::secondary_step::Scan::new(plan, order.unwrap_or(false), index.dedup(), 0);
             let mut slots = crate::merge_slots::Slots::new(1);
             loop {
                 self.check_deadline()?;

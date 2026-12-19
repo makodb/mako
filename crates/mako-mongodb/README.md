@@ -734,6 +734,15 @@ and exact syntax and stack diagnostics remain open.
   cache details and exact work counters still need testing.
   Run `bash scripts/test_mongodb.sh compare explain_count_cases explain_distinct_cases explain_trials_cases node_explain_reads`
   in the test container to compare these paths with MongoDB 8.0.
+- `explain` accepts a single `update` or `delete` statement and
+  `findAndModify`. Execution simulates the requested change in memory
+  and reports matches, modifications, deletes and upserts. It leaves
+  data and index access counters unchanged. Sorted single writes can
+  select an index in reverse order and compare two competing scans.
+  Broader plan competition, views, specialized indexes, cache state
+  and exact work counters still need testing.
+  Run `bash scripts/test_mongodb.sh compare explain_writes_cases explain_write_sorts_cases explain_write_options_cases write_selection_cases node_explain_writes`
+  in the test container to compare dry runs and actual writes.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate

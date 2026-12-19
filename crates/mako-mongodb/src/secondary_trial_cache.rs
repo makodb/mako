@@ -42,6 +42,7 @@ impl Executor {
                 candidate.cardinality = self.cache_cardinality.clone();
                 candidate.works = 0;
                 candidate.fetched = 0;
+                candidate.accepted = 0;
                 candidate.failed = false;
                 candidate.results.clear();
                 self.rows = Rows::new();

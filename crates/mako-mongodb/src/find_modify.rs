@@ -12,6 +12,8 @@ use crate::{
 use bson::{doc, spec::BinarySubtype, Bson, Document};
 use std::time::{Duration, Instant};
 
+#[path = "find_modify_explain.rs"]
+pub(crate) mod explain;
 #[path = "find_modify_scan.rs"]
 mod scan;
 
@@ -89,7 +91,16 @@ impl<'a> Write<'a> {
         store: &Store,
         context: &crate::expression::Context,
     ) -> Result<Prepared<'a>> {
-        Request {
+        self.request()?.prepare_in_context(
+            store.update_clock(),
+            context.clone(),
+            self.constants,
+            self.multi,
+        )
+    }
+
+    pub(crate) fn request(&self) -> Result<Request<'a>> {
+        Ok(Request {
             database: self.database,
             collection: self.collection,
             upsert: self.upsert,
@@ -107,8 +118,7 @@ impl<'a> Write<'a> {
             bypass_timestamps: self.bypass_timestamps,
             bypass_validation: self.bypass_validation,
             deadline: self.deadline,
-        }
-        .prepare_in_context(store, context.clone(), self.constants, self.multi)
+        })
     }
 }
 
@@ -149,6 +159,15 @@ fn parse_error(message: &str) -> Error {
 
 impl<'a> Request<'a> {
     pub fn parse(command: &'a Document) -> Result<Self> {
+        Self::parse_request(command, true)
+    }
+
+    pub fn parse_explain(command: &'a Document) -> Result<Self> {
+        // Explain checks database presence before parsing update stages.
+        Self::parse_request(command, false)
+    }
+
+    fn parse_request(command: &'a Document, validate_pipeline: bool) -> Result<Self> {
         let mut deadline = None;
         if let Some(value) = command.get("maxTimeMS") {
             let count = crate::key::numeric_i64(value)?
@@ -381,19 +400,26 @@ impl<'a> Request<'a> {
                 "Cannot specify arrayFilters and a pipeline update",
             ));
         }
-        if let Some(Bson::Array(stages)) = request.update {
-            crate::update_pipeline::Pipeline::validate_envelope(stages)?;
+        if validate_pipeline {
+            if let Some(Bson::Array(stages)) = request.update {
+                crate::update_pipeline::Pipeline::validate_envelope(stages)?;
+            }
         }
         Ok(request)
     }
 
     pub fn prepare(self, store: &Store) -> Result<Prepared<'a>> {
-        self.prepare_in_context(store, store.expression_context(), None, false)
+        self.prepare_in_context(
+            store.update_clock(),
+            store.expression_context(),
+            None,
+            false,
+        )
     }
 
     fn prepare_in_context(
         self,
-        store: &Store,
+        clock: &crate::update_value::Clock,
         base: crate::expression::Context,
         constants: Option<&Document>,
         multi: bool,
@@ -426,8 +452,8 @@ impl<'a> Request<'a> {
             })
             .transpose()?;
         if !self.bypass_timestamps {
-            if let Some(update) = &mut update {
-                store.prepare_replacement(update)?;
+            if let Some(Update::Replacement(document)) = &mut update {
+                clock.replace_empty_timestamps(document)?;
             }
         }
         let mut query = Query::parse_with_context(

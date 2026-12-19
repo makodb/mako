@@ -1813,18 +1813,15 @@ impl Context {
     }
 
     fn update(&mut self, command: &Document) -> Result<Document> {
+        let request = write_request::Request::parse(command, "update")?;
         let write_request::Request {
             database,
             collection,
-            statements: updates,
-            variables,
             ordered,
             strict,
-            bypass_timestamps: bypass,
-            bypass_validation,
             acknowledged,
             ..
-        } = write_request::Request::parse(command, "update")?;
+        } = request;
         self.engine.store.await_write_access()?;
         let _default = self
             .engine
@@ -1835,7 +1832,7 @@ impl Context {
         let mut modified = 0i64;
         // The reference reports malformed stage names/shapes as command errors
         // after batch execution, even when ordered execution stopped earlier.
-        let pipeline_error = updates.iter().find_map(|statement| {
+        let pipeline_error = request.statements.iter().find_map(|statement| {
             statement.document.get_array("u").ok().and_then(|stages| {
                 crate::update_pipeline::Pipeline::validate_envelope(stages).err()
             })
@@ -1849,10 +1846,11 @@ impl Context {
             .store
             .expression_context()
             .with_api_strict(strict);
-        for (index, statement) in updates.into_iter().enumerate() {
+        for (index, statement) in request.statements.iter().enumerate() {
             let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
             let multi = statement.multi;
             let upsert = statement.upsert;
+            let write = request.write(statement);
             let statement = statement.document;
             // The server converts each update entry to an execution request
             // outside its write-error handler. Earlier writes remain committed.
@@ -1876,25 +1874,7 @@ impl Context {
                         tx.create_collection(database, collection)
                     })?;
                 }
-                let mut prepared = crate::find_modify::Write {
-                    database,
-                    collection,
-                    query: statement.get_document("q").unwrap(),
-                    update: statement.get("u"),
-                    array_filters: statement.get_array("arrayFilters").ok().map(Vec::as_slice),
-                    sort: statement.get_document("sort").ok(),
-                    hint: statement.get("hint"),
-                    variables,
-                    constants: statement.get_document("c").ok(),
-                    collation: statement.get_document("collation").ok(),
-                    multi,
-                    upsert,
-                    strict,
-                    bypass_timestamps: bypass,
-                    bypass_validation,
-                    deadline: None,
-                }
-                .prepare(&self.engine.store, &context)?;
+                let mut prepared = write.prepare(&self.engine.store, &context)?;
                 if !multi {
                     let applied = prepared.execute_write(&self.engine.store, &mut self.worker)?;
                     return Ok((
@@ -1975,16 +1955,15 @@ impl Context {
     }
 
     fn delete(&mut self, command: &Document) -> Result<Document> {
+        let request = write_request::Request::parse(command, "delete")?;
         let write_request::Request {
             database,
             collection,
-            statements: deletes,
-            variables,
             ordered,
             strict,
             acknowledged,
             ..
-        } = write_request::Request::parse(command, "delete")?;
+        } = request;
         self.engine.store.await_write_access()?;
         let _default = self
             .engine
@@ -1998,7 +1977,7 @@ impl Context {
             .with_api_strict(strict);
         let mut removed = 0;
         let mut errors = Vec::new();
-        for (index, deletion) in deletes.into_iter().enumerate() {
+        for (index, deletion) in request.statements.iter().enumerate() {
             let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
             let sample = self.engine.profiler.begin(database, collection, "remove");
             let operation: Result<_> = (|| {
@@ -2009,25 +1988,9 @@ impl Context {
                     collection,
                     crate::operation_statement::ordinary(statement, false, deletion.multi, false),
                 )?;
-                let mut prepared = crate::find_modify::Write {
-                    database,
-                    collection,
-                    query: statement.get_document("q").unwrap(),
-                    update: None,
-                    array_filters: None,
-                    sort: None,
-                    hint: statement.get("hint"),
-                    variables,
-                    constants: None,
-                    collation: statement.get_document("collation").ok(),
-                    multi: deletion.multi,
-                    upsert: false,
-                    strict,
-                    bypass_timestamps: true,
-                    bypass_validation: false,
-                    deadline: None,
-                }
-                .prepare(&self.engine.store, &context)?;
+                let mut prepared = request
+                    .write(deletion)
+                    .prepare(&self.engine.store, &context)?;
                 let plan = self
                     .engine
                     .store

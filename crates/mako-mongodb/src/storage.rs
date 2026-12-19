@@ -212,11 +212,8 @@ impl Store {
         crate::insert::prepare(document, &self.clock, bypass)
     }
 
-    pub(crate) fn prepare_replacement(&self, update: &mut Update) -> Result<()> {
-        if let Update::Replacement(document) = update {
-            self.clock.replace_empty_timestamps(document)?;
-        }
-        Ok(())
+    pub(crate) fn update_clock(&self) -> &crate::update_value::Clock {
+        &self.clock
     }
 
     pub fn attach_worker(&self) -> Result<Worker> {
