@@ -8259,8 +8259,22 @@
       ]
     },
     "$densify": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_densify.rs",
+        "crates/mako-mongodb/src/aggregate_densify_spec.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/densify.hex",
+        "tests/mongodb/densify_cases.py",
+        "tests/mongodb/smoke.mjs"
+      ],
+      "gaps": [
+        "Partition memory accounting is approximate. Runtime changes to server limits, sort spill boundaries and cancellation under load need coverage.",
+        "Remaining numeric and calendar extremes, non-simple collation, multikey and overlapping partition paths, raw BSON and metadata propagation.",
+        "Optimizer interactions, nested pipelines, view and index changes, time series and distributed execution. Use an explicit sort for deterministic output order."
+      ]
     },
     "$documents": {
       "status": "partial",

@@ -292,6 +292,7 @@ from window_ranked_cases import window_ranked_cases
 from sort_ties_cases import sort_ties_cases
 from conversion_types_cases import conversion_types_cases
 from conversion_errors_cases import conversion_errors_cases
+from densify_cases import densify_cases, densify_resources
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1105,6 +1106,8 @@ def main():
                     sort_ties_checks = sort_ties_cases(addresses, client)
                     conversion_types_checks = conversion_types_cases(addresses, client)
                     conversion_errors_checks = conversion_errors_cases(addresses, client)
+                    densify_checks = densify_cases(addresses, client)
+                    densify_resource_checks = densify_resources(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2086,6 +2089,8 @@ def main():
                               "python_sort_ties_cases": sort_ties_checks,
                               "python_conversion_types_cases": conversion_types_checks,
                               "python_conversion_errors_cases": conversion_errors_checks,
+                              "python_densify_cases": densify_checks,
+                              "python_densify_resources": densify_resource_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

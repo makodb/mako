@@ -22,12 +22,14 @@ const WINDOW_RANKED: &str = include_str!("../tests/fixtures/window_ranked.hex");
 const SORT_TIES: &str = include_str!("../tests/fixtures/sort_ties.hex");
 const CONVERSION_TYPES: &str = include_str!("../tests/fixtures/conversion_types.hex");
 const CONVERSION_ERRORS: &str = include_str!("../tests/fixtures/conversion_errors.hex");
+const DENSIFY: &str = include_str!("../tests/fixtures/densify.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
+    let mut examples = Vec::new();
     for line in fixture.lines() {
         assert!(line.len().is_multiple_of(2), "incomplete hex byte");
         let bytes = line
@@ -83,21 +85,20 @@ fn replay(store: Arc<Store>, fixture: &str, count: usize) {
         actual.insert("rows", rows);
         let expected = row.get_document("expected").unwrap();
         if crate::codec::encode(&actual).unwrap() != crate::codec::encode(expected).unwrap() {
-            differences.push(format!("{case}: {actual:?} expected {expected:?}"));
+            differences.push(case.to_owned());
+            if examples.len() < 5 {
+                examples.push(format!("{case}: {actual:?} expected {expected:?}"));
+            }
         }
         assert!(engine.cursors.lock().unwrap().active.is_empty(), "{case}");
     }
     assert_eq!(fixture.lines().count(), count);
     assert!(
         differences.is_empty(),
-        "{} differences: {}",
+        "{} differences: {}\n{}",
         differences.len(),
-        differences
-            .iter()
-            .take(5)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n")
+        differences[..differences.len().min(100)].join(", "),
+        examples.join("\n")
     );
 }
 
@@ -136,6 +137,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn densify_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), DENSIFY, 1124));
+}
+
+#[test]
+fn densify_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), DENSIFY, 1124);
     });
 }
 

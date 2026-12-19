@@ -16,6 +16,8 @@ use std::sync::Arc;
 mod bucket;
 #[path = "aggregate_cardinality.rs"]
 mod cardinality;
+#[path = "aggregate_densify.rs"]
+mod densify;
 #[path = "aggregate_diagnostic.rs"]
 mod diagnostic;
 #[path = "aggregate_external.rs"]
@@ -102,6 +104,7 @@ enum Stage {
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
     BucketAuto(Box<grouping::bucket_auto::BucketAuto>),
+    Densify(Box<densify::Densify>),
     Window(Box<window::Window>),
     Lookup(Box<lookup::Lookup>),
     GraphLookup(Box<graph_lookup::GraphLookup>),
@@ -466,6 +469,14 @@ impl Pipeline {
                 after_stage(index);
                 parsed_classic = true;
                 documents.push(index);
+                continue;
+            }
+            if name == "$densify" {
+                for stage in densify::parse(operand, allow_disk)? {
+                    stages.push(stage);
+                    after_stage(index);
+                }
+                parsed_classic = true;
                 continue;
             }
             if name == "$fill" {
@@ -884,6 +895,7 @@ impl Pipeline {
                 | Stage::Union(_)
                 | Stage::Sample(_)
                 | Stage::BucketAuto(_)
+                | Stage::Densify(_)
                 | Stage::Window(_)
                 | Stage::Redact(_) => classic = true,
             }
@@ -1172,6 +1184,7 @@ impl Pipeline {
                         Stage::Sort(sort) | Stage::Sample(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
                         Stage::BucketAuto(bucket) => bucket.clear(),
+                        Stage::Densify(densify) => densify.clear(),
                         Stage::Window(window) => window.clear(),
                         Stage::Lookup(lookup) => lookup.clear(),
                         Stage::GraphLookup(graph) => graph.clear(),
@@ -1202,6 +1215,7 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::BucketAuto(bucket) => bucket.next()?,
+                Stage::Densify(densify) => densify.next()?,
                 Stage::Window(window) => window.next()?,
                 Stage::Facet(facet) => facet.next(),
                 Stage::Sample(sort) => sort.next_sample()?,
@@ -1281,6 +1295,10 @@ impl Pipeline {
                     group.push(value)?;
                     return Ok(None);
                 }
+                Stage::Densify(densify) => match densify.push(value)? {
+                    Some(output) => value = output,
+                    None => return Ok(None),
+                },
                 Stage::Window(window) => match window.push(value)? {
                     Some(output) => value = output,
                     None => return Ok(None),
@@ -1710,6 +1728,7 @@ impl Pipeline {
                 Stage::Sort(sort) | Stage::Sample(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
                 Stage::BucketAuto(bucket) => bucket.finish()?,
+                Stage::Densify(densify) => densify.finish()?,
                 Stage::Window(window) => window.finish()?,
                 Stage::Union(union) => {
                     union.start(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?

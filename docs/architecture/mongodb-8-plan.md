@@ -896,6 +896,38 @@ malformed and relative dates, unusual numeric input, raw BSON diagnostics,
 allocation and cancellation boundaries and error context across commands.
 The long-running full suite on `5133b2329` predates this change.
 
+## Gap generation with $densify
+
+The [8.0 range specification](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/)
+accepts explicit half-open bounds, the full input range and per-partition
+bounds. The parser uses the existing spillable sort. The new stage keeps a
+point per partition and one pending input row while it generates missing
+rows across batches. A final sort is needed for deterministic ordering of
+the remaining partitions. An explicit range with no partitions can produce
+rows over an empty source.
+
+The first 902 captures matched after the stage was connected. The next
+222 cases found 86 differences. MongoDB uses a predecessor for some
+explicit ranges. Subtracting and then adding a step can change a calendar
+date near the end of a month, a decimal exponent, a floating-point value
+or an integer width. Advancing only when another row is requested also
+preserves errors at cursor continuation and avoids advancing past the end
+of a partition.
+
+Both storage backends passed all 1,124 cases in `densify.hex` (SHA-256
+`8386b7fc5225d5b857a553c6d96b8696e26ba7ce2017881368b0c2fac0538b75`).
+Regenerating all 24 traces on MongoDB 8.0.38 produced identical files.
+Their 8,566 cases replayed in 16.53 seconds in memory. Validation passed
+9,548 live comparisons in 17 suites, including five generation limit cases,
+ordinary and strict PyMongo and Node.js tests, durable restart, 515 native
+tests and strict Clippy.
+
+The reference counts generated documents and checks the 500,000 limit on
+the next request. Partition memory accounting is approximate. Limit changes
+at runtime, cancellation under load, sort spills, complex multikey paths,
+collation, nested plan rewrites, time series and distributed execution
+remain open. The full regression run on `5133b2329` predates this change.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

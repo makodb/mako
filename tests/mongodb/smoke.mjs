@@ -86,6 +86,16 @@ for (const stable of [false, true]) {
       { $sort: { _id: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(converted, [{ _id: 1, t: 'not a date' }, { _id: 2, t: 'not a date' }]);
+    const grid = await collection.aggregate([
+      { $project: { t: { $toDate: { $multiply: ['$_id', Long.fromNumber(120000)] } }, sensor: 'A' } },
+      { $densify: { field: 't', partitionByFields: ['sensor'],
+        range: { bounds: 'partition', step: 1, unit: 'minute' } } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(grid, [
+      { _id: 1, t: new Date(120000), sensor: 'A' },
+      { sensor: 'A', t: new Date(180000) },
+      { _id: 2, t: new Date(240000), sensor: 'A' },
+    ]);
     const measurements = await collection.aggregate([
       { $set: { t: { $toDate: { $multiply: ['$_id', Long.fromNumber(60000)] } } } },
       { $setWindowFields: { sortBy: { t: 1 }, output: {

@@ -476,7 +476,7 @@ fn error(code: i32, message: &str) -> Error {
 
 /// Hash container shape and canonical scalar values, memoizing shared nodes.
 /// Hash collisions always undergo full BSON comparison before merging groups.
-fn digest(value: &Value) -> Result<u64> {
+pub(super) fn digest(value: &Value) -> Result<u64> {
     use std::hash::{Hash, Hasher};
     fn visit(value: &Value, memo: &mut HashMap<usize, u64>) -> Result<u64> {
         if let Some(hash) = memo.get(&value.identity()) {

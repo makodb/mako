@@ -43,6 +43,15 @@ Use `output` for accumulators and `granularity` for preferred numeric
 boundaries. Order-sensitive accumulators use the original input order
 within each bucket. Sorting can spill to disk when disk use is enabled.
 
+`$densify` fills gaps in numeric and UTC date sequences. Use
+`partitionByFields` to keep separate sequences for each key. The range
+accepts `"full"`, `"partition"` or a pair of bounds with an exclusive
+upper endpoint. Equal endpoints produce no new rows. For dates, supply
+an integral step and a time unit. Generated rows contain the partition
+fields and the densified field. Add a final `$sort` when order matters.
+The input sort can spill. Partition state has an estimated 100 MiB limit
+and the stage checks a 500,000-document generation limit.
+
 `$fill` replaces missing or null values with an expression, the previous
 non-null value (`locf`), or a linear interpolation between two observed
 values. Use a single numeric or date sort field for linear interpolation.

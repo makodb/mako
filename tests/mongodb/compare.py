@@ -24,6 +24,7 @@ from group_ranked_sort_cases import group_ranked_array_keys, group_ranked_key_pa
 from sort_ties_cases import sort_ties_cases
 from conversion_types_cases import conversion_types_cases
 from conversion_errors_cases import conversion_errors_cases
+from densify_cases import densify_cases, densify_resources
 from expression_cast_resource_cases import (expression_cast_resources, expression_cast_input_resources,
                                             expression_cast_cursor_resources)
 from expression_cast_cases import (expression_cast_fixtures, expression_cast_parser, expression_cast_optimization,
@@ -51,6 +52,7 @@ def node_discovery(addresses, client):
 SUITES = {suite.__name__: suite for suite in (
     aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases, coll_stats_stage_cases,
     collection_stats, database_hash_cases, data_size, documents_source_cases,
+    densify_cases, densify_resources,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,

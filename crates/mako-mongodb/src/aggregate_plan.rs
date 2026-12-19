@@ -126,6 +126,10 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 bucket.dependencies(dependencies);
                 true
             }
+            Stage::Densify(densify) => {
+                densify.dependencies(dependencies);
+                false
+            }
             Stage::Window(window) => {
                 window.dependencies(dependencies);
                 false
