@@ -2361,5 +2361,21 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "wide-values",
+    "file": "sqlite3_wide_values_tests.c",
+    "modes": {
+      "0": 36,
+      "1": 48,
+      "2": 48,
+      "3": 6,
+      "4": 36,
+      "5": 36,
+      "6": 12
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

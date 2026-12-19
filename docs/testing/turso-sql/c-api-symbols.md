@@ -1,19 +1,19 @@
 # C API declarations and exports
 
 The [symbol inventory](c-api-symbols.tsv) compares pinned SQLite 3.50.4 with
-production RocksDB and Masstree libraries from the [column metadata
-checkpoint](column-metadata.md). Patch 0158 adds seven functions with
+production RocksDB and Masstree libraries from the [UTF-16 result
+checkpoint](wide-values.md). Patch 0159 adds six functions with
 matching C declarations.
 
 | Surface | Functions | Globals |
 | --- | ---: | ---: |
 | SQLite header | 292 | 3 |
 | Pinned SQLite shared library | 278 | 3 |
-| Turso C header | 151 | 0 |
-| Each Mako shared library | 151 | 1 |
+| Turso C header | 157 | 0 |
+| Each Mako shared library | 157 | 1 |
 
-Both engines export the same set. All 151 functions are in the reference
-library. **127 reference functions and three globals are missing.** The one
+Both engines export the same set. All 157 functions are in the reference
+library. **121 reference functions and three globals are missing.** The one
 extra global is the private `sqlite3_search_count`. The previously recorded
 seven aborting macro stubs for backup and image transfer have been replaced.
 The scan detects no remaining uses of that macro. It cannot establish that
@@ -36,8 +36,8 @@ python3 scripts/sql/inventory_capi.py \
   --sqlite-library /build/sqlite-oracle/libsqlite3.so \
   --frontend-header build_sql/turso/bindings/c/include/sqlite3.h \
   --frontend-source build_sql/turso/bindings/c/src/lib.rs \
-  --library rocksdb=/build/artifacts/sql-colmeta-rocksdb-01/libmako_sql_capi.so \
-  --library masstree=/build/artifacts/sql-colmeta-masstree-01/libmako_sql_capi.so \
+  --library rocksdb=/build/artifacts/sql-wide-rocksdb-01/libmako_sql_capi.so \
+  --library masstree=/build/artifacts/sql-wide-masstree-01/libmako_sql_capi.so \
   --output /build/new-capi-inventory
 ```
 
@@ -47,8 +47,8 @@ It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
-`/build/artifacts/sql-colmeta-inventory-01/inventory.json`.
-The [column metadata manifest](column-metadata-logs.sha256)
+`/build/artifacts/sql-wide-inventory-01/inventory.json`.
+The [UTF-16 result manifest](wide-values-logs.sha256)
 identifies the production builds and audit. The [database image manifest](deserialization-logs.sha256)
 retains the earlier builds, audits and native utility tests. The
 [earlier inventory manifest](c-api-inventory-logs.sha256) retains the previous

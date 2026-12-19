@@ -1387,4 +1387,13 @@ fixtures! {
     interrupt_thread: "interrupt-thread" {
         interrupt: "interrupt",
     },
+    wide_values: "wide-values" {
+        columns: "0",
+        duplicate: "1",
+        callback: "2",
+        lifecycle: "3",
+        mixed: "4",
+        column_mixed: "5",
+        result_value: "6",
+    },
 }

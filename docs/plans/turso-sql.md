@@ -314,10 +314,15 @@ interrupts before and during execution.
 [Result column metadata](../testing/turso-sql/column-metadata.md) now exposes
 source database and column names, plus all five UTF-16 metadata accessors.
 The model and both engines match 228 SQLite observations on the focused
-selection. The [C inventory](../testing/turso-sql/c-api-symbols.md) counts
-151 of 278 reference functions. Next, compare UTF-16 text and byte counts
-for result columns and callback values, including repeated conversions,
-BLOBs, embedded NULs and allocation failure.
+selection.
+
+[UTF-16 result values](../testing/turso-sql/wide-values.md) now cover
+column and callback text, explicit byte orders and byte counts. The model
+and both native engines match SQLite on 222 focused observations. The
+[C inventory](../testing/turso-sql/c-api-symbols.md) counts 157 of 278
+reference functions. Next, compare `sqlite3_value_encoding` and
+`sqlite3_value_numeric_type` across callback and detached values.
+Check type changes, cached representations and numeric boundaries.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

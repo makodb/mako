@@ -198,6 +198,12 @@ fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
 
+Patch 0159 adds UTF-16 result accessors for columns and protected values.
+Read `sqlite3_column_text16` with `sqlite3_column_bytes16` or a
+`sqlite3_value_text16*` result with `sqlite3_value_bytes16`. The count excludes
+the terminator. Requesting a different representation can invalidate an
+earlier pointer. See the [UTF-16 value checks](../../docs/testing/turso-sql/wide-values.md).
+
 Patch 0158 exposes result column names, declared types, and source database,
 table and column names in UTF-8 and native UTF-16. Copy metadata strings
 needed after automatic reprepare or finalization. See the
