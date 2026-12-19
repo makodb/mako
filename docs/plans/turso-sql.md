@@ -463,22 +463,28 @@ passed 71 C cases.
 
 [Positional sort and grouping terms](../testing/turso-sql/positional-terms.md)
 in patch 0186 resolve all 288 differences across 420 new C observations.
-The installed KV model passed 224 C cases and 513 SQL cases. Native
-qualification is pending the next integration checkpoint. Patch 0187
-fixes a missing ZeroBlob diagnostic in the simulator. Cargo check and
-the focused simulator regression passed.
+The installed KV model passed 224 C cases and 513 SQL cases. Both native
+engines passed the positional cases at the buffered writer checkpoint.
+Patch 0187 fixes a missing ZeroBlob diagnostic in the simulator. Cargo
+check and the focused simulator regression passed.
 
-Next, qualify overlapping writers after buffered RETURNING. The current
-adapter returns BUSY in all 24 admission cases in `sql-posref-writer-01`.
-The separate draft in `sql-posref-writer-02` passes all 24 on the KV
-model. The full 184-case comparison matches both upstream correction
-builds. Twelve explicit ABORT cases differ from the pinned SQLite release.
-All 335 existing writer, BLOB, rollback and trace model cases passed.
-Review journal release, active writer accounting, rollback, callback
-cleanup and derived storage changes. Preserve the pinned failures.
-Add Rust regressions and qualify the candidate on native Mako. Include
-the new positional tests in the next RocksDB and Masstree checkpoint.
-Full compatibility and recovery qualification remain open.
+[Buffered writers](../testing/turso-sql/buffered-writers.md) can now
+overlap after all DML has been staged. Patch 0188 restores parser thread
+safety for borrowed catalog callbacks. Patch 0189 separates the writer
+count that blocks COMMIT from statement journal ownership. The KV model
+and both native engines pass all 24 admission cases. Each engine passed
+101 C cases and four distributed recovery and restart tests. The new
+shared test exercises lost replies on MemoryBackend and loss of the
+prepared index owner after durable Commit on Mako. Twelve out-of-order
+ABORT histories still differ from pinned SQLite 3.50.4. The model agrees
+with both builds of upstream correction `793922f2568b80cc` in all 184 cases.
+
+Next, exercise the other side of the decision boundary. Lose the index
+owner before prepare on the last buffered writer, resolve the original
+ID to Abort and check old keys, new keys and later reuse from both owners.
+Keep the existing Commit history and check the exact recovered key names
+as well as index order and row values. Full compatibility and recovery
+qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
@@ -1867,14 +1873,11 @@ checkpoint uses the same frontend source. The latest mainline fetch,
 `sql-limits-mainline-05.json`, still finds `ad12db5ee` already included in the
 feature branch.
 
-Independent overlapping ordinary writers still return BUSY. Pinned SQLite's
-out-of-order cleanup assertions remain retained. An isolated build at upstream
-fix `793922f2568b80cc` now resolves that reference ambiguity: release and debug
-agree on all 184 cases and 304 observations. Both captured frontend candidates
-still fail all 24 new file-backed admission modes. The maintained SQLite pin is
-unchanged. Admission after buffered RETURNING remains the next transaction
-compatibility task after the rollback/BLOB checkpoint; see the
-[reference investigation](../testing/turso-sql/window-callbacks.md#open-compatibility-work).
+The earlier [reference investigation](../testing/turso-sql/window-callbacks.md#open-compatibility-work)
+found BUSY for every independent writer. The
+[buffered writer checkpoint](../testing/turso-sql/buffered-writers.md)
+now passes those admission tests. The pinned release and the corrected
+upstream build still disagree on out-of-order ABORT cleanup.
 Broader recursive-destructor, callback-count and cleanup behavior still needs
 qualification.
 

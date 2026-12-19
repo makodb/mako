@@ -1,0 +1,113 @@
+From 08c201f2dc70ddd1852fff29c32023225eca6328 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 09:10:18 +0000
+Subject: [PATCH] sqlite: keep parser Send and Sync with borrowed catalog
+ callbacks
+
+---
+ core/dialect/mod.rs                |  2 +-
+ sqlite/frontend/lib.rs             | 17 ++++++++++-------
+ sqlite/parser/src/parser.rs        |  2 +-
+ tests/integration/parser_traits.rs | 23 +++++++++++++++++++++++
+ 4 files changed, 35 insertions(+), 9 deletions(-)
+
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 414854f21..d5a0c0fee 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -178,7 +178,7 @@ pub trait Dialect: Send + Sync + 'static {
+         max_expr_depth: usize,
+         max_variables: usize,
+         constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
+-        _check_table: &dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool>,
++        _check_table: &(dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool> + Sync),
+     ) -> (Result<Option<ast::Cmd>>, usize) {
+         self.parse_limited(
+             sql,
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index c73b5f2da..a1abfc5f8 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -71,14 +71,14 @@ impl Dialect for SqliteDialect {
+         max_expr_depth: usize,
+         max_variables: usize,
+         constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
+-        check_table: &dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool>,
++        check_table: &(dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool> + Sync),
+     ) -> (Result<Option<ast::Cmd>>, usize) {
+         // Keep storage errors typed across the parser's independent error API.
+-        let failure = std::cell::Cell::new(None);
++        let failure = std::sync::OnceLock::new();
+         let check = |name: &ast::QualifiedName, temp, if_ne| {
+             check_table(name, temp, if_ne).map_err(|err| {
+                 let message = err.to_string();
+-                failure.set(Some(err));
++                let _ = failure.set(err);
+                 ast::error::Error::Custom(message)
+             })
+         };
+@@ -89,10 +89,13 @@ impl Dialect for SqliteDialect {
+             .with_constant_functions(constant_functions);
+         match parser.next_cmd() {
+             Ok(cmd) => (Ok(cmd), parser.offset()),
+-            Err(error) => (
+-                Err(failure.take().unwrap_or_else(|| error.into())),
+-                parser.error_offset(),
+-            ),
++            Err(error) => {
++                let offset = parser.error_offset();
++                (
++                    Err(failure.into_inner().unwrap_or_else(|| error.into())),
++                    offset,
++                )
++            }
+         }
+     }
+ 
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index 1cf22c717..0ab1bbbde 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -204,7 +204,7 @@ fn into_bare_subquery(e: Expr) -> Box<Select> {
+ 
+ type ConstantFunctionCheck<'a> = &'a (dyn Fn(&str, usize) -> bool + Sync);
+ 
+-type TableCheck<'a> = &'a dyn Fn(&QualifiedName, bool, bool) -> Result<bool>;
++type TableCheck<'a> = &'a (dyn Fn(&QualifiedName, bool, bool) -> Result<bool> + Sync);
+ 
+ pub struct Parser<'a> {
+     check_table: Option<TableCheck<'a>>,
+diff --git a/tests/integration/parser_traits.rs b/tests/integration/parser_traits.rs
+index 13cf2d300..6182efb45 100644
+--- a/tests/integration/parser_traits.rs
++++ b/tests/integration/parser_traits.rs
+@@ -20,3 +20,26 @@ fn parser_with_borrowed_function_metadata_remains_send_and_sync() {
+             .unwrap();
+     });
+ }
++
++#[test]
++fn parser_with_borrowed_catalog_check_remains_send_and_sync() {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    fn require_send_sync<T: Send + Sync>(_: &T) {}
++
++    let called = AtomicBool::new(false);
++    let check = |name: &turso_core::ast::QualifiedName, temp, if_ne| {
++        assert_eq!(name.name.as_str(), "t");
++        assert_eq!((temp, if_ne), (false, true));
++        called.store(true, Ordering::Relaxed);
++        Ok(false)
++    };
++    let mut parser = Parser::new(b"CREATE TABLE IF NOT EXISTS t(x)").with_table_check(&check);
++    require_send_sync(&parser);
++    std::thread::scope(|scope| {
++        scope
++            .spawn(move || assert!(parser.next_cmd().unwrap().is_some()))
++            .join()
++            .unwrap();
++    });
++    assert!(called.load(Ordering::Relaxed));
++}
+-- 
+2.43.0
+

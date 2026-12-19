@@ -34,7 +34,7 @@ impl Dialect for Sqlite {
         max_expr_depth: usize,
         max_variables: usize,
         constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
-        check_table: &dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool>,
+        check_table: &(dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool> + Sync),
     ) -> (Result<Option<ast::Cmd>>, usize) {
         SqliteDialect.parse_for_prepare(
             sql,

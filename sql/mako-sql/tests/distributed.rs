@@ -920,6 +920,66 @@ fn sql_index_participant_crash_before_prepare_aborts_all_changes() {
     compare_scans(&fresh);
 }
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/buffered_commit.rs"]
+mod buffered_commit;
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_buffered_writers_recover_after_index_owner_loses_commit_delivery() {
+    use mako_kv::{ErrorKind, Outcome};
+    let (mut cluster, db, table, index) = split_index_cluster();
+    let (writer_db, last_id) = cluster.observed_database();
+    let writer = writer_db.connect().unwrap();
+    let mut last = buffered_commit::stage(&writer, true);
+    let id = last_id();
+    assert_eq!(id.coordinator, 0);
+    let pause = mako_runtime::client::completion_pause::arm(id, 0).unwrap();
+    std::thread::scope(|scope| {
+        let peer = &mut cluster.peer;
+        scope.spawn(move || {
+            pause.wait(std::time::Duration::from_secs(10)).unwrap();
+            let saved = peer.ok(json!({"command":"participant","id":id}));
+            assert_eq!(saved["prepared"], true);
+            assert!(saved["outcome"].is_null());
+            peer.crash();
+            pause.resume();
+        });
+        last.step().unwrap_err();
+    });
+    let error = writer.last_storage_error().unwrap();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    drop(last);
+    let installed = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert_eq!(installed.decision, Some(Outcome::Commit));
+    assert_eq!(
+        installed.participant.unwrap().outcome,
+        Some(Outcome::Commit)
+    );
+    cluster.restart_peer();
+    resolve_original(&db, id, Outcome::Commit);
+    resolve_original(&db, id, Outcome::Commit);
+    assert_recovered_routes(&mut cluster, table, index);
+    writer.execute("SELECT 1").unwrap_err();
+    assert_eq!(last_id(), id);
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    let expected = json!([[1, 11], [2, 22]]);
+    assert_eq!(json!(query(&fresh, buffered_commit::CHECK)), expected);
+    cluster.peer.ok(json!({"command":"connect"}));
+    let result = cluster
+        .peer
+        .ok(json!({"command":"query","sql":buffered_commit::CHECK}));
+    assert_eq!(result["rows"], expected);
+    fresh.execute("UPDATE t SET v=v+1 WHERE id=1").unwrap();
+    resolve_original(&db, id, Outcome::Commit);
+    assert_eq!(
+        json!(query(&fresh, buffered_commit::CHECK)),
+        json!([[1, 12], [2, 22]])
+    );
+}
+
 #[test]
 #[cfg(feature = "test-hooks")]
 fn sql_prepared_index_participant_recovers_after_losing_commit_delivery() {

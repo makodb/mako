@@ -124,6 +124,71 @@ fn two_connections_keep_old_reads_and_refuse_a_stale_upgrade() {
     assert_eq!(integers(&reader, "SELECT n FROM t"), [vec![2]]);
 }
 
+#[path = "support/buffered_commit.rs"]
+mod buffered_commit;
+
+#[test]
+fn buffered_writers_resolve_last_close_by_original_id() {
+    use mako_kv::{ErrorKind, Outcome};
+    for older_first in [false, true] {
+        for commit in [false, true] {
+            let (backend, db) = database();
+            let conn = db.connect().unwrap();
+            conn.execute(
+                "PRAGMA foreign_keys=ON;
+                CREATE TABLE t(id INTEGER PRIMARY KEY,k TEXT NOT NULL,v INTEGER);
+                CREATE UNIQUE INDEX t_k ON t(k);
+                CREATE TABLE child(id REFERENCES t DEFERRABLE INITIALLY DEFERRED);
+                INSERT INTO t VALUES(1,'k001',10),(2,'k002',20)",
+            )
+            .unwrap();
+            let mut last = buffered_commit::stage(&conn, older_first);
+            let claims = backend.active_writers();
+            assert_eq!(claims.len(), 1);
+            let id = claims[0].0;
+            let before = [vec![1, 10], vec![2, 20]];
+            let after = [vec![1, 11], vec![2, 22]];
+            assert_eq!(integers(&conn, buffered_commit::CHECK), after);
+            assert_eq!(
+                integers(&db.connect().unwrap(), buffered_commit::CHECK),
+                before
+            );
+            let expected = if commit {
+                backend.lose_next_commit_reply();
+                Outcome::Commit
+            } else {
+                // A deferred violation forces rollback when the last writer halts.
+                conn.execute("INSERT INTO child VALUES(999)").unwrap();
+                backend.lose_next_rollback_reply();
+                Outcome::Abort
+            };
+            last.step().unwrap_err();
+            let err = conn.last_storage_error().unwrap();
+            assert_eq!(err.kind(), ErrorKind::UnknownCommit);
+            assert_eq!(err.transaction_id(), Some(id));
+            drop(last);
+            assert!(backend.active_writers().is_empty());
+            for _ in 0..2 {
+                assert_eq!(db.resolve(id).unwrap(), expected);
+            }
+            conn.execute("SELECT 1").unwrap_err();
+            assert_eq!(
+                conn.last_storage_error().unwrap().transaction_id(),
+                Some(id)
+            );
+            let fresh = db.connect().unwrap();
+            assert_eq!(integers(&fresh, "SELECT count(*) FROM child"), [vec![0]]);
+            let rows = if commit { after } else { before };
+            assert_eq!(integers(&fresh, buffered_commit::CHECK), rows);
+            assert_eq!(
+                integers(&fresh, "SELECT id,v FROM t NOT INDEXED ORDER BY id"),
+                rows
+            );
+            assert!(backend.unavailable_contracts().is_empty());
+        }
+    }
+}
+
 #[test]
 fn uncertain_commit_is_resolved_without_replaying_sql() {
     use mako_kv::{Backend, ErrorKind, Outcome};
