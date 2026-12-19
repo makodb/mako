@@ -78,6 +78,14 @@ multiple percentiles, use `$percentile` with the same options and a
 constant probability array such as `p: [0.1, 0.5, 0.9]`. If set order
 matters, sort the result of `$addToSet` explicitly with `$sortArray`.
 
+With a single numeric sort field, `$derivative: {input: "$v"}` computes the
+change in the endpoints' values divided by their sort-key difference.
+Supply explicit window bounds. Equal endpoint keys give null.
+`$integral: {input: "$v"}` adds the trapezoid areas between consecutive
+measurements. For a date sort field, put the time unit inside the operator,
+as in `$integral: {input: "$v", unit: "hour"}`. This unit controls the
+result independently of the unit used for range bounds.
+
 For a range, sort by a single ascending numeric or date field. For example,
 `window: {range: [-2, 0]}` includes numeric keys from two below the current
 key through the current key. A zero offset includes ties. The string

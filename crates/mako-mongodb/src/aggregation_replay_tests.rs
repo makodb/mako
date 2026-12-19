@@ -17,6 +17,7 @@ const WINDOW_SELECTION: &str = include_str!("../tests/fixtures/window_selection.
 const RANGE_WINDOW: &str = include_str!("../tests/fixtures/range_window.hex");
 const WINDOW_STATISTICS: &str = include_str!("../tests/fixtures/window_statistics.hex");
 const WINDOW_COVARIANCE: &str = include_str!("../tests/fixtures/window_covariance.hex");
+const WINDOW_CALCULUS: &str = include_str!("../tests/fixtures/window_calculus.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
@@ -131,6 +132,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn window_calculus_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), WINDOW_CALCULUS, 741));
+}
+
+#[test]
+fn window_calculus_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), WINDOW_CALCULUS, 741);
     });
 }
 

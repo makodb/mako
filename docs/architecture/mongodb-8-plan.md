@@ -800,6 +800,37 @@ nonfinite transitions, buffer spilling and mixed-function error timing
 remain open. The remaining window functions include derivatives, integrals
 and ranked selection. The full run pinned to `5133b2329` predates this work.
 
+## Derivative and integral windows
+
+`$derivative` uses only the two endpoints of an explicit window. Repeated
+endpoint keys give null. `$integral` tracks trapezoids between adjacent
+measurements, subtracting expired intervals and retaining only the previous
+point for growing prefixes. Both accept a single numeric or date axis.
+Date results use the operator's unit, from milliseconds to weeks, independent
+of the range unit.
+
+Buffered frame errors carry the output row that failed. This allows the
+driver to consume earlier batches before the first affected getMore.
+The first 604 cases matched. Of 137 additional cases, 12 exposed parser
+precedence. Validation now checks the sort pattern before the bounds, the
+bounds before the operand, and the derivative's explicit-window requirement
+after the operand.
+
+Two captures of 741 cases on MongoDB 8.0.38 matched (`window_calculus.hex`,
+SHA-256 `eda1b4152ee9b59816268529a4dec8ace9bafaf481f93e8df7dc99a99046ea6a`).
+Both storage backends matched. All 5,059 saved aggregation cases replayed in
+10.98 seconds with a warm cache. Live comparisons passed 5,039 cases.
+The first Node.js test used a 32-bit integer with `$toDate`, which MongoDB
+also rejects with code 241. With a BSON long, ordinary and strict Node.js
+and PyMongo checks and durable reopen passed on the same binary. The native
+suite passed 505 tests and strict Clippy.
+
+The conversion error text for unsupported integer-to-date casts differs.
+Further work includes ranked windows, exceptional arithmetic, extreme
+dates, error ordering at partition changes, dependent metadata and
+the window buffer's memory limit and lack of spill. The running full suite
+is pinned to `5133b2329` and does not cover these changes.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

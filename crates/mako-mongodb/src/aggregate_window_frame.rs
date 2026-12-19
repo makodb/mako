@@ -10,6 +10,8 @@ use crate::{
 };
 use bson::{Bson, Document, FieldName};
 
+#[path = "aggregate_window_calculus.rs"]
+mod calculus;
 #[path = "aggregate_window_covariance.rs"]
 mod covariance;
 #[path = "aggregate_window_deviation.rs"]
@@ -123,6 +125,7 @@ fn numeric(value: &Value) -> Option<&Bson> {
 }
 
 enum Method {
+    Calculus(Box<calculus::Calculus>),
     Group(Box<Group>),
     Sliding {
         input: Box<Expression>,
@@ -166,6 +169,7 @@ impl Method {
 
     fn expression(&mut self) -> &mut Expression {
         match self {
+            Self::Calculus(values) => values.expression(),
             Self::Group(group) => &mut group.spec.expression,
             Self::Sliding { input, .. } => input,
         }
@@ -173,6 +177,7 @@ impl Method {
 
     fn entry_size(&self) -> usize {
         match self {
+            Self::Calculus(values) => values.entry_size(),
             Self::Group(_) => 0,
             Self::Sliding { values, .. } => values.entry_size(),
         }
@@ -180,6 +185,7 @@ impl Method {
 
     fn clear(&mut self) {
         match self {
+            Self::Calculus(values) => values.clear(),
             Self::Group(group) => group.state = None,
             Self::Sliding { values, .. } => values.clear(),
         }
@@ -187,6 +193,7 @@ impl Method {
 
     fn push(&mut self, row: &Value, bounds: &Bounds) -> Result<Option<Value>> {
         match self {
+            Self::Calculus(values) => values.push(row, bounds),
             Self::Sliding { input, values } => {
                 let value = input.evaluate(row, None)?;
                 if matches!(bounds, Bounds::Current) {
@@ -218,6 +225,7 @@ impl Method {
 
     fn whole(&mut self) -> Result<Value> {
         match self {
+            Self::Calculus(values) => values.whole(),
             Self::Group(group) => group.state.take().unwrap().value(),
             Self::Sliding { values, .. } => values.value(),
         }
@@ -236,6 +244,7 @@ impl Method {
             *previous = (0, 0);
         }
         let result = match self {
+            Self::Calculus(values) => values.span(inputs, (start, end), *previous, from_start)?,
             Self::Sliding { values, .. } => {
                 let removed = &inputs[previous.0..start.min(previous.1)];
                 let added = &inputs[start.max(previous.1)..end];
@@ -282,7 +291,10 @@ impl Frame {
             if field == key || field == "window" {
                 continue;
             }
-            if key == "$median" || key == "$percentile" {
+            if matches!(
+                key.as_str(),
+                Some("$median" | "$percentile" | "$integral" | "$derivative")
+            ) {
                 return Err(invalid(format!("{key} got unexpected argument: {field}")));
             }
             if field.starts_with('$') {
@@ -297,8 +309,17 @@ impl Frame {
         if key == "$count" && !operand.as_document().is_some_and(Document::is_empty) {
             return Err(invalid("$count only accepts an empty object as input"));
         }
-        let bounds = Bounds::parse(spec, sort, context)?;
-        let method = Method::parse(key, operand, &bounds, context)?;
+        let (method, bounds) = match key.as_str() {
+            Some(name @ ("$integral" | "$derivative")) => {
+                let (values, bounds) =
+                    calculus::Calculus::parse(name, operand, spec, sort, context)?;
+                (Method::Calculus(Box::new(values)), bounds)
+            }
+            _ => {
+                let bounds = Bounds::parse(spec, sort, context)?;
+                (Method::parse(key, operand, &bounds, context)?, bounds)
+            }
+        };
         Ok(Self {
             initialized: false,
             method,
@@ -344,7 +365,12 @@ impl Frame {
     pub fn push(&mut self, row: &Value) -> Result<(Option<Value>, usize)> {
         self.initialize()?;
         if matches!(self.bounds, Bounds::Slice(..) | Bounds::Range(_)) {
-            let input = self.expression().evaluate(row, None)?;
+            // A derivative evaluates only the endpoints. Integration visits
+            // only observations actually admitted to a frame.
+            let input = match self.method {
+                Method::Calculus(_) => Some(row.clone()),
+                _ => self.expression().evaluate(row, None)?,
+            };
             let bytes = std::mem::size_of::<Option<Value>>()
                 .saturating_add(self.method.entry_size())
                 .saturating_add(input.as_ref().map_or(0, Value::memory));
@@ -359,7 +385,7 @@ impl Frame {
         len: usize,
         keys: &[Bson],
         mut emit: impl FnMut(usize, Value, usize) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Option<(usize, Error)>> {
         self.initialize()?;
         match self.bounds {
             Bounds::All => {
@@ -399,8 +425,13 @@ impl Frame {
                         _ => unreachable!(),
                     };
                     let result =
-                        self.method
-                            .span(&inputs, (start, end), &mut previous, from_start)?;
+                        match self
+                            .method
+                            .span(&inputs, (start, end), &mut previous, from_start)
+                        {
+                            Ok(result) => result,
+                            Err(error) => return Ok(Some((i, error))),
+                        };
                     let bytes = result.memory();
                     emit(i, result, bytes)?;
                 }
@@ -408,7 +439,7 @@ impl Frame {
             _ => {}
         }
         self.method.clear();
-        Ok(())
+        Ok(None)
     }
 }
 

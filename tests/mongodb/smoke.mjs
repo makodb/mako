@@ -54,6 +54,18 @@ for (const stable of [false, true]) {
         next: null, previous: 'b', lead: 'last', average: 1.5, weighted: 1.75,
         first: ['b'], last: ['a'], low: [1, 2], high: [2, 1] },
     ]);
+    const measurements = await collection.aggregate([
+      { $set: { t: { $toDate: { $multiply: ['$_id', Long.fromNumber(60000)] } } } },
+      { $setWindowFields: { sortBy: { t: 1 }, output: {
+        slope: { $derivative: { input: '$_id', unit: 'minute' }, window: { documents: [-1, 0] } },
+        area: { $integral: { input: '$_id', unit: 'minute' }, window: { range: [-1, 0], unit: 'minute' } },
+      } } },
+      { $project: { slope: 1, area: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(measurements, [
+      { _id: 1, slope: null, area: 0 },
+      { _id: 2, slope: 1, area: 1.5 },
+    ]);
     const covariance = await collection.aggregate([
       { $setWindowFields: { sortBy: { _id: 1 }, output: {
         population: { $covariancePop: ['$_id', '$_id'] },

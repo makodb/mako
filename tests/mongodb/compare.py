@@ -17,7 +17,7 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          mako_server, merge_cases, metadata_cases, moving_average_cases, out_cases,
                          process, range_window_cases, redact_cases, sample_cases,
                          server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases,
-                         window_selection_cases, window_statistics_cases, window_covariance_cases)
+                         window_calculus_cases, window_covariance_cases, window_selection_cases, window_statistics_cases)
 from expression_quantile_cases import expression_quantile_parser, expression_quantile_values
 from group_quantile_cases import group_quantile_parser, group_quantile_values
 from expression_n_cases import expression_n_bounds, expression_n_parser, expression_n_values
@@ -51,7 +51,7 @@ SUITES = {suite.__name__: suite for suite in (
     group_n_initializers, group_n_parser, group_n_values,
     range_window_cases, date_arithmetic_values, date_arithmetic_calendars,
     window_statistics_cases, group_quantile_parser, group_quantile_values,
-    window_covariance_cases,
+    window_covariance_cases, window_calculus_cases,
     expression_quantile_parser, expression_quantile_values,
 )}
 

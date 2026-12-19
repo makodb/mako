@@ -36,7 +36,7 @@ struct Pending {
 pub(super) struct Window {
     range_columns: Vec<usize>,
     range_keys: Vec<Bson>,
-    range_error: Option<Error>,
+    pending_error: Option<Error>,
     history: shift::History,
     ranks: Option<Ranks>,
     partition: Option<Expression>,
@@ -210,11 +210,12 @@ impl Column {
             Some(
                 "$sum" | "$avg" | "$count" | "$stdDevPop" | "$stdDevSamp" | "$min" | "$max"
                 | "$first" | "$last" | "$push" | "$firstN" | "$lastN" | "$minN" | "$maxN"
-                | "$addToSet" | "$percentile" | "$median" | "$covariancePop" | "$covarianceSamp",
+                | "$addToSet" | "$percentile" | "$median" | "$covariancePop" | "$covarianceSamp"
+                | "$integral" | "$derivative",
             ) => Function::Accumulator(Box::new(super::grouping::frame::Frame::parse(
                 spec, key, operand, sort, context,
             )?)),
-            Some("$bottom" | "$bottomN" | "$derivative" | "$integral" | "$top" | "$topN") => {
+            Some("$bottom" | "$bottomN" | "$top" | "$topN") => {
                 return Err(Error::unsupported(format!(
                     "window function {key} is not implemented"
                 )))
@@ -328,7 +329,7 @@ pub(super) fn build(
             })
             .collect(),
         range_keys: Vec::new(),
-        range_error: None,
+        pending_error: None,
         history: shift::History::new(lag),
         ranks,
         partition,
@@ -475,7 +476,7 @@ impl Window {
         self.draining = false;
         self.pending.clear();
         self.range_keys = Vec::new();
-        self.range_error = None;
+        self.pending_error = None;
         self.range_columns.clear();
         self.history.clear();
         self.bytes = 0;
@@ -491,12 +492,13 @@ impl Window {
         for waiting in &mut self.pending {
             waiting.waits = 0;
         }
+        let mut failure = None;
         for column in &mut self.columns {
             if let Function::MovingAverage(average) = &mut column.input {
                 average.state.reset();
             }
             if let Function::Accumulator(frame) = &mut column.input {
-                frame.finish(
+                if let Some((index, error)) = frame.finish(
                     self.pending.len(),
                     &self.range_keys,
                     |index, result, extra| {
@@ -508,11 +510,22 @@ impl Window {
                         waiting.row = output.with_rand_val(waiting.row.rand_val());
                         Ok(())
                     },
-                )?;
+                )? {
+                    if failure.as_ref().is_none_or(|(at, _)| index < *at) {
+                        failure = Some((index, error));
+                    }
+                }
             }
             column.last = None;
             column.position = None;
             column.gap = 0;
+        }
+        // Yield completed batches before reporting the first invalid
+        // output row, including when several functions share a partition.
+        if let Some((index, error)) = failure {
+            self.pending.truncate(index);
+            self.pending_error = Some(error);
+            self.draining = false;
         }
         self.range_keys = Vec::new();
         self.previous = None;
@@ -538,7 +551,7 @@ impl Window {
             if let Some(row) = self.pop_ready() {
                 return Ok(Some(row));
             }
-            if let Some(error) = self.range_error.take() {
+            if let Some(error) = self.pending_error.take() {
                 return Err(error);
             }
             if !self.draining {
@@ -547,12 +560,15 @@ impl Window {
             let Some((key, row)) = self.sorted.as_mut().unwrap().next_keyed()? else {
                 self.end_partition()?;
                 self.draining = false;
-                return Ok(self.pop_ready());
+                continue;
             };
             if self.partition.is_some() {
                 if let Some(active) = &self.active {
                     if compare_values(active, &key[0])? != Ordering::Equal {
                         self.end_partition()?;
+                        if self.pending_error.is_some() {
+                            continue;
+                        }
                     }
                 }
                 self.active = Some(key[0].clone());
@@ -621,7 +637,7 @@ impl Window {
                         }
                         // Batches filled by earlier rows must be delivered
                         // before a later getMore reports the bad sort value.
-                        self.range_error = Some(error);
+                        self.pending_error.get_or_insert(error);
                         self.draining = false;
                         return Ok(());
                     }
