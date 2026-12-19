@@ -1,5 +1,5 @@
-//! Terminal $out support. A write transaction owns the entire staging
-//! collection, so errors discard both the staged rows and catalog changes.
+//! Terminal $out and $merge stages share the source snapshot. Only $out
+//! publishes the entire destination in one transaction.
 use super::{Context, Cursor, CursorSource};
 use crate::catalog::SnapshotWriter;
 use crate::{
@@ -15,26 +15,57 @@ pub(super) struct Target {
     database: String,
     collection: String,
     bypass_validation: bool,
+    merge: Option<Box<super::merge::Merge>>,
 }
 
 impl Target {
+    pub(super) fn validate(
+        &self,
+        store: &crate::storage::Store,
+        worker: &mut crate::storage::Worker,
+    ) -> Result<()> {
+        if let Some(merge) = self.merge.as_deref().filter(|merge| !merge.by_id()) {
+            store.read_transaction(worker, |tx| {
+                merge
+                    .index(tx, &self.database, &self.collection)
+                    .map(|_| ())
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn split<'a>(
         values: &'a [Bson],
         database: &str,
         bypass_validation: bool,
+        context: &crate::expression::Context,
     ) -> Result<(Option<Box<Self>>, &'a [Bson])> {
-        let Some((index, value)) = values
-            .iter()
-            .enumerate()
-            .find_map(|(i, stage)| stage.as_document()?.get("$out").map(|v| (i, v)))
-        else {
+        let Some((index, name, value)) = values.iter().enumerate().find_map(|(i, stage)| {
+            let stage = stage.as_document()?;
+            ["$out", "$merge"]
+                .into_iter()
+                .find_map(|name| stage.get(name).map(|value| (i, name, value)))
+        }) else {
             return Ok((None, values));
         };
         if index + 1 != values.len() {
             return Err(Error::new(
                 40601,
                 "Location40601",
-                "$out can only be the final stage in the pipeline",
+                format!("{name} can only be the final stage in the pipeline"),
+            ));
+        }
+        if name == "$merge" {
+            let (merge, database, collection) =
+                super::merge::Merge::parse(value, database, context)?;
+            return Ok((
+                Some(Box::new(Self {
+                    database,
+                    collection,
+                    bypass_validation,
+                    merge: Some(Box::new(merge)),
+                })),
+                &values[..index],
             ));
         }
         let (database, collection) = match value {
@@ -114,6 +145,7 @@ impl Target {
                 database: database.to_owned(),
                 collection: collection.to_owned(),
                 bypass_validation,
+                merge: None,
             })),
             &values[..index],
         ))
@@ -133,8 +165,7 @@ impl Cursor {
 
 impl Context {
     /// Native streaming reads require a snapshot without staged writes.
-    /// Drain it into an anonymous BSON file before opening the transaction
-    /// that builds the new collection. No client cursor can see partial rows.
+    /// Drain it into an anonymous BSON file before writing the destination.
     pub(super) fn aggregate_page(
         &mut self,
         cursor: &mut Cursor,
@@ -158,9 +189,12 @@ impl Context {
             if batch_size == 0 {
                 return Ok((Vec::new(), true));
             }
-            let original = tx
-                .output_catalog(&target.database, &target.collection)
-                .map_err(write_error)?;
+            let original = if target.merge.is_some() {
+                None
+            } else {
+                tx.output_catalog(&target.database, &target.collection)
+                    .map_err(write_error)?
+            };
             let mut writer = SnapshotWriter::new().map_err(write_error)?;
             loop {
                 crate::session_cache::check_interrupt()?;
@@ -176,6 +210,19 @@ impl Context {
             Ok((Vec::new(), false))
         })?;
         if let Some((target, original, mut snapshot)) = pending {
+            if let Some(merge) = target.merge {
+                merge
+                    .publish(
+                        &self.engine.store,
+                        &mut self.worker,
+                        &target.database,
+                        &target.collection,
+                        target.bypass_validation,
+                        snapshot,
+                    )
+                    .map_err(write_error)?;
+                return Ok(page);
+            }
             self.engine
                 .store
                 .transaction(&mut self.worker, |tx| {

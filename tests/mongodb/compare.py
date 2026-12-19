@@ -13,7 +13,7 @@ from integration import (aggregate_sort_cases, client, coll_stats_stage_cases, c
                          documents_source_cases, facet_stage_cases, filemd5_cases, graph_lookup,
                          gridfs_cases, index_merge_explain, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
-                         mako_server, metadata_cases, out_cases, process, redact_cases, sample_cases,
+                         mako_server, merge_cases, metadata_cases, out_cases, process, redact_cases, sample_cases,
                          union_with, wait_ready)
 
 
@@ -31,7 +31,7 @@ SUITES = {suite.__name__: suite for suite in (
     facet_stage_cases, filemd5_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
-    out_cases, sample_cases, union_with,
+    merge_cases, out_cases, sample_cases, union_with,
 )}
 
 

@@ -71,6 +71,11 @@ def main():
                     collection = connection.storage_smoke[name]
                     assert list(collection.find().sort("_id")) == [{"_id": 1, "k": "a"}, {"_id": 2, "k": "b"}]
                     assert collection.index_information()["k_1"]["unique"]
+                for name in ("merge_plain", "merge_stable"):
+                    collection = connection.storage_smoke[name]
+                    assert list(collection.find().sort("_id")) == [
+                        {"_id": 1, "old": True, "k": "a"}, {"_id": 2, "k": "b"}, {"_id": 10, "k": "untouched"},
+                    ]
     result = {"python_scenarios": 2, **node_result, "durable_restart": True,
               "binary_sha256": digest}
     record.write_text(json.dumps(result, indent=2) + "\n")

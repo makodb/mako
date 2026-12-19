@@ -68,6 +68,12 @@ for (const stable of [false, true]) {
       { $set: { k: 'duplicate' } }, { $out: output.collectionName },
     ]).toArray(), error => error.code === 11000);
     assert.deepEqual(await output.find().sort({ _id: 1 }).toArray(), published);
+    const sink = client.db('storage_smoke').collection(stable ? 'merge_stable' : 'merge_plain');
+    await sink.insertMany([{ _id: 1, old: true }, { _id: 10, k: 'untouched' }]);
+    await collection.aggregate([{ $project: { k: 1 } }, { $merge: sink.collectionName }]).toArray();
+    assert.deepEqual(await sink.find().sort({ _id: 1 }).toArray(), [
+      { _id: 1, old: true, k: 'a' }, { _id: 2, k: 'b' }, { _id: 10, k: 'untouched' },
+    ]);
   } finally {
     await client.close();
   }

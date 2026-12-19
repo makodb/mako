@@ -59,7 +59,7 @@
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
         "remaining collectionless source options, remaining view options, time series, nonbinary collation and full namespace validation",
-        "explain, replicated concerns, validation bypass outside $out and remaining command options",
+        "explain, replicated concerns, validation bypass outside $out and $merge and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
@@ -90,6 +90,8 @@
         "crates/mako-mongodb/src/aggregate_graph_lookup.rs",
         "tests/mongodb/out_cases.py",
         "crates/mako-mongodb/src/document_out.rs",
+        "tests/mongodb/merge_cases.py",
+        "crates/mako-mongodb/src/document_merge.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/aggregate.rs",
@@ -8416,8 +8418,22 @@
       ]
     },
     "$merge": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/",
+      "evidence": [
+        "crates/mako-mongodb/src/document_merge.rs",
+        "crates/mako-mongodb/src/document_out.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/merge.hex",
+        "tests/mongodb/merge_cases.py",
+        "tests/mongodb/smoke.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "An anonymous file holds the complete source before writes begin. Batch sizes, failures during the source read, partial progress, self-merges and large-job resource limits can differ.",
+        "Custom on fields require a supported visible unique index. Collation, multikey and hidden indexes, special BSON types, update expressions and all error payloads still need coverage.",
+        "Authorization, replicated and sharded execution, concurrent writes and catalog changes, interruption and crash recovery remain incomplete."
+      ]
     },
     "$out": {
       "status": "partial",

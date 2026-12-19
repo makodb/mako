@@ -104,6 +104,7 @@ from coll_stats_stage_cases import coll_stats_stage_cases
 from graph_lookup_cases import graph_lookup
 from filemd5_cases import filemd5_cases
 from out_cases import out_cases
+from merge_cases import merge_cases
 from date_part_parse_order_cases import date_part_parse_orders
 from date_from_parts_value_cases import date_from_parts_values
 from date_from_parts_parser_cases import date_from_parts_parser
@@ -1070,6 +1071,7 @@ def main():
                     graph_checks = graph_lookup(addresses, client)
                     filemd5_checks = filemd5_cases(addresses, client)
                     out_checks = out_cases(addresses, client)
+                    merge_checks = merge_cases(addresses, client)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
@@ -2032,6 +2034,7 @@ def main():
                               "python_graph_lookup_cases": graph_checks,
                               "python_filemd5_cases": filemd5_checks,
                               "python_out_cases": out_checks,
+                              "python_merge_cases": merge_checks,
                               "python_array_access_diagnostic_cases": array_diagnostic_checks,
                               "python_secondary_explain_error_cases": secondary_explain_error_checks,
                               "python_multikey_explain_cases": multikey_explain_checks,

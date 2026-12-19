@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-five aggregate stages, including `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-six aggregate stages, including `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -371,6 +371,35 @@ All 471 native tests passed. After removing a redundant expression flagged
 by Clippy, formatting, strict linting, the build, both output replays,
 the 124 live output comparisons and driver smoke checks passed again.
 The inventory now has 25 partial stages and 22 pending.
+
+## Per-document aggregation writes with $merge
+
+An ordinary target accepts the four string modes for existing documents
+and an update pipeline with `$$new` and per-input `let` bindings. Missing
+rows can be inserted, discarded or rejected, subject to the permitted
+mode combinations. The default key uses an identifier lookup. Custom
+fields must match a visible unique index and use a hinted lookup.
+
+The first positive batch drains the same temporary file used by `$out`.
+The writer checks the join keys for a batch before attempting any writes.
+Each row commits separately. An immutable identifier, duplicate key,
+document validation or missing-match error can leave other rows committed.
+The snapshot and batch boundaries can affect partial progress, especially
+for large inputs, upstream errors and writes back to the source. Hidden
+indexes, nonbinary collation, concurrent catalog changes, sharding, crash
+recovery and the full error and resource audit remain open.
+
+Two MongoDB 8.0.38 runs produced 182 identical cases with fixture SHA-256
+`55b405224f25249164fcb78ac3dae6d29f2bb11f1c28c690287e3cad6f249fd8`.
+Both storage backends passed the replay. Extra probes caught the reserved
+`new` binding, deferred validation of expressions and invalid keys late
+in a batch. Seven additional live cases check a compound unique index,
+missing uniqueness, invalid keys, immutable identifiers and generated
+identifiers. All 1,093 selected comparisons passed, including 189 for
+`$merge`. Node wrote both ordinary and strict API results. PyMongo
+verified them after a durable restart. All 473 native tests, formatting,
+strict Clippy checks and the server build passed. The inventory has 26
+partial stages and 21 pending.
 
 ## References
 

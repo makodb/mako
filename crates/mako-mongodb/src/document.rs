@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 #[path = "document_explain.rs"]
 mod explain;
+#[path = "document_merge.rs"]
+mod merge;
 #[path = "document_out.rs"]
 mod out;
 #[path = "document_views.rs"]
@@ -1670,15 +1672,19 @@ impl Context {
             }
         };
         crate::pipeline_stage::validate_envelope(values)?;
-        let (output, values) = out::Target::split(values, database, bypass_validation)?;
-        if output.is_some() && operation_source {
+        let writes_output = values.iter().any(|stage| {
+            stage
+                .as_document()
+                .is_some_and(|s| s.contains_key("$out") || s.contains_key("$merge"))
+        });
+        if writes_output && operation_source {
             return Err(Error::unsupported(
-                "$out after $currentOp is not implemented",
+                "output after $currentOp is not implemented",
             ));
         }
         if !operation_source {
             crate::read_metadata::collection_concern(command, "aggregate", raw)?;
-            if output.is_some() {
+            if writes_output {
                 crate::write_concern::parse(command)?;
             } else if command.contains_key("writeConcern") {
                 return Err(Error::unsupported(
@@ -1765,6 +1771,10 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .bind_let(variables)?;
+        let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
+        if let Some(target) = &output {
+            target.validate(&self.engine.store, &mut self.worker)?;
+        }
         if let Some(options) = operation_options {
             let pipeline = crate::aggregate::Pipeline::parse_external(
                 &values[1..],

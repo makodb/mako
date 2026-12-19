@@ -43,6 +43,12 @@ indexes and validation options apply to the replacement. Publication uses
 one native write transaction, which limits the practical size of a job and
 can delay other writes. Use an explicit sort when reading back the results.
 
+A terminal `$merge` matches by `_id` or by fields covered by a unique index.
+It can merge, replace, keep or reject an existing document, or run an
+update pipeline with `$$new` bound to the incoming document. The source
+uses the same temporary file as `$out`. Each destination write commits
+independently, so a failed command can leave some rows updated.
+
 GridFS clients can exchange files between PyMongo and Node. The legacy
 `filemd5` command reads indexed chunks in sequence and returns `numChunks`
 and `md5`. It supports custom bucket roots. Strict Stable API v1 rejects
