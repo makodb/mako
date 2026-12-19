@@ -428,13 +428,17 @@ qualified wildcards across outer joins. The five new cases matched all
 149 C cases and 31 of 32 additional depth controls. Each engine passed
 40 cases. Patches 0178 and 0179 reproduced the same failed schema control.
 
-Next, fix the CREATE TABLE prepare tail and diagnostic order. Run the
-35-statement schema probe and the unchanged 528-observation
-expression-schema fixture, including WITHOUT ROWID at depth zero.
-Then cover the 36-statement function and compound SELECT probe and
-deferred validation of unused collations. Run these cases on the KV
-model before native qualification. The wider corpus and recovery checks
-remain open.
+[CREATE TABLE preparation](../testing/turso-sql/create-table-tail.md)
+in patch 0181 fixes all 24 differences in the unchanged 528-observation
+schema fixture. The five new cases matched 141 observations on the KV
+model and each native engine. The model passed 282 cases across three
+runs. Each engine passed 45 cases.
+
+Next, correct diagnostic order for functions and compound SELECTs
+(22 differences in 36 statements) and defer unused collation validation
+(12 differences in 24 statements). Use probes 07 and 06 from the
+CREATE TABLE checkpoint on the KV model before native qualification.
+The wider corpus and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

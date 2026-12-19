@@ -27,6 +27,25 @@ impl Dialect for Sqlite {
     fn parse(&self, sql: &str) -> Result<(Option<ast::Cmd>, usize)> {
         SqliteDialect.parse(sql)
     }
+    fn parse_for_prepare(
+        &self,
+        sql: &str,
+        max_bytes: usize,
+        max_expr_depth: usize,
+        max_variables: usize,
+        constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
+        check_table: &dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool>,
+    ) -> (Result<Option<ast::Cmd>>, usize) {
+        SqliteDialect.parse_for_prepare(
+            sql,
+            max_bytes,
+            max_expr_depth,
+            max_variables,
+            constant_functions,
+            check_table,
+        )
+    }
+
     fn parse_limited(
         &self,
         sql: &str,

@@ -489,6 +489,20 @@
     "void": false
   },
   {
+    "name": "create-table-tail",
+    "file": "sqlite3_create_table_tail_tests.c",
+    "modes": {
+      "definition": 35,
+      "depth": 44,
+      "conflict": 35,
+      "qualified": 19,
+      "peer": 8
+    },
+    "guard": "CREATE_TABLE_TAIL_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "error-offset",
     "file": "sqlite3_error_offset_tests.c",
     "modes": {
