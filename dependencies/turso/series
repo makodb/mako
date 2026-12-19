@@ -176,3 +176,4 @@
 0175-switch-prepared-statement-explain-modes.patch
 0176-implement-dynamic-strings-and-va-list-formatting.patch
 0177-enforce-vdbe-instruction-limits.patch
+0178-implement-legacy-statement-preparation.patch

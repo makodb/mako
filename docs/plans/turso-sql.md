@@ -407,11 +407,17 @@ The previous library reproduced the remaining instruction-limit failure.
 program. The model passed 213 cases and each native engine passed 31.
 SQLite's default lookaside pool changed 21 of 512 thresholds in a separate
 width sweep. Persistent prepares matched all 512. Keep the allocator and
-plan differences open. The next preparation checks cover legacy
-`sqlite3_prepare` and `sqlite3_prepare16` error timing, schema invalidation,
-and the interaction between step, reset and finalize.
-Both libraries export 188 shared functions. The C inventory lacks 90
-functions and three public globals.
+plan differences open.
+[Legacy preparation](../testing/turso-sql/legacy-prepare.md) in patch 0178
+adds `sqlite3_prepare`, `sqlite3_prepare16` and `sqlite3_expired`. The model
+passed 306 cases and each native engine passed 46. Both libraries now
+export 191 shared functions. The C inventory lacks 87 functions and
+three public globals.
+
+Next, implement `sqlite3_error_offset` through the parser, name resolver
+and connection diagnostics. The pinned reference gave different error
+and tail offsets in the 17-case preparation probe. Preserve UTF-8 byte
+positions across UTF-16 input and check how later calls clear diagnostics.
 The wider corpus and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

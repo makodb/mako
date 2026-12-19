@@ -459,6 +459,22 @@
     "void": false
   },
   {
+    "name": "legacy-prepare",
+    "file": "sqlite3_legacy_prepare_tests.c",
+    "modes": {
+      "input": 11,
+      "schema": 30,
+      "schema16": 30,
+      "errors": 25,
+      "errors16": 25,
+      "invalidation": 14,
+      "transaction": 8
+    },
+    "guard": "LEGACY_PREPARE_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "runtime-limits",
     "file": "sqlite3_runtime_limit_tests.c",
     "modes": {
