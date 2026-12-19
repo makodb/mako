@@ -166,7 +166,7 @@ pub(crate) fn execute(
     Ok(doc! {"inprog":rows,"ok":1.0})
 }
 
-fn truthy(value: &Bson) -> Result<bool> {
+pub(crate) fn truthy(value: &Bson) -> Result<bool> {
     match value {
         Bson::Null | Bson::Undefined => Ok(false),
         Bson::Boolean(value) => Ok(*value),

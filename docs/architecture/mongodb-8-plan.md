@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-seven aggregate stages, including `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Replication, distributed execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -455,6 +455,38 @@ durable restart. A separate launch of both servers verified the explicit
 connection limit and two session flags with PyMongo and Node.
 All 479 native tests, formatting, strict Clippy checks and the server
 build passed. There are 42 partial command entries and 118 pending.
+
+## Parameter discovery and disk use
+
+`getParameter` exposes the five session settings and
+`allowDiskUseByDefault`. Clients can request named entries, the supported
+catalog, startup or runtime settings, and mutability metadata. Help and
+command discovery describe this subset. Runtime writes to startup-only
+settings are rejected. The rest of MongoDB's parameter catalog, including
+feature compatibility changes and replication controls, remains open.
+
+`setParameter` checks the whole request before changing the engine's
+disk-use default and returns its previous value. Queries read the default
+once, and an explicit `allowDiskUse` takes precedence. A change takes
+effect across connections. It does not rewrite the startup settings and
+does not persist across restarts. The stateless wire test harness rejects
+changes. Authorization, multi-parameter updates, duplicate diagnostics,
+full wire coverage and distributed configuration remain incomplete.
+
+Two captures of 217 request and reply pairs produced SHA-256
+`0e3173d598660f6425e6dc047b97f86db2ca5ee0ba7645eb238bac02eaf5d9f6`.
+The live suite also checks the five catalog selectors and uses two
+clients with a 120 MiB aggregation sort. It verifies the memory-limit
+error when spilling is disabled, successful execution when enabled and
+both explicit overrides. A second launch with nondefault parameters
+verified startup values and Node's runtime updates.
+
+The isolation test initially put two workers on one thread. With one
+worker per client thread it passed, as did all 481 native tests,
+formatting, strict Clippy checks and the server build. The final live
+run passed 1,497 checks including 229 for parameters. Both drivers
+passed the ordinary and strict smoke tests with a durable restart.
+The inventory has 44 partial command entries and 116 pending.
 
 ## References
 

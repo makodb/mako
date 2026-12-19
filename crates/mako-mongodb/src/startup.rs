@@ -9,6 +9,7 @@ pub struct Startup {
     pub dbpath: String,
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
+    pub(crate) allow_disk: bool,
     pub(crate) response: Document,
 }
 
@@ -20,6 +21,7 @@ impl Startup {
         let mut dbpath = None;
         let mut max_connections = None;
         let mut sessions = session_options::Options::default();
+        let mut allow_disk = true;
         let mut parameters = std::collections::BTreeMap::new();
         let mut args = argv.iter().skip(1);
         while let Some(argument) = args.next() {
@@ -38,8 +40,18 @@ impl Startup {
                 }
                 "--setParameter" => {
                     let parameter = args.next().ok_or("--setParameter requires name=value")?;
-                    sessions.set_parameter(parameter)?;
-                    let (name, value) = parameter.split_once('=').expect("validated parameter");
+                    let (name, value) = parameter
+                        .split_once('=')
+                        .ok_or("--setParameter requires name=value")?;
+                    if name == "allowDiskUseByDefault" {
+                        allow_disk = match value {
+                            "true" | "1" => true,
+                            "false" | "0" => false,
+                            _ => return Err("allowDiskUseByDefault must be boolean".into()),
+                        };
+                    } else {
+                        sessions.set_parameter(parameter)?;
+                    }
                     parameters.insert(name, value);
                 }
                 "--help" => return Ok(None),
@@ -91,6 +103,7 @@ impl Startup {
             dbpath,
             max_connections,
             sessions,
+            allow_disk,
             response: doc! {"argv":argv,"parsed":parsed,"ok":1.0},
         }))
     }

@@ -2641,8 +2641,23 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getlog/"
     },
     "getParameter": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getparameter/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getparameter/",
+      "evidence": [
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/parameters.tsv",
+        "tests/mongodb/parameter_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/list_commands_cases.py"
+      ],
+      "gaps": [
+        "Six parameters are available. The wildcard and help descriptors cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
+        "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
+        "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
+      ]
     },
     "getShardMap": {
       "status": "pending",
@@ -3458,8 +3473,23 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setindexcommitquorum/"
     },
     "setParameter": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setparameter/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setparameter/",
+      "evidence": [
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/parameters.tsv",
+        "tests/mongodb/parameter_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/list_commands_cases.py"
+      ],
+      "gaps": [
+        "Only allowDiskUseByDefault can be changed at runtime. Five session settings are startup only. Additional parameters and multi-setting behavior remain pending.",
+        "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
+        "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
+      ]
     },
     "setQuerySettings": {
       "status": "pending",

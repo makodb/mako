@@ -59,6 +59,7 @@ mod operation_command;
 mod operation_source;
 mod operation_statement;
 mod ordered_key;
+mod parameters;
 mod pipeline_stage;
 mod plan_cache;
 mod plan_cache_clear;

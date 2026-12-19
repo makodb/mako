@@ -46,7 +46,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 43 : 42);
+                listing.commands.refreshLogicalSessionCacheNow ? 45 : 44);
         }
         result.push(['find','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         const startup=await client.db('admin').command({getCmdLineOpts:1},{session});
@@ -63,6 +63,22 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             }
         });
         assert.deepEqual(startup.parsed.setParameter??{},settings);
+        const parameters=await client.db('admin').command({
+            getParameter:{showDetails:true},allowDiskUseByDefault:1,maxSessions:1,enableTestCommands:1,
+        },{session});
+        assert.equal(parameters.enableTestCommands.value,settings.enableTestCommands==='true');
+        assert.equal(parameters.maxSessions.value,Number(settings.maxSessions??1000000));
+        assert.equal(parameters.allowDiskUseByDefault.settableAtRuntime,true);
+        assert.equal(parameters.maxSessions.settableAtRuntime,false);
+        const before=parameters.allowDiskUseByDefault.value;
+        try {
+            const changed=await client.db('admin').command({setParameter:1,allowDiskUseByDefault:!before},{session});
+            assert.equal(changed.was,before);
+            const current=await client.db('admin').command({getParameter:1,allowDiskUseByDefault:1},{session});
+            assert.equal(current.allowDiskUseByDefault,!before);
+        } finally {
+            await client.db('admin').command({setParameter:1,allowDiskUseByDefault:before},{session});
+        }
         await assert.rejects(client.db('sample').command({getCmdLineOpts:1},{session}),error=>error.code===13);
         let observedAddress;
         for (const database of ['admin','sample','other']) {
@@ -89,6 +105,8 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             [{whatsmyuri:1,apiVersion:'1',apiStrict:true},323],
             [{listCommands:1,apiVersion:'1',apiStrict:true},323],
             [{getCmdLineOpts:1,apiVersion:'1',apiStrict:true},323],
+            [{getParameter:1,maxSessions:1,apiVersion:'1',apiStrict:true},323],
+            [{setParameter:1,allowDiskUseByDefault:true,apiVersion:'1',apiStrict:true},323],
         ]) {
             await assert.rejects(client.db('admin').command(command,{session}),error=>{
                 assert.equal(error.code,code);

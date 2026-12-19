@@ -38,8 +38,7 @@ pub struct Engine {
     store: Arc<Store>,
     cursors: Mutex<Cursors>,
     sessions: Arc<crate::session_cache::Cache>,
-    session_options: crate::session_options::Options,
-    startup: Option<Document>,
+    parameters: crate::parameters::Parameters,
 }
 
 struct Cursors {
@@ -501,23 +500,28 @@ impl Engine {
         store: Arc<Store>,
         options: crate::session_options::Options,
     ) -> Arc<Self> {
-        Self::configured(store, options, None)
+        Self::configured(
+            store,
+            crate::parameters::Parameters::new(options, None, true),
+        )
     }
 
     pub fn with_startup(store: Arc<Store>, startup: crate::startup::Startup) -> Arc<Self> {
-        Self::configured(store, startup.sessions, Some(startup.response))
+        Self::configured(
+            store,
+            crate::parameters::Parameters::new(
+                startup.sessions,
+                Some(startup.response),
+                startup.allow_disk,
+            ),
+        )
     }
 
-    fn configured(
-        store: Arc<Store>,
-        options: crate::session_options::Options,
-        startup: Option<Document>,
-    ) -> Arc<Self> {
+    fn configured(store: Arc<Store>, parameters: crate::parameters::Parameters) -> Arc<Self> {
         Arc::new(Self {
             store,
-            startup,
-            sessions: crate::session_cache::Cache::new(options.maximum),
-            session_options: options,
+            sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
+            parameters,
             cursors: Mutex::new(Cursors {
                 active: HashMap::new(),
                 pinned: HashMap::new(),
@@ -565,7 +569,7 @@ impl Engine {
     }
 
     pub(crate) fn maintain_sessions(&self, shutdown: &AtomicBool) -> Result<()> {
-        if self.session_options.disable_refresh {
+        if self.parameters.sessions.disable_refresh {
             return Ok(());
         }
         let mut worker = self.store.attach_worker()?;
@@ -573,7 +577,7 @@ impl Engine {
         while !shutdown.load(Ordering::Acquire) {
             let started = Instant::now();
             if started >= next {
-                next = started + self.session_options.refresh_interval;
+                next = started + self.parameters.sessions.refresh_interval;
                 if let Err(error) = self.refresh_sessions(&mut worker, None, Some(shutdown)) {
                     if !shutdown.load(Ordering::Acquire) {
                         eprintln!("MongoDB session refresh: {error}");
@@ -597,7 +601,7 @@ impl Engine {
         let refreshed = self.sessions.refresh(
             &self.store,
             worker,
-            self.session_options.timeout_minutes,
+            self.parameters.sessions.timeout_minutes,
             bson::DateTime::now(),
             || {
                 crate::read_metadata::check_deadline(deadline)?;
@@ -675,7 +679,7 @@ impl Context {
                 raw,
                 has_document_sequences,
                 name,
-                self.engine.session_options.enable_test_commands,
+                self.engine.parameters.sessions.enable_test_commands,
             )
             .unwrap_or_else(|error| error.response());
         }
@@ -685,8 +689,7 @@ impl Context {
                 raw,
                 has_document_sequences,
                 name,
-                self.engine.session_options.enable_test_commands,
-                self.engine.startup.as_ref(),
+                &self.engine.parameters,
             )
             .unwrap_or_else(|error| error.response());
         }
@@ -701,7 +704,7 @@ impl Context {
             name,
             "startSession" | "endSessions" | "refreshSessions" | "killSessions"
         ) || (name == "refreshLogicalSessionCacheNow"
-            && self.engine.session_options.enable_test_commands)
+            && self.engine.parameters.sessions.enable_test_commands)
         {
             return self
                 .session_command(command, name)
@@ -712,7 +715,7 @@ impl Context {
             if name != "ping" && response.get_f64("ok") == Ok(1.0) {
                 response.insert(
                     "logicalSessionTimeoutMinutes",
-                    self.engine.session_options.timeout_minutes,
+                    self.engine.parameters.sessions.timeout_minutes,
                 );
             }
             return response;
@@ -855,7 +858,7 @@ impl Context {
                 let id = crate::session::Id::new();
                 self.engine.sessions.touch(&id, bson::DateTime::now())?;
                 return Ok(
-                    doc! {"id":id.to_client(),"timeoutMinutes":self.engine.session_options.timeout_minutes,"ok":1.0},
+                    doc! {"id":id.to_client(),"timeoutMinutes":self.engine.parameters.sessions.timeout_minutes,"ok":1.0},
                 );
             }
             "endSessions" => self.engine.sessions.end(request.ids)?,
@@ -1790,12 +1793,12 @@ impl Context {
         if let Some(target) = &output {
             target.validate(&self.engine.store, &mut self.worker)?;
         }
+        let allow_disk = command
+            .get_bool("allowDiskUse")
+            .unwrap_or_else(|_| self.engine.parameters.allow_disk());
         if let Some(options) = operation_options {
-            let pipeline = crate::aggregate::Pipeline::parse_external(
-                &values[1..],
-                &context,
-                command.get_bool("allowDiskUse").unwrap_or(true),
-            )?;
+            let pipeline =
+                crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
             let mut cursor = Cursor {
                 diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
                 database: database.into(),
@@ -1819,7 +1822,6 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
-        let allow_disk = command.get_bool("allowDiskUse").unwrap_or(true);
         let single_source = if values
             .iter()
             .any(|stage| stage.as_document().unwrap().contains_key("$collStats"))
@@ -1871,12 +1873,7 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
-        let mut pipeline = crate::aggregate::Pipeline::parse(
-            values,
-            &context,
-            command.get_bool("allowDiskUse").unwrap_or(true),
-            &hint,
-        )?;
+        let mut pipeline = crate::aggregate::Pipeline::parse(values, &context, allow_disk, &hint)?;
         pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let collection = collection.ok_or_else(|| {
             Error::new(
@@ -1915,12 +1912,8 @@ impl Context {
                 };
                 if source != collection || !expanded.is_empty() {
                     expanded.extend_from_slice(values);
-                    **pipeline = crate::aggregate::Pipeline::parse(
-                        &expanded,
-                        &context,
-                        command.get_bool("allowDiskUse").unwrap_or(true),
-                        &hint,
-                    )?;
+                    **pipeline =
+                        crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
                     pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
                 }
                 *physical = source;
@@ -1997,7 +1990,7 @@ impl Context {
         let mut limit = 0;
         let mut skip = 0;
         let mut batch_size = 101;
-        let mut allow_disk = true;
+        let mut allow_disk = self.engine.parameters.allow_disk();
         let mut single_batch = false;
         let mut hint = Hint::None;
         for (field, value) in command {
@@ -2047,7 +2040,7 @@ impl Context {
                     }
                     batch_size = find_count(command, field, 101)?;
                 }
-                Some("allowDiskUse") => allow_disk = boolean(command, field, true)?,
+                Some("allowDiskUse") => allow_disk = boolean(command, field, allow_disk)?,
                 Some("singleBatch") => single_batch = boolean(command, field, false)?,
                 Some("hint") => hint = Hint::parse(Some(value))?,
                 _ => (),

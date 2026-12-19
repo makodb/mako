@@ -1,6 +1,7 @@
 //! Build metadata and the current unauthenticated connection's identity.
 use crate::{
     error::{Error, Result},
+    parameters::Parameters,
     read_metadata,
     request_fields::Fields,
     request_metadata,
@@ -16,6 +17,8 @@ pub(crate) fn handles(name: &str) -> bool {
             | "whatsmyuri"
             | "listCommands"
             | "getCmdLineOpts"
+            | "getParameter"
+            | "setParameter"
     )
 }
 
@@ -24,8 +27,7 @@ pub(crate) fn execute(
     raw: Option<&[u8]>,
     has_document_sequences: bool,
     name: &str,
-    include_test_commands: bool,
-    startup: Option<&Document>,
+    parameters: &Parameters,
 ) -> Result<Document> {
     let fields = match raw {
         Some(bytes) => Fields::raw(
@@ -88,15 +90,18 @@ pub(crate) fn execute(
             "buildInfo" => "get version #, etc.\n{ buildinfo:1 }",
             "whatsmyuri" => "{whatsmyuri:1}",
             "listCommands" => "get a list of all db commands",
+            "getParameter" | "setParameter" => &crate::parameters::help(name),
             _ => "no help defined",
         };
         return Ok(doc! {"help":format!("help for: {name} {text}"),"ok":1.0});
     }
-    if name == "getCmdLineOpts" && request.database != b"admin" {
+    if matches!(name, "getCmdLineOpts" | "getParameter" | "setParameter")
+        && request.database != b"admin"
+    {
         return Err(Error::new(
             13,
             "Unauthorized",
-            "getCmdLineOpts may only be run against the admin database.",
+            format!("{name} may only be run against the admin database."),
         ));
     }
     let deadline = read_metadata::deadline(&request.command)?;
@@ -118,11 +123,20 @@ pub(crate) fn execute(
         return Ok(doc! {"you":crate::operation::client_address()?,"ok":1.0});
     }
     if name == "listCommands" {
-        return Ok(crate::command_listing::response(include_test_commands));
+        return Ok(crate::command_listing::response(
+            parameters.sessions.enable_test_commands,
+        ));
+    }
+    if name == "getParameter" {
+        return parameters.get(&request.command);
+    }
+    if name == "setParameter" {
+        return parameters.set(&fields);
     }
     if name == "getCmdLineOpts" {
-        return Ok(startup
-            .cloned()
+        return Ok(parameters
+            .startup
+            .clone()
             .unwrap_or_else(|| doc! {"argv":[],"parsed":{},"ok":1.0}));
     }
     // Authentication is not enabled by this endpoint. These arrays describe
@@ -199,7 +213,7 @@ mod tests {
                 .unwrap()
                 .as_str()
                 .expect("fixture command name");
-            let actual = execute(&command, Some(&bytes), false, name, false, None)
+            let actual = execute(&command, Some(&bytes), false, name, &Parameters::default())
                 .unwrap_or_else(|error| error.response());
             let expected = crate::codec::decode(&unhex(expected)).unwrap();
             if crate::codec::encode(&normalize(actual.clone())).unwrap()
@@ -234,8 +248,7 @@ mod tests {
                 Some(&bytes),
                 false,
                 "getCmdLineOpts",
-                false,
-                Some(&startup),
+                &Parameters::new(Default::default(), Some(startup.clone()), true),
             )
             .unwrap_or_else(|error| error.response());
             let matches = if expected == "startup" {
@@ -268,8 +281,14 @@ mod tests {
             let (encoded, expected) = line.split_once('\t').unwrap();
             let bytes = unhex(encoded);
             let command = crate::codec::decode(&bytes).unwrap();
-            let actual = execute(&command, Some(&bytes), false, "listCommands", false, None)
-                .unwrap_or_else(|error| error.response());
+            let actual = execute(
+                &command,
+                Some(&bytes),
+                false,
+                "listCommands",
+                &Parameters::default(),
+            )
+            .unwrap_or_else(|error| error.response());
             if expected == "catalog" {
                 let timed = matches!(command.get("maxTimeMS"), Some(bson::Bson::Int32(value)) if *value > 0)
                     || matches!(command.get("maxTimeMS"), Some(bson::Bson::Int64(value)) if *value > 0);
@@ -281,7 +300,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 42);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 44);
                     assert_eq!(actual.len(), 2);
                 }
             } else {
@@ -295,10 +314,12 @@ mod tests {
         }
         assert_eq!(count, 537);
         let request = doc! {"listCommands":1,"$db":"admin"};
-        let ordinary = execute(&request, None, false, "listCommands", false, None).unwrap();
-        let mut testing = execute(&request, None, false, "listCommands", true, None).unwrap();
+        let mut parameters = Parameters::default();
+        let ordinary = execute(&request, None, false, "listCommands", &parameters).unwrap();
+        parameters.sessions.enable_test_commands = true;
+        let mut testing = execute(&request, None, false, "listCommands", &parameters).unwrap();
         let commands = testing.get_document_mut("commands").unwrap();
-        assert_eq!(commands.len(), 43);
+        assert_eq!(commands.len(), 45);
         assert!(commands.remove("refreshLogicalSessionCacheNow").is_some());
         assert_eq!(ordinary, testing);
     }
@@ -316,8 +337,14 @@ mod tests {
             let bytes = unhex(command);
             let command = crate::codec::decode(&bytes).unwrap();
             let _scope = connection.begin(&command).unwrap();
-            let mut actual = execute(&command, Some(&bytes), false, "whatsmyuri", false, None)
-                .unwrap_or_else(|error| error.response());
+            let mut actual = execute(
+                &command,
+                Some(&bytes),
+                false,
+                "whatsmyuri",
+                &Parameters::default(),
+            )
+            .unwrap_or_else(|error| error.response());
             if actual.contains_key("you") {
                 assert_eq!(actual.get_str("you"), Ok("127.0.0.1:27017"));
                 actual.insert("you", "<observed-client-address>");
@@ -330,6 +357,31 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 537);
+    }
+
+    #[test]
+    fn server_parameters_match_reference() {
+        let parameters = Parameters::default();
+        let mut differences = Vec::new();
+        let rows = include_str!("../tests/fixtures/parameters.tsv").lines();
+        assert_eq!(rows.clone().count(), 217);
+        for (i, line) in rows.enumerate() {
+            let (command, expected) = line.split_once('\t').unwrap();
+            let bytes = unhex(command);
+            let command = crate::codec::decode(&bytes).unwrap();
+            let name = command.keys().next().unwrap().as_str().unwrap();
+            let actual = execute(&command, Some(&bytes), false, name, &parameters)
+                .unwrap_or_else(|error| error.response());
+            if crate::codec::encode(&actual).unwrap() != unhex(expected) {
+                differences.push(format!("{i}: {actual:?}"));
+            }
+        }
+        assert!(
+            differences.is_empty(),
+            "{} differences: {:?}",
+            differences.len(),
+            &differences[..differences.len().min(5)]
+        );
     }
 
     #[test]

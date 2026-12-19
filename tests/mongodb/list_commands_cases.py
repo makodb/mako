@@ -5,6 +5,7 @@ from connection_diagnostic_cases import requests
 from connection_diagnostic_wire_cases import requests as wire_requests
 from transaction_command_raw_cases import wire_command
 from transaction_generic_wire_cases import exchange
+from parameter_cases import DISK, NAMES as PARAMETERS
 
 NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
     'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
@@ -12,7 +13,7 @@ NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'coll
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
     'killCursors', 'killOp', 'killSessions', 'listCollections', 'listCommands', 'listDatabases',
     'listIndexes', 'ping', 'planCacheClear', 'refreshSessions', 'renameCollection',
-    'startSession', 'update', 'whatsmyuri'])
+    'getParameter', 'setParameter', 'startSession', 'update', 'whatsmyuri'])
 
 
 def normalize(encoded, reference, test_commands=False):
@@ -26,8 +27,18 @@ def normalize(encoded, reference, test_commands=False):
         assert len(commands) == (323 if test_commands else 287)
     else:
         assert sorted(commands) == names, sorted(commands)
-    # Each descriptor remains exact BSON. Discovery reports the commands
-    # implemented by this server, so the reference has additional entries.
+    # Help lists parameters available on each server. Validate this section
+    # separately and compare the remaining descriptor fields byte for byte.
+    for name in ("getParameter", "setParameter"):
+        text = commands[name]["help"]
+        assert text.startswith(name[:3] + " administrative option(s)\n")
+        supported = [line.strip() for line in text.split("supported:\n", 1)[1].splitlines() if line.startswith("  ")]
+        expected = PARAMETERS if name == "getParameter" else [DISK]
+        if reference:
+            assert set(expected).issubset(supported)
+        else:
+            assert supported == expected
+        commands[name]["help"] = "<validated parameter help>"
     reply['commands'] = {name: commands[name] for name in names}
     return BSON.encode(reply).hex()
 

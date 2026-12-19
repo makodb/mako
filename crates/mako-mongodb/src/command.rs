@@ -125,14 +125,17 @@ pub(crate) fn execute_with_raw(
         )
         .unwrap_or_else(|error| error.response());
     }
+    // The stateless wire harness has no engine to retain a runtime change.
+    if name == "setParameter" {
+        return Error::unsupported("setParameter requires a configured server engine").response();
+    }
     if crate::connection_diagnostic::handles(name) {
         return crate::connection_diagnostic::execute(
             command,
             raw,
             has_document_sequences,
             name,
-            false,
-            None,
+            &crate::parameters::Parameters::default(),
         )
         .unwrap_or_else(|error| error.response());
     }
