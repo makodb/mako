@@ -32,6 +32,14 @@ time. Request `count: {}` for a snapshot count or `storageStats: { scale: 1 }`
 for collection and index sizes. Physical sizes reflect Mako storage.
 Latency and query execution counters remain unsupported.
 
+`$indexStats` lists index specifications with their host, start times and
+64-bit access counters. A selected user plan counts once when its cursor
+opens, even with a zero-sized first batch. Further batches, index maintenance
+and explain leave that counter unchanged. The counters reset on server restart,
+index replacement or a change to an index definition. Use an explicit sort
+to compare entries by name. Differences in planner choices and coverage of
+nested queries can affect the totals.
+
 `$graphLookup` follows scalar or array links across a collection or view.
 Use `restrictSearchWithMatch` to filter the traversal, `maxDepth` to bound
 it and `depthField` to record the distance starting at zero. Each input

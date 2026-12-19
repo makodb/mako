@@ -164,6 +164,8 @@ impl DocumentTransaction<'_> {
         if !removed.is_empty() {
             for id in removed {
                 self.queue_cleanup(&id)?;
+                self.index_changes
+                    .push(index_stats::Change::Remove(database.into(), id));
             }
             self.inner.put(
                 self.table,

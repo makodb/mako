@@ -251,9 +251,9 @@ impl Prepared<'_> {
         self.selection_indexes.clear();
         let database = self.request.database;
         let collection = self.request.collection;
-        if tx.collection_generation(database, collection)?.is_none() {
+        let Some(generation) = tx.collection_generation(database, collection)? else {
             return Ok(None);
-        }
+        };
         self.prepare_projection().map_err(Error::before_execution)?;
         if let Some(sort) = &self.sort {
             sort.validate_collection()
@@ -350,6 +350,11 @@ impl Prepared<'_> {
             } else {
                 ScanOrder::Natural(natural.unwrap_or(false))
             };
+            if !self.query.trivially_false()
+                && (matches!(order, ScanOrder::Identifier(_)) || branches.is_some())
+            {
+                tx.index_access(database, generation);
+            }
             tx.visit_documents_after(
                 database,
                 collection,
@@ -403,6 +408,7 @@ impl Prepared<'_> {
                 crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new())
                     .with_index_positions(&positions);
             trial.prepare_across(tx, indexes, self.request.database, self.request.collection)?;
+            tx.index_access(self.request.database, trial.selected_index(indexes).id);
             while let Some(value) = trial.next_across(tx, indexes)? {
                 self.check_deadline()?;
                 let Bson::Document(document) =
@@ -417,6 +423,9 @@ impl Prepared<'_> {
         } else {
             let (plan, _, _, query) = plans.pop().expect("one bounded plan");
             let index = &indexes[positions[0]];
+            if !query.trivially_false() {
+                tx.index_access(self.request.database, index.id);
+            }
             let mut scan = crate::secondary_step::Scan::new(plan, false, true, 0);
             let mut slots = crate::merge_slots::Slots::new(1);
             loop {

@@ -995,7 +995,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/count/",
       "gaps": [
-        "remaining query/expression and index-family compatibility, automatic secondary index selection and covered key filters",
+        "remaining query/expression and index-family compatibility, competing automatic secondary indexes and covered key filters",
         "general OR/intersection plans, full index-tightness, plan caching and candidate/resource/concurrency audits",
         "causal read concerns, nonbinary collation, sessions, transactions, authorization and distributed counts",
         "queryable encryption and query-analysis sampling options",
@@ -8475,8 +8475,26 @@
       ]
     },
     "$indexStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexstats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexStats/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/index_stats.rs",
+        "crates/mako-mongodb/src/storage/index_build.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/src/find_modify_scan.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/index_stats.hex",
+        "tests/mongodb/index_stats_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Access counts depend on Mako's selected plans. Competing and compound plans, foreign pipelines, errors, write retries, in-progress builds, DDL races and multikey optimizations need further comparison.",
+        "Nested sources, nontrivial views, time series, natural row order, explain, authorization, distributed counters and exact resource limits."
+      ]
     },
     "$limit": {
       "status": "partial",

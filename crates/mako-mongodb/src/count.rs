@@ -188,12 +188,11 @@ impl<'a> Request<'a> {
             limit: self.limit,
             count: 0,
         };
-        if self.hint.secondary() {
+        let index = if self.hint.secondary() {
             let Hint::Index(value) = &self.hint else {
                 unreachable!()
             };
-            let Some(index) = tx
-                .resolve_secondary_hint(database, collection, value, self.api_strict)
+            tx.resolve_secondary_hint(database, collection, value, self.api_strict)
                 .map_err(|error| {
                     error.with_plan_context(|| {
                         crate::query::PlanContext {
@@ -203,12 +202,18 @@ impl<'a> Request<'a> {
                         .format()
                     })
                 })?
-            else {
-                return Ok(0);
-            };
+        } else if !self.hint.explicit() {
+            tx.automatic_read_index(database, collection, &self.query, self.api_strict)?
+        } else {
+            None
+        };
+        if let Some(index) = index {
             let mut query = self.query.clone();
             query.prepare_secondary_expression_constants(&index)?;
             let plan = crate::secondary_bounds::Plan::new(&index, &query)?;
+            if !query.trivially_false() {
+                tx.index_access(database, index.id);
+            }
             let exact = query.count_secondary_exact(&plan, &index)?;
             if exact && plan.step_single() {
                 return tx.count_index_bounds(
@@ -266,6 +271,9 @@ impl<'a> Request<'a> {
             }
             return Ok(counter.count);
         }
+        if self.hint.secondary() {
+            return Ok(0);
+        }
         self.hint.validate_collection(true).map_err(|error| {
             error.with_plan_context(|| {
                 crate::query::PlanContext {
@@ -281,6 +289,12 @@ impl<'a> Request<'a> {
         } else {
             None
         };
+        if natural.is_none()
+            && !self.query.trivially_false()
+            && (self.hint.index() || bounds.is_some())
+        {
+            tx.identifier_access(database, collection)?;
+        }
         if natural.is_none()
             && (self.hint.index() || bounds.is_some())
             && self.query.count_identifier_exact()

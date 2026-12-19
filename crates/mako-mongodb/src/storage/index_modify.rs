@@ -258,6 +258,8 @@ impl DocumentTransaction<'_> {
             }
             let changed = before != index.spec;
             if changed {
+                self.index_changes
+                    .push(index_stats::Change::Register(database.into(), index.id));
                 index.information = Some(information);
                 self.inner.put(
                     self.table,

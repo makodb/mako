@@ -26,6 +26,7 @@ const DENSIFY: &str = include_str!("../tests/fixtures/densify.hex");
 const VALIDATE_METADATA: &str = include_str!("../tests/fixtures/validate_metadata.hex");
 const VALIDATE: &str = include_str!("../tests/fixtures/validate.hex");
 const CATALOG_STAGE: &str = include_str!("../tests/fixtures/catalog_stage.hex");
+const INDEX_STATS: &str = include_str!("../tests/fixtures/index_stats.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -165,6 +166,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn index_stats_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), INDEX_STATS, 265));
+}
+
+#[test]
+fn index_stats_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), INDEX_STATS, 265);
     });
 }
 

@@ -139,7 +139,11 @@ fn forbidden(name: &str, operand: &Bson, context: &Context) -> Result<bool> {
         {
             Ok(true)
         }
-        "$collStats" | "$indexStats" | "$planCacheStats"
+        "$indexStats" => {
+            crate::storage::index_stats::validate(operand, context.api_strict())?;
+            Ok(true)
+        }
+        "$collStats" | "$planCacheStats"
             if operand
                 .as_document()
                 .is_some_and(|fields| fields.is_empty()) =>

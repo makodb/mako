@@ -83,6 +83,22 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             },{session});
             assert.deepEqual((await checkMetadata()).apiVersionErrors,[]);
             await rows.createIndex({feature:1},{name:'optional',sparse:true,session});
+            const indexStats=()=>rows.aggregate([
+                {$indexStats:{}},{$sort:{name:1}},
+            ],{session,batchSize:1}).toArray();
+            const initial=await indexStats();
+            assert.deepEqual(initial.map(row=>row.name),['_id_','optional']);
+            assert.ok(initial.every(row=>row.accesses.ops===0 && row.accesses.since instanceof Date));
+            await rows.findOne({_id:2},{session});
+            await rows.findOne({feature:3},{hint:'optional',session});
+            const statistics=await indexStats();
+            for (const [i,row] of statistics.entries()) {
+                assert.equal(row.accesses.ops,1);
+                assert.deepEqual(row.accesses.since,initial[i].accesses.since);
+                assert.equal(row.host,initial[i].host);
+                assert.ok(row.host.length>0);
+                result.push([row.name,row.key,row.spec]);
+            }
             const metadata=await checkMetadata();
             assert.equal(metadata.apiVersionErrors[0].code,323);
             result.push(metadata);

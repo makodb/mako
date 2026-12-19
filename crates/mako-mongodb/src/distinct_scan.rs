@@ -91,7 +91,7 @@ impl Request<'_> {
                 if let Some(position) = covered.or_else(|| fallback.first().copied()) {
                     Some(indexes.swap_remove(position))
                 } else {
-                    if self.indexed_disjunction(tx, &indexes, values)? {
+                    if self.indexed_disjunction(tx, database, &indexes, values)? {
                         return Ok(());
                     }
                     None
@@ -101,6 +101,9 @@ impl Request<'_> {
             None
         };
         if let Some(index) = index {
+            if !self.query.trivially_false() {
+                tx.index_access(database, index.id);
+            }
             return self.secondary(tx, database, collection, &index, values);
         }
         self.hint
@@ -119,11 +122,19 @@ impl Request<'_> {
         } else {
             None
         };
-        let order = if self.hint.index() || bounds.is_some() {
+        let order = if self.hint.index()
+            || bounds.is_some()
+            || (!self.hint.explicit() && self.empty_query && self.key == b"_id")
+        {
             ScanOrder::Identifier(false)
         } else {
             ScanOrder::Natural(natural.unwrap_or(false))
         };
+        if !self.query.trivially_false()
+            && (matches!(order, ScanOrder::Identifier(_)) || branches.is_some())
+        {
+            tx.identifier_access(database, collection)?;
+        }
         tx.visit_documents_after(
             database,
             collection,
@@ -147,6 +158,7 @@ impl Request<'_> {
     fn indexed_disjunction(
         &self,
         tx: &mut DocumentTransaction<'_>,
+        database: &str,
         indexes: &[Index],
         values: &mut Values,
     ) -> Result<bool> {
@@ -171,6 +183,9 @@ impl Request<'_> {
         // Indexed OR children are emitted in catalog tag order. A later
         // branch must not revisit a record already accepted by an earlier one.
         assignments.sort_by_key(|(position, _)| *position);
+        for group in assignments.chunk_by(|(left, _), (right, _)| left == right) {
+            tx.index_access(database, indexes[group[0].0].id);
+        }
         let mut seen = crate::record_set::RecordSet::new();
         for (position, branch) in assignments {
             let index = &indexes[position];
@@ -229,6 +244,7 @@ impl Request<'_> {
             crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new())
                 .with_index_positions(&assignments);
         trial.prepare_across(tx, indexes, database, collection)?;
+        tx.index_access(database, trial.selected_index(indexes).id);
         while let Some(value) = trial.next_across(tx, indexes)? {
             self.check_deadline()?;
             let Bson::Document(document) = value.materialize(crate::insert::MAX_STORED_BYTES)?

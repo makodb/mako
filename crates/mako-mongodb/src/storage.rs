@@ -44,6 +44,7 @@ mod index_multikey;
 mod index_read;
 #[cfg(test)]
 mod index_selection_tests;
+pub(crate) mod index_stats;
 mod key_upgrade;
 mod record_sequence;
 mod sessions;
@@ -73,6 +74,7 @@ pub struct Store {
     gate: Mutex<BTreeSet<String>>,
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
+    index_usage: index_stats::Registry,
 }
 
 impl Store {
@@ -96,6 +98,7 @@ impl Store {
             gate: Mutex::new(BTreeSet::new()),
             clock: Arc::new(Clock::default()),
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
+            index_usage: index_stats::Registry::default(),
         });
         store.prepare_record_sequence()?;
         store.upgrade_ordered_keys()?;
@@ -121,6 +124,9 @@ impl Store {
                 let database = std::str::from_utf8(&key[1..database_end])
                     .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
                 let active = metadata.database_epoch == tx.database_epoch(database)?;
+                if active {
+                    tx.register_indexes(database, &metadata);
+                }
                 Ok(Some((key, active.then_some(metadata.id))))
             })?;
             let Some((key, namespace)) = next else {
@@ -184,6 +190,8 @@ impl Store {
                 plan_cache: Arc::clone(&self.plan_cache),
                 cache_epoch: self.cache_epoch()?,
                 cache_invalidations: Vec::new(),
+                index_usage: &self.index_usage,
+                index_changes: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
                 bypass_validation: false,
@@ -203,9 +211,11 @@ impl Store {
                 inner,
                 cache_invalidations,
                 database_changes,
+                index_changes,
                 ..
             } = transaction;
             inner.commit()?;
+            self.index_usage.publish(index_changes);
             (result, cache_invalidations, database_changes)
         };
         if !cache_invalidations.is_empty() {
@@ -274,6 +284,8 @@ impl Store {
                 plan_cache: Arc::clone(&self.plan_cache),
                 cache_epoch,
                 cache_invalidations: Vec::new(),
+                index_usage: &self.index_usage,
+                index_changes: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
                 bypass_validation: false,
@@ -290,6 +302,7 @@ impl Store {
                 return Err(error);
             }
             debug_assert!(transaction.cache_invalidations.is_empty());
+            debug_assert!(transaction.index_changes.is_empty());
             let mut opened = Vec::new();
             for (name, present) in std::mem::take(&mut transaction.database_changes) {
                 debug_assert!(present);
@@ -348,6 +361,8 @@ pub struct DocumentTransaction<'worker> {
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
     cache_epoch: Arc<()>,
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
+    index_usage: &'worker index_stats::Registry,
+    index_changes: Vec<index_stats::Change>,
     open_databases: &'worker BTreeSet<String>,
     database_changes: BTreeMap<String, bool>,
     bypass_validation: bool,
@@ -627,6 +642,7 @@ impl DocumentTransaction<'_> {
         metadata.database_epoch = epoch;
         self.inner.put(self.table, &key, &metadata.encode()?)?;
         Tree::new(&mut self.inner, self.table, metadata.id, false).initialize(true)?;
+        self.register_indexes(database, &metadata);
         self.mark_database_open(database);
         Ok(Some(metadata))
     }
@@ -685,6 +701,8 @@ impl DocumentTransaction<'_> {
         )?;
         self.inner.put(self.table, &marker, &[])?;
         self.database_changes.insert(database.into(), false);
+        self.index_changes
+            .push(index_stats::Change::DropDatabase(database.into()));
         self.cache_invalidations
             .push(crate::plan_cache::Invalidation::Database(database.into()));
         Ok(())
@@ -812,6 +830,7 @@ impl DocumentTransaction<'_> {
         self.inner
             .delete(self.table, &catalog_key(database, collection)?)?;
         self.queue_collection_cleanup(&metadata)?;
+        self.forget_indexes(database, &metadata);
         self.cache_invalidations
             .push(crate::plan_cache::Invalidation::Collection(
                 database.into(),
@@ -889,9 +908,14 @@ impl DocumentTransaction<'_> {
             self.queue_collection_cleanup(&Collection::decode(&value)?)?;
         }
         metadata.database_epoch = self.database_epoch(target.0)?;
+        if let Some(existing) = &target_metadata {
+            self.forget_indexes(target.0, existing);
+        }
         if source.0 != target.0 {
+            self.forget_indexes(source.0, &metadata);
             metadata.generation = ObjectId::new().bytes();
             metadata.uuid = bson::Uuid::new();
+            self.register_indexes(target.0, &metadata);
         }
         self.inner.delete(self.table, &from)?;
         self.inner.put(self.table, &to, &metadata.encode()?)?;

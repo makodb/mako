@@ -28,6 +28,13 @@ from densify_cases import densify_cases, densify_resources
 from validate_metadata_cases import validate_metadata_cases
 from validate_cases import validate_cases
 from catalog_stage_cases import catalog_stage_cases
+from index_stats_cases import index_stats_cases
+from count_cases import (count_queries, count_parser, count_depth, count_trials, count_uuid_and_driver,
+                         count_trial_errors, count_exact_depth, count_identifier_depth)
+from automatic_sparse_api_cases import automatic_sparse_api_counts
+from distinct_cases import distinct_commands, distinct_indexes, distinct_numeric_updates
+from distinct_query_cases import distinct_query_plans
+from find_modify_cases import find_modify_commands, find_modify_phases
 from expression_cast_resource_cases import (expression_cast_resources, expression_cast_input_resources,
                                             expression_cast_cursor_resources)
 from expression_cast_cases import (expression_cast_fixtures, expression_cast_parser, expression_cast_optimization,
@@ -59,6 +66,11 @@ SUITES = {suite.__name__: suite for suite in (
     validate_metadata_cases,
     validate_cases,
     catalog_stage_cases,
+    index_stats_cases,
+    count_queries, count_parser, count_depth, count_trials, count_uuid_and_driver,
+    count_trial_errors, count_exact_depth, count_identifier_depth, automatic_sparse_api_counts,
+    distinct_commands, distinct_indexes, distinct_numeric_updates, distinct_query_plans,
+    find_modify_commands, find_modify_phases,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,

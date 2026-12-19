@@ -320,6 +320,19 @@ impl Secondary {
 }
 
 impl Pipeline {
+    pub(crate) fn index_for_stats(&self, generation: [u8; 12]) -> Option<[u8; 12]> {
+        if let Some(prefix) = &self.source_prefix {
+            return prefix.index_for_stats(generation);
+        }
+        if let Some(secondary) = &self.secondary {
+            return Some(secondary.index.id);
+        }
+        (matches!(self.source_order, ScanOrder::Identifier(_))
+            || self.source_trial.is_some()
+            || self.source_branches.is_some())
+        .then_some(generation)
+    }
+
     pub fn resolve_hint(
         &mut self,
         tx: &mut DocumentTransaction<'_>,

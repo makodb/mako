@@ -117,6 +117,7 @@ struct Cursor {
 
 enum DocumentInput {
     ClusterCatalog(crate::storage::catalog_stage::Request),
+    IndexStats(String),
     Snapshot(Box<Snapshot>),
     Single(Option<crate::expression_value::Value>),
     Statistics(crate::collection_stats::Stage),
@@ -187,13 +188,20 @@ impl Cursor {
         {
             // A zero-sized first batch defers the catalog read until getMore.
             if batch_size != 0 && pipeline.needs_input() {
-                if let DocumentInput::ClusterCatalog(stage) = input {
-                    *input = DocumentInput::Snapshot(Box::new(stage.open(tx, &self.database)?));
+                let snapshot = match input {
+                    DocumentInput::ClusterCatalog(stage) => Some(stage.open(tx, &self.database)?),
+                    DocumentInput::IndexStats(collection) => {
+                        Some(tx.index_stats(&self.database, collection)?)
+                    }
+                    _ => None,
+                };
+                if let Some(snapshot) = snapshot {
+                    *input = DocumentInput::Snapshot(Box::new(snapshot));
                 }
             }
             return pipeline
                 .page_document_source(tx, &self.database, batch_size, || match input {
-                    DocumentInput::ClusterCatalog(_) => {
+                    DocumentInput::ClusterCatalog(_) | DocumentInput::IndexStats(_) => {
                         unreachable!("catalog opened before paging")
                     }
                     DocumentInput::Snapshot(snapshot) => snapshot
@@ -1880,6 +1888,8 @@ impl Context {
             collection.is_some(),
             context.api_strict(),
         )?;
+        let index_stats =
+            crate::storage::index_stats::source(values, collection, &context, allow_disk)?;
         let document_source = if let Some(users) = local {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
@@ -1893,6 +1903,16 @@ impl Context {
                 pipeline,
                 DocumentInput::ClusterCatalog(catalog),
             ))
+        } else if let Some((name, pipeline)) = index_stats {
+            crate::collection_stats::validate_namespace(database, name)?;
+            let (source, prefix) = self
+                .engine
+                .store
+                .read_transaction(&mut self.worker, |tx| tx.resolve_view(database, name))?;
+            if !prefix.is_empty() {
+                return Err(crate::storage::index_stats::placement());
+            }
+            Some((name, pipeline, DocumentInput::IndexStats(source)))
         } else if values
             .iter()
             .any(|stage| stage.as_document().unwrap().contains_key("$collStats"))
@@ -1992,7 +2012,20 @@ impl Context {
                 }
                 *physical = source;
                 cursor.generation = tx.collection_generation(database, physical)?;
-                pipeline.resolve_hint(tx, database, physical, &hint, cursor.generation.is_some())
+                pipeline.resolve_hint(
+                    tx,
+                    database,
+                    physical,
+                    &hint,
+                    cursor.generation.is_some(),
+                )?;
+                if let Some(index) = cursor
+                    .generation
+                    .and_then(|id| pipeline.index_for_stats(id))
+                {
+                    tx.index_access(database, index);
+                }
+                Ok(())
             })
             .map_err(|error| {
                 error.with_plan_context(|| {
@@ -2397,6 +2430,29 @@ impl Context {
                     explanation = Some(cursor.explain(tx, request)?);
                     Ok((Vec::new(), false))
                 } else {
+                    // A cursor counts once when the plan opens, including
+                    // batchSize zero, and only for its selected access path.
+                    if let Some(generation) = cursor.generation {
+                        let index = match &cursor.source {
+                            CursorSource::Secondary(source) => source.index_for_stats(),
+                            CursorSource::Trial(_) => Some(generation),
+                            CursorSource::Data {
+                                order,
+                                branches,
+                                plan_eof: false,
+                                ..
+                            } if matches!(order, ScanOrder::Identifier(_))
+                                || branches.is_some()
+                                || literal_point =>
+                            {
+                                Some(generation)
+                            }
+                            _ => None,
+                        };
+                        if let Some(id) = index {
+                            tx.index_access(database, id);
+                        }
+                    }
                     cursor.data_page(tx, batch_size, true)
                 }
             })

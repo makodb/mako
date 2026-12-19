@@ -428,6 +428,10 @@ impl DocumentTransaction<'_> {
                 };
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
                     .initialize(!populated)?;
+                if !populated {
+                    self.index_changes
+                        .push(index_stats::Change::Register(database.into(), index.id));
+                }
                 metadata.indexes.push(index);
             }
             self.inner.put(
@@ -535,6 +539,8 @@ impl DocumentTransaction<'_> {
                     root.ready = true;
                     tree.save_root(&root)?;
                     index.build = None;
+                    self.index_changes
+                        .push(index_stats::Change::Register(database.into(), index.id));
                 }
                 self.inner.put(
                     self.table,

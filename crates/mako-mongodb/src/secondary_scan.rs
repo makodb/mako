@@ -45,6 +45,13 @@ pub(crate) struct Cursor {
 }
 
 impl Cursor {
+    pub(crate) fn index_for_stats(&self) -> Option<[u8; 12]> {
+        self.index
+            .as_ref()
+            .filter(|_| !self.plan_eof)
+            .map(|index| index.id)
+    }
+
     pub fn diagnostic_query(&self) -> &Query {
         &self.query
     }

@@ -63,7 +63,7 @@ impl Cursor {
     ) -> Result<Self> {
         let generation = tx.collection_generation(database, collection)?;
         let mut plan = Plan::Empty;
-        if generation.is_some() {
+        if let Some(id) = generation {
             query.optimize().map_err(Error::before_execution)?;
             // Optimizing a cloned query can rebuild private set/lookup caches.
             // Query execution reparses these operators without those caches.
@@ -152,6 +152,13 @@ impl Cursor {
                 };
                 Plan::Secondary(Box::new(secondary))
             };
+            if !query.trivially_false() {
+                match &plan {
+                    Plan::Secondary(scan) => tx.index_access(database, scan.index.id),
+                    Plan::Identifier(_) | Plan::Branches(_) => tx.index_access(database, id),
+                    _ => (),
+                }
+            }
         }
         Ok(Self {
             generation,

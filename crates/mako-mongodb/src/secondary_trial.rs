@@ -243,12 +243,16 @@ impl Executor {
             .map_err(Error::before_execution)
     }
 
+    pub fn selected_index<'a>(&self, indexes: &'a [Index]) -> &'a Index {
+        &indexes[self.candidates[0].index_position]
+    }
+
     pub fn next_across(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         indexes: &[Index],
     ) -> Result<Option<Value>> {
-        self.next(tx, &indexes[self.candidates[0].index_position])
+        self.next(tx, self.selected_index(indexes))
     }
 
     pub fn prepare_write(
