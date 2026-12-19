@@ -288,6 +288,22 @@ checking shared state or running large memory tests.
 scripts/mongodb_container.sh env MAKO_MONGODB_COMPARE_JOBS=2 bash scripts/test_mongodb.sh compare explain_find explain_sort node_discovery node_explain_reads
 ```
 
+For a full run, `MAKO_MONGODB_INTEGRATION_JOBS` independently controls
+the process count for the families in `integration.py`'s `INDEPENDENT`
+table. These suites also accept individual selection with `compare`.
+The serial default uses the original shared servers and suite order.
+With more workers, each group opens its own servers. The 60 regex
+allocation tests split into six disjoint sets of ten cases. Each group
+records counts and the tested binary's SHA-256 under
+`mongodb-results/independent/group-N/checks.json`. The runner checks
+all expected suite names and both server identities before producing
+the combined report. Tests that depend on setup order, lifecycle
+checks and Node drivers keep their existing execution paths.
+
+```sh
+scripts/mongodb_container.sh --staged env MAKO_MONGODB_INTEGRATION_JOBS=4 bash scripts/test_mongodb.sh full
+```
+
 The storage adapter also has an in-memory test backend. `Store::in_memory()`
 runs the same command, query, update, and index implementation with versioned
 memory records. It is available to unit tests and to external test harnesses

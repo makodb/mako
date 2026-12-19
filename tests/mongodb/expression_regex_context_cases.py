@@ -80,9 +80,16 @@ def expression_regex_updates(addresses, client):
     return len(cases)
 
 
-def expression_regex_resources(addresses, client):
+RESOURCE_PARTS = 6
+
+
+def expression_regex_resources(addresses, client, *, part=None):
     cases = list(product([100000, 250000, 500000, 750000], ['', '.', '(.)', '(.)(.)?', '(.)|(x)'],
                          ['aggregate', 'group', 'group_key']))
+    if part is not None:
+        # Each case replaces the input. Distribute large and small subjects
+        # across workers and compare the same slice on both engines.
+        cases = cases[part::RESOURCE_PARTS]
     expected = None
     for address in reversed(addresses):
         with client(address, socketTimeoutMS=600000) as connection:

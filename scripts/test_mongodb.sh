@@ -26,6 +26,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
   checkpoint      Run native, selected live suites, driver smoke tests and security
                   with one build. Requires the provisioned server and drivers.
   full            Also run the live differential and driver suites (default).
+                  Set MAKO_MONGODB_INTEGRATION_JOBS to compare independent
+                  families in separate processes. Default is one server pair.
 
 Run through scripts/mongodb_container.sh. Use focused mode while editing;
 reserve full mode for compatibility milestones.

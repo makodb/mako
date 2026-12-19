@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Run selected live driver comparisons in disposable local databases."""
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
-from multiprocessing import get_context
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import tempfile
-import time
 
-from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
-                         client, coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
+from live_comparisons import compare, worker_count
+from integration import (PARTITIONS, independent_suites, aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
+                         coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
                          collection_stats_lifecycle, collection_stats_phases, database_stats,
                          count_builtin_clocks, count_builtin_plans,
                          distinct_paths, distinct_validation, distinct_response_limits,
@@ -32,9 +29,9 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          documents_source_cases, facet_stage_cases, filemd5_cases, fill_cases, graph_lookup,
                          gridfs_cases, index_merge_explain, kill_all_sessions, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
-                         mako_server, merge_cases, metadata_cases, moving_average_cases, out_cases,
-                         process, range_window_cases, redact_cases, sample_cases,
-                         server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases,
+                         merge_cases, metadata_cases, moving_average_cases, out_cases,
+                         range_window_cases, redact_cases, sample_cases,
+                         server_parameters, shift_cases, startup_options, union_with, window_cases,
                          window_calculus_cases, window_covariance_cases, window_ranked_cases,
                          window_selection_cases, window_statistics_cases,
                          read_concern_validation, read_concern_phases, read_concern_raw,
@@ -442,80 +439,11 @@ SUITES = {suite.__name__: suite for suite in (
     expression_quantile_parser, expression_quantile_values,
 )}
 
+SUITES.update(independent_suites())
+
 
 # Partition only suites whose independent setups can be run in any order.
-PARTS = {"explain_aggregate_sorts_cases": 4}
-
-
-def compare_group(suites, results, part=None):
-    # Each group owns both databases and both logs. Between suites in
-    # this group the servers stay up and the driver gets a new client.
-    target = Path(os.environ["CARGO_TARGET_DIR"])
-    binary = target / "debug/mako-mongodb"
-    paths = json.loads((target / "mongo-tools/paths.json").read_text())
-    results.mkdir(exist_ok=True)
-    counts = {}
-    with tempfile.TemporaryDirectory(prefix="mongodb-compare-") as temporary:
-        data = Path(temporary) / "mongo"
-        data.mkdir()
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            port = reservation.getsockname()[1]
-        reference = f"127.0.0.1:{port}"
-        with (results / "mongo.log").open("w") as reference_log, (results / "mako.log").open("w") as mako_log:
-            with process([paths["mongod"], "--dbpath", str(data), "--bind_ip", "127.0.0.1",
-                          "--port", str(port), "--nounixsocket"], stdout=reference_log, stderr=subprocess.STDOUT) as child:
-                wait_ready(reference, child)
-                with client(reference) as connection:
-                    version = connection.server_info()["version"]
-                with mako_server(binary, Path(temporary) / "mako", mako_log) as (address, digest):
-                    for name in suites:
-                        started = time.monotonic()
-                        print(f"Starting {name} in {results.name}", flush=True)
-                        options = {} if part is None else {"part": part}
-                        counts[name] = SUITES[name]([address, reference], client, **options)
-                        if not counts[name]:
-                            raise AssertionError(f"{name} ran no checks")
-                        elapsed = time.monotonic() - started
-                        if part is None:
-                            print(f"{name} passed {counts[name]} comparisons in {elapsed:.2f}s", flush=True)
-                        else:
-                            print(f"{name} part {part} completed {counts[name]} checks in {elapsed:.2f}s", flush=True)
-    return version, digest, counts
-
-
-def compare(suites, results, jobs):
-    if jobs == 1 or (len(suites) == 1 and suites[0] not in PARTS):
-        return compare_group(suites, results)
-    # Bound the amount of retained database state as well as concurrency.
-    # Spawn fresh interpreters so PyMongo and test module globals stay local.
-    groups = [([name], part) for name in suites for part in range(PARTS.get(name, 0))]
-    rest = [name for name in suites if name not in PARTS]
-    size = max(1, min(4, (len(rest) + jobs - 1) // jobs))
-    groups.extend((rest[i:i + size], None) for i in range(0, len(rest), size))
-    counts = {}
-    identity = None
-    with ProcessPoolExecutor(max_workers=min(jobs, len(groups)),
-                             mp_context=get_context("spawn")) as pool:
-        pending = [pool.submit(compare_group, group, results / f"group-{i}", part)
-                   for i, (group, part) in enumerate(groups)]
-        try:
-            for future in as_completed(pending):
-                version, digest, group_counts = future.result()
-                if identity is None:
-                    identity = version, digest
-                elif identity != (version, digest):
-                    raise RuntimeError("server version or executable changed during live comparisons")
-                for name, checked in group_counts.items():
-                    counts[name] = counts.get(name, 0) + checked
-        finally:
-            for future in pending:
-                future.cancel()
-    for name in suites:
-        if name in PARTS:
-            print(f"{name} passed {counts[name]} comparisons in {PARTS[name]} parts", flush=True)
-    version, digest = identity
-    return version, digest, {name: counts[name] for name in suites}
+PARTS = {**PARTITIONS, "explain_aggregate_sorts_cases": 4}
 
 
 def main():
@@ -525,16 +453,15 @@ def main():
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         raise RuntimeError("live comparisons require a container")
     try:
-        jobs = int(os.environ.get("MAKO_MONGODB_COMPARE_JOBS", "1"))
-        if jobs < 1:
-            raise ValueError
-    except ValueError:
-        parser.error("MAKO_MONGODB_COMPARE_JOBS must be a positive integer")
+        jobs = worker_count("MAKO_MONGODB_COMPARE_JOBS")
+    except ValueError as error:
+        parser.error(str(error))
     results = Path(os.environ["CARGO_TARGET_DIR"]) / "mongodb-compare"
     results.mkdir(exist_ok=True)
     record = results / "result.json"
     record.unlink(missing_ok=True)
-    version, digest, counts = compare(list(dict.fromkeys(args.suites)), results, jobs)
+    selected = {name: SUITES[name] for name in args.suites}
+    version, digest, counts = compare(selected, results, jobs, PARTS)
     result = {"reference_version": version, "binary_sha256": digest, "checks": counts}
     record.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result), flush=True)

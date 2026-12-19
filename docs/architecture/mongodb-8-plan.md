@@ -2821,6 +2821,35 @@ passed 111,120 live comparisons across 107 suites, ordinary and
 strict API restart checks with both drivers, and 655 security,
 scripting and transport checks. The checkpoint took 19m07s.
 
+## Parallel live checks and the fast development loop
+
+Use the in-memory store and the saved BSON traces for the edit and
+test cycle. To verify an exposed behavior, select its named suites
+with `compare`. The default still uses the original serial order.
+`MAKO_MONGODB_COMPARE_JOBS` controls workers for selected suites and
+`MAKO_MONGODB_INTEGRATION_JOBS` controls workers for the independent
+part of a full run. Use one worker to reproduce a shared-state issue.
+For higher concurrency each worker group starts private databases
+and clients. The full runner checks every suite name, count and
+server identity, preserves ordered reporting and records per-group
+results. Lifecycle and coordinated tests stay on the original servers.
+
+Four runner tests passed on staged tree
+`3e90a8eccaec145bd70e947c2e9f6449eabb86ac`. A separate
+consistency check compared the ordered list of 917 independent suites,
+their call signatures and all 125 report families with the serial
+runner. The list includes a Mako-only check for the documented
+intermediate document size reference failure. The regex allocation
+suite splits its 60 cases among six workers when concurrency allows.
+
+On the same test host, 17 selected live suites returned the same
+5,572 checks against MongoDB 8.0.38 with one and four workers.
+Elapsed times were 36.33s and 13.11s respectively. The binary SHA-256
+was `21bfee81037cd40cb2f43dbb9266db066e3f9de278ed77022ed293b121b2eae0`.
+This measures the selected suites only. Long resource tests, server
+startup, memory limits and work on the shared host can change the
+result for a full run.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
