@@ -58,6 +58,52 @@ impl DocumentTransaction<'_> {
         Ok(Some(key))
     }
 
+    /// Keep a collection-local RecordId for capped scans. The generation
+    /// stored alongside the document remains the global incarnation used
+    /// by indexes. Legacy and converted records used the global sequence as
+    /// their address, so start above all existing keys in that case.
+    pub(super) fn capped_address(
+        &mut self,
+        id: &[u8; 12],
+        generation: [u8; 12],
+    ) -> Result<Vec<u8>> {
+        let mut counter = identifier_index::prefix(CAPPED_USAGE_KIND, id);
+        counter.push(b'R');
+        let sequence = match self.inner.get(self.table, &counter)? {
+            Some(bytes) => {
+                let last: [u8; 12] = bytes.try_into().map_err(|_| invalid())?;
+                super::record_sequence::successor(last)?
+            }
+            None if self.capped_usage(id)?.count != 0 => generation,
+            None => super::record_sequence::successor([0; 12])?,
+        };
+        self.inner.put(self.table, &counter, &sequence)?;
+        Ok(document_key(id, &sequence))
+    }
+
+    pub(crate) fn tail_info(
+        &mut self,
+        db: &str,
+        coll: &str,
+    ) -> Result<Option<([u8; 12], bson::Uuid, bool)>> {
+        let Some(meta) = self.lookup_collection(db, coll)? else {
+            return Ok(None);
+        };
+        if !meta.capped() {
+            return Ok(None);
+        }
+        let empty = self.capped_usage(&meta.id)?.count == 0;
+        Ok(Some((meta.id, meta.uuid, empty)))
+    }
+
+    pub(crate) fn has_capped_position(&mut self, key: &[u8]) -> Result<bool> {
+        // The generation record is bounded even when the BSON body is large.
+        Ok(self
+            .inner
+            .get_read_only(self.table, &record_generation_key(key)?)?
+            .is_some())
+    }
+
     pub(super) fn key_for_insert(
         &mut self,
         metadata: &Collection,
@@ -68,7 +114,10 @@ impl DocumentTransaction<'_> {
                 return Ok(None);
             }
             let generation = self.allocate_record_id()?;
-            return Ok(Some((document_key(&metadata.id, &generation), generation)));
+            return Ok(Some((
+                self.capped_address(&metadata.id, generation)?,
+                generation,
+            )));
         }
         let (key, existing) = self.locate(&metadata.id, &encode_id(id)?)?;
         if existing.is_some() {
@@ -133,6 +182,7 @@ impl DocumentTransaction<'_> {
             .checked_add(crate::codec::encode(document)?.len() as u64)
             .ok_or_else(invalid)?;
         if previous.is_none() {
+            self.capped_changes.insert(metadata.id);
             // A larger update or a lower collMod limit takes effect on the
             // next insert. Always retain the newest row, even if oversized.
             let maximum =
@@ -221,6 +271,72 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn tailable_waiters_observe_commits_between_scan_and_wait() {
+        use std::time::{Duration, Instant};
+        let store = Store::in_memory().unwrap();
+        seed(store.clone());
+        let mut worker = store.attach_worker().unwrap();
+        let id = store
+            .read_transaction(&mut worker, |tx| {
+                Ok(tx.tail_info("db", "events")?.unwrap().0)
+            })
+            .unwrap();
+        let mut first = store.subscribe_capped(id);
+        let mut second = store.subscribe_capped(id);
+        // This abort first evicts a record and later fails a unique index.
+        let result = store.transaction(&mut worker, |tx| {
+            tx.insert("db", "events", &doc! {"_id":11,"n":3})?;
+            tx.insert("db", "events", &doc! {"_id":12,"n":2})
+        });
+        assert_eq!(result.unwrap_err().code, 11000);
+        let short = || Instant::now() + Duration::from_millis(10);
+        assert!(!first.wait(short()).unwrap());
+        let mut other = store.subscribe_capped([0; 12]);
+        store
+            .transaction(&mut worker, |tx| {
+                tx.insert("db", "events", &doc! {"_id":11,"n":3})
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert!(first.wait(deadline).unwrap());
+        assert!(second.wait(deadline).unwrap());
+        assert!(!other.wait(short()).unwrap());
+        assert!(!second.wait(short()).unwrap());
+    }
+
+    #[test]
+    fn tailable_positions_survive_rollback_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        rollback(Store::open(dir.path()).unwrap());
+        let store = Store::open(dir.path()).unwrap();
+        let mut ctx = Context::new(Engine::new(store)).unwrap();
+        let request = doc! {"find":"events","tailable":true,"showRecordId":true,"$db":"db"};
+        let opened = ctx.execute(&request, 1);
+        let cursor = opened.get_document("cursor").unwrap();
+        let positions = |rows: &[Bson]| {
+            rows.iter()
+                .map(|r| r.as_document().unwrap().get_i64("$recordId").unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(positions(cursor.get_array("firstBatch").unwrap()), [2, 3]);
+        // Unrelated inserts advance the global locator but not the capped cursor.
+        for collection in ["other", "events"] {
+            let insert = doc! {"insert":collection,"documents":[{"_id":42,"n":4}],"$db":"db"};
+            assert_eq!(ctx.execute(&insert, 1).get_i32("n"), Ok(1));
+        }
+        let more = ctx.execute(
+            &doc! {"getMore":cursor.get_i64("id").unwrap(),"collection":"events","$db":"db"},
+            1,
+        );
+        let batch = more
+            .get_document("cursor")
+            .unwrap()
+            .get_array("nextBatch")
+            .unwrap();
+        assert_eq!(positions(batch), [4]);
     }
 
     #[test]

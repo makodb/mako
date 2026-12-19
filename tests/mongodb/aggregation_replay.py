@@ -1,7 +1,7 @@
 """Capture ordered BSON, page boundaries and errors for aggregation replay."""
 from copy import deepcopy
 
-from bson import BSON
+from bson import BSON, Int64
 from pymongo.errors import OperationFailure
 
 
@@ -47,6 +47,56 @@ def capture_pipeline(address, client, database, setup, cases):
                 "between": [{**item, "$db": database} for item in between],
             }
             records.append({**deepcopy(request), "expected": expected})
+    return records
+
+
+def capture_cursor_steps(address, client, database, cases):
+    """Read a finite script of continuations, including intentionally live cursors.
+
+    Each step runs its writes before the next getMore. Preserve batch boundaries
+    and validate continuation IDs before replacing the generated cursor ID.
+    """
+    def execute(db, command):
+        try:
+            return db.command(command)
+        except OperationFailure as error:
+            return error.details
+
+    records = []
+    with client(address) as connection:
+        db = connection[database]
+        for name, setup, command, steps in cases:
+            for item in setup:
+                reply = db.command(item)
+                assert not reply.get("writeErrors"), (item, reply)
+            reply = execute(db, command)
+            original = reply.get("cursor", {}).get("id", 0)
+            collection = command["find"]
+            replies = []
+            try:
+                for index in range(len(steps) + 1):
+                    replies.append(reply)
+                    cursor = reply.get("cursor")
+                    if not cursor or not cursor["id"]:
+                        break
+                    assert cursor["id"] == original
+                    cursor["id"] = Int64(1)
+                    if index == len(steps):
+                        break
+                    changes, options = steps[index]
+                    for item in changes:
+                        result = db.command(item)
+                        assert not result.get("writeErrors"), (item, result)
+                    reply = execute(db, {"getMore": original, "collection": collection, **options})
+            finally:
+                if original:
+                    db.command({"killCursors": collection, "cursors": [original]})
+            record = {"case": name, "setup": [{**x, "$db": database} for x in setup],
+                      "command": {**command, "$db": database},
+                      "steps": [{"changes": [{**x, "$db": database} for x in changes],
+                                 "options": options} for changes, options in steps],
+                      "expected": {"replies": replies}}
+            records.append(deepcopy(record))
     return records
 
 

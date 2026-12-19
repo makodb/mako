@@ -14,6 +14,9 @@ pub(crate) struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) fn no_timeout(&self) -> bool {
+        self.command.get_bool("noCursorTimeout") == Ok(true)
+    }
     pub fn is_new(&self) -> bool {
         self.batches == 0
     }
@@ -61,9 +64,9 @@ impl Diagnostic {
             "lastAccessDate":self.accessed,
             "nDocsReturned":self.documents,
             "nBatchesReturned":self.batches,
-            "noCursorTimeout":false,
-            "tailable":false,
-            "awaitData":false,
+            "noCursorTimeout":self.no_timeout(),
+            "tailable":self.command.get_bool("tailable")==Ok(true),
+            "awaitData":self.command.get_bool("awaitData")==Ok(true),
             "originatingCommand":self.command.as_ref().clone(),
         }
     }

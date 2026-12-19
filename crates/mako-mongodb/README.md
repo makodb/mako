@@ -650,7 +650,14 @@ and exact syntax and stack diagnostics remain open.
   Clones with `temp: true` expire on reopen. Copying holds the catalog
   gate and can delay unrelated writes. Older rows without generation
   metadata may lose their original insertion order.
-  Tailable cursors and some specialized collection behavior remain open.
+- [Tailable cursors](https://www.mongodb.com/docs/v8.0/core/tailable-cursors/) scan capped collections
+  in natural order. A nonempty source stays open at EOF even when no rows
+  match. `awaitData` releases the read snapshot before waiting for a
+  committed insert. `getMore.maxTimeMS` bounds that call's wait, with
+  a one-second default. A lost scan position returns `CappedPositionLost`.
+  The server checks session, cursor and operation cancellation while waiting.
+  Record numbers on older or converted collections, oplog-specific behavior
+  and some metadata projections remain open.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use
   exact numeric equality while the stored document retains its original BSON
@@ -1760,8 +1767,8 @@ requests does not consume the budget, and successful batches deduct elapsed
 processing time. Expiration during getMore disposes of that cursor.
 
 On an ordinary cursor, getMore rejects its own `maxTimeMS`, including zero,
-without advancing or closing the cursor. That field is an awaitData wait limit;
-tailable and awaitData cursors remain unsupported. Typed find, aggregate and
+without advancing or closing the cursor. On a tailable `awaitData` cursor,
+it sets the wait limit for one call. Typed find, aggregate and
 getMore diagnostics follow the captured BSON conversions. Legacy count and
 distinct use the shared numeric rules, including Decimal128 truncation and NaN
 conversion. Database-list filter expressions share the command deadline too.
@@ -1773,7 +1780,7 @@ deferred cursors, idle intervals, rejected continuations and database filters.
 The Rust cursor tests force an exhausted budget and check cumulative deduction.
 Evidence is indexed in `tests/mongodb/read_deadline_observations_provenance.json`.
 
-Default read deadlines, tailable/awaitData behavior, remaining validation-order
+Default read deadlines, remaining validation-order
 combinations and complete cancellation/resource/concurrency audits remain open.
 The command inventory remains 36 partial and 124 pending. Authentication,
 retryable writes, replicated transactions and distributed execution remain

@@ -28,6 +28,7 @@ use backend::{Database, Transaction};
 pub(crate) mod backup;
 mod capped;
 pub(crate) mod capped_conversion;
+mod capped_notify;
 pub(crate) mod catalog_stage;
 mod cleanup;
 mod collection_stats;
@@ -86,6 +87,7 @@ pub struct Store {
     index_usage: index_stats::Registry,
     compactor: compaction::Compactor,
     backup: backup::Backup,
+    capped_events: capped_notify::Registry,
 }
 
 impl Store {
@@ -112,6 +114,7 @@ impl Store {
             index_usage: index_stats::Registry::default(),
             compactor: compaction::Compactor::default(),
             backup: backup::Backup::default(),
+            capped_events: capped_notify::Registry::default(),
         });
         store.prepare_record_sequence()?;
         store.upgrade_ordered_keys()?;
@@ -232,6 +235,7 @@ impl Store {
                 plan_cache: Arc::clone(&self.plan_cache),
                 cache_epoch: self.cache_epoch()?,
                 cache_invalidations: Vec::new(),
+                capped_changes: BTreeSet::new(),
                 index_usage: &self.index_usage,
                 index_changes: Vec::new(),
                 open_databases,
@@ -252,11 +256,14 @@ impl Store {
             let DocumentTransaction {
                 inner,
                 cache_invalidations,
+                capped_changes,
                 database_changes,
                 index_changes,
                 ..
             } = transaction;
             inner.commit()?;
+            self.capped_events
+                .committed(&capped_changes, !cache_invalidations.is_empty());
             self.index_usage.publish(index_changes);
             (result, cache_invalidations, database_changes)
         };
@@ -326,6 +333,7 @@ impl Store {
                 plan_cache: Arc::clone(&self.plan_cache),
                 cache_epoch,
                 cache_invalidations: Vec::new(),
+                capped_changes: BTreeSet::new(),
                 index_usage: &self.index_usage,
                 index_changes: Vec::new(),
                 open_databases: &open_databases,
@@ -403,6 +411,7 @@ pub struct DocumentTransaction<'worker> {
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
     cache_epoch: Arc<crate::plan_cache::filters::Snapshot>,
     cache_invalidations: Vec<crate::plan_cache::Invalidation>,
+    capped_changes: BTreeSet<[u8; 12]>,
     index_usage: &'worker index_stats::Registry,
     index_changes: Vec<index_stats::Change>,
     open_databases: &'worker BTreeSet<String>,

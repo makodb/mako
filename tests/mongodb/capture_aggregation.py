@@ -12,7 +12,7 @@ import tempfile
 
 from bson import BSON
 
-from aggregation_replay import capture_commands, capture_pipeline, capture_wire
+from aggregation_replay import capture_commands, capture_cursor_steps, capture_pipeline, capture_wire
 from integration import client, process, wait_ready
 
 
@@ -45,6 +45,7 @@ def main():
             parser.error(f"unknown capture suite {name}")
         source = importlib.import_module(module.stem)
         supported = (getattr(source, "capture_pipeline", None) is capture_pipeline
+                     or getattr(source, "capture_cursor_steps", None) is capture_cursor_steps
                      or getattr(source, "capture_wire", None) is capture_wire
                      or getattr(source, "capture_commands", None) is capture_commands)
         if not supported or not callable(getattr(source, "capture", None)):

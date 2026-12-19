@@ -69,6 +69,7 @@ const APPLY_OPS: &str = include_str!("../tests/fixtures/apply_ops.hex");
 const JAVASCRIPT: &str = include_str!("../tests/fixtures/javascript.hex");
 const JS_ACCUMULATOR: &str = include_str!("../tests/fixtures/js_accumulator.hex");
 const MAP_REDUCE: &str = include_str!("../tests/fixtures/map_reduce.hex");
+const TAILABLE: &str = include_str!("../tests/fixtures/tailable.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -145,12 +146,68 @@ fn observe_frame(context: &mut Context, frame: &[u8]) -> Document {
     bson::doc! {"responseTo":int(8), "flags":int(16), "body":crate::codec::decode(&response[21..end]).unwrap()}
 }
 
+fn observe_steps(
+    context: &mut Context,
+    command: &Document,
+    steps: &[Bson],
+    mut reply: Document,
+) -> Document {
+    let db = command.get_str("$db").unwrap();
+    let name = command.get_str("find").unwrap();
+    let id = reply
+        .get_document("cursor")
+        .ok()
+        .and_then(|d| d.get_i64("id").ok())
+        .unwrap_or(0);
+    let mut replies = Vec::new();
+    let mut steps = steps.iter();
+    loop {
+        let open = if let Ok(cursor) = reply.get_document_mut("cursor") {
+            let current = cursor.get_i64("id").unwrap();
+            if current != 0 {
+                assert_eq!(current, id);
+                cursor.insert("id", 1i64);
+            }
+            current != 0
+        } else {
+            false
+        };
+        replies.push(reply);
+        if !open {
+            break;
+        }
+        let Some(step) = steps.next() else {
+            break;
+        };
+        let step = step.as_document().unwrap();
+        for item in step.get_array("changes").unwrap() {
+            let changed = context.execute(item.as_document().unwrap(), 1);
+            assert_eq!(changed.get_f64("ok"), Ok(1.0), "{item:?}: {changed:?}");
+            assert!(
+                !changed.contains_key("writeErrors"),
+                "{item:?}: {changed:?}"
+            );
+        }
+        let mut next = bson::doc! {"getMore":id,"collection":name,"$db":db};
+        next.extend(step.get_document("options").unwrap().clone());
+        reply = context.execute(&next, 1);
+    }
+    if id != 0 {
+        let killed = context.execute(&bson::doc! {"killCursors":name,"cursors":[id],"$db":db}, 1);
+        assert_eq!(killed.get_f64("ok"), Ok(1.0));
+    }
+    bson::doc! {"replies":replies}
+}
+
 fn observe(context: &mut Context, row: &Document) -> Document {
     if let Ok(frame) = row.get_binary_generic("frame") {
         return observe_frame(context, frame);
     }
     let command = row.get_document("command").unwrap();
     let mut reply = context.execute(command, 1);
+    if let Ok(steps) = row.get_array("steps") {
+        return observe_steps(context, command, steps, reply);
+    }
     if row.get_bool("reply") == Ok(true) {
         if reply.contains_key("queryPlanner")
             && row
@@ -565,6 +622,19 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn tailable_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TAILABLE, 444));
+}
+
+#[test]
+fn tailable_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TAILABLE, 444);
     });
 }
 

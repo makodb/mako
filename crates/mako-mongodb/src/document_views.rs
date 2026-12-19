@@ -283,6 +283,17 @@ pub(super) fn is_find_field(key: &bson::FieldName) -> bool {
     })
 }
 
+pub(super) fn handled_find_option(command: &Document, key: &bson::FieldName) -> bool {
+    match key.as_str() {
+        Some(
+            "tailable" | "awaitData" | "noCursorTimeout" | "allowPartialResults" | "oplogReplay",
+        ) => true,
+        Some("returnKey" | "showRecordId") => command.get_bool(key) == Ok(false),
+        Some("min" | "max") => command.get_document(key).is_ok_and(Document::is_empty),
+        _ => false,
+    }
+}
+
 pub(super) fn find_field(command: &Document, key: &bson::FieldName, value: &Bson) -> Result<bool> {
     let Some(name) = key.as_str() else {
         return Ok(false);
@@ -354,11 +365,7 @@ pub(super) fn validate_find_options(command: &Document) -> Result<()> {
     }
     if tailable {
         if let Ok(sort) = command.get_document("sort") {
-            if !sort.is_empty()
-                && (sort.len() != 1
-                    || crate::key::numeric_i64(sort.get("$natural").unwrap_or(&Bson::Null))?
-                        != Some(1))
-            {
+            if !sort.is_empty() && crate::sort::natural_direction(sort)? != Some(false) {
                 return Err(Error::bad_value(
                     "cannot use tailable option with a sort other than {$natural: 1}",
                 ));

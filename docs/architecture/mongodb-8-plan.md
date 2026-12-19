@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Command variables, JavaScript functions and accumulators, query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Command variables, JavaScript functions, accumulators and mapReduce, query validators, JSON Schema parser precedence, capped storage, resizing, clone, conversion and tailable reads have differential tests. Time series remains open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
@@ -2020,6 +2020,36 @@ nonbinary collation, large-value reduction and memory thresholds, common
 stored functions, concurrent catalog changes, sharded output, and detailed
 option, protocol and deployment audits. All inventory completion flags
 remain false.
+
+## Tailable reads on capped collections
+
+[Tailable cursors](https://www.mongodb.com/docs/v8.0/core/tailable-cursors/)
+track the last physical record examined, including a skipped or nonmatching
+record. An initially empty source returns a closed cursor. A nonempty source
+can remain open at EOF. Losing the saved position yields separate errors
+for scanning and resuming after EOF. Each new capped collection allocates
+record numbers transactionally, so unrelated inserts and rollbacks do not
+consume its next record number.
+
+[Awaitable getMore](https://www.mongodb.com/docs/v8.0/reference/command/getMore/)
+subscribes before opening the read snapshot. It releases the storage gate,
+transaction and cursor registry lock before waiting. A committed insert or
+catalog change signals waiters on the collection ID. The wait checks for
+cancellation at 20 ms intervals without polling storage. A generation
+counter handles commits between the scan and the wait.
+
+The 444 replay cases passed on both backends. Eleven live tests and a
+Node cursor test check concurrent access, timeout, filtered wakeup, cursor
+and session kills, eviction and collection invalidation. The staged build
+passed 676 native tests, strict Clippy, 29,996 live comparisons in 56 suites,
+559 authorization checks, 15 authentication settings checks, 20 scripting
+settings checks, 31 TLS comparisons and both driver smoke tests with
+restart. All 71 reference suites were recorded twice on 8.0.38. The
+52,803 cases matched the saved fixtures byte for byte.
+
+Remaining work includes exact historical record numbers after conversion
+and upgrades, ordinary and metadata projections, byte-limit boundaries,
+oplog behavior and disconnect handling.
 
 ## References
 

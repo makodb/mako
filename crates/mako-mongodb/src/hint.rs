@@ -64,12 +64,8 @@ impl Hint {
 
     pub fn natural_direction(&self) -> Result<Option<bool>> {
         match self {
-            Self::Natural(value) => crate::sort::natural_direction(value).map_err(|error| {
-                if value.len() == 1 {
-                    Error::bad_value("$natural hint cannot be set to a value other than -1 or 1.")
-                } else {
-                    error
-                }
+            Self::Natural(value) => crate::sort::natural_direction(value).map_err(|_| {
+                Error::bad_value("$natural hint cannot be set to a value other than -1 or 1.")
             }),
             _ => Ok(None),
         }

@@ -76,6 +76,12 @@ from apply_ops_cases import apply_ops_cases
 from javascript_cases import javascript_cases
 from js_accumulator_cases import js_accumulator_cases
 from map_reduce_cases import map_reduce_cases
+from tailable_cases import tailable_cases
+from tailable_runtime_cases import tailable_runtime
+from natural_cases import natural_cases
+from view_find_options_cases import view_find_options
+from read_deadline_cases import read_deadline_validation
+from read_deadline_runtime_cases import read_deadline_continuations
 from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
@@ -114,6 +120,10 @@ def node_driver(addresses, filename):
 
 def node_discovery(addresses, client):
     return node_driver(addresses, "connection_diagnostic_driver.mjs")
+
+
+def node_tailable(addresses, client):
+    return node_driver(addresses, "tailable_driver.mjs")
 
 
 def node_javascript(addresses, client):
@@ -190,6 +200,10 @@ SUITES = {suite.__name__: suite for suite in (
     javascript_cases,
     js_accumulator_cases,
     map_reduce_cases,
+    tailable_cases,
+    tailable_runtime,
+    node_tailable,
+    natural_cases, view_find_options, read_deadline_validation, read_deadline_continuations,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,

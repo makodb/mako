@@ -26,6 +26,8 @@ pub(crate) mod map_reduce;
 mod merge;
 #[path = "document_out.rs"]
 mod out;
+#[path = "document_tailable.rs"]
+mod tailable;
 #[path = "document_views.rs"]
 mod views;
 
@@ -56,6 +58,7 @@ struct Cursors {
 }
 
 struct Pinned {
+    no_timeout: bool,
     owner: Option<crate::authorization::access::Owner>,
     database: String,
     collection: String,
@@ -66,8 +69,7 @@ struct Pinned {
 impl Cursors {
     fn expire(&mut self) {
         let before = self.active.len();
-        self.active
-            .retain(|_, cursor| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL);
+        self.active.retain(|_, cursor| cursor.retained());
         self.timed_out += (before - self.active.len()) as i64;
     }
 
@@ -167,6 +169,7 @@ enum CursorSource {
     Secondary(Box<crate::secondary_scan::Cursor>),
     Trial(Box<crate::plan_trial::Executor>),
     Data {
+        tail: Option<Box<tailable::State>>,
         query: Query,
         projection: Box<Projection>,
         after: Option<Vec<u8>>,
@@ -192,6 +195,12 @@ enum CursorSource {
 }
 
 impl Cursor {
+    fn retained(&self) -> bool {
+        self.session.is_some()
+            || self.diagnostic.no_timeout()
+            || self.touched.elapsed() < CURSOR_TTL
+    }
+
     fn diagnostic_query(&self) -> &Query {
         match &self.source {
             CursorSource::Data { query, .. } | CursorSource::Sorted { query, .. } => query,
@@ -277,6 +286,9 @@ impl Cursor {
         }
         let identity = tx.collection_scan_identity(&self.database, &self.collection)?;
         if identity.map(|(id, _)| id) != self.generation {
+            if let Some(tail) = self.tail() {
+                return Err(tail.dropped(tx, &self.database, &self.collection)?);
+            }
             return Err(Error::new(
                 175,
                 "QueryPlanKilled",
@@ -289,16 +301,18 @@ impl Cursor {
         if self.identifier.is_some() && self.identifier != identity.map(|(_, id)| id) {
             return Err(Error::index_dropped("_id_"));
         }
-        self.find_page(tx, batch_size, first).map_err(|error| {
-            if first {
-                error.with_executor_context(&format!(
-                    "Executor error during find command: {}.{}",
-                    self.database, self.collection
-                ))
-            } else {
-                error.with_executor_context("Executor error during getMore")
-            }
-        })
+        self.find_page(tx, batch_size, first)
+            .map(|(rows, more)| (rows, more || self.keep_at_eof()))
+            .map_err(|error| {
+                if first {
+                    error.with_executor_context(&format!(
+                        "Executor error during find command: {}.{}",
+                        self.database, self.collection
+                    ))
+                } else {
+                    error.with_executor_context("Executor error during getMore")
+                }
+            })
     }
 
     fn find_page(
@@ -307,6 +321,9 @@ impl Cursor {
         batch_size: usize,
         first: bool,
     ) -> Result<(Vec<Document>, bool)> {
+        if self.tail().is_some() {
+            return self.tail_page(tx, batch_size, first);
+        }
         if let CursorSource::Secondary(source) = &mut self.source {
             return source.page(
                 tx,
@@ -521,7 +538,7 @@ impl Engine {
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
             .active
             .iter()
-            .filter(|(_, cursor)| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL)
+            .filter(|(_, cursor)| cursor.retained())
             .filter(|(_, cursor)| {
                 crate::authorization::access::may_observe(
                     cursor.diagnostic.owner.as_ref(),
@@ -620,9 +637,15 @@ impl Engine {
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
         let pinned = cursors.pinned.len() as i64;
         let total = cursors.active.len() as i64 + pinned;
+        let no_timeout = cursors
+            .active
+            .values()
+            .filter(|c| c.diagnostic.no_timeout())
+            .count() as i64
+            + cursors.pinned.values().filter(|c| c.no_timeout).count() as i64;
         Ok(
             doc! {"moreThanOneBatch":cursors.continued,"timedOut":cursors.timed_out,"totalOpened":cursors.opened,
-            "open":{"multiTarget":0_i64,"noTimeout":0_i64,"pinned":pinned,"queuedData":0_i64,"singleTarget":total,"total":total}},
+            "open":{"multiTarget":0_i64,"noTimeout":no_timeout,"pinned":pinned,"queuedData":0_i64,"singleTarget":total,"total":total}},
         )
     }
 
@@ -2489,9 +2512,12 @@ impl Context {
         ];
         let mut unsupported = None;
         let mut view_option = None;
+        let tailable = command.get_bool("tailable") == Ok(true);
         for (key, _) in command {
             if views::is_find_field(key) {
-                view_option.get_or_insert(key);
+                if !tailable && !views::handled_find_option(command, key) {
+                    view_option.get_or_insert(key);
+                }
             } else if key == "writeConcern" && explain.is_some() {
                 continue;
             } else if key == "writeConcern" {
@@ -2609,7 +2635,7 @@ impl Context {
         let natural_hint = hint.natural_direction()?;
         if natural_sort.is_some() && hint.index() {
             return Err(Error::bad_value(
-                "index hint not allowed with $natural sort",
+                "index hint not allowed with $natural sort order",
             ));
         }
         if natural_sort
@@ -2617,10 +2643,10 @@ impl Context {
             .is_some_and(|(sort, hint)| sort != hint)
         {
             return Err(Error::bad_value(
-                "$natural hint and sort must use the same direction",
+                "$natural hint must be in the same direction as $natural sort order",
             ));
         }
-        let disable_point = natural_sort.is_some() || hint.explicit();
+        let disable_point = natural_sort.is_some() || hint.explicit() || tailable;
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let mut query = Query::parse_unoptimized(filter, &context)?;
         let proximity = query.near().is_some();
@@ -2631,6 +2657,16 @@ impl Context {
             self.engine.store.read_transaction(&mut self.worker, |tx| {
                 tx.text_entry(database, collection).map(|_| ())
             })?;
+            if tailable {
+                return Err(Error::bad_value(
+                    "text and tailable cursor not allowed in same query",
+                ));
+            }
+        }
+        if tailable && proximity {
+            return Err(Error::bad_value(
+                "Tailable cursors and geo $near cannot be used together",
+            ));
         }
         if let Some(sort) = &sort {
             sort.validate_distance(proximity)?;
@@ -2688,6 +2724,7 @@ impl Context {
         if text {
             view_option = command.keys().find(|key| {
                 views::is_find_field(key)
+                    && !views::handled_find_option(command, key)
                     && !matches!(key.as_str(), Some("min" | "max" | "returnKey"))
                     && !(*key == "showRecordId" && command.get_bool("showRecordId") == Ok(false))
             });
@@ -2705,8 +2742,18 @@ impl Context {
                     || projection.cache_fields(),
                     &hint,
                 )?;
-                let hint = policy.hint(&hint);
-                let direction = natural_sort.or(hint.natural_direction()?);
+                // Tailable cursors always scan the capped record store, even
+                // when a hint names an existing (or an absent) index.
+                let hint = if tailable {
+                    &Hint::None
+                } else {
+                    policy.hint(&hint)
+                };
+                let direction = if tailable {
+                    Some(natural_hint.unwrap_or(false))
+                } else {
+                    natural_sort.or(hint.natural_direction()?)
+                };
                 let reverse = direction.unwrap_or(false);
                 let disable_point = disable_point || !policy.identifier();
                 // The reference's literal _id fast path does not evaluate a sort.
@@ -2837,6 +2884,7 @@ impl Context {
                         ))
                     } else {
                         CursorSource::Data {
+                            tail: None,
                             query,
                             projection: Box::new(projection),
                             after: None,
@@ -2859,6 +2907,33 @@ impl Context {
                 let (batch, more) = (|| {
                     let identity = tx.collection_scan_identity(database, collection)?;
                     cursor.generation = identity.map(|(generation, _)| generation);
+                    if tailable && identity.is_some() {
+                        let Some(info) = tx.tail_info(database, collection)? else {
+                            let message = crate::query::PlanContext {
+                                batch_size: command
+                                    .get("batchSize")
+                                    .filter(|v| !matches!(v, Bson::Null | Bson::Undefined))
+                                    .map(|_| batch_size),
+                                limit: (limit != 0).then_some(limit as u64),
+                                skip: skip as u64,
+                                projection: Some(crate::query::ProjectionSpec::Bson(
+                                    projection_spec,
+                                )),
+                                collation: collation.filter(|spec| !spec.is_empty()),
+                                ..crate::query::PlanContext::new(
+                                    database,
+                                    collection,
+                                    cursor.diagnostic_query(),
+                                )
+                            }
+                            .with_message(b"tailable cursor requested on non capped collection")?;
+                            return Err(Error::from_bytes(2, "BadValue", message));
+                        };
+                        let CursorSource::Data { tail, .. } = &mut cursor.source else {
+                            unreachable!()
+                        };
+                        *tail = Some(Box::new(tailable::State::new(info, command)));
+                    }
                     // Identifier ordering is already encoded in the data scan.
                     // Its removed sort must not look like an unsorted request.
                     if !hint.explicit() && direction.is_none() && !plan_eof && !index_sort {
@@ -3038,7 +3113,9 @@ impl Context {
                 }
             };
             crate::session_cache::check_interrupt()?;
-            cursor.remaining_time = crate::operation::remaining_time();
+            if cursor.tail().is_none() {
+                cursor.remaining_time = crate::operation::remaining_time();
+            }
             cursors.opened += 1;
             cursors.active.insert(id, cursor);
             id
@@ -3136,12 +3213,29 @@ impl Context {
         }
         // getMore's own maxTimeMS is an awaitData wait limit. Ordinary cursors
         // inherit the processing budget from their originating read command.
-        let _ = crate::read_metadata::deadline(command)?;
+        let mut wait_until = crate::read_metadata::deadline(command)?;
+        if wait_until.is_none() && command.contains_key("maxTimeMS") {
+            wait_until = Some(Instant::now());
+        }
         let database = string(command, "$db")?;
         let collection = string(command, "collection")?;
-        let batch_size = match find_count(command, "batchSize", 0)? {
-            0 => usize::MAX,
-            count => count,
+        let batch_size = match command.get("batchSize") {
+            None | Some(Bson::Null | Bson::Undefined) => usize::MAX,
+            Some(value) => match crate::key::numeric_i64(value)?.ok_or_else(|| {
+                crate::ddl_request::wrong_types(
+                    "getMore.batchSize",
+                    value,
+                    "int, double, decimal, long",
+                )
+            })? {
+                0 => usize::MAX,
+                n if n < 0 => {
+                    return Err(Error::bad_value(format!(
+                        "BSON field 'batchSize' value must be >= 0, actual value '{n}'"
+                    )))
+                }
+                count => count as usize,
+            },
         };
         let id = match command.get("getMore") {
             Some(Bson::Int64(id)) => *id,
@@ -3200,7 +3294,7 @@ impl Context {
                 "getMore namespace does not match the cursor namespace",
             ));
         }
-        if command.contains_key("maxTimeMS") {
+        if command.contains_key("maxTimeMS") && !cursor.awaits_data() {
             return Err(Error::bad_value(
                 "cannot set maxTimeMS on getMore command for a non-awaitData cursor",
             ));
@@ -3212,6 +3306,7 @@ impl Context {
         cursors.pinned.insert(
             id,
             Pinned {
+                no_timeout: cursor.diagnostic.no_timeout(),
                 owner: cursor.diagnostic.owner.clone(),
                 database: cursor.database.clone(),
                 collection: cursor.collection.clone(),
@@ -3229,7 +3324,11 @@ impl Context {
             id,
             &pin.cursor.as_ref().expect("pinned cursor").diagnostic,
         )?;
-        let (batch, more) = self.page(pin.cursor.as_mut().expect("pinned cursor"), batch_size)?;
+        let (batch, more) = self.continue_cursor(
+            pin.cursor.as_mut().expect("pinned cursor"),
+            batch_size,
+            wait_until,
+        )?;
         pin.cursor
             .as_mut()
             .expect("pinned cursor")
@@ -3459,9 +3558,11 @@ fn cursor_response(
     batch_field: &str,
     batch: Vec<Document>,
 ) -> Document {
-    let mut cursor = doc! { "id": id, "ns": format!("{database}.{collection}") };
+    let mut cursor = Document::new();
     cursor.insert(batch_field, batch);
-    doc! { "ok": 1.0, "cursor": cursor }
+    cursor.insert("id", id);
+    cursor.insert("ns", format!("{database}.{collection}"));
+    doc! { "cursor": cursor,"ok": 1.0 }
 }
 
 #[cfg(test)]

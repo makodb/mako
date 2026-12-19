@@ -12,7 +12,7 @@ fn decode(bytes: &[u8]) -> Result<[u8; 12]> {
         .map_err(|_| Error::new(1, "InternalError", "invalid document record sequence"))
 }
 
-fn successor(mut id: [u8; 12]) -> Result<[u8; 12]> {
+pub(super) fn successor(mut id: [u8; 12]) -> Result<[u8; 12]> {
     for byte in id.iter_mut().rev() {
         let (next, carry) = byte.overflowing_add(1);
         *byte = next;

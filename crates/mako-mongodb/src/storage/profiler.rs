@@ -62,7 +62,7 @@ impl Store {
                 return Ok(());
             }
             let generation = tx.allocate_record_id()?;
-            let key = document_key(&id, &generation);
+            let key = tx.capped_address(&id, generation)?;
             tx.inner.insert(tx.table, &key, &bytes)?;
             tx.inner
                 .put(tx.table, &record_generation_key(&key)?, &generation)?;

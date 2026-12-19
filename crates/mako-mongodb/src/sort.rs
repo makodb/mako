@@ -57,7 +57,7 @@ pub(crate) fn natural_direction(document: &Document) -> Result<Option<bool>> {
     let direction = numeric_integer(value)?;
     if document.len() != 1 || !matches!(direction, Some(1 | -1)) {
         return Err(Error::bad_value(
-            "$natural must be 1 or -1 and cannot have other keys",
+            "$natural sort cannot be set to a value other than -1 or 1.",
         ));
     }
     Ok(Some(direction == Some(-1)))

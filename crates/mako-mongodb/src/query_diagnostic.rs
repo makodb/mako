@@ -44,6 +44,10 @@ impl<'a> PlanContext<'a> {
     }
 
     pub fn format(self) -> Result<Vec<u8>> {
+        self.with_message(b"planner returned error")
+    }
+
+    pub(crate) fn with_message(self, message: &[u8]) -> Result<Vec<u8>> {
         let mut output = format!(
             "error processing query: ns={}.{}",
             self.database, self.collection
@@ -78,7 +82,8 @@ impl<'a> PlanContext<'a> {
             bson_text::document(&mut output, collation)?;
             output.push(b'\n');
         }
-        output.extend_from_slice(b" planner returned error");
+        output.push(b' ');
+        output.extend_from_slice(message);
         Ok(output)
     }
 }

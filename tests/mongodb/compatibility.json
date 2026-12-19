@@ -2540,10 +2540,11 @@
         "automatic sorted scans support a single eligible ordinary, sparse or partial index and suffix merges; captured ordinary, sparse and partial multikey sort trials support cache reuse and replanning; competing identifier and multiple-index trials and broader cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 114 mismatches recorded at the index-modify checkpoint, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
-        "defaultMaxTimeMS, tailable/awaitData deadlines and complete validation-order/cancellation/resource audits",
+        "defaultMaxTimeMS and remaining deadline, cancellation and resource cases",
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
-        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending.",
+        "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3018,7 +3019,16 @@
         "crates/mako-mongodb/src/merge_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/merge_explain.hex",
         "tests/mongodb/merge_explain_provenance.json",
-        "tests/mongodb/text_options_cases.py"
+        "tests/mongodb/text_options_cases.py",
+        "crates/mako-mongodb/src/document_tailable.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/capped_notify.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/tailable.hex",
+        "tests/mongodb/tailable_cases.py",
+        "tests/mongodb/tailable_runtime_cases.py",
+        "tests/mongodb/tailable_driver.mjs"
       ]
     },
     "findAndModify": {
@@ -3670,7 +3680,16 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/document_tailable.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/capped_notify.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/tailable.hex",
+        "tests/mongodb/tailable_cases.py",
+        "tests/mongodb/tailable_runtime_cases.py",
+        "tests/mongodb/tailable_driver.mjs"
       ]
     },
     "killOp": {
@@ -5586,12 +5605,10 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getMore/",
       "status": "partial",
       "gaps": [
-        "awaitData",
-        "tailable cursors",
         "replicated transaction cursor ownership and complete session-ownership audit",
-        "awaitData wait limits, remaining validation order and full cancellation/resource/concurrency audit",
         "remaining command fields and parser validation",
-        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open"
+        "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
+        "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -5689,7 +5706,16 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/document_tailable.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage/capped_notify.rs",
+        "crates/mako-mongodb/src/cursor_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/tailable.hex",
+        "tests/mongodb/tailable_cases.py",
+        "tests/mongodb/tailable_runtime_cases.py",
+        "tests/mongodb/tailable_driver.mjs"
       ]
     }
   },
