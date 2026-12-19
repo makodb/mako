@@ -35,6 +35,9 @@ pub(super) struct Sorting {
     memory_limit: usize,
     encoded_keys: bool,
     shared_spill: bool,
+    pub(super) input_bytes: i64,
+    pub(super) spills: i64,
+    pub(super) spilled_bytes: i64,
 }
 
 struct Record {
@@ -58,14 +61,18 @@ impl Sorting {
         allow_disk: bool,
         context: Option<&crate::expression::Context>,
     ) -> Result<Self> {
-        let document = operand
-            .as_document()
-            .ok_or_else(|| Error::new(15973, "Location15973", "$sort needs an object"))?;
+        let document = operand.as_document().ok_or_else(|| {
+            Error::new(
+                15973,
+                "Location15973",
+                "the $sort key specification must be an object",
+            )
+        })?;
         if document.is_empty() {
             return Err(Error::new(
                 15976,
                 "Location15976",
-                "$sort needs at least one key",
+                "$sort stage must have at least one sort key",
             ));
         }
         Self::parse_pattern(document, allow_disk, context)
@@ -167,6 +174,9 @@ impl Sorting {
             memory_limit: MEMORY_LIMIT,
             encoded_keys: false,
             shared_spill: false,
+            input_bytes: 0,
+            spills: 0,
+            spilled_bytes: 0,
         })
     }
 
@@ -365,6 +375,7 @@ impl Sorting {
             bytes.saturating_add(value.memory())
         });
         let incoming = Record { key, row, bytes };
+        self.input_bytes = self.input_bytes.saturating_add(bytes as i64);
         let mut rows = std::mem::take(&mut self.rows);
         let limit = self.top.and_then(|n| usize::try_from(n).ok());
         let displaced = retain_top(&mut rows, incoming, limit, &|left, right| {
@@ -424,6 +435,12 @@ impl Sorting {
         self.rows = Vec::new();
         self.bytes = 0;
         let mut run = writer.finish()?;
+        if crate::explain::Execution::active() {
+            let bytes = run.file.get_ref().metadata().map_err(io)?.len() as i64;
+            self.spills += 1;
+            self.spilled_bytes = self.spilled_bytes.saturating_add(bytes);
+            crate::explain::sort_spilled(bytes);
+        }
         let mut level = 0;
         loop {
             if self.runs.len() == level {

@@ -87,6 +87,7 @@ pub(crate) struct Blocking {
     sorter: Option<Sorter>,
     sorted: Option<Sorted>,
     done: bool,
+    pub returned: u64,
 }
 
 impl Blocking {
@@ -98,6 +99,7 @@ impl Blocking {
             sorter: None,
             sorted: None,
             done: false,
+            returned: 0,
         }
     }
 
@@ -117,6 +119,7 @@ impl Blocking {
         self.sorter = Some(Sorter::new(self.pattern.clone(), self.allow_disk, top));
         self.sorted = None;
         self.done = false;
+        self.returned = 0;
     }
 
     pub fn loading(&self) -> bool {
@@ -145,6 +148,7 @@ impl Blocking {
     pub fn next(&mut self) -> Result<Option<crate::secondary_scan::Fetched>> {
         let document = self.sorted.as_mut().expect("loaded sort").next_record()?;
         self.done = document.is_none();
+        self.returned += u64::from(document.is_some());
         Ok(document)
     }
 

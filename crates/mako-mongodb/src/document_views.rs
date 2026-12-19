@@ -290,7 +290,7 @@ impl Context {
         if let Some(natural) = natural {
             aggregate.insert("hint", natural);
         }
-        self.aggregate(&aggregate, None)
+        self.aggregate(&aggregate, None, None)
     }
 }
 

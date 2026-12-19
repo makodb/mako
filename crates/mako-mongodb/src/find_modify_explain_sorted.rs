@@ -34,7 +34,7 @@ impl Prepared<'_> {
         };
         let clustered = tx.record_layout(ns.0, ns.1)?.1;
         let parsed = query.explain_secondary_parsed()?;
-        let snapshots = executor.explain_sorted(tx, &indexes, ns, clustered)?;
+        let snapshots = executor.explain_sorted(tx, &indexes, ns, clustered, Some(1))?;
         let mut effects = Effects::default();
         let mut failure = None;
         let mut final_stats = Stats::default();

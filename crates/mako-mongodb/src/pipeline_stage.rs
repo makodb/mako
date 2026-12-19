@@ -87,9 +87,20 @@ impl Transform {
             "$set" | "$addFields" | "$project" => {
                 let document = operand.as_document().ok_or_else(|| {
                     if name == "$project" {
-                        Error::new(15969, "Location15969", "$project needs an object")
+                        Error::new(
+                            15969,
+                            "Location15969",
+                            "$project specification must be an object",
+                        )
                     } else {
-                        Error::new(40272, "Location40272", "added fields must be an object")
+                        Error::new(
+                            40272,
+                            "Location40272",
+                            format!(
+                                "{name} specification stage must be an object, got {}",
+                                crate::command::bson_type_name(operand)
+                            ),
+                        )
                     }
                 })?;
                 Self::Project(

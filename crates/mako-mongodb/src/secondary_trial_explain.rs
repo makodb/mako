@@ -147,14 +147,17 @@ impl Executor {
     }
 }
 
-/// A write with a sort requests just one document. Retain the input
-/// counters separately from the LIMIT or blocking sort above each scan.
+/// Keep the scan counters separate from the number of rows produced by
+/// the LIMIT or blocking sort above it, including partial trial results.
 pub(crate) struct SortedTrial {
     pub index: usize,
     pub stats: Stats,
     pub score: f64,
     pub blocking: bool,
     pub loading: bool,
+    pub returned: u64,
+    pub sorted: u64,
+    pub exhausted: bool,
 }
 
 impl Candidate {
@@ -181,11 +184,12 @@ impl Executor {
         indexes: &[Index],
         ns: (&str, &str),
         clustered: bool,
+        limit: Option<usize>,
     ) -> Result<Vec<SortedTrial>> {
         self.set_cache(None);
         self.configure_sorted(indexes, ns, clustered);
         let refs: Vec<_> = indexes.iter().collect();
-        let best = self.prepare_choice(tx, &refs, ns.0, ns.1, 0, Some(1))?;
+        let best = self.prepare_choice(tx, &refs, ns.0, ns.1, 0, limit)?;
         let mut snapshots: Vec<_> = self
             .candidates
             .iter()
@@ -195,6 +199,9 @@ impl Executor {
                 score: c.score(),
                 blocking: c.sort.is_some(),
                 loading: c.sort.is_some() && !c.exhausted() && c.results.is_empty(),
+                returned: c.results.len() as u64,
+                sorted: c.sort.as_ref().map_or(0, |sort| sort.returned),
+                exhausted: c.exhausted(),
             })
             .collect();
         snapshots.swap(0, best);

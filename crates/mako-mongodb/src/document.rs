@@ -1171,6 +1171,7 @@ impl Context {
                 Err(error) => return error.response(),
             },
         };
+        let original_command = command;
         let command = prepared_command
             .as_ref()
             .filter(|_| name != "distinct")
@@ -1229,7 +1230,13 @@ impl Context {
                 };
                 return Ok(doc! { "ok": 1.0, "help": help });
             }
-            self.dispatch(command, name, raw)
+            let mut result = self.dispatch(command, name, raw)?;
+            if name == "aggregate" && result.contains_key("explainVersion") {
+                // The echoed command contains even those null metadata
+                // fields that the operation's IDL parser ignores.
+                result.insert("command", original_command);
+            }
+            Ok(result)
         })
         .unwrap_or_else(|error| error.response())
     }
@@ -1300,7 +1307,7 @@ impl Context {
             "filemd5" => {
                 crate::filemd5::execute(&self.engine.store, &mut self.worker, command, raw)
             }
-            "aggregate" => self.aggregate(command, raw),
+            "aggregate" => self.aggregate(command, raw, None),
             "getMore" => self.get_more(command, raw),
             "killCursors" => self.kill_cursors(command),
             "delete" => self.delete(command),
@@ -2056,7 +2063,12 @@ impl Context {
         }
     }
 
-    fn aggregate(&mut self, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
+    fn aggregate(
+        &mut self,
+        command: &Document,
+        raw: Option<&[u8]>,
+        outer: Option<&crate::explain::Request>,
+    ) -> Result<Document> {
         crate::ddl_request::read_fields(
             command,
             "aggregate",
@@ -2082,12 +2094,21 @@ impl Context {
             Some(value) if crate::compare::rank(value) == 10 => {
                 if crate::compare::compare(value, &Bson::Int32(1))? != std::cmp::Ordering::Equal {
                     return Err(Error::bad_value(
-                        "aggregate requires a collection name or 1",
+                        "Invalid command format: the 'aggregate' field must specify a collection name or 1",
                     ));
                 }
                 None
             }
-            _ => return Err(type_error("aggregate", "collection name")),
+            value => {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!(
+                        "collection name has invalid type {}",
+                        command::bson_type_name(value.unwrap_or(&Bson::Null))
+                    ),
+                ))
+            }
         };
         let empty = Document::new();
         let mut values = None;
@@ -2108,11 +2129,32 @@ impl Context {
                         Error::new(14, "TypeMismatch", "A pipeline must be an array of objects")
                     })?;
                     if stages.iter().any(|value| value.as_document().is_none()) {
-                        return Err(type_error("pipeline stage", "object"));
+                        return Err(Error::new(
+                            14,
+                            "TypeMismatch",
+                            "Each element of the 'pipeline' array must be an object",
+                        ));
                     }
                     values = Some(stages);
                 }
-                Some("explain") | Some("allowDiskUse") => {
+                Some("explain") if command.get_bool("apiStrict") == Ok(true) => {
+                    return Err(Error::new(
+                        323,
+                        "APIStrictError",
+                        "BSON field 'aggregate.explain' is not allowed with apiStrict:true.",
+                    ));
+                }
+                Some("allowDiskUse") if !matches!(value, Bson::Boolean(_)) => {
+                    return Err(Error::new(
+                        14,
+                        "TypeMismatch",
+                        format!(
+                            "Field 'allowDiskUse' should be a boolean value, but found: {}",
+                            command::bson_type_name(value)
+                        ),
+                    ));
+                }
+                Some("explain") => {
                     if !matches!(value, Bson::Boolean(_)) {
                         return Err(type_error(field, "boolean"));
                     }
@@ -2147,8 +2189,23 @@ impl Context {
                     variables = match value {
                         Bson::Document(spec) => spec,
                         Bson::Null | Bson::Undefined => &empty,
-                        _ => return Err(type_error(field, "object")),
+                        _ => {
+                            return Err(crate::ddl_request::wrong_type(
+                                "aggregate.let",
+                                value,
+                                "object",
+                            ))
+                        }
                     };
+                }
+                Some("readConcern")
+                    if !matches!(value, Bson::Document(_) | Bson::Null | Bson::Undefined) =>
+                {
+                    return Err(crate::ddl_request::wrong_type(
+                        "aggregate.readConcern",
+                        value,
+                        "object",
+                    ));
                 }
                 Some("writeConcern")
                     if !matches!(value, Bson::Document(_) | Bson::Null | Bson::Undefined) =>
@@ -2163,9 +2220,13 @@ impl Context {
                 _ => (),
             }
         }
-        let values =
-            values.ok_or_else(|| Error::new(40414, "IDLFailedToParse", "pipeline is required"))?;
-        let deadline = crate::read_metadata::deadline(command)?;
+        let values = values.ok_or_else(|| crate::ddl_request::missing("aggregate.pipeline"))?;
+        // Nested IDL fields still get type and range checks, but the
+        // explain envelope owns the actual execution deadline.
+        let deadline = match outer {
+            Some(request) => request.deadline,
+            None => crate::read_metadata::deadline(command)?,
+        };
         crate::session::validate(command)?;
         let operation_source = values.iter().any(|stage| {
             stage
@@ -2177,24 +2238,47 @@ impl Context {
                 doc! {"help":"help for: aggregate Runs the aggregation command. See http://dochub.mongodb.org/core/aggregation for more details.","ok":1.0},
             );
         }
-        if command.get_bool("explain").unwrap_or(false) {
-            return Err(Error::unsupported("aggregation explain is not implemented"));
+        if outer.is_some() && command.contains_key("explain") {
+            return Err(Error::new(
+                9,
+                "FailedToParse",
+                "The 'explain' option is illegal when a explain verbosity is also provided",
+            ));
         }
+        let inline = (command.get_bool("explain") == Ok(true)).then(|| crate::explain::Request {
+            command: command.clone(),
+            metadata: Document::new(),
+            verbosity: crate::explain::Verbosity::QueryPlanner,
+            help: false,
+            deadline,
+        });
+        let explain = outer.or(inline.as_ref());
         let batch_size = match batch_size {
             Some(value) => value,
             None if command.contains_key("explain") => 101,
-            None => {
-                return Err(Error::new(
-                    9,
-                    "FailedToParse",
-                    "aggregate requires a cursor option",
-                ))
-            }
+            None => return Err(Error::new(
+                9,
+                "FailedToParse",
+                "The 'cursor' option is required, except for aggregate with the explain argument",
+            )),
         };
         // Namespace errors take precedence over the preliminary stage parse,
         // even for sources that normally require a database aggregation.
+        if explain.is_some() && command.contains_key("writeConcern") {
+            return Err(Error::new(
+                9,
+                "FailedToParse",
+                "Aggregation explain does not support the'writeConcern' option",
+            ));
+        }
         if let Some(name) = collection {
             crate::collection_stats::validate_namespace(database, name)?;
+        } else if values.is_empty() {
+            return Err(Error::new(
+                73,
+                "InvalidNamespace",
+                "{aggregate: 1} is not valid for an empty pipeline.",
+            ));
         }
         crate::pipeline_stage::validate_envelope(values)?;
         let writes_output = values.iter().any(|stage| {
@@ -2207,7 +2291,7 @@ impl Context {
                 "output after $currentOp is not implemented",
             ));
         }
-        if !operation_source {
+        if !operation_source && outer.is_none() {
             if let Some(stage) = crate::deployment_stage::concern(values) {
                 crate::read_metadata::stage_concern(command, raw, stage)?;
             } else {
@@ -2317,6 +2401,31 @@ impl Context {
         let allow_disk = command
             .get_bool("allowDiskUse")
             .unwrap_or_else(|_| self.engine.parameters.allow_disk());
+        if let Some(request) = explain {
+            let name = collection.ok_or_else(|| {
+                Error::unsupported("explain for a collectionless pipeline is not implemented")
+            })?;
+            if operation_options.is_some() {
+                return Err(Error::unsupported(
+                    "explain for this aggregation stage is not implemented",
+                ));
+            }
+            return self.engine.store.read_transaction(&mut self.worker, |tx| {
+                let (source, mut expanded) = tx.resolve_view(database, name)?;
+                tx.check_view_references(database, values)?;
+                let _physical = if source != name {
+                    Some(tx.source_ordering(database, &source)?.enter())
+                } else {
+                    None
+                };
+                expanded.extend_from_slice(values);
+                let mut pipeline =
+                    crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
+                pipeline.set_api_strict(context.api_strict());
+                let terminal = output.as_ref().map(|sink| sink.explain()).transpose()?;
+                pipeline.explain(tx, (database, &source), &hint, request, terminal)
+            });
+        }
         if let Some(options) = operation_options {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
@@ -3684,15 +3793,21 @@ fn boolean(
 
 pub(crate) fn cursor_batch_size(options: &Document, default: usize) -> Result<usize> {
     let mut batch_size = default;
-    for field in options.keys() {
+    for (field, value) in options {
         if field != "batchSize" {
-            return Err(Error::new(
-                40415,
-                "IDLUnknownField",
-                "unknown cursor option",
-            ));
+            return Err(crate::ddl_request::unknown("cursor", field));
         }
-        batch_size = find_count(options, field, default)?;
+        if matches!(value, Bson::Null | Bson::Undefined) {
+            continue;
+        }
+        let count = crate::key::numeric_i64(value)?.ok_or_else(|| {
+            crate::ddl_request::wrong_types("cursor.batchSize", value, "double, decimal, long, int")
+        })?;
+        batch_size = usize::try_from(count).map_err(|_| {
+            Error::bad_value(format!(
+                "BSON field 'batchSize' value must be >= 0, actual value '{count}'"
+            ))
+        })?;
     }
     Ok(batch_size)
 }

@@ -20,6 +20,8 @@ mod cardinality;
 mod densify;
 #[path = "aggregate_diagnostic.rs"]
 mod diagnostic;
+#[path = "aggregate_explain.rs"]
+mod explain;
 #[path = "aggregate_external.rs"]
 mod external;
 #[path = "aggregate_facet.rs"]
@@ -99,6 +101,9 @@ pub(crate) struct Pipeline {
     group_replay: bool,
     native_source_expressions: bool,
     classic_group_input: Option<usize>,
+    // For explain, count each row arriving at the next stage. This also
+    // accounts for rows returned by a blocking stage or an unwind.
+    explain_rows: Option<Box<[i64]>>,
 }
 
 enum Stage {
@@ -311,8 +316,22 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                 continue;
             }
         }
+        // A skip can always commute with a transform. A limit crosses
+        // projections when extracted into the initial query, and otherwise
+        // stays after them (for example, after an unwind).
         if matches!(&stages[index], Stage::Transform(_))
-            && matches!(&stages[index + 1], Stage::Skip(_) | Stage::Limit(_))
+            && (matches!(&stages[index + 1], Stage::Skip(_))
+                || (matches!(&stages[index + 1], Stage::Limit(_))
+                    && stages[..index].iter().all(|s| {
+                        matches!(
+                            s,
+                            Stage::Match(_)
+                                | Stage::Transform(_)
+                                | Stage::Skip(_)
+                                | Stage::Limit(_)
+                                | Stage::Sort(_)
+                        )
+                    })))
         {
             stages.swap(index, index + 1);
             correlated.swap(index, index + 1);
@@ -631,7 +650,11 @@ impl Pipeline {
                 Some("$unwind") => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 Some("$match") => {
                     let document = operand.as_document().ok_or_else(|| {
-                        Error::new(15959, "Location15959", "$match needs an object")
+                        Error::new(
+                            15959,
+                            "Location15959",
+                            "the match filter must be an expression in an object",
+                        )
                     })?;
                     let query = if context.text_score() {
                         Query::parse_unoptimized(document, &context.clone().with_text_score(false))?
@@ -1227,6 +1250,7 @@ impl Pipeline {
             group_replay,
             native_source_expressions: group_replay || native_count,
             classic_group_input,
+            explain_rows: None,
         };
         if replaying {
             pipeline.close_source(0);
@@ -1376,6 +1400,9 @@ impl Pipeline {
         mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
     ) -> Result<Option<Value>> {
         for (index, stage) in self.stages.iter_mut().enumerate().take(end).skip(start) {
+            if let Some(rows) = &mut self.explain_rows {
+                rows[index] += 1;
+            }
             if self.classic_group_input == Some(index) {
                 value = value.classic_group_copy()?;
             }
@@ -1479,6 +1506,9 @@ impl Pipeline {
                     return Ok(None);
                 }
             }
+        }
+        if let Some(rows) = &mut self.explain_rows {
+            rows[end] += 1;
         }
         Ok(Some(value))
     }

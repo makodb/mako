@@ -1,0 +1,441 @@
+//! Explain the same optimized source prefix that feeds the aggregation
+//! pipeline. Both forms of the command run against a read transaction.
+use super::{secondary::Choice, sorting::Sorting, *};
+use crate::{
+    explain::{
+        read::{number, stage, Source, Stats},
+        Execution, Request, Response, Verbosity,
+    },
+    index_bounds::Bounds,
+    projection::Projection,
+};
+use bson::doc;
+use std::time::Instant;
+
+#[path = "aggregate_explain_stages.rs"]
+mod stages;
+#[path = "aggregate_explain_trial.rs"]
+mod trial;
+
+enum Access {
+    Empty,
+    Express { clustered: bool },
+    Scan,
+}
+
+struct Project {
+    projection: Projection,
+    spec: Document,
+    kind: &'static str,
+    before_sort: bool,
+}
+
+struct Plan {
+    access: Access,
+    source: Source,
+    query: Query,
+    projection: Option<Project>,
+    skip: u64,
+    skip_keys: u64,
+    limit: Option<u64>,
+    sort: Option<Box<Sorting>>,
+}
+
+#[derive(Default)]
+struct Metrics {
+    read: Stats,
+    trial_eof: Option<bool>,
+    failed: bool,
+    sorted: u64,
+    bytes: u64,
+    spills: i64,
+    spilled_bytes: i64,
+    returned: u64,
+}
+
+impl Pipeline {
+    pub fn explain(
+        mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        hint: &Hint,
+        request: &Request,
+        terminal: Option<Document>,
+    ) -> Result<Document> {
+        let started = Instant::now();
+        let (db, name) = ns;
+        let exists = tx.collection_scan_identity(db, name)?.is_some();
+        if self.search.is_some() || self.source_prefix.is_some() {
+            return Err(Error::unsupported(
+                "explain for this aggregation source is not implemented",
+            ));
+        }
+        // The clustered executor can replace a predicate with its physical
+        // record limits. Keep the logical filter for the planner response.
+        let mut query = match self.stages.first() {
+            Some(Stage::Match(q)) if self.source_end != 0 => q.clone(),
+            _ => Query::parse(&Document::new())?,
+        };
+        query.normalize_explain_point();
+        let mut choice = self
+            .choose_scan(tx, db, name, hint, exists)
+            .map_err(|error| {
+                error.with_plan_context(|attempted| {
+                    self.hint_diagnostic(Some(tx), attempted, db, name)
+                })
+            })?;
+        let residual = self.source_end < self.stages.len() || terminal.is_some();
+        let filtered = choice.filtered;
+        let clustered = tx.record_layout(db, name)?.1;
+        if let Some(competition) = choice.competition.take() {
+            if residual {
+                return Err(Error::unsupported(
+                    "explain for residual stages after a competing sort",
+                ));
+            }
+            return self.explain_trial(tx, ns, query, competition, request, started);
+        }
+        let parsed = query.explain_secondary_parsed()?;
+        let mut plan = self.explain_prefix(query, choice, exists, clustered)?;
+        let mut reply = Response::plan(
+            request,
+            ns,
+            Some(parsed),
+            filtered,
+            started,
+            plan.render(None),
+        );
+        if residual {
+            return self.explain_stages(tx, ns, request, plan, reply, terminal);
+        }
+        reply.optimized_pipeline();
+        if request.verbosity != Verbosity::QueryPlanner {
+            let mut metrics = Metrics::default();
+            let failure = plan.run(tx, ns, &mut metrics, |_| Ok(())).err();
+            if failure.is_some() {
+                metrics.failed = true;
+                metrics.read.stopped = true;
+            }
+            reply.execution(
+                &metrics.read,
+                metrics.returned,
+                plan.render(Some(&metrics)),
+                failure,
+            );
+        }
+        Ok(reply.finish())
+    }
+
+    fn explain_prefix(
+        &mut self,
+        mut query: Query,
+        choice: Choice,
+        exists: bool,
+        clustered: bool,
+    ) -> Result<Plan> {
+        let mut projection = self.source_projection.as_deref().cloned();
+        let (skip, end) = self.source_cardinality();
+        let mut sort = None;
+        let direction = self.source_sort.and_then(|i| self.identifier_direction(i));
+        for stage in &mut self.stages[..self.source_end] {
+            match stage {
+                Stage::Transform(transform) => {
+                    if let Transform::Project(p) = transform.as_ref() {
+                        projection = Some(p.clone());
+                    }
+                }
+                Stage::Sort(_) => {
+                    let Stage::Sort(s) = std::mem::replace(stage, Stage::Skip(0)) else {
+                        unreachable!()
+                    };
+                    sort = Some(s);
+                }
+                _ => (),
+            }
+        }
+        let empty = !exists || query.trivially_false();
+        let express = !choice.explicit
+            && !choice.filtered
+            && skip == 0
+            && (query.literal_id || (!clustered && projection.is_none() && sort.is_none()))
+            && query.fast_point_id().is_some();
+        let mut ordered = false;
+        let access;
+        let mut source = if empty {
+            access = Access::Empty;
+            Source::eof()
+        } else if express {
+            access = Access::Express { clustered };
+            ordered = true;
+            Source::point(query.fast_point_id().unwrap())
+        } else {
+            access = Access::Scan;
+            if let Some(index) = choice.index {
+                query.prepare_secondary_expression_constants(&index)?;
+                Source::secondary(&query, index, false)?
+            } else if clustered {
+                let parsed = query.explain_document()?;
+                if query.needs_record_comparison() {
+                    query.bind_record_comparisons()?;
+                }
+                let reverse = direction.unwrap_or_else(|| self.source_order.reverse());
+                ordered = direction.is_some()
+                    && sort
+                        .as_ref()
+                        .is_some_and(|s| s.identifier_direction() == Some(reverse));
+                Source::documents(&query, &parsed, reverse, true)?
+            } else if self.source_order.identifier() || direction.is_some() {
+                let bounds = self
+                    .source_bounds
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_else(Bounds::all);
+                ordered = direction.is_some() && bounds.is_point();
+                Source::identifier(&query, bounds, false)?
+            } else {
+                Source::documents(
+                    &query,
+                    &query.explain_document()?,
+                    self.source_order.reverse(),
+                    false,
+                )?
+            }
+        };
+        if let Some(pattern) = sort.as_ref().and_then(|s| s.index_pattern()) {
+            ordered = ordered || source.order_index(&query, pattern)?;
+        }
+        if ordered || empty {
+            sort = None;
+        }
+        let projection = if let Some(projection) = projection {
+            let mut spec = projection.explain_pipeline()?;
+            let simple = projection.explain_simple();
+            let kind = if sort.is_none()
+                && simple
+                && projection.inclusion()
+                && source.cover(&spec, self.source_end < self.stages.len())
+            {
+                "PROJECTION_COVERED"
+            } else if simple {
+                "PROJECTION_SIMPLE"
+            } else {
+                "PROJECTION_DEFAULT"
+            };
+            if self.source_projection.is_some() {
+                spec = projection
+                    .cache_fields()
+                    .into_iter()
+                    .map(|name| (name, Bson::Int32(1)))
+                    .collect();
+                if !spec.contains_key("_id") {
+                    spec.insert("_id", 0);
+                }
+            }
+            let before_sort = end.is_none()
+                && sort
+                    .as_ref()
+                    .and_then(|s| s.index_pattern())
+                    .is_some_and(|s| projection.can_project_before_sort(&s.fields));
+            Some(Project {
+                projection,
+                spec,
+                kind,
+                before_sort,
+            })
+        } else {
+            None
+        };
+        let skip_keys = if sort.is_none() && source.can_skip_keys() {
+            skip
+        } else {
+            0
+        };
+        let limit = if sort.is_some() {
+            None
+        } else {
+            end.map(|n| n - skip)
+        };
+        Ok(Plan {
+            access,
+            source,
+            query,
+            projection,
+            skip,
+            skip_keys,
+            limit,
+            sort,
+        })
+    }
+}
+
+impl Plan {
+    fn run(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        metrics: &mut Metrics,
+        mut output: impl FnMut(Option<Value>) -> Result<()>,
+    ) -> Result<()> {
+        if self.limit == Some(0) && !matches!(self.access, Access::Empty) {
+            metrics.read.stopped = true;
+            return Ok(());
+        }
+        let trace = Execution::new();
+        let mut skip = self.skip - self.skip_keys;
+        let project = |row: Value| match &self.projection {
+            Some(p) => p.projection.apply_pipeline(&row),
+            None => Ok(row),
+        };
+        let before = self.projection.as_ref().is_some_and(|p| p.before_sort);
+        let mut deliver = |row: Option<Value>| -> Result<bool> {
+            if skip > 0 {
+                skip -= 1;
+                return Ok(true);
+            }
+            output(if before {
+                row
+            } else {
+                row.map(project).transpose()?
+            })?;
+            metrics.returned += 1;
+            Ok(self.limit != Some(metrics.returned))
+        };
+        self.source.visit_from(
+            tx,
+            ns,
+            &self.query,
+            &mut metrics.read,
+            self.skip_keys,
+            |doc| {
+                let value = doc.map(Value::from_document).transpose()?;
+                if let Some(sort) = &mut self.sort {
+                    let row = value.expect("a blocking sort fetches its input");
+                    let row = if before { project(row)? } else { row };
+                    metrics.bytes = metrics.bytes.saturating_add(row.memory() as u64);
+                    sort.push(row)?;
+                    Ok(true)
+                } else {
+                    deliver(value)
+                }
+            },
+        )?;
+        if let Some(sort) = &mut self.sort {
+            sort.finish()?;
+            while let Some(row) = sort.next()? {
+                metrics.sorted += 1;
+                if !deliver(Some(row))? {
+                    break;
+                }
+            }
+            metrics.spills = trace.counters().sort_spills;
+            metrics.spilled_bytes = trace.counters().sort_spilled_bytes;
+        }
+        if matches!(self.access, Access::Express { clustered: true }) {
+            metrics.read.keys = 0;
+        }
+        Ok(())
+    }
+
+    fn render(&self, metrics: Option<&Metrics>) -> Document {
+        let empty = Metrics::default();
+        let m = metrics.unwrap_or(&empty);
+        let s = &m.read;
+        let stats = metrics.map(|m| &m.read);
+        let mut root = doc! {"isCached":false};
+        match self.access {
+            Access::Empty => {
+                root.extend(self.source.render(stats));
+                return root;
+            }
+            Access::Express { clustered } => {
+                if clustered {
+                    root.insert("stage", "EXPRESS_CLUSTERED_IXSCAN");
+                } else {
+                    root.extend(doc!{"stage":"EXPRESS_IXSCAN","keyPattern":"{ _id: 1 }","indexName":"_id_"});
+                }
+                if metrics.is_some() {
+                    root.extend(doc!{"keysExamined":number(s.keys),"docsExamined":number(s.docs),"nReturned":number(m.returned)});
+                }
+                return root;
+            }
+            Access::Scan => (),
+        }
+        let mut input = self.source.render(stats);
+        let cursor_eof = if self.sort.is_some() {
+            m.trial_eof.unwrap_or(!s.stopped)
+        } else {
+            !s.stopped
+        };
+        let node =
+            |kind, returned| stage(kind, &Document::new(), stats, s.works, returned, cursor_eof);
+        let project = |p: &Project, count, child: Document| {
+            let mut result = node(p.kind, count);
+            if m.failed {
+                result.remove("isEOF");
+                result.insert("failed", true);
+                result.insert("isEOF", 0);
+            }
+            result.insert("transformBy", p.spec.clone());
+            result.insert("inputStage", child);
+            result
+        };
+        if let Some(sort) = &self.sort {
+            if let Some(p) = self.projection.as_ref().filter(|p| p.before_sort) {
+                input = project(p, s.matched, input);
+            }
+            let mut sorted = stage(
+                "SORT",
+                &Document::new(),
+                stats,
+                s.works,
+                m.sorted,
+                m.trial_eof.unwrap_or(!s.stopped),
+            );
+            sorted.extend(doc!{"sortPattern":sort.diagnostic_pattern(),"memLimit":number(crate::sort::MEMORY_LIMIT as u64)});
+            if let Some(top) = sort.top {
+                sorted.insert("limitAmount", number(top));
+            }
+            sorted.insert("type", "simple");
+            if metrics.is_some() {
+                sorted.extend(
+                    doc! {"totalDataSizeSorted":number(m.bytes),"usedDisk":m.spills>0,
+                    "spills":number(m.spills as u64),"spilledDataStorageSize":m.spilled_bytes},
+                );
+            }
+            sorted.insert("inputStage", input);
+            input = sorted;
+        }
+        if self.skip > 0 {
+            let mut skip = node("SKIP", m.returned);
+            skip.insert("skipAmount", number(self.skip));
+            if self.skip_keys > 0 {
+                skip.insert(
+                    "inputStage",
+                    input.remove("inputStage").expect("skip below FETCH"),
+                );
+                input.insert("inputStage", skip);
+            } else {
+                skip.insert("inputStage", input);
+                input = skip;
+            }
+        }
+        if let Some(p) = self.projection.as_ref().filter(|p| !p.before_sort) {
+            input = project(p, m.returned, input);
+        }
+        if let Some(n) = self.limit {
+            let mut limit = stage(
+                "LIMIT",
+                &Document::new(),
+                stats,
+                s.works,
+                m.returned,
+                m.trial_eof.unwrap_or(true),
+            );
+            limit.insert("limitAmount", number(n));
+            limit.insert("inputStage", input);
+            input = limit;
+        }
+        root.extend(input);
+        root
+    }
+}

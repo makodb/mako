@@ -119,6 +119,10 @@ const EXPLAIN_WRITES: &str = "explain_writes.hex";
 const EXPLAIN_WRITE_SORTS: &str = "explain_write_sorts.hex";
 const WRITE_SELECTION: &str = "write_selection.hex";
 const EXPLAIN_WRITE_OPTIONS: &str = "explain_write_options.hex";
+const EXPLAIN_AGGREGATE: &str = "explain_aggregate.hex";
+const EXPLAIN_AGGREGATE_SORTS: &str = "explain_aggregate_sorts.hex";
+const EXPLAIN_AGGREGATE_STAGES: &str = "explain_aggregate_stages.hex";
+const EXPLAIN_AGGREGATE_OPTIONS: &str = "explain_aggregate_options.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -224,6 +228,10 @@ fn explain_result(reply: &Document) -> Document {
                 result.insert("allPlansExecution", Bson::Array(plans));
             }
         }
+    }
+    if let Ok(optimized) = planner.get_bool("optimizedPipeline") {
+        result.insert("optimizedPipeline", optimized);
+        result.insert("command", reply.get_document("command").unwrap().clone());
     }
     result
 }
@@ -412,6 +420,30 @@ fn observe(context: &mut Context, row: &Document) -> Document {
                 .is_ok_and(|expected| expected.contains_key("winningPlan"))
         {
             return explain_result(&reply);
+        }
+        if let (Ok(stages), Ok(command)) =
+            (reply.get_array("stages"), reply.get_document("command"))
+        {
+            if reply.get_str("explainVersion") == Ok("1") {
+                let normalized = stages
+                    .iter()
+                    .map(|v| {
+                        let mut stage = v.as_document().unwrap().clone();
+                        if let Ok(cursor) = stage.get_document_mut("$cursor") {
+                            *cursor = explain_result(cursor);
+                        }
+                        for field in [
+                            "executionTimeMillisEstimate",
+                            "totalDataSizeSortedBytesEstimate",
+                            "spilledDataStorageSize",
+                        ] {
+                            stage.remove(field);
+                        }
+                        Bson::Document(stage)
+                    })
+                    .collect::<Vec<_>>();
+                return bson::doc! {"stages":normalized,"command":command};
+            }
         }
         if let (Ok(name), Some(uuid)) = (command.get_str("validate"), reply.get("uuid")) {
             let list = context.execute(
@@ -734,34 +766,40 @@ fn session_listing_reference_on_mako() {
     });
 }
 
+#[path = "aggregation_replay_queue.rs"]
+mod replay_queue;
+
 #[test]
 #[ignore = "requires fixture paths supplied by scripts/test_mongodb.sh replay"]
 fn captured_files_in_memory() {
     use std::sync::Mutex;
     use std::thread;
     let paths = std::env::var_os("MAKO_MONGODB_REPLAY_FILES").expect("missing capture paths");
-    let mut traces: Vec<_> = std::env::split_paths(&paths).collect();
-    // Start large traces first. Each trace owns a fresh store and its
-    // commands still run in capture order on the same worker.
-    traces.sort_by_cached_key(|p| p.metadata().expect("missing trace").len());
+    let traces: Vec<_> = std::env::split_paths(&paths).collect();
+    let count = traces.len();
     let workers = std::env::var("MAKO_MONGODB_REPLAY_JOBS")
         .map(|s| s.parse::<usize>().expect("invalid replay job count"))
         .unwrap_or(4)
-        .min(thread::available_parallelism().map_or(1, usize::from))
-        .min(traces.len());
+        .min(thread::available_parallelism().map_or(1, usize::from));
+    let parts = replay_queue::schedule(traces, workers > 1);
+    let workers = workers.min(parts.len());
     assert!(workers > 0, "expected at least one replay worker");
-    println!("Replaying {} traces on {workers} workers", traces.len());
-    let pending = Mutex::new(traces);
+    println!(
+        "Replaying {count} traces in {} groups on {workers} workers",
+        parts.len()
+    );
+    let pending = Mutex::new(parts);
     thread::scope(|scope| {
         for i in 0..workers {
             thread::Builder::new()
                 .name(format!("replay-{i}"))
                 .stack_size(8 * 1024 * 1024)
                 .spawn_scoped(scope, || loop {
-                    let Some(path) = pending.lock().unwrap().pop() else {
+                    let Some(part) = pending.lock().unwrap().pop() else {
                         break;
                     };
-                    let fixture = std::fs::read_to_string(&path).unwrap();
+                    let fixture = part.read();
+                    let path = part.path;
                     let count = fixture.lines().count();
                     assert!(count > 0, "empty capture: {}", path.display());
                     println!("Replaying {count} cases from {}", path.display());
@@ -864,6 +902,74 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_aggregate_options_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_AGGREGATE_OPTIONS, 1484));
+}
+
+#[test]
+fn explain_aggregate_options_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_AGGREGATE_OPTIONS,
+            1484,
+        );
+    });
+}
+
+#[test]
+fn explain_aggregate_stages_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_AGGREGATE_STAGES, 1147));
+}
+
+#[test]
+fn explain_aggregate_stages_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_AGGREGATE_STAGES,
+            1147,
+        );
+    });
+}
+
+#[test]
+fn explain_aggregate_sorts_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_AGGREGATE_SORTS, 2520));
+}
+
+#[test]
+fn explain_aggregate_sorts_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_AGGREGATE_SORTS,
+            2520,
+        );
+    });
+}
+
+#[test]
+fn explain_aggregate_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_AGGREGATE, 2988));
+}
+
+#[test]
+fn explain_aggregate_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_AGGREGATE,
+            2988,
+        );
     });
 }
 

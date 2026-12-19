@@ -19,6 +19,16 @@ pub(super) struct Target {
 }
 
 impl Target {
+    // The explain path only receives this description. The destination
+    // handle and its publication methods stay outside the read executor.
+    pub(super) fn explain(&self) -> Result<Document> {
+        if let Some(merge) = &self.merge {
+            merge.explain(&self.database, &self.collection)
+        } else {
+            Ok(bson::doc! {"$out":{"coll":&self.collection,"db":&self.database}})
+        }
+    }
+
     pub(super) fn validate(
         &self,
         store: &crate::storage::Store,

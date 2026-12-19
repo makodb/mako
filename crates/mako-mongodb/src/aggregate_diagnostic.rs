@@ -9,6 +9,31 @@ use bson::FieldPath;
 use bson::{Bson, Document};
 
 impl Pipeline {
+    pub(super) fn source_cardinality(&self) -> (u64, Option<u64>) {
+        let mut skip = 0u64;
+        let mut end: Option<u64> = None;
+        for stage in &self.stages[..self.source_end] {
+            match stage {
+                Stage::Skip(count) => skip = skip.saturating_add(*count),
+                Stage::Limit(count) => {
+                    let limit = skip.saturating_add(*count);
+                    end = Some(end.map_or(limit, |old| old.min(limit)));
+                }
+                Stage::Sort(sort) => {
+                    if let Some(count) = sort.top {
+                        let limit = skip.saturating_add(count);
+                        end = Some(end.map_or(limit, |old| old.min(limit)));
+                    }
+                }
+                _ => (),
+            }
+        }
+        if let Some(end) = end {
+            skip = skip.min(end);
+        }
+        (skip, end)
+    }
+
     pub fn hint_diagnostic(
         &mut self,
         tx: Option<&mut crate::storage::DocumentTransaction<'_>>,
@@ -34,27 +59,7 @@ impl Pipeline {
                     })
                     .collect::<Document>()
             });
-        let mut skip = 0u64;
-        let mut end: Option<u64> = None;
-        for stage in &self.stages[..self.source_end] {
-            match stage {
-                Stage::Skip(count) => skip = skip.saturating_add(*count),
-                Stage::Limit(count) => {
-                    let limit = skip.saturating_add(*count);
-                    end = Some(end.map_or(limit, |old| old.min(limit)));
-                }
-                Stage::Sort(sort) => {
-                    if let Some(count) = sort.top {
-                        let limit = skip.saturating_add(count);
-                        end = Some(end.map_or(limit, |old| old.min(limit)));
-                    }
-                }
-                _ => (),
-            }
-        }
-        if let Some(end) = end {
-            skip = skip.min(end);
-        }
+        let (skip, end) = self.source_cardinality();
         let dependency_projection = if self.source_projection.is_some() {
             let mut dependencies = crate::expression::Dependencies::default();
             super::plan::residual_dependencies(

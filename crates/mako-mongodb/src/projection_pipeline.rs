@@ -29,6 +29,14 @@ impl Projection {
         self.include
     }
 
+    /// Computed top-level fields hide their original value from later
+    /// stages. A dotted assignment still depends on its parent structure.
+    pub(crate) fn assigned_fields(&self) -> impl Iterator<Item = &bson::FieldName> {
+        self.root.children.iter().filter_map(|(name, node)| {
+            matches!(&node.action, Some(Action::Computed(_))).then_some(name)
+        })
+    }
+
     pub(crate) fn pipeline_project(&self) -> bool {
         // A $set/$addFields tree consists entirely of computed leaves.
         fn excludes(node: &Node) -> bool {
@@ -121,7 +129,7 @@ impl Projection {
         if !add_fields && document.is_empty() {
             return Err(projection_error!(
                 51272,
-                "$project needs at least one field"
+                "projection specification must have at least one field"
             ));
         }
         let mut parser = Parser {
@@ -298,7 +306,10 @@ impl Parser {
                 (1, Some(false)) => {
                     return Err(projection_error!(
                         31253,
-                        "cannot include a field in an exclusion projection"
+                        format!(
+                            "Cannot do inclusion on field {} in exclusion projection",
+                            path.join_names(".")
+                        )
                     ))
                 }
                 (2, Some(false)) => {

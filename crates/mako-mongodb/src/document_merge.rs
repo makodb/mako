@@ -314,6 +314,44 @@ impl Merge {
         self.on.len() == 1 && self.on.contains("_id")
     }
 
+    pub(super) fn explain(&self, db: &str, name: &str) -> Result<Document> {
+        let on = if self.on.len() == 1 {
+            Bson::String(self.on.first().unwrap().clone())
+        } else {
+            Bson::Array(self.on.iter().cloned().map(Bson::String).collect())
+        };
+        let mut spec = bson::doc! {"into":{"db":db,"coll":name},"on":on};
+        let matched = match &self.matched {
+            Matched::Merge => Bson::from("merge"),
+            Matched::Replace => Bson::from("replace"),
+            Matched::Keep => Bson::from("keepExisting"),
+            Matched::Fail => Bson::from("fail"),
+            Matched::Pipeline(values) => {
+                let mut vars = Document::new();
+                for (key, expr) in &self.bindings {
+                    vars.insert(
+                        key,
+                        expr.serialize_for_plan()?
+                            .materialize(crate::expression::MAX_RESULT_BYTES)?,
+                    );
+                }
+                vars.insert("new", "$$ROOT");
+                spec.insert("let", vars);
+                Bson::Array(values.clone())
+            }
+        };
+        spec.insert("whenMatched", matched);
+        spec.insert(
+            "whenNotMatched",
+            match self.unmatched {
+                Unmatched::Insert => "insert",
+                Unmatched::Discard => "discard",
+                Unmatched::Fail => "fail",
+            },
+        );
+        Ok(bson::doc! {"$merge":spec})
+    }
+
     pub(super) fn validate(
         &self,
         tx: &mut DocumentTransaction<'_>,

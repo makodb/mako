@@ -84,7 +84,7 @@
       "gaps": [
         "remaining pipeline stages and expression execution, optimizer rewrites and index-backed plans",
         "remaining collectionless source options, remaining view options, time series, remaining collation interactions and full namespace validation",
-        "explain, replicated concerns, validation bypass outside $out and $merge and remaining command options",
+        "replicated concerns, validation bypass outside $out and $merge and remaining command options",
         "sessions, transactions, authorization, cancellation, distributed execution and full resource audit",
         "remaining source cache layouts, deprecated BSON memory accounting and plan-specific cursor behavior",
         "remaining per-operator index tightness, general Boolean/common predicate rewrites including hoisted shared type filters, multiple OR choices, covered/blocking-sort candidates, remaining canonical query/cache keys, aggregation dependency rewrites, cache API commands and remaining trial semantics and full range-plan concurrency/resource audit",
@@ -111,7 +111,9 @@
         "Clustered natural scans, named hints and secondary ties are covered. Mixed index competition, bound selection, oversized keys under concurrent writes and cursor invalidation need more testing.",
         "Clustered record metadata includes binary RecordIds. Remaining work includes noncanonical numeric encodings, very deep values, all payload limits and concurrent cursor invalidation.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
-        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
+        "Aggregate explain covers optimized scans, sorted trials and selected remaining stages. Open work includes group and join plans, views, collectionless and diagnostic sources, specialized indexes, metadata, late errors and exact stage, memory and spill counters.",
+        "Working coverage includes strict API rejection of the inline field and successful strict outer explain. Complete duplicate field, concern, session, namespace, collation, cache, resource and interruption audits remain open."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -745,7 +747,26 @@
         "crates/mako-mongodb/src/distinct_scan.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
         "tests/mongodb/clustered_bounds_cases.py",
-        "tests/mongodb/text_explain_cases.py"
+        "tests/mongodb/text_explain_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_sorts.hex",
+        "tests/mongodb/explain_aggregate_sorts_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_options.hex",
+        "tests/mongodb/explain_aggregate_options_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -3255,11 +3276,35 @@
         "crates/mako-mongodb/src/find_modify_explain_sorted.rs",
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/explain_write_sorts.hex",
-        "tests/mongodb/explain_write_sorts_cases.py"
+        "tests/mongodb/explain_write_sorts_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/projection_serialization.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/secondary_sort_trial.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_sorts.hex",
+        "tests/mongodb/explain_aggregate_sorts_cases.py",
+        "tests/mongodb/aggregation_replay.py",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregate_unwind.rs",
+        "crates/mako-mongodb/src/document_out.rs",
+        "crates/mako-mongodb/src/document_merge.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/projection_pipeline.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_options.hex",
+        "tests/mongodb/explain_aggregate_options_cases.py"
       ],
       "gaps": [
         "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, trial plans and merge shapes beyond the verified hinted point-prefix products",
-        "Explain for aggregate and other commands",
+        "Explain for mapReduce and other remaining command forms",
         "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
         "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar, multikey and hinted merged secondary scans, security and distributed execution",
@@ -3271,7 +3316,9 @@
         "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, views and exact work counters still need testing.",
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
         "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
-        "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing."
+        "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
+        "Aggregate explain covers optimized scans, sorted trials and selected remaining stages. Open work includes group and join plans, views, collectionless and diagnostic sources, specialized indexes, metadata, late errors and exact stage, memory and spill counters.",
+        "Working coverage includes strict API rejection of the inline field and successful strict outer explain. Complete duplicate field, concern, session, namespace, collation, cache, resource and interruption audits remain open."
       ]
     },
     "filemd5": {
@@ -11370,7 +11417,10 @@
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/aggregate.rs",
-        "tests/mongodb/aggregate_source_cases.py"
+        "tests/mongodb/aggregate_source_cases.py",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ]
     },
     "$bucket": {
@@ -11834,7 +11884,10 @@
         "tests/mongodb/replace_diagnostic_cases.py",
         "tests/mongodb/facet_rotation_cases.py",
         "tests/mongodb/facet_driver.mjs",
-        "tests/mongodb/facet_provenance.json"
+        "tests/mongodb/facet_provenance.json",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs"
       ]
     },
     "$listCatalog": {
@@ -12070,7 +12123,10 @@
         "tests/mongodb/lookup_match_guard_cases.py",
         "tests/mongodb/query_constant_cases.py",
         "tests/mongodb/query_constant_optimizer_cases.py",
-        "tests/mongodb/lookup_match_provenance.json"
+        "tests/mongodb/lookup_match_provenance.json",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs"
       ]
     },
     "$merge": {
@@ -12092,7 +12148,10 @@
         "crates/mako-mongodb/src/map_reduce.rs",
         "crates/mako-mongodb/src/map_reduce/output.rs",
         "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
-        "tests/mongodb/collation_map_reduce_cases.py"
+        "tests/mongodb/collation_map_reduce_cases.py",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ],
       "gaps": [
         "An anonymous file holds the complete source before writes begin. Batch sizes, failures during the source read, partial progress, self-merges and large-job resource limits can differ.",
@@ -12121,7 +12180,10 @@
         "crates/mako-mongodb/src/map_reduce.rs",
         "crates/mako-mongodb/src/map_reduce/output.rs",
         "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
-        "tests/mongodb/collation_map_reduce_cases.py"
+        "tests/mongodb/collation_map_reduce_cases.py",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ],
       "gaps": [
         "An anonymous BSON snapshot holds the input. Replacing the target uses one native write transaction, with corresponding disk, memory and write contention limits.",
@@ -12184,7 +12246,10 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/aggregate_metadata.hex",
         "tests/mongodb/aggregate_metadata_cases.py",
-        "tests/mongodb/record_ids_driver.mjs"
+        "tests/mongodb/record_ids_driver.mjs",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs"
       ]
     },
     "$querySettings": {
@@ -12284,7 +12349,10 @@
         "tests/mongodb/replace_diagnostic_cases.py",
         "tests/mongodb/facet_rotation_cases.py",
         "tests/mongodb/facet_driver.mjs",
-        "tests/mongodb/facet_provenance.json"
+        "tests/mongodb/facet_provenance.json",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ]
     },
     "$replaceWith": {
@@ -12313,7 +12381,10 @@
         "tests/mongodb/replace_diagnostic_cases.py",
         "tests/mongodb/facet_rotation_cases.py",
         "tests/mongodb/facet_driver.mjs",
-        "tests/mongodb/facet_provenance.json"
+        "tests/mongodb/facet_provenance.json",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ]
     },
     "$sample": {
@@ -12324,7 +12395,10 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/sample.hex",
         "tests/mongodb/sample_cases.py",
-        "tests/mongodb/smoke.mjs"
+        "tests/mongodb/smoke.mjs",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ],
       "gaps": [
         "First-stage random cursor optimization, complete randVal propagation, optimizer rewrites and explain.",
@@ -12384,7 +12458,10 @@
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/aggregate.rs",
-        "tests/mongodb/aggregate_source_cases.py"
+        "tests/mongodb/aggregate_source_cases.py",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ]
     },
     "$setWindowFields": {
@@ -12484,7 +12561,10 @@
         "tests/mongodb/replace_diagnostic_cases.py",
         "tests/mongodb/facet_rotation_cases.py",
         "tests/mongodb/facet_driver.mjs",
-        "tests/mongodb/facet_provenance.json"
+        "tests/mongodb/facet_provenance.json",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs"
       ]
     },
     "$sort": {
@@ -12513,7 +12593,13 @@
         "tests/mongodb/lookup_cache_prefix_cases.py",
         "tests/mongodb/lookup_prefix_observations_provenance.json",
         "tests/mongodb/field_path_hint_cases.py",
-        "tests/mongodb/sort_by_count_provenance.json"
+        "tests/mongodb/sort_by_count_provenance.json",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs",
+        "tests/mongodb/explain_aggregate_sorts_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_sorts.hex",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs"
       ]
     },
     "$sortByCount": {
@@ -12587,7 +12673,10 @@
         "crates/mako-mongodb/src/projection_pipeline.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "crates/mako-mongodb/src/aggregate.rs",
-        "tests/mongodb/aggregate_source_cases.py"
+        "tests/mongodb/aggregate_source_cases.py",
+        "tests/mongodb/explain_aggregate_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate.hex",
+        "crates/mako-mongodb/src/aggregate_explain.rs"
       ]
     },
     "$unwind": {
@@ -12604,7 +12693,10 @@
         "tests/mongodb/aggregate_unwind_cases.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/field_path_hint_cases.py",
-        "tests/mongodb/sort_by_count_provenance.json"
+        "tests/mongodb/sort_by_count_provenance.json",
+        "tests/mongodb/explain_aggregate_stages_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
       ]
     },
     "$vectorSearch": {

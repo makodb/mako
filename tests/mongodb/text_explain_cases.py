@@ -53,7 +53,7 @@ def normalize(db, command, reply):
         execution = reply["executionStats"]
         assert isinstance(execution["executionTimeMillis"], int)
         if not execution["executionSuccess"]:
-            assert write and isinstance(execution["errorMessage"], str)
+            assert (write or "aggregate" in nested) and isinstance(execution["errorMessage"], str)
             for key in ("executionSuccess", "errorCode", "errorMessage", "failed"):
                 if key in execution:
                     normalized[key] = execution[key]

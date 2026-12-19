@@ -6,6 +6,13 @@ use crate::{
 };
 use bson::FieldPath;
 
+pub(super) struct Choice {
+    pub index: Option<Index>,
+    pub competition: Option<crate::secondary_scan::Competition>,
+    pub explicit: bool,
+    pub filtered: bool,
+}
+
 pub(super) struct Secondary {
     index: Index,
     scan: Option<Scan>,
@@ -365,6 +372,163 @@ impl Pipeline {
         if let Some(prefix) = &mut self.source_prefix {
             return prefix.resolve_hint(tx, database, collection, hint, exists);
         }
+        let Choice {
+            index,
+            competition,
+            explicit,
+            ..
+        } = self.choose_scan(tx, database, collection, hint, exists)?;
+        if index.is_none() && competition.is_none() {
+            return Ok(());
+        }
+        let query = match self.stages.first() {
+            Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
+            _ => Query::parse(&Document::new())?,
+        };
+        let sort = self
+            .source_sort
+            .and_then(|position| match &self.stages[position] {
+                Stage::Sort(sort) => sort.index_pattern(),
+                _ => unreachable!(),
+            });
+        let (output, cardinality) = self.trial_output();
+        let allow_disk = self
+            .source_sort
+            .is_none_or(|position| match &self.stages[position] {
+                Stage::Sort(sort) => sort.allows_disk(),
+                _ => unreachable!(),
+            });
+        if let Some(competition) = competition {
+            let (mut indexes, mut trial) = competition.trial(
+                &query,
+                sort.expect("competing sort"),
+                output,
+                cardinality,
+                allow_disk,
+            )?;
+            if self.group_replay {
+                trial.replay_after_selection();
+            }
+            let selected = trial.prepare_sorted(tx, &indexes, (database, collection), 0, None)?;
+            self.secondary_sorted = true;
+            self.secondary = Some(Secondary {
+                index: indexes.swap_remove(selected),
+                scan: None,
+                positions: Slots::new(1),
+                merge: None,
+                trial: Some(trial),
+                prefetch_count: matches!(
+                    self.stages.get(self.source_end),
+                    Some(Stage::Count { .. })
+                ),
+                count_cache: None,
+                sort_components: None,
+            });
+            return Ok(());
+        }
+        let index = index.expect("resolved secondary index");
+        let key = if !explicit
+            && (sort.is_some() && index.spec.contains_key("partialFilterExpression")
+                || query.secondary_read_trial_plans(&index)?.is_some()
+                || match sort {
+                    Some(sort) => {
+                        crate::secondary_sort_trial::fallback(&index, &query, sort)?.is_some()
+                    }
+                    None => false,
+                }) {
+            let key = match sort {
+                Some(sort) => crate::plan_cache::Key::sorted(
+                    &query,
+                    output.cache_fields(),
+                    sort,
+                    self.api_strict,
+                )?,
+                None => crate::plan_cache::Key::new(
+                    &query,
+                    output.cache_fields(),
+                    None,
+                    self.api_strict,
+                )?,
+            };
+            Some(key.with_secondary(&index))
+        } else {
+            None
+        };
+        let (mut source, ordered, residual) = Secondary::new(
+            index,
+            &query,
+            sort,
+            self.source_sort.is_none() || sort.is_some(),
+            !explicit,
+            allow_disk,
+            output,
+            cardinality,
+        )?;
+        if self.source_metadata.requested() {
+            source.sort_components = None;
+        }
+        if let Some(trial) = &mut source.trial {
+            trial.set_cache(key);
+        }
+        if let Some(query) = residual {
+            if let Some(Stage::Match(original)) = self.stages.first_mut() {
+                *original = query;
+            }
+        }
+        if self.group_replay {
+            if let Some(trial) = &mut source.trial {
+                trial.replay_after_selection();
+            }
+        }
+        source.prefetch_count = source.has_trial()
+            && matches!(self.stages.get(self.source_end), Some(Stage::Count { .. }));
+        self.secondary_sorted = ordered;
+        self.secondary = Some(source);
+        Ok(())
+    }
+
+    pub(super) fn trial_output(
+        &self,
+    ) -> (
+        crate::plan_trial::Output,
+        Vec<crate::plan_trial::Cardinality>,
+    ) {
+        use crate::plan_trial::{Cardinality, Output};
+        let mut cardinality = Vec::new();
+        let mut transform = None;
+        for stage in &self.stages[..self.source_end] {
+            match stage {
+                Stage::Skip(count) => cardinality.push(Cardinality::Skip(*count)),
+                Stage::Limit(count) => cardinality.push(Cardinality::Limit(*count)),
+                Stage::Sort(sort) => {
+                    if let Some(count) = sort.top {
+                        cardinality.push(Cardinality::Limit(count));
+                    }
+                }
+                Stage::Transform(value) => transform = Some(value.clone()),
+                _ => (),
+            }
+        }
+        let output = Output::Pipeline {
+            transform,
+            projection: self.source_projection.clone(),
+            empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
+            materialized: self.source_materialized,
+            metadata: self.source_metadata.clone(),
+        };
+        (output, cardinality)
+    }
+
+    // Explain stops after catalog resolution. Opening an ordinary executor
+    // can run a trial and update shared plan cache state.
+    pub(super) fn choose_scan(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        hint: &Hint,
+        exists: bool,
+    ) -> Result<Choice> {
         let query = match self.stages.first() {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,
@@ -549,7 +713,7 @@ impl Pipeline {
                     }
                 }
             }
-            return hint.validate_collection(exists);
+            hint.validate_collection(exists)?;
         }
         if let Some(index) = &index {
             for stage in &mut self.stages[..self.source_end] {
@@ -558,132 +722,12 @@ impl Pipeline {
                 }
             }
         }
-        let query = match self.stages.first() {
-            Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
-            _ => Query::parse(&Document::new())?,
-        };
-        let sort = self
-            .source_sort
-            .and_then(|position| match &self.stages[position] {
-                Stage::Sort(sort) => sort.index_pattern(),
-                _ => unreachable!(),
-            });
-        use crate::plan_trial::{Cardinality, Output};
-        let mut cardinality = Vec::new();
-        let mut transform = None;
-        for stage in &self.stages[..self.source_end] {
-            match stage {
-                Stage::Skip(count) => cardinality.push(Cardinality::Skip(*count)),
-                Stage::Limit(count) => cardinality.push(Cardinality::Limit(*count)),
-                Stage::Sort(sort) => {
-                    if let Some(count) = sort.top {
-                        cardinality.push(Cardinality::Limit(count));
-                    }
-                }
-                Stage::Transform(value) => transform = Some(value.clone()),
-                _ => (),
-            }
-        }
-        let output = Output::Pipeline {
-            transform,
-            projection: self.source_projection.clone(),
-            empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
-            materialized: self.source_materialized,
-            metadata: self.source_metadata.clone(),
-        };
-        let allow_disk = self
-            .source_sort
-            .is_none_or(|position| match &self.stages[position] {
-                Stage::Sort(sort) => sort.allows_disk(),
-                _ => unreachable!(),
-            });
-        if let Some(competition) = competition {
-            let (mut indexes, mut trial) = competition.trial(
-                &query,
-                sort.expect("competing sort"),
-                output,
-                cardinality,
-                allow_disk,
-            )?;
-            if self.group_replay {
-                trial.replay_after_selection();
-            }
-            let selected = trial.prepare_sorted(tx, &indexes, (database, collection), 0, None)?;
-            self.secondary_sorted = true;
-            self.secondary = Some(Secondary {
-                index: indexes.swap_remove(selected),
-                scan: None,
-                positions: Slots::new(1),
-                merge: None,
-                trial: Some(trial),
-                prefetch_count: matches!(
-                    self.stages.get(self.source_end),
-                    Some(Stage::Count { .. })
-                ),
-                count_cache: None,
-                sort_components: None,
-            });
-            return Ok(());
-        }
-        let index = index.expect("resolved secondary index");
-        let key = if !hint.explicit()
-            && (sort.is_some() && index.spec.contains_key("partialFilterExpression")
-                || query.secondary_read_trial_plans(&index)?.is_some()
-                || match sort {
-                    Some(sort) => {
-                        crate::secondary_sort_trial::fallback(&index, &query, sort)?.is_some()
-                    }
-                    None => false,
-                }) {
-            let key = match sort {
-                Some(sort) => crate::plan_cache::Key::sorted(
-                    &query,
-                    output.cache_fields(),
-                    sort,
-                    self.api_strict,
-                )?,
-                None => crate::plan_cache::Key::new(
-                    &query,
-                    output.cache_fields(),
-                    None,
-                    self.api_strict,
-                )?,
-            };
-            Some(key.with_secondary(&index))
-        } else {
-            None
-        };
-        let (mut source, ordered, residual) = Secondary::new(
+        Ok(Choice {
             index,
-            &query,
-            sort,
-            self.source_sort.is_none() || sort.is_some(),
-            !hint.explicit(),
-            allow_disk,
-            output,
-            cardinality,
-        )?;
-        if self.source_metadata.requested() {
-            source.sort_components = None;
-        }
-        if let Some(trial) = &mut source.trial {
-            trial.set_cache(key);
-        }
-        if let Some(query) = residual {
-            if let Some(Stage::Match(original)) = self.stages.first_mut() {
-                *original = query;
-            }
-        }
-        if self.group_replay {
-            if let Some(trial) = &mut source.trial {
-                trial.replay_after_selection();
-            }
-        }
-        source.prefetch_count = source.has_trial()
-            && matches!(self.stages.get(self.source_end), Some(Stage::Count { .. }));
-        self.secondary_sorted = ordered;
-        self.secondary = Some(source);
-        Ok(())
+            competition,
+            explicit: hint.explicit(),
+            filtered: policy.active(),
+        })
     }
 
     pub(super) fn secondary_limit_exhausted(&self) -> bool {

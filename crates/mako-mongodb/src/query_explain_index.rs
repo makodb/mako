@@ -72,28 +72,7 @@ impl Query {
             let mut intervals = Vec::new();
             for interval in &field.logical.intervals {
                 crate::session_cache::check_interrupt()?;
-                let (start, end) = if backwards {
-                    (&interval.upper, &interval.lower)
-                } else {
-                    (&interval.lower, &interval.upper)
-                };
-                let mut text = vec![if start.inclusive { b'[' } else { b'(' }];
-                for (position, endpoint) in [start, end].into_iter().enumerate() {
-                    if position != 0 {
-                        text.extend_from_slice(b", ");
-                    }
-                    let value = values.get(endpoint.key.as_ref()).ok_or_else(|| {
-                        Error::unsupported(
-                            "explain rendering for this secondary bound is not implemented",
-                        )
-                    })?;
-                    crate::bson_diagnostic::value(&mut text, value)?;
-                }
-                text.push(if end.inclusive { b']' } else { b')' });
-                intervals.push(match String::from_utf8(text) {
-                    Ok(value) => Bson::String(value),
-                    Err(error) => Bson::RawString(error.into_bytes()),
-                });
+                intervals.push(interval_text(&values, interval, backwards)?);
             }
             if backwards {
                 intervals.reverse();
@@ -142,32 +121,8 @@ impl Query {
                     .entry(crate::ordered_key::encode(&value)?)
                     .or_insert(value);
             }
-            let endpoint = |point: &crate::index_bounds::Endpoint,
-                            lower: bool|
-             -> Result<(Bson, bool)> {
-                if let Some(value) = values.get(point.key.as_ref()) {
-                    return Ok((value.clone(), point.inclusive));
-                }
-                // Type-only endpoints delimit a whole BSON bracket. Its upper
-                // edge can be inclusive (booleans) or the next type (strings).
-                for value in values.values() {
-                    let rank = crate::compare::rank(value);
-                    let tag = (rank + if lower { 2 } else { 3 }) as u8;
-                    if point.key.as_ref() == [tag] {
-                        if let Some((low, high, inclusive)) = crate::clustered::scan::bracket(value)
-                        {
-                            return Ok(if lower {
-                                (low, true)
-                            } else {
-                                (high, inclusive)
-                            });
-                        }
-                    }
-                }
-                Err(Error::unsupported("cannot render this count scan endpoint"))
-            };
-            let low = endpoint(&interval.lower, true)?;
-            let high = endpoint(&interval.upper, false)?;
+            let low = endpoint(&values, &interval.lower, true)?;
+            let high = endpoint(&values, &interval.upper, false)?;
             let ((a, inclusive_a), (b, inclusive_b)) =
                 if descending { (high, low) } else { (low, high) };
             // At an exclusive compound boundary skip all keys sharing
@@ -210,28 +165,7 @@ impl Query {
         let mut intervals = Vec::with_capacity(selected.intervals.len());
         for interval in &selected.intervals {
             crate::session_cache::check_interrupt()?;
-            let (start, end) = if reverse {
-                (&interval.upper, &interval.lower)
-            } else {
-                (&interval.lower, &interval.upper)
-            };
-            let mut text = vec![if start.inclusive { b'[' } else { b'(' }];
-            for (index, endpoint) in [start, end].into_iter().enumerate() {
-                if index != 0 {
-                    text.extend_from_slice(b", ");
-                }
-                let value = values.get(endpoint.key.as_ref()).ok_or_else(|| {
-                    Error::unsupported(
-                        "explain rendering for this identifier bound is not implemented",
-                    )
-                })?;
-                crate::bson_diagnostic::value(&mut text, value)?;
-            }
-            text.push(if end.inclusive { b']' } else { b')' });
-            intervals.push(match String::from_utf8(text) {
-                Ok(value) => Bson::String(value),
-                Err(error) => Bson::RawString(error.into_bytes()),
-            });
+            intervals.push(interval_text(&values, interval, reverse)?);
         }
         if reverse {
             intervals.reverse();
@@ -247,6 +181,51 @@ impl Query {
         }
         Ok(plan)
     }
+}
+
+fn endpoint(
+    values: &BTreeMap<Vec<u8>, Bson>,
+    point: &crate::index_bounds::Endpoint,
+    lower: bool,
+) -> Result<(Bson, bool)> {
+    if let Some(value) = values.get(point.key.as_ref()) {
+        return Ok((value.clone(), point.inclusive));
+    }
+    // Type-only endpoints delimit a whole BSON bracket. Its upper
+    // edge can be inclusive (booleans) or the next type (strings).
+    for value in values.values() {
+        let rank = crate::compare::rank(value);
+        let tag = (rank + if lower { 2 } else { 3 }) as u8;
+        if point.key.as_ref() == [tag] {
+            if let Some((low, high, inclusive)) = crate::clustered::scan::bracket(value) {
+                return Ok(if lower {
+                    (low, true)
+                } else {
+                    (high, inclusive)
+                });
+            }
+        }
+    }
+    Err(Error::unsupported("cannot render this index endpoint"))
+}
+
+fn interval_text(
+    values: &BTreeMap<Vec<u8>, Bson>,
+    interval: &crate::index_bounds::Interval,
+    reverse: bool,
+) -> Result<Bson> {
+    let low = endpoint(values, &interval.lower, true)?;
+    let high = endpoint(values, &interval.upper, false)?;
+    let ((start, left), (end, right)) = if reverse { (high, low) } else { (low, high) };
+    let mut text = vec![if left { b'[' } else { b'(' }];
+    crate::bson_diagnostic::value(&mut text, &start)?;
+    text.extend_from_slice(b", ");
+    crate::bson_diagnostic::value(&mut text, &end)?;
+    text.push(if right { b']' } else { b')' });
+    Ok(match String::from_utf8(text) {
+        Ok(value) => Bson::String(value),
+        Err(error) => Bson::RawString(error.into_bytes()),
+    })
 }
 
 fn collect_expression(

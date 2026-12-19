@@ -386,6 +386,10 @@ from explain_writes_cases import explain_writes_cases
 from explain_write_sorts_cases import explain_write_sorts_cases
 from write_selection_cases import write_selection_cases
 from explain_write_options_cases import explain_write_options_cases
+from explain_aggregate_cases import explain_aggregate_cases
+from explain_aggregate_sorts_cases import explain_aggregate_sorts_cases
+from explain_aggregate_stages_cases import explain_aggregate_stages_cases
+from explain_aggregate_options_cases import explain_aggregate_options_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1296,6 +1300,10 @@ def main():
                     explain_write_sorts_checks = explain_write_sorts_cases(addresses, client)
                     write_selection_checks = write_selection_cases(addresses, client)
                     explain_write_options_checks = explain_write_options_cases(addresses, client)
+                    explain_aggregate_checks = explain_aggregate_cases(addresses, client)
+                    explain_aggregate_sorts_checks = explain_aggregate_sorts_cases(addresses, client)
+                    explain_aggregate_stages_checks = explain_aggregate_stages_cases(addresses, client)
+                    explain_aggregate_options_checks = explain_aggregate_options_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2374,12 +2382,17 @@ def main():
                               "python_explain_write_sorts_cases": explain_write_sorts_checks,
                               "python_write_selection_cases": write_selection_checks,
                               "python_explain_write_options_cases": explain_write_options_checks,
+                              "python_explain_aggregate_cases": explain_aggregate_checks,
+                              "python_explain_aggregate_sorts_cases": explain_aggregate_sorts_checks,
+                              "python_explain_aggregate_stages_cases": explain_aggregate_stages_checks,
+                              "python_explain_aggregate_options_cases": explain_aggregate_options_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,
                               "node_clustered_scenarios": 1,
                               "node_explain_reads_scenarios": 1,
                               "node_explain_writes_scenarios": 1,
+                              "node_explain_aggregate_scenarios": 1,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

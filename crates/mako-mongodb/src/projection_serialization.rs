@@ -4,6 +4,24 @@ use crate::{error::Result, expression::Expression, expression_value::Value};
 use bson::Bson;
 
 impl Projection {
+    pub(crate) fn explain_pipeline(&self) -> Result<bson::Document> {
+        let Bson::Document(mut spec) = self
+            .diagnostic_spec()?
+            .materialize(crate::expression::MAX_RESULT_BYTES)?
+        else {
+            unreachable!()
+        };
+        if !self.pipeline_project() && self.root.child("_id").is_none() {
+            spec.remove("_id");
+        } else if !self.include && spec.get_bool("_id") == Ok(false) {
+            spec.remove("_id");
+            let mut reordered = bson::doc! {"_id":false};
+            reordered.extend(spec);
+            spec = reordered;
+        }
+        Ok(spec)
+    }
+
     pub fn diagnostic_spec(&self) -> Result<Value> {
         if !self.include {
             // Exclusion projections emit exclusions before computed fields

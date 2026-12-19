@@ -137,13 +137,29 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
     // Field pruning ends at a projection. Index and sort metadata can still
     // be consumed by a later stage even after all ordinary fields change.
     let mut later = Dependencies::default();
+    let mut assigned = std::collections::BTreeSet::new();
     for stage in stages {
-        let next = if exhaustive {
-            &mut later
+        if exhaustive {
+            stage_dependencies(stage, &mut later);
         } else {
-            &mut *dependencies
-        };
-        exhaustive |= stage_dependencies(stage, next);
+            // Preserve paths read by the assignment itself, then ignore
+            // subsequent reads of the value it produced.
+            let earlier = (!assigned.is_empty()).then(|| std::mem::take(&mut dependencies.paths));
+            exhaustive = stage_dependencies(stage, dependencies);
+            if let Some(earlier) = earlier {
+                let new = std::mem::replace(&mut dependencies.paths, earlier);
+                for path in new {
+                    if path.first().is_none_or(|name| !assigned.contains(name)) {
+                        dependencies.insert(&path);
+                    }
+                }
+            }
+            if let Stage::Transform(t) = stage {
+                if let super::Transform::Project(p) = t.as_ref() {
+                    assigned.extend(p.assigned_fields().cloned());
+                }
+            }
+        }
         if matches!(
             stage,
             Stage::Count { .. } | Stage::Group(_) | Stage::BucketAuto(_) | Stage::Facet(_)

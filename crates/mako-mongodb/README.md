@@ -12,7 +12,7 @@ Replication remains unsupported.
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
 lists 162 command reference entries, 32 query operators/modifiers and 22 update
-operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
+operators/modifiers, 153 expressions and 48 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
 
@@ -255,9 +255,13 @@ to record duplicate fields and other requests that a driver would rewrite.
 `window` resolves to `crates/mako-mongodb/tests/fixtures/window.hex`.
 The runner snapshots the selected files before building. `replay --all`
 selects the registered command and cursor traces. Up to four workers
-run independent traces in fresh stores. Each worker preserves the order
-of commands within its trace. Use `env MAKO_MONGODB_REPLAY_JOBS=1`
-before `bash` inside the container for serial replay.
+run independent traces in fresh stores. A command suite can opt into
+`capture_commands(..., independent_setups=True)` when every setup begins
+a self-contained sequence. Parallel replay can run these sequences on
+separate workers. Commands in a sequence always run in capture order.
+Use `env MAKO_MONGODB_REPLAY_JOBS=1` before `bash` inside the container
+for serial replay with one store for the entire trace. Native and
+ordinary Rust fixture tests also replay the whole trace in order.
 Set `MAKO_MONGODB_REPLAY_DIFFS=1` to print the first differing BSON
 field or array position for every mismatch. The comparison still checks
 the entire encoded reply, including field order and numeric types.
@@ -270,6 +274,19 @@ After provisioning with the full suite, `compare` starts both servers in
 temporary directories and runs only the named suites. Use `compare --help`
 for available names. The result in `$CARGO_TARGET_DIR/mongodb-compare/result.json`
 records the server binary hash, reference version and numbers of comparisons.
+
+For independent live suites, set `MAKO_MONGODB_COMPARE_JOBS` inside
+the container to run groups of up to four suites on disposable pairs
+of servers. The aggregate sort trial suite also splits by independent
+schema. Each group has isolated server data and separate logs under
+`mongodb-compare/group-N/`. The combined result requires a consistent
+reference version and Mako executable hash. The default of one keeps
+the original single server pair and suite order. Keep that setting when
+checking shared state or running large memory tests.
+
+```sh
+scripts/mongodb_container.sh env MAKO_MONGODB_COMPARE_JOBS=2 bash scripts/test_mongodb.sh compare explain_find explain_sort node_discovery node_explain_reads
+```
 
 The storage adapter also has an in-memory test backend. `Store::in_memory()`
 runs the same command, query, update, and index implementation with versioned
@@ -743,6 +760,18 @@ and exact syntax and stack diagnostics remain open.
   and exact work counters still need testing.
   Run `bash scripts/test_mongodb.sh compare explain_writes_cases explain_write_sorts_cases explain_write_options_cases write_selection_cases node_explain_writes`
   in the test container to compare dry runs and actual writes.
+- `aggregate` can return a plan with `explain: true` or run inside
+  `explain` at any of its three verbosity levels. Strict Stable API
+  clients should use the outer command. Plans show eligible pipeline
+  optimizations, including index order, covered projections, blocking
+  sorts, skips and limits. For two competing scans, the winner can
+  continue past the 101-result trial. Remaining supported stages
+  follow a `$cursor` entry. Opening that entry increments the selected
+  index's access counter even for planning alone. Explaining `$out`
+  or `$merge` does not publish any writes. Grouping, joins, special
+  sources, views, resource statistics and failure cases remain partial.
+  Run `bash scripts/test_mongodb.sh compare explain_aggregate_cases explain_aggregate_sorts_cases explain_aggregate_stages_cases explain_aggregate_options_cases node_explain_aggregate`
+  inside the test container to exercise these paths.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate
@@ -2267,8 +2296,8 @@ used by Mako and check timing types without requiring equal timings. Raw replies
 are retained. Evidence is indexed in
 `tests/mongodb/explain_observations_provenance.json`.
 
-General index, branch and trial plan explanations remain unsupported, as
-do explanations for commands other than find. Full nested-option/raw-BSON,
+This initial checkpoint covered find only. Later checkpoints add index
+and trial plans and explain for other commands. Full nested-option/raw-BSON,
 namespace, UUID, query normalization, resource, cancellation and concurrency
 audits remain open. Hashes, server metadata and detailed works/yield/spill metrics
 are unfinished. `explain` remains partial. Full-suite expectations are 1,233,925

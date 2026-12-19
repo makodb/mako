@@ -16,6 +16,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
                   server, then replay in memory. Requires provisioned tools.
   compare SUITE   Run selected PyMongo suites against Mako and MongoDB 8.0.
                   Requires the reference server and drivers from the full suite.
+                  MAKO_MONGODB_COMPARE_JOBS sets parallelism for independent
+                  suites in compare and checkpoint. Default is one server pair.
   native          Run formatting, native tests, Clippy, and the server build.
   smoke           Build and run small PyMongo/Node and durable-reopen checks.
                   Requires drivers already provisioned by the full suite.

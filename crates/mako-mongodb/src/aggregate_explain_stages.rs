@@ -1,0 +1,118 @@
+//! A classic pipeline takes values from the query executor in batches.
+//! Its cursor can stop requesting rows while the query has buffered results.
+use super::*;
+use crate::aggregate::external::Input;
+
+impl Pipeline {
+    pub(super) fn explain_stages(
+        mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+        mut plan: Plan,
+        mut reply: Response<'_>,
+        terminal: Option<Document>,
+    ) -> Result<Document> {
+        // The prefix is owned by Plan. Remaining stages can use the
+        // existing incremental external producer, including blocking sorts,
+        // early limits and one-to-many expansions.
+        self.stages.drain(..self.source_end);
+        self.finish = self.finish.saturating_sub(self.source_end);
+        self.source_end = 0;
+        self.source_sort = None;
+        self.source_match_in_branches = false;
+        self.query_plan = false;
+        self.native_query = false;
+        let mut descriptions = self.describe_stages(request)?;
+        if let Some(output) = terminal {
+            descriptions.push(output);
+        }
+        plan.source.cursor_access(tx, ns)?;
+        let start = Instant::now();
+        if request.verbosity != Verbosity::QueryPlanner {
+            self.explain_rows = Some(vec![0; self.stages.len() + 1].into_boxed_slice());
+            let mut m = Metrics::default();
+            // A zero-sized sample never asks for the first cursor batch.
+            if self.source_done {
+                m.read.stopped = !matches!(plan.access, Access::Empty);
+            } else {
+                plan.run(tx, ns, &mut m, |value| {
+                    if self.needs_input() {
+                        self.feed_explain(value)?;
+                    }
+                    Ok(())
+                })?;
+            }
+            self.feed_explain(None)?;
+            for (stage, desc) in self.stages.iter().zip(&mut descriptions) {
+                if let Stage::Sort(sort) = stage {
+                    desc.extend(doc! {"totalDataSizeSortedBytesEstimate":sort.input_bytes,
+                    "usedDisk":sort.spills>0,"spills":sort.spills,
+                    "spilledDataStorageSize":sort.spilled_bytes});
+                }
+            }
+            reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
+        }
+        Ok(reply.pipeline(
+            descriptions,
+            self.explain_rows.as_deref(),
+            start.elapsed().as_millis() as i64,
+        ))
+    }
+
+    fn feed_explain(&mut self, mut value: Option<Value>) -> Result<()> {
+        let eof = value.is_none();
+        while !self.done {
+            let (_, more, paused) = self.page_facet_values(
+                || {
+                    Ok(match value.take() {
+                        Some(row) => Input::Value(row),
+                        None if eof => Input::End,
+                        None => Input::Pause,
+                    })
+                },
+                None,
+            )?;
+            if !more || paused {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn describe_stages(&self, request: &Request) -> Result<Vec<Document>> {
+        // $set and $addFields retain the requested alias after movement
+        // past matches and limits. Adjacent transforms keep their order.
+        let mut additions = request
+            .command
+            .get_array("pipeline")
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_document()?.keys().next()?.as_str())
+            .filter(|key| matches!(*key, "$set" | "$addFields"));
+        self.stages.iter().map(|s| Ok(match s {
+            Stage::Match(q)=>doc!{"$match":q.explain_document()?},
+            Stage::Transform(t)=>match t.as_ref(){
+                Transform::Project(p)=>{
+                    let name=if p.pipeline_project() {"$project"}else{additions.next().unwrap_or("$addFields")};
+                    let mut stage=Document::new();
+                    stage.insert(name,p.explain_pipeline()?);
+                    stage
+                }
+                Transform::Replace{expression,..}=>doc!{"$replaceRoot":{"newRoot":expression.serialize_for_plan()?.materialize(crate::expression::MAX_RESULT_BYTES)?}},
+                _=>return Err(Error::unsupported("explain for this document source is not implemented")),
+            },
+            Stage::Unwind(u)=>u.explain(),
+            Stage::Sample(sort)=>doc!{"$sample":{"size":sort.top.unwrap_or(0) as i64}},
+            Stage::Skip(n)=>doc!{"$skip":*n as i64},
+            Stage::Limit(n)=>doc!{"$limit":*n as i64},
+            Stage::Sort(sort)=>{
+                let mut spec = doc!{"sortKey":sort.diagnostic_pattern()};
+                if let Some(top)=sort.top {spec.insert("limit",top as i64);}
+                doc!{"$sort":spec}
+            }
+            _=>return Err(Error::unsupported("explain for this aggregation stage is not implemented")),
+        })).collect()
+    }
+}

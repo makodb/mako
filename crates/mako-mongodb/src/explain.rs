@@ -78,6 +78,13 @@ impl<'a> Response<'a> {
         self.body.insert("executionStats", exec);
     }
 
+    pub(crate) fn optimized_pipeline(&mut self) {
+        self.body
+            .get_document_mut("queryPlanner")
+            .unwrap()
+            .insert("optimizedPipeline", true);
+    }
+
     pub(crate) fn alternatives(&mut self, rejected: Vec<Document>, trials: Vec<Document>) {
         self.body
             .get_document_mut("queryPlanner")
@@ -94,6 +101,25 @@ impl<'a> Response<'a> {
     pub fn finish(self) -> Document {
         let command = &self.request.command;
         self.finish_as(command)
+    }
+
+    pub(crate) fn pipeline(
+        self,
+        mut stages: Vec<Document>,
+        counts: Option<&[i64]>,
+        elapsed: i64,
+    ) -> Document {
+        let mut cursor = bson::doc! {"$cursor":self.body.into_iter().filter(|(k,_)| k!="explainVersion").collect::<Document>()};
+        if let Some(rows) = counts {
+            cursor.insert("nReturned", rows[0]);
+            cursor.insert("executionTimeMillisEstimate", elapsed);
+            for (i, stage) in stages.iter_mut().enumerate() {
+                stage.insert("nReturned", rows.get(i + 1).copied().unwrap_or(0));
+                stage.insert("executionTimeMillisEstimate", elapsed);
+            }
+        }
+        stages.insert(0, cursor);
+        doc! {"explainVersion":"1","stages":stages,"command":&self.request.command,"ok":1.0}
     }
 
     pub fn finish_as(mut self, command: &Document) -> Document {
@@ -293,6 +319,10 @@ thread_local! { static COUNTERS: Cell<Option<Counters>> = const { Cell::new(None
 /// Nested scopes restore the caller's measurements, including on errors.
 pub(crate) struct Execution(Option<Counters>);
 impl Execution {
+    pub fn active() -> bool {
+        COUNTERS.get().is_some()
+    }
+
     pub fn new() -> Self {
         Self(COUNTERS.replace(Some(Counters::default())))
     }

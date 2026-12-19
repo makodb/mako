@@ -21,7 +21,7 @@ impl Context {
         }
         let name = command::command_name(&request.command)?;
         match name {
-            "find" | "count" | "distinct" | "update" | "delete" | "findAndModify"
+            "find" | "count" | "distinct" | "aggregate" | "update" | "delete" | "findAndModify"
             | "findandmodify" => {
                 let mut nested = request.command.clone();
                 for key in crate::session::FIELDS.iter().copied().chain([
@@ -38,11 +38,12 @@ impl Context {
                 }
                 match name {
                     "find" => self.find(&nested, None, Some(&request)),
+                    "aggregate" => self.aggregate(&nested, None, Some(&request)),
                     "count" | "distinct" => self.explain_read(nested, &request),
                     _ => self.explain_write(nested, name, &request),
                 }
             }
-            "aggregate" | "mapReduce" | "mapreduce" => Err(Error::unsupported(format!(
+            "mapReduce" | "mapreduce" => Err(Error::unsupported(format!(
                 "explain for {name} is not implemented"
             ))),
             _ => Err(Error::new(

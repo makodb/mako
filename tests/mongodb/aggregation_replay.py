@@ -117,7 +117,8 @@ def capture_cursor_steps(address, client, database, cases):
     return records
 
 
-def capture_commands(address, client, database, cases, normalize=None, *, send=None):
+def capture_commands(address, client, database, cases, normalize=None, *, send=None,
+                     independent_setups=False):
     """Record complete non-cursor replies and the changes that precede each request."""
     records = []
     with client(address) as connection:
@@ -141,7 +142,12 @@ def capture_commands(address, client, database, cases, normalize=None, *, send=N
             assert "cursor" not in reply, name
             if normalize is not None:
                 normalize(connection[request["$db"]], request, reply)
-            records.append(deepcopy({"case": name, "setup": setup, "command": request,
+            # Opt in only when every setup creates a self-contained group.
+            # Its marker is the first BSON field for cheap replay scheduling.
+            start = {"freshStore": True} if independent_setups and setup else {}
+            if independent_setups and not records and not start:
+                raise ValueError("an independent trace must begin with setup")
+            records.append(deepcopy({**start, "case": name, "setup": setup, "command": request,
                                      "reply": True, "expected": reply}))
     return records
 

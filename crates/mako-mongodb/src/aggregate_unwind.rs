@@ -77,7 +77,7 @@ impl Unwind {
                 return Err(Error::new(
                     15981,
                     "Location15981",
-                    "$unwind needs a string or object",
+                    format!("expected either a string or an object as specification for $unwind stage, got {}",crate::command::bson_type_name(operand)),
                 ))
             }
         }
@@ -89,7 +89,15 @@ impl Unwind {
             ));
         }
         let path = path.strip_prefix(b"$").ok_or_else(|| {
-            Error::new(28818, "Location28818", "$unwind path must start with '$'")
+            Error::from_bytes(
+                28818,
+                "Location28818",
+                [
+                    b"path option to $unwind stage should be prefixed with a '$': ".as_slice(),
+                    path,
+                ]
+                .concat(),
+            )
         })?;
         if path.contains(&0) {
             return Err(Error::new(
@@ -128,6 +136,27 @@ impl Unwind {
 
     pub fn preserves(&self) -> bool {
         self.preserve
+    }
+
+    pub(super) fn explain(&self) -> bson::Document {
+        use bson::FieldPath;
+        let mut path = b"$".to_vec();
+        path.extend_from_slice(self.path.join_names(".").as_bytes());
+        let path =
+            String::from_utf8(path).map_or_else(|e| Bson::RawString(e.into_bytes()), Bson::String);
+        let mut spec = bson::doc! {"path":path};
+        if self.preserve {
+            spec.insert("preserveNullAndEmptyArrays", true);
+        }
+        if let Some(index) = &self.index_path {
+            let name = index.join_names(".");
+            spec.insert(
+                "includeArrayIndex",
+                name.as_str()
+                    .map_or_else(|| Bson::RawString(name.as_bytes().to_owned()), Bson::from),
+            );
+        }
+        bson::doc! {"$unwind":spec}
     }
 
     pub fn can_absorb_match(&self) -> bool {

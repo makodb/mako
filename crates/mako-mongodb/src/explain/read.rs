@@ -61,6 +61,9 @@ struct Indexed {
     secondary: Option<(Index, secondary_bounds::Plan)>,
     primary: Bounds,
     fetch: bool,
+    // Retain original BSON types for downstream stages. Ordered keys alone
+    // cannot reconstruct a covered value's numeric type or representation.
+    materialize_key: bool,
     count: bool,
 }
 
@@ -156,6 +159,7 @@ impl Source {
                 secondary: None,
                 primary: bounds,
                 fetch,
+                materialize_key: false,
                 count,
             })),
             filter,
@@ -165,7 +169,7 @@ impl Source {
         let plan = secondary_bounds::Plan::new(&index, query)?;
         let fetch = !count || !query.count_secondary_exact(&plan, &index)?;
         let count = !fetch && plan.step_single();
-        let filter = if fetch {
+        let filter = if fetch && !query.distinct_secondary_exact(&plan, &index)? {
             let mut residual = query.clone();
             residual.normalize();
             let mut residual = residual.secondary_residual(&plan)?;
@@ -188,6 +192,7 @@ impl Source {
                 secondary: Some((index, plan)),
                 primary: Bounds::empty(),
                 fetch,
+                materialize_key: false,
                 count,
             })),
             filter,
@@ -228,6 +233,62 @@ impl Source {
             index.metadata.insert("indexBounds", bounds);
         }
         Ok(true)
+    }
+
+    /// Aggregation counts index access when it opens a $cursor stage,
+    /// including for a planning-only explain. An optimized query has no
+    /// such stage.
+    pub(crate) fn cursor_access(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+    ) -> Result<()> {
+        match &self.path {
+            Path::Point(_) if !tx.record_layout(ns.0, ns.1)?.1 => {
+                tx.identifier_access(ns.0, ns.1)?
+            }
+            Path::Index(index) => match &index.secondary {
+                Some((index, _)) => tx.index_access(ns.0, index.id),
+                None => tx.identifier_access(ns.0, ns.1)?,
+            },
+            _ => (),
+        }
+        Ok(())
+    }
+
+    /// Only a scan with no document predicate can push a skip below FETCH.
+    pub fn can_skip_keys(&self) -> bool {
+        matches!(&self.path, Path::Index(index) if index.fetch) && self.filter.is_empty()
+    }
+
+    /// An inclusion projection over ordinary scalar keys can run on the
+    /// index stream. Multikey arrays and collated values need their records.
+    pub fn cover(&mut self, fields: &Document, materialize: bool) -> bool {
+        let Path::Index(index) = &mut self.path else {
+            return false;
+        };
+        if !self.filter.is_empty()
+            || index.count
+            || index.metadata.contains_key("collation")
+            || index.metadata.get_bool("isMultiKey") != Ok(false)
+        {
+            return false;
+        }
+        let Ok(pattern) = index.metadata.get_document("keyPattern") else {
+            return false;
+        };
+        if !fields.iter().all(|(key, value)| {
+            (key == "_id" && value == &Bson::Boolean(false))
+                || (value == &Bson::Boolean(true)
+                    && pattern
+                        .get(key)
+                        .is_some_and(|v| !matches!(v, Bson::String(_))))
+        }) {
+            return false;
+        }
+        index.fetch = false;
+        index.materialize_key = materialize;
+        true
     }
 
     pub fn render(&self, stats: Option<&Stats>) -> Document {
@@ -277,13 +338,27 @@ impl Source {
         ns: (&str, &str),
         query: &Query,
         stats: &mut Stats,
+        visit: impl FnMut(Option<Document>) -> Result<bool>,
+    ) -> Result<()> {
+        self.visit_from(tx, ns, query, stats, 0, visit)
+    }
+
+    pub fn visit_from(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        query: &Query,
+        stats: &mut Stats,
+        skip_keys: u64,
         mut visit: impl FnMut(Option<Document>) -> Result<bool>,
     ) -> Result<()> {
+        debug_assert!(skip_keys == 0 || self.can_skip_keys());
+        let covered = matches!(&self.path,Path::Index(index) if index.materialize_key);
         let start = Instant::now();
         let (db, name) = ns;
         let mut matched = |s: &mut Stats, row: Option<Document>| -> Result<bool> {
             if let Some(doc) = row.as_ref() {
-                s.docs += 1;
+                s.docs += u64::from(!covered);
                 if !self.filter.is_empty() && !query.matches(doc)? {
                     return Ok(true);
                 }
@@ -329,7 +404,7 @@ impl Source {
                 }
             }
             Path::Index(index) => {
-                let fetch = index.fetch;
+                let fetch = index.fetch || index.materialize_key;
                 let reverse = index.reverse;
                 if let Some((index, plan)) = &index.secondary {
                     let mut scan =
@@ -342,6 +417,9 @@ impl Source {
                             Step::NeedTime => continue,
                             Step::Advanced((key, record)) => {
                                 stats.visited += 1;
+                                if stats.visited <= skip_keys {
+                                    continue;
+                                }
                                 let row = if fetch {
                                     let Some(row) =
                                         tx.fetch_secondary_reference(index, &key, &record)?
@@ -371,7 +449,10 @@ impl Source {
                             Step::NeedTime => continue,
                             Step::Advanced((_, record)) => {
                                 stats.visited += 1;
-                                let row = if index.fetch {
+                                if stats.visited <= skip_keys {
+                                    continue;
+                                }
+                                let row = if fetch {
                                     let Some(row) = tx.fetch_reference(&record)? else {
                                         continue;
                                     };

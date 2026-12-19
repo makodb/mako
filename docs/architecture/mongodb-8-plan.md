@@ -2699,6 +2699,76 @@ PyMongo and Node durable restart tests and 655 security checks in
 `0e9f6a871b4bc703d6854d9995a2c98f38394ad00bafeb07dcd505f9e4ef4381`.
 The compatibility inventory continues to report partial support.
 
+## Aggregate explain and independent replay setups
+
+The [aggregate command](https://www.mongodb.com/docs/v8.0/reference/command/aggregate/)
+now supports both the inline planning form and the outer explain
+command. Strict Stable API v1 rejects the inline field, including
+`false`. The nested command validates the type and bounds of
+`maxTimeMS`. The outer command owns the deadline. Reference tests
+include all three verbosity levels, direct driver requests, unknown
+fields and malformed cursor, read concern and write concern inputs.
+
+[Pipeline optimization](https://www.mongodb.com/docs/v8.0/core/aggregation-pipeline-optimization/)
+can produce a single optimized plan or an initial query followed
+by remaining stages. Both use the execution path's scan choice
+and sorted trials. [Explain results](https://www.mongodb.com/docs/v8.0/reference/explain-results/)
+report logical scanned keys, examined documents and returned rows.
+A covered projection that feeds later stages can still need a
+Mako record read to reconstruct the original BSON numeric type.
+A remaining `$cursor` records index access even at planning verbosity.
+An optimized pipeline does not. Streaming counts distinguish rows
+returned by the query from rows consumed by the next stage.
+Explaining `$out` or `$merge` collects a description of the target
+without opening an output writer.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_aggregate | 2,988 | `37f71c36b9e98f78d9ec5215f9728bd83fa09831a4fcff5b7191b22a2506d428` |
+| explain_aggregate_sorts | 2,520 | `2d0cdd2adc8efa1ec4977f3bd1e24c091511d69760946cebdd8243450513e5f5` |
+| explain_aggregate_stages | 1,147 | `c2eb7ee88ae6d0d8e818959dab4982c663f7c1878045e78117c62db3fb0dd3fb` |
+| explain_aggregate_options | 1,484 | `8cb6e69150ef64c6e4c3aac6d95796cd562f3d6fc4d274de6f07e2e679a55085` |
+
+Memory replay can split a trace at explicit `freshStore` markers.
+Opt in only when every marked setup reconstructs all necessary
+state. Keep dependent commands in the same group. In one local run
+this reduced the sorted trial replay from 65.55 seconds to 16.42
+seconds. All 121,682 cases in 121 traces passed in 132 groups on
+four workers in 155.74 seconds. The Node test covers ordinary
+driver methods and 70 strict API checks.
+
+Gaps include group and join plans, view and collectionless sources,
+metadata and specialized indexes, batching and late errors,
+exact memory and spill counters, and full cancellation semantics.
+
+Selected live comparisons also accept `MAKO_MONGODB_COMPARE_JOBS`.
+Parallel mode bounds the number of suites sharing one server pair
+and splits the aggregation sort trials by independent schema.
+Counts are combined only after checking that every group ran the
+same reference version and binary hash. Serial mode remains the
+default. A local benchmark ran 10,730 comparisons in 15 suites
+using MongoDB 8.0.38 and Mako executable
+`c0599d3b3964433e62bd8b965d5464d11026e51fb4accdc0503b62520b4b21dd`. All three runs
+returned identical result records. Serial took 181.59 seconds.
+Four workers took 146.33 seconds when the sort suite ran in one
+group and 59.37 seconds when split by schema. These measurements
+include server startup on a shared host and are workload dependent.
+
+Tree `86e772abeb729f073f8d19c293807a61abef970d` passed formatting, strict
+Clippy, 798 native tests, 81,800 comparisons in 83 live suites,
+PyMongo and Node durable restart tests and 655 security checks in
+16 minutes 4 seconds. The binary SHA-256 was
+`4057fa698c5b791e1a214eb167114213a6baecc85800b0d6ba481364aadabf49`.
+The compatibility inventory continues to report partial support.
+
+The separate full integration run for the earlier revision
+`5133b2329092e6b8ccb9690abeea90085710cacb` completed on December 19.
+It passed 2,049,897 Python checks and 98 Node checks in 20 hours
+49 minutes using PyMongo 4.18.0 and the Node driver 7.7.0. Its binary
+SHA-256 was
+`cebc02b178a16b77e0f07d585c59cdf7203f0e0383a2dc1d40a37ccf2ed88864`.
+Coverage added since that revision needs separate verification.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
