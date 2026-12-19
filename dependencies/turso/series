@@ -154,3 +154,4 @@
 0153-resolve-logical-attachments-on-private-connections.patch
 0154-apply-original-open-flags-to-attachment-uris.patch
 0155-roll-back-transaction-on-logical-commit-admission-io-errors.patch
+0156-register-application-functions-by-name-and-preferred-encoding.patch

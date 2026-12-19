@@ -2299,5 +2299,31 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "function-names",
+    "file": "sqlite3_function_names_tests.c",
+    "modes": {
+      "0": 10,
+      "1": 10,
+      "2": 10,
+      "3": 10,
+      "4": 10
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
+  },
+  {
+    "name": "function-encoding",
+    "file": "sqlite3_function_encoding_tests.c",
+    "modes": {
+      "0": 11,
+      "1": 11,
+      "2": 11
+    },
+    "guard": null,
+    "paths": 0,
+    "void": false
   }
 ]

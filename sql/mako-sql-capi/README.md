@@ -198,6 +198,14 @@ fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
 
+Patch 0156 adds `sqlite3_create_function` and `sqlite3_create_function16`.
+The latter reads a NUL-terminated UTF-16 function name. Both accept scalar
+or aggregate callbacks and leave application data ownership with the caller.
+Use `sqlite3_create_function_v2` for a destructor. The UTF-8 engine prefers
+a UTF-8 definition for the same name and arity. Replacing one encoding of
+an `SQLITE_ANY` registration leaves the other definitions alive. See the
+[registration checks](../../docs/testing/turso-sql/function-registration.md).
+
 Patch 0073 adds ordinary aggregate registration through
 `sqlite3_create_function_v2` and zeroed per-group storage through
 `sqlite3_aggregate_context`. Registration data outlives its callbacks. Explicit

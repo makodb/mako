@@ -1,19 +1,19 @@
 # C API declarations and exports
 
 The [symbol inventory](c-api-symbols.tsv) compares pinned SQLite 3.50.4 with
-production RocksDB and Masstree libraries from the [database image
-checkpoint](deserialization.md). Patch 0150 supplies the implementation. Patch
-0151 changes only the header. Both inventories produce the same symbol table.
+production RocksDB and Masstree libraries from the [function registration
+checkpoint](function-registration.md). Patch 0156 adds two functions with
+matching C declarations.
 
 | Surface | Functions | Globals |
 | --- | ---: | ---: |
 | SQLite header | 292 | 3 |
 | Pinned SQLite shared library | 278 | 3 |
-| Turso C header | 140 | 0 |
-| Each Mako shared library | 140 | 1 |
+| Turso C header | 142 | 0 |
+| Each Mako shared library | 142 | 1 |
 
-Both engines export the same set. All 140 functions are in the reference
-library. **138 reference functions and three globals are missing.** The one
+Both engines export the same set. All 142 functions are in the reference
+library. **136 reference functions and three globals are missing.** The one
 extra global is the private `sqlite3_search_count`. The previously recorded
 seven aborting macro stubs for backup and image transfer have been replaced.
 The scan detects no remaining uses of that macro. It cannot establish that
@@ -36,8 +36,8 @@ python3 scripts/sql/inventory_capi.py \
   --sqlite-library /build/sqlite-oracle/libsqlite3.so \
   --frontend-header build_sql/turso/bindings/c/include/sqlite3.h \
   --frontend-source build_sql/turso/bindings/c/src/lib.rs \
-  --library rocksdb=/build/artifacts/sql-deserialize-150-01/rocksdb-libmako_sql_capi.so \
-  --library masstree=/build/artifacts/sql-deserialize-150-01/masstree-libmako_sql_capi.so \
+  --library rocksdb=/build/artifacts/sql-fn-name-rocksdb-01/libmako_sql_capi.so \
+  --library masstree=/build/artifacts/sql-fn-name-masstree-01/libmako_sql_capi.so \
   --output /build/new-capi-inventory
 ```
 
@@ -47,9 +47,10 @@ It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
-`/build/artifacts/sql-deserialize-150-01/inventory-02/inventory.json`.
-The [database image manifest](deserialization-logs.sha256) identifies
-the production builds, both audits and the native utility tests. The
+`/build/artifacts/sql-fn-name-inventory-01/inventory.json`.
+The [function registration manifest](function-registration-logs.sha256)
+identifies the production builds and audit. The [database image manifest](deserialization-logs.sha256)
+retains the earlier builds, audits and native utility tests. The
 [earlier inventory manifest](c-api-inventory-logs.sha256) retains the previous
 audits. The [collation tests](collations.md) cover the behavior of collation
 callbacks separately from this declaration check.
