@@ -66,9 +66,11 @@ impl DocumentTransaction<'_> {
                 continue;
             }
             result.collections = result.collections.checked_add(1).ok_or_else(overflow)?;
+            let primary =
+                &key[request.database.len() + 2..] != crate::profiler::COLLECTION.as_bytes();
             result.indexes = result
                 .indexes
-                .checked_add(1 + collection.indexes.len() as i64)
+                .checked_add(i64::from(primary) + collection.indexes.len() as i64)
                 .ok_or_else(overflow)?;
             let prefix = identifier_index::prefix(1, &collection.id);
             let mut failure = None;
@@ -115,6 +117,7 @@ impl DocumentTransaction<'_> {
                 )?;
             }
             for id in std::iter::once(&collection.identifier)
+                .filter(|_| primary)
                 .chain(collection.indexes.iter().map(|index| &index.id))
             {
                 for kind in [

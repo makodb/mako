@@ -153,7 +153,12 @@ impl DocumentTransaction<'_> {
                     .ok_or_else(invalid)?;
                 usage.remove(value.len() as u64)?;
                 evicted = Some(key[13..].try_into().map_err(|_| invalid())?);
-                self.erase_record_data(metadata, &decode_document(value)?, &key)?;
+                if document.contains_key("_id") {
+                    self.erase_record_data(metadata, &decode_document(value)?, &key)?;
+                } else {
+                    // Only the profiler appends unindexed, id-less rows.
+                    self.erase_record_body(metadata, &key)?;
+                }
                 start = exclusive_after(&key);
             }
         }

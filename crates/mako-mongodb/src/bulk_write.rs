@@ -229,6 +229,7 @@ impl Context {
             ));
         }
         let (database, collection) = request.namespaces[operation.namespace];
+        crate::profiler::writable(database, collection)?;
         let document = operation.document;
         let _phase = crate::operation::PhaseScope::enter(
             "bulkWrite",

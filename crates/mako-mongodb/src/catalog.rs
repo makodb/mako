@@ -411,9 +411,16 @@ impl Collection {
     }
 
     pub fn information(&self, name: &str) -> Document {
-        doc! { "name": name, "type": "collection", "options": &self.options,
-        "info": { "readOnly": false, "uuid": self.uuid },
-        "idIndex": Self::identifier_index_spec() }
+        let mut info = doc! { "name": name, "type": "collection", "options": &self.options,
+        "info": { "readOnly": false, "uuid": self.uuid }};
+        if name != crate::profiler::COLLECTION {
+            info.insert("idIndex", Self::identifier_index_spec());
+        }
+        info
+    }
+
+    pub fn index_count(&self, name: &str) -> usize {
+        self.indexes.len() + usize::from(name != crate::profiler::COLLECTION)
     }
 
     pub fn identifier_index_spec() -> Document {

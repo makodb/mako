@@ -94,10 +94,24 @@ for (const address of JSON.parse(process.argv[2])) {
         assert.deepEqual(await sample.find().toArray(), input.slice(-2));
         assert.deepEqual((await sample.listIndexes().toArray()).map(spec => spec.name), ['_id_']);
         assert.equal((await db.command({validate: 'source', full: true})).valid, true);
+        await assert.rejects(strict.db(db.databaseName).command({profile: -1}), e => e.code === 323);
+        assert.equal((await db.command({profile: 1, filter: {'command.comment': 'sample'}})).was, 0);
+        await sample.findOne({}, {comment: 'ignore'});
+        await sample.findOne({}, {comment: 'sample'});
+        assert.equal((await db.command({profile: 0, filter: 'unset'})).was, 1);
+        const history = db.collection('system.profile');
+        assert.equal(await history.countDocuments(), 1);
+        const entry = await history.findOne();
+        assert.equal(entry.op, 'query');
+        assert.equal(entry.nreturned, 1);
+        assert.equal(entry.command.comment, 'sample');
+        assert.ok(entry.ts instanceof Date && entry.millis >= 0);
+        assert.ok(!('_id' in entry));
+        assert.deepEqual(await history.listIndexes().toArray(), []);
     } finally {
         await db.dropDatabase();
         await client.close();
         await strict.close();
     }
 }
-console.log('Node capped collections, compaction and backup locks passed');
+console.log('Node profiling, capped collections, compaction and backup locks passed');

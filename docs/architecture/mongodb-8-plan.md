@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. Aggregation command variables, ordinary query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database profiling, checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -1681,6 +1681,33 @@ capped copies. Pinned binary
 passed 19,169 live comparisons across 33 suites and PyMongo and Node smoke
 with durable restart. The inventory tracks 100 partial and 60 pending
 commands. The 38 commands absent on the reference standalone remain pending.
+
+## Database profiler and capped history
+
+`profile` stores a level and optional parsed match expression per database.
+The slow threshold and sample rate belong to the running server. Level 1
+uses the filter when set and otherwise uses elapsed time and sampling.
+Level 2 records all eligible operations. The timing check uses elapsed
+duration before conversion to the displayed whole milliseconds.
+
+Selected reads, getMore, inserts, update and delete statements, and catalog
+operations write to an id-less capped `system.profile` collection. Creation
+defaults to 1 MiB. Saved history survives restart, while settings reset.
+A stale writer checks the collection identity. Backup locks suppress profiler
+writes and sample errors do not change the primary reply. Authentication
+and user management stay outside the capture allowlist. Sampled commands
+may contain sensitive application data. Detailed execution metrics, slow
+log integration, startup configuration, complete filter and truncation
+semantics and special namespace handling remain open.
+
+Both storage backends passed 1,190 profiler cases. All 63 suites regenerated
+byte-for-byte on MongoDB 8.0.38 and replayed 46,330 cases. Native tests
+passed 633 checks and strict Clippy. Pinned binary
+`c2d72208165f63b77769899875d3e7460dd52d9b4c980952a22110ad688d8d3e`
+passed 20,360 live comparisons across 34 suites plus PyMongo and Node
+smoke with durable reopen. Live checks include application names, cursor
+continuation and failed operations. The inventory records 101 partial and
+59 pending commands, including 38 absent on the standalone reference.
 
 ## References
 

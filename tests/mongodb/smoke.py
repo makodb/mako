@@ -69,6 +69,8 @@ def main():
                                              "toCollection": name, "size": 512, "temp": True})
                     assert events.database[name].options()["temp"]
                 events.database.command({"convertToCapped": "converted", "size": 1024})
+                events.database.command({"profile": 1, "filter": {"command.comment": "restart"}})
+                assert events.find_one({"_id": 1}, comment="restart")["_id"] == 1
                 connection.admin.command({"setClusterParameter": {"defaultMaxTimeMS": {
                     "readOperations": Decimal128("2800.5")}}})
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
@@ -86,6 +88,13 @@ def main():
                 normalized = read["clusterParameters"][0]["readOperations"]
                 assert isinstance(normalized, Int64) and normalized == 2800
                 events = connection.storage_smoke.events
+                assert events.database.command({"profile": -1}) == {
+                    "was": 0, "slowms": 100, "sampleRate": 1.0, "ok": 1.0}
+                history = events.database["system.profile"]
+                assert history.options() == {"capped": True, "size": 1048576}
+                assert list(history.find({}, {"op": 1, "command.comment": 1})) == [
+                    {"op": "query", "command": {"comment": "restart"}}]
+                assert events.database.command({"validate": "system.profile", "full": True})["valid"]
                 assert events.options() == {"capped": True, "size": 1024, "max": 2}
                 assert "scratch" not in events.database.list_collection_names()
                 converted = events.database.converted

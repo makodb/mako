@@ -47,6 +47,13 @@ impl State {
 }
 
 impl Store {
+    // A diagnostic write must never queue behind fsyncLock on behalf of a
+    // reader. Holding the catalog gate prevents a concurrent lock transition.
+    pub(super) fn diagnostic_write_allowed(&self) -> Result<bool> {
+        let state = self.backup.state.lock().map_err(|_| poisoned())?;
+        Ok(state.count == 0 && !state.stopping)
+    }
+
     /// Selection can end without a transaction, for example for an update
     /// matching no documents. Check admission before selection as well as
     /// under the gate when publishing the write.

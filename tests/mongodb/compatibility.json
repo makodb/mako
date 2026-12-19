@@ -3908,8 +3908,25 @@
       ]
     },
     "profile": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/profile/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/profile/",
+      "evidence": [
+        "crates/mako-mongodb/src/profiler.rs",
+        "crates/mako-mongodb/src/profiler/filter.rs",
+        "crates/mako-mongodb/src/profiler/history.rs",
+        "crates/mako-mongodb/src/profiler/tests.rs",
+        "crates/mako-mongodb/src/storage/profiler.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/profiler.hex",
+        "tests/mongodb/profiler_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Profiling covers selected local data operations. Complete field metrics, planning and execution counters, slow log integration, redaction and truncation, filters and error parity are pending.",
+        "History entries are best effort and skipped under backup locks. Authorization, startup settings, distributed contexts, concurrent transitions, system namespace and index hint handling need more coverage."
+      ]
     },
     "refineCollectionShardKey": {
       "status": "pending",

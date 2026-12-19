@@ -145,7 +145,9 @@ impl DocumentTransaction<'_> {
             }
             writer.push(&item)
         };
-        push(Collection::identifier_index_spec(), values[0], false)?;
+        if collection != crate::profiler::COLLECTION {
+            push(Collection::identifier_index_spec(), values[0], false)?;
+        }
         for (index, counter) in metadata.indexes.iter().zip(values.into_iter().skip(1)) {
             push(index.information(), counter, index.build.is_some())?;
         }

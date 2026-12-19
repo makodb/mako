@@ -55,7 +55,9 @@ impl Store {
         self.read_transaction(worker, |tx| {
             tx.visit_collections(database, |tx, name, metadata| {
                 read_metadata::check_deadline(deadline)?;
-                if !selected.is_empty() && !selected.contains(name.as_bytes()) {
+                if name == crate::profiler::COLLECTION
+                    || (!selected.is_empty() && !selected.contains(name.as_bytes()))
+                {
                     return Ok(());
                 }
                 let mut tree = Tree::new(&mut tx.inner, tx.table, metadata.identifier, true);

@@ -36,6 +36,7 @@ mod write_statement;
 
 pub struct Engine {
     store: Arc<Store>,
+    profiler: crate::profiler::Profiler,
     cursors: Mutex<Cursors>,
     sessions: Arc<crate::session_cache::Cache>,
     parameters: crate::parameters::Parameters,
@@ -581,10 +582,15 @@ impl Engine {
     fn configured(store: Arc<Store>, parameters: crate::parameters::Parameters) -> Arc<Self> {
         Arc::new(Self {
             store,
+            profiler: crate::profiler::Profiler::default(),
             sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
             parameters,
             cursors: Mutex::default(),
         })
+    }
+
+    pub(crate) fn profiling(&self) -> (&crate::profiler::Profiler, &Store) {
+        (&self.profiler, &self.store)
     }
 
     pub(crate) fn cursor_metrics(&self) -> Result<Document> {
@@ -764,7 +770,11 @@ impl Context {
             Ok(scope) => scope,
             Err(error) => return error.response(),
         };
+        let sample = self.engine.profiler.command(command);
         let reply = self.run_command(command, raw, has_document_sequences, connection_id);
+        if let Some(event) = sample {
+            event.complete(&self.engine.store, &mut self.worker, command, &reply);
+        }
         if embedded.is_some() {
             self.embedded
                 .as_ref()
@@ -1143,6 +1153,14 @@ impl Context {
     }
 
     fn dispatch(&mut self, command: &Document, name: &str, raw: Option<&[u8]>) -> Result<Document> {
+        if matches!(
+            name,
+            "insert" | "update" | "delete" | "findAndModify" | "findandmodify" | "createIndexes"
+        ) {
+            if let (Ok(db), Ok(collection)) = (command.get_str("$db"), command.get_str(name)) {
+                crate::profiler::writable(db, collection)?;
+            }
+        }
         match name {
             "bulkWrite" => self.bulk_write(command),
             "findAndModify" | "findandmodify" => self.find_modify(command),
@@ -1375,9 +1393,11 @@ impl Context {
                 "dropping the admin database is prohibited",
             ));
         }
-        self.engine
-            .store
-            .transaction(&mut self.worker, |tx| tx.drop_database(database))?;
+        self.engine.profiler.drop_database(database, || {
+            self.engine
+                .store
+                .transaction(&mut self.worker, |tx| tx.drop_database(database))
+        })?;
         Ok(doc! { "ok": 1.0 })
     }
 
@@ -1399,16 +1419,21 @@ impl Context {
         }
         crate::write_concern::parse(command)?;
         let database = string(command, "$db")?;
-        let (view, indexes) = self.engine.store.transaction(&mut self.worker, |tx| {
-            if tx.drop_view(database, collection)? {
-                return Ok((true, None));
-            }
-            Ok((false, tx.drop_collection_index_count(database, collection)?))
-        })?;
+        let (view, indexes) = self
+            .engine
+            .profiler
+            .drop_collection(database, collection, || {
+                self.engine.store.transaction(&mut self.worker, |tx| {
+                    if tx.drop_view(database, collection)? {
+                        return Ok((true, None));
+                    }
+                    Ok((false, tx.drop_collection_index_count(database, collection)?))
+                })
+            })?;
         Ok(if view {
             doc! {"ok":1.0,"ns":format!("{database}.{collection}")}
         } else if let Some(indexes) = indexes {
-            doc! { "ok": 1.0, "nIndexesWas": indexes as i32, "ns": format!("{database}.{collection}") }
+            doc! { "nIndexesWas": indexes as i32, "ns": format!("{database}.{collection}"),"ok":1.0 }
         } else {
             doc! { "ok": 1.0 }
         })
@@ -1422,6 +1447,15 @@ impl Context {
                 "Unauthorized",
                 "renameCollection may only run against the admin database",
             ));
+        }
+        for (kind, (db, name)) in [("source", request.source), ("target", request.target)] {
+            if name == crate::profiler::COLLECTION {
+                return Err(Error::new(
+                    20,
+                    "IllegalOperation",
+                    format!("error with {kind} namespace: cannot write to {db}.{name}"),
+                ));
+            }
         }
         self.engine.store.transaction(&mut self.worker, |tx| {
             tx.rename_collection(request.source, request.target, request.drop_target)
@@ -1655,6 +1689,7 @@ impl Context {
                     "Cannot specify sort with multi=true",
                 ));
             }
+            let sample = self.engine.profiler.begin(database, collection, "update");
             let operation: Result<_> = (|| {
                 let _phase = crate::operation::PhaseScope::enter(
                     "update",
@@ -1718,6 +1753,18 @@ impl Context {
                 }
                 Ok((matched, changed, None))
             })();
+            if let Some(event) = sample {
+                let stats=operation.as_ref().map(|(matched,modified,id)|{
+                    let upserted=i64::from(id.is_some());
+                    doc!{"nMatched":crate::capped::number(matched-upserted),"nModified":crate::capped::number(*modified),"nUpserted":crate::capped::number(upserted)}
+                }).map_err(Clone::clone);
+                event.statement(
+                    &self.engine.store,
+                    &mut self.worker,
+                    crate::operation_statement::ordinary(statement, true, multi, upsert),
+                    stats,
+                );
+            }
             match operation {
                 Ok((matched, changed, id)) => {
                     count += matched;
@@ -1773,6 +1820,7 @@ impl Context {
         let mut removed = 0;
         let mut errors = Vec::new();
         for (index, deletion) in deletes.into_iter().enumerate() {
+            let sample = self.engine.profiler.begin(database, collection, "remove");
             let operation: Result<_> = (|| {
                 let statement = deletion.document;
                 let _phase = crate::operation::PhaseScope::enter(
@@ -1821,6 +1869,23 @@ impl Context {
                 }
                 Ok(count)
             })();
+            if let Some(event) = sample {
+                let stats = operation
+                    .as_ref()
+                    .map(|count| doc! {"ndeleted":crate::capped::number(*count)})
+                    .map_err(Clone::clone);
+                event.statement(
+                    &self.engine.store,
+                    &mut self.worker,
+                    crate::operation_statement::ordinary(
+                        deletion.document,
+                        false,
+                        deletion.multi,
+                        false,
+                    ),
+                    stats,
+                );
+            }
             match operation {
                 Ok(count) => removed += count,
                 Err(error) => {

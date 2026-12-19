@@ -76,6 +76,7 @@ mod plan_cache;
 mod plan_cache_clear;
 mod plan_trial;
 mod predicate;
+mod profiler;
 mod projection;
 mod quantile;
 mod query;

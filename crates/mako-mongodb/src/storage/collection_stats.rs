@@ -143,19 +143,23 @@ impl Store {
             result.insert("max", metadata.options.get_i32("max").unwrap_or(0));
             result.insert("maxSize", number(size as u64 / scale)?);
         }
-        result.insert("nindexes", number(1 + metadata.indexes.len() as u64)?);
+        result.insert(
+            "nindexes",
+            number(metadata.index_count(&request.collection) as u64)?,
+        );
         result.insert("indexDetails", Document::new());
         let mut index_sizes = Document::new();
         let mut index_builds = Vec::new();
         let mut index_size = 0;
-        for (name, id) in std::iter::once(("_id_", &metadata.identifier)).chain(
-            metadata.indexes.iter().map(|index| {
+        for (name, id) in std::iter::once(("_id_", &metadata.identifier))
+            .filter(|_| request.collection != crate::profiler::COLLECTION)
+            .chain(metadata.indexes.iter().map(|index| {
                 (
                     index.spec.get_str("name").expect("validated index name"),
                     &index.id,
                 )
-            }),
-        ) {
+            }))
+        {
             let bytes = ranges(
                 &usage,
                 id,

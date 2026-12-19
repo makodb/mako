@@ -641,6 +641,7 @@ impl<'a> Input<'a> {
                         | b"serverStatus"
                         | b"hostInfo"
                         | b"top"
+                        | b"profile"
                         | b"getClusterParameter"
                         | b"setClusterParameter"
                         | b"setFeatureCompatibilityVersion"

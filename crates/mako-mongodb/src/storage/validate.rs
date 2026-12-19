@@ -59,11 +59,14 @@ impl Records {
             self.invalid += 1;
             return Ok(());
         };
-        let Some(id) = document.get("_id") else {
+        let identifier = if let Some(id) = document.get("_id") {
+            encode_id(id)?
+        } else if request.collection == crate::profiler::COLLECTION && collection.capped() {
+            Vec::new()
+        } else {
             self.invalid += 1;
             return Ok(());
         };
-        let identifier = encode_id(id)?;
         let same_record = if collection.capped() {
             // A capped record uses a 12-byte insertion sequence. The _id
             // tree independently checks the identifier and record address.
@@ -290,8 +293,11 @@ impl DocumentTransaction<'_> {
         let mut records = Records::default();
         let mut report = Report::default();
         if request.metadata {
-            let mut primary = Tree::new(&mut self.inner, self.table, collection.identifier, true);
-            report.metadata("_id_", &mut primary, true)?;
+            if name != crate::profiler::COLLECTION {
+                let mut primary =
+                    Tree::new(&mut self.inner, self.table, collection.identifier, true);
+                report.metadata("_id_", &mut primary, true)?;
+            }
             for index in &collection.indexes {
                 check_deadline(request.deadline)?;
                 let name = index.spec.get_str("name").expect("validated index name");
@@ -361,13 +367,19 @@ impl DocumentTransaction<'_> {
         }
         // Strict ordering, verified key provenance and the independent
         // expected cardinality together detect duplicate and missing keys.
-        let mut primary = Tree::new(&mut self.inner, self.table, collection.identifier, true);
-        report.index(
-            "_id_",
-            records.count,
-            primary.validate_index(&prefix, true, request),
-            !records.wrong_key,
-        )?;
+        if name != crate::profiler::COLLECTION {
+            let mut primary = Tree::new(&mut self.inner, self.table, collection.identifier, true);
+            report.index(
+                "_id_",
+                records.count,
+                primary.validate_index(&prefix, true, request),
+                !records.wrong_key,
+            )?;
+        } else if records.wrong_key {
+            report
+                .errors
+                .push("Invalid profiler record key.".to_owned());
+        }
         let mut stale = Vec::new();
         for expected in indexes {
             check_deadline(request.deadline)?;

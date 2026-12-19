@@ -102,7 +102,7 @@ impl DocumentTransaction<'_> {
             )
         })?;
         let names = names(&metadata, selection)?;
-        let count = metadata.indexes.len() + 1;
+        let count = metadata.index_count(collection);
         let wildcard = matches!(selection, Selection::Name(name) if name == "*");
         let all_builds = names.first().is_some_and(|name| name == "*");
         let mut sorted_names = names.clone();

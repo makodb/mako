@@ -506,6 +506,36 @@ pub(crate) fn registry() -> Result<Arc<Registry>> {
         .ok_or_else(|| Error::new(1, "InternalError", "missing operation scope"))
 }
 
+pub(crate) fn profile_client(row: &mut Document) {
+    CURRENT.with(|slot| {
+        let current = slot.borrow();
+        let Some(current) = current.as_ref() else {
+            return;
+        };
+        let Ok(state) = current.registry.state.lock() else {
+            return;
+        };
+        let Some(client) = state.connections.get(&current.connection) else {
+            return;
+        };
+        if let Some(address) = client
+            .address
+            .as_ref()
+            .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
+        {
+            row.insert("client", address.ip().to_canonical().to_string());
+        }
+        if let Some(app) = client
+            .metadata
+            .as_ref()
+            .and_then(|v| v.get_document("application").ok())
+            .and_then(|v| v.get_str("name").ok())
+        {
+            row.insert("appName", app);
+        }
+    });
+}
+
 pub(crate) fn client_address() -> Result<String> {
     CURRENT.with(|slot| {
         let current = slot.borrow();

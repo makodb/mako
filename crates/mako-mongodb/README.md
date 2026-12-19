@@ -382,6 +382,13 @@ not claim full API support.
   Lock attribution and timings are approximate. Section selection, nested
   metric exclusions and per-operation accounting are partial. `hostInfo`
   reads available Linux system and cgroup data and omits mount details.
+- `profile` configures per-database levels and filters plus server-wide
+  `slowms` and `sampleRate`. Selected data operations write to a capped
+  `system.profile` collection. The default capacity is 1 MiB. Runtime
+  settings reset on restart and saved history persists. Sampled commands
+  can contain application data. Enable profiling only in trusted environments.
+  History skips writes during backup locks. Detailed execution metrics,
+  slow log integration and complete filter behavior remain open.
 - `shutdown` on the unauthenticated listener requires a loopback peer and
   the admin database. Success closes the connection. The server interrupts
   active work, releases backup locks and joins its workers. Replica stepdown

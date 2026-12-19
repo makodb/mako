@@ -34,6 +34,14 @@ impl Store {
     ) -> Result<Document> {
         self.database.check_worker(worker)?;
         let mut gate = self.lock_gate()?;
+        if collection == crate::profiler::COLLECTION {
+            return self.transaction_under_gate(worker, &mut gate, |tx| {
+                tx.lookup_collection(database, collection)?.ok_or_else(|| {
+                    Error::new(26, "NamespaceNotFound", "collection does not exist")
+                })?;
+                Ok(doc! {"nIndexesWas":0,"nIndexes":0,"indexes":[],"ok":1.0})
+            });
+        }
         let replacement = self.transaction_under_gate(worker, &mut gate, |tx| {
             tx.start_rebuild(database, collection)
         })?;

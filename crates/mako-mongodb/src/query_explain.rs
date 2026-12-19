@@ -3,6 +3,12 @@ use super::*;
 use bson::{doc, FieldPath};
 
 impl Query {
+    /// Profiler settings expose the parsed match expression. Explicit logical
+    /// operators, singleton memberships and expression order are observable.
+    pub fn serialize_matcher(&self) -> Result<Document> {
+        serialize_matcher(&self.root)
+    }
+
     /// Explain can select the direct lookup after reducing a single equality.
     /// Inspect the small tree first instead of cloning unrelated large queries.
     pub fn normalize_explain_point(&mut self) {
@@ -58,6 +64,65 @@ impl Query {
         remove_rewrites(&mut document);
         Ok(document)
     }
+}
+
+fn serialize_matcher(value: &Expression) -> Result<Document> {
+    fn predicate(value: &Condition) -> Result<Document> {
+        match value {
+            Condition::Not(child) => Ok(doc! {"$not":predicate(child)?}),
+            Condition::In(values) if values.is_empty() => Ok(doc! {"$in":[]}),
+            Condition::In(_) => {
+                let mut value = condition(value)?;
+                if let Some(one) = value.remove("$eq") {
+                    return Ok(doc! {"$in":[one]});
+                }
+                if let Ok(regex) = value.get_str("$regex") {
+                    return Ok(
+                        doc! {"$in":[bson::Regex{pattern:regex.into(),options:value.get_str("$options").unwrap_or("").into()}]},
+                    );
+                }
+                Ok(value)
+            }
+            Condition::ElemObject(child) => Ok(doc! {"$elemMatch":serialize_matcher(child)?}),
+            _ => condition(value),
+        }
+    }
+    Ok(match value {
+        Expression::And(children) if children.is_empty() => Document::new(),
+        Expression::And(children) | Expression::Or(children) | Expression::Nor(children) => {
+            let name = match value {
+                Expression::And(_) => "$and",
+                Expression::Or(_) => "$or",
+                _ => "$nor",
+            };
+            let mut parts = Vec::new();
+            for child in children {
+                // A field's operator list contributes predicates to the
+                // surrounding conjunction. Explicit nested logical nodes stay.
+                if let ("$and", Expression::Field(path, Condition::And(terms))) = (name, child) {
+                    for term in terms {
+                        parts.push(doc! {path.join_names("."):predicate(term)?});
+                    }
+                } else {
+                    parts.push(serialize_matcher(child)?);
+                }
+            }
+            doc! {name:parts}
+        }
+        Expression::Field(path, Condition::And(conditions)) => {
+            let name = path.join_names(".");
+            let fields = conditions
+                .iter()
+                .map(|c| Ok(doc! {name.clone():predicate(c)?}))
+                .collect::<Result<Vec<_>>>()?;
+            logical("$and", fields)
+        }
+        Expression::Field(path, c) => doc! {path.join_names("."):predicate(c)?},
+        Expression::Computed(expr) => {
+            doc! {"$expr":expr.serialize_for_plan()?.materialize(crate::MAX_BSON_BYTES)?}
+        }
+        _ => expression(value)?,
+    })
 }
 
 fn logical(operator: &str, children: Vec<Document>) -> Document {

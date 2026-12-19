@@ -36,6 +36,7 @@ pub(crate) const COMMANDS:&[Command]=&[
     command("hostInfo","no help defined",false),
     command("serverStatus","returns lots of administrative server statistics. Optionally set {..., all: 1} to retrieve all server status sections.",false),
     command("top","usage by collection, in micros ",true),
+    command("profile","controls the behaviour of the performance profiler, the fraction of eligible operations which are sampled for logging/profiling, and the threshold duration at which ops become eligible. See http://docs.mongodb.org/manual/reference/command/profile",false),
 ];
 
 pub(crate) fn lookup(name: &str) -> Option<&'static Command> {
@@ -55,6 +56,10 @@ impl Command {
         backend: Option<(&crate::document::Engine, &mut crate::storage::Worker)>,
     ) -> Result<Document> {
         let name = self.name;
+        if name == "profile" {
+            let req = Request::legacy(command, raw, name, sequences)?;
+            return crate::profiler::execute(command, &req, self.help, backend);
+        }
         let legacy = matches!(name, "connPoolStats" | "getLog" | "serverStatus" | "top");
         let req = if legacy {
             Request::legacy(command, raw, name, sequences)?

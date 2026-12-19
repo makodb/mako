@@ -50,6 +50,7 @@ mod index_read;
 mod index_selection_tests;
 mod index_stats;
 mod key_upgrade;
+mod profiler;
 mod record_sequence;
 pub(crate) mod reindex;
 mod sessions;
@@ -916,7 +917,7 @@ impl DocumentTransaction<'_> {
                 database.into(),
                 collection.into(),
             ));
-        Ok(Some(metadata.indexes.len() + 1))
+        Ok(Some(metadata.index_count(collection)))
     }
 
     pub fn rename_collection(
@@ -1161,13 +1162,15 @@ impl DocumentTransaction<'_> {
                 "identifier index is not ready",
             ));
         }
-        let spec = Collection::identifier_index_spec();
         let mut snapshot = SnapshotWriter::new()?;
-        snapshot.push(&if build_info {
-            doc! { "spec": spec }
-        } else {
-            spec
-        })?;
+        if name != crate::profiler::COLLECTION {
+            let spec = Collection::identifier_index_spec();
+            snapshot.push(&if build_info {
+                doc! { "spec": spec }
+            } else {
+                spec
+            })?;
+        }
         for index in &metadata.indexes {
             let root = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
                 .root()?;
@@ -1347,6 +1350,10 @@ impl DocumentTransaction<'_> {
     ) -> Result<()> {
         self.remove_secondary_indexes(metadata, document, record)?;
         Tree::new(&mut self.inner, self.table, metadata.identifier, false).remove(document)?;
+        self.erase_record_body(metadata, record)
+    }
+
+    fn erase_record_body(&mut self, metadata: &Collection, record: &[u8]) -> Result<()> {
         if let Some(locator) = self.record_locator(record, false)? {
             self.inner.delete(self.table, &locator)?;
             let mut forward = record_generation_key(record)?;
@@ -1392,6 +1399,7 @@ impl DocumentTransaction<'_> {
         document: &Document,
         maximum_size: usize,
     ) -> Result<Bson> {
+        crate::profiler::writable(database, collection)?;
         let id = document
             .get("_id")
             .cloned()
