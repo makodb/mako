@@ -178,3 +178,4 @@
 0177-enforce-vdbe-instruction-limits.patch
 0178-implement-legacy-statement-preparation.patch
 0179-report-sqlite-error-offsets.patch
+0180-preserve-wildcard-diagnostics.patch

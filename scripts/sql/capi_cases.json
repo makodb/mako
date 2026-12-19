@@ -475,6 +475,20 @@
     "void": false
   },
   {
+    "name": "wildcard-diagnostics",
+    "file": "sqlite3_wildcard_diagnostic_tests.c",
+    "modes": {
+      "projection": 24,
+      "sources": 34,
+      "priority": 24,
+      "rows": 20,
+      "rename": 3
+    },
+    "guard": "WILDCARD_DIAGNOSTIC_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "error-offset",
     "file": "sqlite3_error_offset_tests.c",
     "modes": {

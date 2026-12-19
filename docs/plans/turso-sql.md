@@ -421,13 +421,20 @@ another connection. The KV model passed 314 cases and each native engine
 passed 86. Both libraries now export 192 shared functions. The inventory
 lacks 86 functions and three public globals.
 
-Next, close the five direct probe differences recorded with patch 0179.
-Start with the ambiguous star expansion and preserve its source position
-through name resolution. Compare the choice of error for repeated
-functions and compound SELECT terms, the duplicate table prepare tail
-and deferred validation of unused collations. Run these small cases on
-the KV model before the next native checkpoint. The wider corpus and
-recovery checks remain open.
+[Wildcard resolution](../testing/turso-sql/wildcard-diagnostics.md)
+in patch 0180 fixes ambiguous star positions and merged values for
+qualified wildcards across outer joins. The five new cases matched all
+105 observations on the model and each native engine. The model passed
+149 C cases and 31 of 32 additional depth controls. Each engine passed
+40 cases. Patches 0178 and 0179 reproduced the same failed schema control.
+
+Next, fix the CREATE TABLE prepare tail and diagnostic order. Run the
+35-statement schema probe and the unchanged 528-observation
+expression-schema fixture, including WITHOUT ROWID at depth zero.
+Then cover the 36-statement function and compound SELECT probe and
+deferred validation of unused collations. Run these cases on the KV
+model before native qualification. The wider corpus and recovery checks
+remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
