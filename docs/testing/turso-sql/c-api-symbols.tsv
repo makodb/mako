@@ -98,7 +98,7 @@
 "sqlite3_errcode"	"function"	"function"	"same"	"0"	"int (sqlite3 *)"	"int (sqlite3 *)"	"function"	"function"	"function"
 "sqlite3_errmsg"	"function"	"function"	"same"	"0"	"const char *(sqlite3 *)"	"const char *(sqlite3 *)"	"function"	"function"	"function"
 "sqlite3_errmsg16"	"function"	"function"	"same"	"0"	"const void *(sqlite3 *)"	"const void *(sqlite3 *)"	"function"	"function"	"function"
-"sqlite3_error_offset"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *)"	""	"function"	""	""
+"sqlite3_error_offset"	"function"	"function"	"same"	"0"	"int (sqlite3 *)"	"int (sqlite3 *)"	"function"	"function"	"function"
 "sqlite3_errstr"	"function"	"function"	"same"	"0"	"const char *(int)"	"const char *(int)"	"function"	"function"	"function"
 "sqlite3_exec"	"function"	"function"	"same"	"0"	"int (sqlite3 *, const char *, int (*)(void *, int, char **, char **), void *, char **)"	"int (sqlite3 *, const char *, exec_callback, void *, char **)"	"function"	"function"	"function"
 "sqlite3_expanded_sql"	"function"	"function"	"same"	"0"	"char *(sqlite3_stmt *)"	"char *(sqlite3_stmt *)"	"function"	"function"	"function"

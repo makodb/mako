@@ -124,6 +124,7 @@ int (*client_set)(sqlite3 *, const char *, void *, destructor) = sqlite3_set_cli
 const void *(*message16)(sqlite3 *) = sqlite3_errmsg16;
 void (*error16)(sqlite3_context *, const void *, int) = sqlite3_result_error16;
 int (*stmt_explain)(sqlite3_stmt *, int) = sqlite3_stmt_explain;
+int (*error_offset)(sqlite3 *) = sqlite3_error_offset;
 int (*legacy8)(sqlite3 *, const char *, int, sqlite3_stmt **, const char **) = sqlite3_prepare;
 int (*legacy16)(sqlite3 *, const void *, int, sqlite3_stmt **, const void **) = sqlite3_prepare16;
 int (*expired)(sqlite3_stmt *) = sqlite3_expired;

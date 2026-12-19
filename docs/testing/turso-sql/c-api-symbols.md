@@ -2,24 +2,24 @@
 
 The [symbol inventory](c-api-symbols.tsv) compares pinned SQLite 3.50.4 with
 production RocksDB and Masstree libraries from the
-[legacy preparation checkpoint](legacy-prepare.md). Patch 0178 adds three functions.
+[error position checkpoint](error-offset.md). Patch 0179 adds `sqlite3_error_offset`.
 
 | Surface | Functions | Globals |
 | --- | ---: | ---: |
 | SQLite header | 292 | 3 |
 | Pinned SQLite shared library | 278 | 3 |
-| Turso C header | 191 | 0 |
-| Each Mako shared library | 191 | 1 |
+| Turso C header | 192 | 0 |
+| Each Mako shared library | 192 | 1 |
 
-Both engines export the same set. All 191 functions are in the reference
-library. **87 reference functions and three globals are missing.** The one
+Both engines export the same set. All 192 functions are in the reference
+library. **86 reference functions and three globals are missing.** The one
 extra global is the private `sqlite3_search_count`. The previously recorded
 seven aborting macro stubs for backup and image transfer have been replaced.
 The scan detects no remaining uses of that macro. It cannot establish that
 every path through a function works.
 
 Patch 0170 resolves the 36 differences that Clang previously found after
-expanding typedefs. All 191 shared declarations now match on the tested
+expanding typedefs. All 192 shared declarations now match on the tested
 target. The [header checks](header-types.md) cover C11 and C++17 function
 pointers and all 77 extended result codes.
 
@@ -33,8 +33,8 @@ python3 scripts/sql/inventory_capi.py \
   --sqlite-library /build/sqlite-oracle/libsqlite3.so \
   --frontend-header build_sql/turso/bindings/c/include/sqlite3.h \
   --frontend-source build_sql/turso/bindings/c/src/lib.rs \
-  --library rocksdb=/build/artifacts/sql-legacyprep-rocksdb-01/libmako_sql_capi.so \
-  --library masstree=/build/artifacts/sql-legacyprep-masstree-01/libmako_sql_capi.so \
+  --library rocksdb=/build/artifacts/sql-erroffset-rocksdb-01/libmako_sql_capi.so \
+  --library masstree=/build/artifacts/sql-erroffset-masstree-01/libmako_sql_capi.so \
   --output /build/new-capi-inventory
 ```
 
@@ -44,9 +44,10 @@ It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
-`/build/artifacts/sql-legacyprep-inventory-01/inventory.json`.
-The [legacy preparation manifest](legacy-prepare-logs.sha256) identifies
-these builds and the audit. The [dynamic string manifest](string-builder-logs.sha256)
+`/build/artifacts/sql-erroffset-inventory-01/inventory.json`.
+The [error position manifest](error-offset-logs.sha256) identifies
+these builds and the audit. The [legacy preparation manifest](legacy-prepare-logs.sha256)
+records the previous checkpoint. The [dynamic string manifest](string-builder-logs.sha256)
 records the prior inventory. The [statement explain manifest](stmt-explain-logs.sha256)
 retains the previous results. The [transaction state manifest](catalog-transaction-state-logs.sha256)
 retains the previous checkpoint. The [database image manifest](deserialization-logs.sha256)

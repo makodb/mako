@@ -1,0 +1,998 @@
+From 1b9cddd42a7e64d93428c5876a074cf479231e2e Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 06:44:24 +0000
+Subject: [PATCH] bindings/c: report SQLite error offsets
+
+Preserve original token positions through parser lookahead, expression rewriting and schema checks. Publish byte offsets separately from prepare tails and track their lifetime across connection calls and reprepare.
+---
+ ast/error.rs                                  |   7 +
+ bindings/c/include/sqlite3.h                  |   1 +
+ bindings/c/src/lib.rs                         |  32 ++++
+ bindings/c/tests/sqlite3_error_offset_tests.c | 156 ++++++++++++++++++
+ core/connection.rs                            |  37 ++++-
+ core/error.rs                                 |  63 +++++++
+ core/translate/alter.rs                       |   6 +-
+ core/translate/catalog.rs                     |   1 +
+ core/translate/expr/binding.rs                |  12 +-
+ core/translate/expr/translator.rs             |  28 ++--
+ core/translate/index.rs                       |  20 ++-
+ core/translate/insert.rs                      |  10 +-
+ core/translate/mod.rs                         |   5 +-
+ core/translate/planner.rs                     |  14 +-
+ core/translate/schema/mod.rs                  |  45 ++++-
+ core/translate/trigger_exec.rs                |   3 +-
+ sqlite/parser/src/lexer.rs                    |   3 +
+ sqlite/parser/src/parser.rs                   |  77 +++++++--
+ 18 files changed, 459 insertions(+), 61 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_error_offset_tests.c
+
+diff --git a/ast/error.rs b/ast/error.rs
+index e8dfbb58f..0dfe9e441 100644
+--- a/ast/error.rs
++++ b/ast/error.rs
+@@ -92,6 +92,13 @@ pub enum Error {
+         offset: usize,
+         expected_display: String,
+     },
++    /// A diagnostic tied to a token by later parser or resolution checks.
++    #[error("{message}")]
++    Located { message: String, offset: usize },
++    /// SELECT reduced at the statement terminator with a parameter error.
++    /// First-time schema loading can still clear its location.
++    #[error("{message}")]
++    FinalSelectVariable { message: String, offset: usize },
+     // Custom error message
+     #[error("{0}")]
+     Custom(String),
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 8d7b8da74..b3c195cb7 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -407,6 +407,7 @@ char *sqlite3_mprintf(const char *fmt, ...);
+ char *sqlite3_snprintf(int n, char *buf, const char *fmt, ...);
+ 
+ int sqlite3_errcode(sqlite3 *_db);
++int sqlite3_error_offset(sqlite3 *db);
+ 
+ const char *sqlite3_errstr(int _err);
+ 
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 8d4431853..05db78468 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -276,6 +276,7 @@ struct sqlite3Inner {
+         std::collections::BTreeMap<(String, i32), function_registration::Registrations>,
+     collation_callbacks: std::collections::BTreeMap<String, Arc<collation::Family>>,
+     pub(crate) err_code: ffi::c_int,
++    error_offset: ffi::c_int,
+     pub(crate) err_mask: ffi::c_int,
+     pub(crate) malloc_failed: bool,
+     pub(crate) e_open_state: u8,
+@@ -358,6 +359,7 @@ impl sqlite3 {
+             function_callbacks: std::collections::BTreeMap::new(),
+             collation_callbacks: std::collections::BTreeMap::new(),
+             err_code: SQLITE_OK,
++            error_offset: -1,
+             // Extended result codes are disabled by default, as in SQLite;
+             // sqlite3_extended_result_codes() widens the mask.
+             err_mask: 0xff,
+@@ -401,6 +403,7 @@ impl sqlite3 {
+                 function_callbacks: std::collections::BTreeMap::new(),
+                 collation_callbacks: std::collections::BTreeMap::new(),
+                 err_code: code,
++                error_offset: -1,
+                 err_mask: 0xff,
+                 malloc_failed: code == SQLITE_NOMEM,
+                 e_open_state: SQLITE_STATE_SICK,
+@@ -430,6 +433,7 @@ impl sqlite3 {
+         if let Some(diagnostic) = self.reprepare_pending.lock().unwrap().take() {
+             let mut db = self.inner.lock().unwrap();
+             db.err_code = SQLITE_OK;
++            db.error_offset = -1;
+             db.p_err = match diagnostic {
+                 ReprepareDiagnostic::Clear => None,
+                 ReprepareDiagnostic::Message(message) => Some(message),
+@@ -1548,6 +1552,11 @@ unsafe fn prepare_utf8(
+         Ok(Some(stmt)) => stmt,
+         Ok(None) => return set_db_err_code(&mut db, SQLITE_OK),
+         Err(LimboError::Interrupt) => return set_db_err_code(&mut db, SQLITE_INTERRUPT),
++        // Exceeding the SQL byte budget stops scanning without formatting
++        // a new parser diagnostic. SQLite retains the previous token offset.
++        Err(LimboError::TooBig) => {
++            return set_db_err_msg(&mut db, SQLITE_TOOBIG, "string or blob too big")
++        }
+         Err(err) => {
+             return set_db_err(&mut db, err);
+         }
+@@ -1619,6 +1628,7 @@ unsafe fn reset_statement(stmt: *mut sqlite3_stmt, automatic: bool) -> ffi::c_in
+         Some((SQLITE_ROW | SQLITE_DONE, _)) => set_db_err_code(&mut db, SQLITE_OK),
+         Some((code, message)) => {
+             db.err_code = code;
++            db.error_offset = -1;
+             db.p_err = message;
+             code & db.err_mask
+         }
+@@ -2399,6 +2409,21 @@ pub unsafe extern "C" fn sqlite3_free(ptr: *mut ffi::c_void) {
+     libc::free(ptr);
+ }
+ 
++/// UTF-8 byte offset of the token associated with the most recent error, or -1.
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_error_offset(db: *mut sqlite3) -> ffi::c_int {
++    let _api = enter_db(db);
++    let Some(owner) = db.as_ref() else {
++        return -1;
++    };
++    let inner = owner.inner.lock().unwrap();
++    if inner.err_code == SQLITE_OK || !sqlite3_safety_check_sick_or_ok(&inner) {
++        -1
++    } else {
++        inner.error_offset
++    }
++}
++
+ /// Returns the error code for the most recent failed API call to connection.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_errcode(db: *mut sqlite3) -> ffi::c_int {
+@@ -5066,6 +5091,10 @@ unsafe fn set_db_err(db: &mut sqlite3Inner, err: LimboError) -> i32 {
+         LimboError::OutOfMemory => b"out of memory".to_vec(),
+         _ => err.to_string().into_bytes(),
+     };
++    db.error_offset = err
++        .sql_error_offset()
++        .and_then(|pos| i32::try_from(pos).ok())
++        .unwrap_or(-1);
+     set_db_err_msg_bytes(db, code, &message) & db.err_mask
+ }
+ 
+@@ -5082,6 +5111,9 @@ unsafe fn set_db_err_msg_bytes(db: &mut sqlite3Inner, code: i32, err_msg: &[u8])
+ /// Store an error code with no message of its own, so sqlite3_errmsg
+ /// reports the standard text for `code`.
+ fn set_db_err_code(db: &mut sqlite3Inner, code: i32) -> i32 {
++    if code == SQLITE_OK {
++        db.error_offset = -1;
++    }
+     db.p_err = None;
+     db.err_code = code;
+     code
+diff --git a/bindings/c/tests/sqlite3_error_offset_tests.c b/bindings/c/tests/sqlite3_error_offset_tests.c
+new file mode 100644
+index 000000000..47c78cd7d
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_error_offset_tests.c
+@@ -0,0 +1,156 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef ERROR_OFFSET_STANDALONE
++static sqlite3 *db;
++
++static void observe(const char *op, int rc, int tail) {
++    int at = sqlite3_error_offset(db);
++    printf("{\"op\":\"%s\",\"rc\":%d,\"code\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           op, rc, sqlite3_errcode(db), at, tail);
++    const unsigned char *p = (const unsigned char *)sqlite3_errmsg(db);
++    while (*p) printf("%02x", (unsigned)*p++);
++    puts("\"}");
++    assert(sqlite3_error_offset(db) == at);
++}
++
++static void check(const char *op, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    observe(op, rc, tail ? (int)(tail - sql) : -1);
++    sqlite3_finalize(s);
++}
++
++static void bad(void) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT unknown", -1, &s, NULL) == SQLITE_ERROR);
++    assert(!s);
++}
++
++static void encoding(void) {
++    const uint16_t sql[] = {'S','E','L','E','C','T',' ','\'',0xd83d,0xde03,'\'',',',' ','b','a','d',';',0};
++    check("utf8", "SELECT '\xf0\x9f\x98\x83', bad;");
++    for (int version = 1; version <= 3; ++version) {
++        sqlite3_stmt *s = NULL;
++        const void *tail = NULL;
++        int rc;
++        if (version == 1) rc = sqlite3_prepare16(db, sql, -1, &s, &tail);
++        else if (version == 2) rc = sqlite3_prepare16_v2(db, sql, sizeof(sql)-2, &s, &tail);
++        else rc = sqlite3_prepare16_v3(db, sql, -1, 0, &s, &tail);
++        observe("utf16", rc, tail ? (int)((const uint16_t *)tail - sql) : -1);
++        sqlite3_finalize(s);
++    }
++}
++
++static void lifecycle(void) {
++    sqlite3_stmt *s = NULL;
++    observe("open", 0, -1);
++    assert(!sqlite3_prepare_v2(db, "SELECT ?1", -1, &s, NULL));
++    bad();
++    observe("bad", SQLITE_ERROR, -1);
++    observe("clear", sqlite3_clear_bindings(s), -1);
++    observe("bind", sqlite3_bind_int(s, 1, 2), -1);
++    bad();
++    observe("unused-reset", sqlite3_reset(s), -1);
++    bad();
++    observe("row", sqlite3_step(s), -1);
++    bad();
++    observe("done", sqlite3_step(s), -1);
++    bad();
++    observe("reset", sqlite3_reset(s), -1);
++    bad();
++    observe("range", sqlite3_bind_int(s, 4, 2), -1);
++    bad();
++    observe("finalize", sqlite3_finalize(s), -1);
++    bad();
++    check("empty", " ");
++    bad();
++    observe("second", sqlite3_exec(db, "SELECT 1;  SELECT unknown", NULL, NULL, NULL), -1);
++    observe("comment", sqlite3_exec(db, "SELECT 1;  -- hi\n SELECT FROM t", NULL, NULL, NULL), -1);
++    bad();
++    observe("empty-exec", sqlite3_exec(db, "", NULL, NULL, NULL), -1);
++    check("success", "SELECT 1");
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    assert(!sqlite3_open(argv[2], &db));
++    const char *mode = argv[1];
++    if (!strcmp(mode, "syntax")) {
++        check("first", "foo foo");
++        check("keyword", "select \n  x,\tfrom t");
++        check("lookahead", "SELECT ?0, ?0");
++        check("eof", "SELECT 1 +");
++        check("literal", "SELECT 'x");
++        check("backtick", "SELECT `hi");
++        check("bracket", "SELECT [hi");
++        check("number", "SELECT 123bad");
++        check("operator", "SELECT 1 + ! ; SELECT 2");
++        check("parameter", "SELECT @");
++        check("first-only", "SELECT 1; SELECT bad");
++    } else if (!strcmp(mode, "encoding")) {
++        encoding();
++    } else if (!strcmp(mode, "lifecycle")) {
++        lifecycle();
++    } else if (!strcmp(mode, "limits")) {
++        sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, 1);
++        check("numbered", "SELECT ?,?5");
++        check("anonymous", "SELECT ?, ?");
++        check("named", "SELECT :x, :y");
++        sqlite3_limit(db, SQLITE_LIMIT_FUNCTION_ARG, 1);
++        check("arguments", "SELECT substr('abc',1,1)");
++        sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 2);
++        check("columns", "SELECT 1,2,3");
++        check("success", "SELECT 1");
++    } else {
++        assert(!sqlite3_exec(db, "CREATE TABLE t(x); INSERT INTO t VALUES(1)", NULL, NULL, NULL));
++        if (!strcmp(mode, "peer")) {
++            sqlite3 *peer = NULL;
++            check("cached", "SELECT x FROM t");
++            assert(!sqlite3_open(argv[2], &peer));
++            assert(!sqlite3_exec(peer, "ALTER TABLE t ADD COLUMN y", NULL, NULL, NULL));
++            check("refresh", "SELECT y FROM t");
++            check("missing", "SELECT z FROM t");
++            assert(!sqlite3_close(peer));
++        } else if (!strcmp(mode, "stored")) {
++            assert(!sqlite3_exec(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT missing; END", NULL, NULL, NULL));
++            check("trigger", "INSERT INTO t VALUES(2)");
++            assert(!sqlite3_exec(db, "CREATE VIEW v AS SELECT missing_fn(x) FROM t", NULL, NULL, NULL));
++            check("view-function", "SELECT * FROM v");
++        } else if (!strcmp(mode, "names")) {
++            check("missing-table", "SELECT * FROM absent");
++            check("nested", "SELECT (x+bad)*3 FROM t");
++            check("qualified", "SELECT main.t.missing FROM t");
++            check("ambiguous", "SELECT t.x FROM t,t");
++            check("repeated", "SELECT 1 AS foo, 'foo', foo");
++            check("function", "SELECT 1 WHERE nope(1)");
++            check("arity", "SELECT abs(1,2)");
++            check("insert", "INSERT INTO t VALUES(bad)");
++            check("update", "UPDATE t SET x=missing");
++            check("target", "UPDATE t SET bad=1");
++            check("delete", "DELETE FROM t WHERE bad");
++            check("index", "CREATE INDEX i ON t((bad+1))");
++            check("check", "CREATE TABLE y(a CHECK(bad))");
++            check("subquery", "SELECT * FROM (SELECT bad)");
++        } else {
++            assert(!strcmp(mode, "schema"));
++            sqlite3_stmt *s = NULL;
++            assert(!sqlite3_exec(db, "CREATE VIEW v AS SELECT bad FROM t", NULL, NULL, NULL));
++            check("view", "SELECT * FROM v");
++            assert(!sqlite3_exec(db, "DROP VIEW v", NULL, NULL, NULL));
++            assert(!sqlite3_prepare_v2(db, "SELECT x FROM t", -1, &s, NULL));
++            assert(!sqlite3_exec(db, "ALTER TABLE t RENAME COLUMN x TO y", NULL, NULL, NULL));
++            observe("reprepare", sqlite3_step(s), -1);
++            observe("reset", sqlite3_reset(s), -1);
++            observe("finalize", sqlite3_finalize(s), -1);
++            check("renamed", "SELECT y FROM t");
++        }
++    }
++    assert(!sqlite3_close(db));
++    return 0;
++}
++#endif
+diff --git a/core/connection.rs b/core/connection.rs
+index 74deb5878..4350dc08b 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1249,7 +1249,7 @@ impl Connection {
+         self: &Arc<Connection>,
+         err: &LimboError,
+     ) -> Result<bool> {
+-        let LimboError::ParseError(msg) = err else {
++        let Some(msg) = err.parse_error_message() else {
+             return Ok(false);
+         };
+         // An expression limit is independent of schema freshness. Retrying it
+@@ -1330,15 +1330,17 @@ impl Connection {
+                         return Err(error);
+                     }
+                 }
+-                LimboError::ParseError(message) => {
+-                    let Some(name) = message.strip_prefix("no such collation sequence: ") else {
++                _ => {
++                    let Some(name) = error
++                        .parse_error_message()
++                        .and_then(|message| message.strip_prefix("no such collation sequence: "))
++                    else {
+                         return Err(error);
+                     };
+                     if !self.request_collation(name)? {
+                         return Err(LimboError::MissingCollation(name.to_string()));
+                     }
+                 }
+-                _ => return Err(error),
+             }
+             // Reparse instead of cloning an arbitrarily deep AST. A factory
+             // may register functions and collations while compilation is idle.
+@@ -2057,6 +2059,25 @@ impl Connection {
+                     .sqlite_constant_function(self.db.dialect().as_ref(), name, argc)
+             },
+         );
++        // A parameter error at the end of a SELECT still allows the
++        // initial SQLite schema read. That read clears the token position,
++        // while the original diagnostic survives and takes precedence.
++        let parsed = parsed.map_err(|err| {
++            if let LimboError::LexerError(error) = &err {
++                if let crate::ast::error::Error::FinalSelectVariable { message, .. } =
++                    error.as_ref()
++                {
++                    if !self.sqlite_schema_initialized.load(Ordering::SeqCst)
++                        && !self.dialect().eager_schema_refresh_on_prepare()
++                        && self.check_logical_connection().is_ok()
++                        && self.initialize_sqlite_schema().is_ok()
++                    {
++                        return LimboError::ParseError(message.clone());
++                    }
++                }
++            }
++            err
++        });
+         let result = parsed.and_then(|cmd| {
+             let Some(cmd) = cmd else {
+                 return Ok(None);
+@@ -3515,7 +3536,9 @@ impl Connection {
+                     self.db.dialect().as_ref(),
+                 ) {
+                     Ok(()) => {}
+-                    Err(LimboError::ParseError(msg)) if msg.contains("already exists") => {}
++                    Err(e)
++                        if e.parse_error_message()
++                            .is_some_and(|msg| msg.contains("already exists")) => {}
+                     Err(LimboError::ExtensionError(msg)) => {
+                         eprintln!("Warning: {msg}");
+                     }
+@@ -3536,7 +3559,9 @@ impl Connection {
+                 false,
+             ) {
+                 Ok(()) => {}
+-                Err(LimboError::ParseError(msg)) if msg.contains("already exists") => {}
++                Err(e)
++                    if e.parse_error_message()
++                        .is_some_and(|msg| msg.contains("already exists")) => {}
+                 Err(LimboError::ExtensionError(msg)) => eprintln!("Warning: {msg}"),
+                 Err(e) => return Err(e),
+             }
+diff --git a/core/error.rs b/core/error.rs
+index ac593a675..9fa84da2d 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -326,6 +326,69 @@ impl From<crate::ast::error::Error> for LimboError {
+ }
+ 
+ impl LimboError {
++    /// Attach the original token position without replacing a more specific
++    /// diagnostic from a child expression.
++    pub(crate) fn at_sql_offset(self, offset: Option<usize>) -> Self {
++        match (self, offset) {
++            (Self::ParseError(message), Some(offset)) => {
++                crate::ast::error::Error::Located { message, offset }.into()
++            }
++            (error, _) => error,
++        }
++    }
++
++    pub(crate) fn at_sql_name(self, name: &crate::ast::Name) -> Self {
++        self.at_sql_offset(name.source_span().map(|span| span.start))
++    }
++
++    // Retain the classification used by schema refresh and collation
++    // handling when resolution supplied a source location.
++    pub(crate) fn parse_error_message(&self) -> Option<&str> {
++        match self {
++            Self::ParseError(message) => Some(message),
++            Self::LexerError(error) => match error.as_ref() {
++                crate::ast::error::Error::Located { message, .. } => Some(message),
++                _ => None,
++            },
++            _ => None,
++        }
++    }
++
++    /// A stored trigger or view has a separate source buffer. Never expose
++    /// an offset into that definition to the caller preparing the outer SQL.
++    pub(crate) fn without_sql_offset(self) -> Self {
++        match self {
++            Self::LexerError(error) => match *error {
++                crate::ast::error::Error::Located { message, .. } => Self::ParseError(message),
++                _ => Self::LexerError(error),
++            },
++            other => other,
++        }
++    }
++
++    /// Byte position in the UTF-8 input. This is independent of how far
++    /// the parser advanced before reporting the error.
++    pub fn sql_error_offset(&self) -> Option<usize> {
++        use crate::ast::error::Error;
++        let Self::LexerError(error) = self else {
++            return None;
++        };
++        match error.as_ref() {
++            Error::Located { offset, .. }
++            | Error::FinalSelectVariable { offset, .. }
++            | Error::ParseUnexpectedToken { offset, .. }
++            | Error::UnrecognizedToken { offset, .. }
++            | Error::UnterminatedLiteral { offset, .. }
++            | Error::UnterminatedBracket { offset, .. }
++            | Error::BadNumber { offset, .. }
++            | Error::BadFractionalPart { offset, .. }
++            | Error::BadExponentPart { offset, .. }
++            | Error::ExpectedEqualsSign { offset, .. }
++            | Error::MalformedHexInteger { offset, .. } => Some(*offset),
++            _ => None,
++        }
++    }
++
+     /// The primary SQLite result code for this error, e.g. what the sqlite3
+     /// shell appends after a runtime error message ("... (19)").
+     pub fn sqlite_result_code(&self) -> i32 {
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 99d74525d..a497311d1 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -1844,7 +1844,9 @@ pub fn translate_alter_table(
+                         trigger_entry.namespace.database_id,
+                         database_id,
+                         resolver,
+-                    ) {
++                    )
++                    .map_err(LimboError::without_sql_offset)
++                    {
+                         Ok(new_sql) => {
+                             if new_sql != trigger_entry.trigger.sql {
+                                 triggers_to_rewrite.push((
+@@ -6008,7 +6010,7 @@ fn validate_renamed_view_trigger_columns(
+         if let Err(error) =
+             super::trigger_exec::validate_view_trigger_columns(&trigger, &layout, resolver)
+         {
+-            return match error {
++            return match error.without_sql_offset() {
+                 LimboError::ParseError(message) => Err(LimboError::ParseError(format!(
+                     "error in trigger {} after rename: {}",
+                     trigger.name, message,
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index ac68bf54f..5d2b8f711 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -263,6 +263,7 @@ impl<'a> CatalogContext<'a> {
+         f: impl FnOnce() -> Result<T>,
+     ) -> Result<T> {
+         self.with_database_scope(namespace, "view", view_name, f)
++            .map_err(LimboError::without_sql_offset)
+     }
+ 
+     /// The view whose query is being planned, innermost first, or None
+diff --git a/core/translate/expr/binding.rs b/core/translate/expr/binding.rs
+index b12f179e1..5f4a4ee3b 100644
+--- a/core/translate/expr/binding.rs
++++ b/core/translate/expr/binding.rs
+@@ -148,9 +148,19 @@ pub fn bind_and_rewrite_expr_except<'a>(
+         top_level_expr,
+         resolver.catalog.expression_depth_origin.get(),
+     );
++    // Binding rewrites names into column references. Capture the starting
++    // token before the rewrite, including the first part of a qualified name.
++    let mut token_offset = None;
+     walk_expr_mut(
+         top_level_expr,
+         &mut |expr: &mut ast::Expr| -> Result<WalkControl> {
++            token_offset = match expr {
++                Expr::Id(name) | Expr::Qualified(name, _) | Expr::DoublyQualified(name, ..)
++                | Expr::FunctionCall { name, .. } | Expr::FunctionCallStar { name, .. } => {
++                    name.source_span().map(|span| span.start)
++                }
++                _ => None,
++            };
+             let original_height = if matches!(
+                 expr,
+                 Expr::Id(_) | Expr::Qualified(..) | Expr::DoublyQualified(..)
+@@ -661,7 +671,7 @@ pub fn bind_and_rewrite_expr_except<'a>(
+             }
+             Ok(WalkControl::Continue)
+         },
+-    )?;
++    ).map_err(|error| error.at_sql_offset(token_offset))?;
+     read_literal_operands(top_level_expr, referenced_tables.as_deref(), resolver)?;
+     check_custom_types(top_level_expr, referenced_tables.as_deref(), resolver)
+ }
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 7ebba32cb..7114ba3ad 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -1217,13 +1217,13 @@ fn translate_function_call_expr(
+         unreachable!("translate_function_call_expr expects Expr::FunctionCall");
+     };
+     let args_count = args.len();
+-    let func_type = resolver.resolve_function(name.as_str(), args_count)?;
+-
+-    if func_type.is_none() {
+-        crate::bail_parse_error!("no such function: {}", name.as_str());
+-    }
+-
+-    let func = func_type.unwrap();
++    let func = resolver
++        .resolve_function(name.as_str(), args_count)
++        .map_err(|err| err.at_sql_name(name))?
++        .ok_or_else(|| {
++            crate::LimboError::ParseError(format!("no such function: {}", name.as_str()))
++                .at_sql_name(name)
++        })?;
+     let collation = if func.needs_collation() {
+         first_collation(
+             args.iter()
+@@ -2568,13 +2568,13 @@ fn translate_function_call_star_expr(
+     // Handle func(*) syntax as a function call with 0 arguments
+     // This is equivalent to func() for functions that accept 0 arguments
+     let args_count = 0;
+-    let func_type = resolver.resolve_function(name.as_str(), args_count)?;
+-
+-    if func_type.is_none() {
+-        crate::bail_parse_error!("no such function: {}", name.as_str());
+-    }
+-
+-    let func = func_type.unwrap();
++    let func = resolver
++        .resolve_function(name.as_str(), args_count)
++        .map_err(|err| err.at_sql_name(name))?
++        .ok_or_else(|| {
++            crate::LimboError::ParseError(format!("no such function: {}", name.as_str()))
++                .at_sql_name(name)
++        })?;
+ 
+     // Check if this function supports the (*) syntax by verifying it can be called with 0 args
+     match &func {
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index b1284cf6d..8903144c6 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -1150,7 +1150,7 @@ fn resolve_sorted_columns_with_catalog(
+                 expr,
+             }
+         } else {
+-            if !validate_index_expression(unwrapped_expr, table, resolver, syms) {
++            if !validate_index_expression(unwrapped_expr, table, resolver, syms)? {
+                 crate::bail_parse_error!("Error: invalid expression in CREATE INDEX: {}", sc.expr);
+             }
+             let ty = expression_type(unwrapped_expr, table, schema, syms)?;
+@@ -1303,13 +1303,13 @@ fn validate_index_expression(
+     table: &BTreeTable,
+     resolver: Option<&CatalogContext>,
+     _syms: &SymbolTable,
+-) -> bool {
++) -> crate::Result<bool> {
+     // A top-level string literal would have been handled by resolve_index_column().
+     // If we get here with a string literal, it means the column doesn't exist.
+     // (SQLite interprets standalone string literals as column names for backwards compat.)
+     // Note: extract_collation already unwraps parentheses, so we check the unwrapped expr.
+     if matches!(expr, Expr::Literal(ast::Literal::String(_))) {
+-        return false;
++        return Ok(false);
+     }
+ 
+     let tbl_norm = normalize_ident(table.name.as_str());
+@@ -1330,12 +1330,12 @@ fn validate_index_expression(
+         )
+         .is_err()
+         {
+-            return false;
++            return Ok(false);
+         }
+     }
+ 
+     let mut ok = true;
+-    let _ = walk_expr(expr, &mut |e: &Expr| -> crate::Result<WalkControl> {
++    walk_expr(expr, &mut |e: &Expr| -> crate::Result<WalkControl> {
+         if !ok {
+             return Ok(WalkControl::SkipChildren);
+         }
+@@ -1347,7 +1347,11 @@ fn validate_index_expression(
+             // must be a column of the target table
+             Expr::Id(n) | Expr::Name(n) => {
+                 if !has_col(n.as_str()) {
+-                    ok = false;
++                    return Err(crate::error::parse_error(format_args!(
++                        "no such column: {}",
++                        n.as_str()
++                    ))
++                    .at_sql_name(n));
+                 }
+             }
+             // Qualified: qualifier must match this index's table, column must exist
+@@ -1376,8 +1380,8 @@ fn validate_index_expression(
+         } else {
+             WalkControl::SkipChildren
+         })
+-    });
+-    ok
++    })?;
++    Ok(ok)
+ }
+ 
+ fn emit_index_column_value_from_cursor(
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index e62f307a7..a3c147a33 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -2503,14 +2503,18 @@ fn bind_insert(
+                                             ))
+                                             .into();
+                                         } else {
+-                                            crate::bail_parse_error!("no such column: {name}");
++                                            return Err(crate::error::parse_error(format_args!(
++                                                "no such column: {name}"
++                                            ))
++                                            .at_sql_name(name));
+                                         }
+                                     }
+                                     Expr::Qualified(first_name, second_name) => {
+                                         // an INSERT INTO ... VALUES (...) cannot reference columns
+-                                        crate::bail_parse_error!(
++                                        return Err(crate::error::parse_error(format_args!(
+                                             "no such column: {first_name}.{second_name}"
+-                                        );
++                                        ))
++                                        .at_sql_name(first_name));
+                                     }
+                                     _ => {}
+                                 }
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 70cd8fb6b..8fca5b01f 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -188,7 +188,10 @@ pub fn translate(
+             ast::Expr::FunctionCall { name, args, .. }
+                 if args.len() > connection.limit(crate::limits::Limit::FunctionArg) =>
+             {
+-                crate::bail_parse_error!("too many arguments on function {name}");
++                return Err(crate::error::parse_error(format_args!(
++                    "too many arguments on function {name}"
++                ))
++                .at_sql_name(name));
+             }
+             _ => {}
+         }
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index c27ec94a8..17f5ec201 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -718,7 +718,9 @@ pub fn resolve_window_and_aggregate_functions_with_alias(
+                 let args_count = args.len();
+                 let distinctness = Distinctness::from_ast(distinctness.as_ref());
+ 
+-                match resolve_aggregate_function(resolver, name.as_str(), args_count)? {
++                match resolve_aggregate_function(resolver, name.as_str(), args_count)
++                    .map_err(|err| err.at_sql_name(name))?
++                {
+                     Some(Func::Agg(f)) => {
+                         if let Some(over_clause) = filter_over.over_clause.as_ref() {
+                             link_with_window(
+@@ -771,7 +773,9 @@ pub fn resolve_window_and_aggregate_functions_with_alias(
+                 }
+             }
+             Expr::FunctionCallStar { name, filter_over } => {
+-                match resolve_aggregate_function(resolver, name.as_str(), 0)? {
++                match resolve_aggregate_function(resolver, name.as_str(), 0)
++                    .map_err(|err| err.at_sql_name(name))?
++                {
+                     Some(Func::Agg(f)) => {
+                         if let Some(over_clause) = filter_over.over_clause.as_ref() {
+                             link_with_window(
+@@ -826,7 +830,11 @@ pub fn resolve_window_and_aggregate_functions_with_alias(
+                         }
+                     }
+                     None => {
+-                        crate::bail_parse_error!("no such function: {}", name.as_str());
++                        return Err(crate::LimboError::ParseError(format!(
++                            "no such function: {}",
++                            name.as_str()
++                        ))
++                        .at_sql_name(name));
+                     }
+                 }
+             }
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 7371aba6b..4b3dff570 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -76,18 +76,31 @@ pub(crate) fn validate_check_expr(
+                 if !column_names.iter().any(|c| normalize_ident(c) == n)
+                     && !ROWID_STRS.iter().any(|r| r.eq_ignore_ascii_case(&n))
+                 {
+-                    bail_parse_error!("no such column: {}", name.as_str());
++                    return Err(crate::error::parse_error(format_args!(
++                        "no such column: {}",
++                        name.as_str()
++                    ))
++                    .at_sql_name(name));
+                 }
+             }
+             ast::Expr::Qualified(tbl, col) => {
+                 if normalize_ident(tbl.as_str()) != normalized_table {
+-                    bail_parse_error!("no such column: {}.{}", tbl.as_str(), col.as_str());
++                    return Err(crate::error::parse_error(format_args!(
++                        "no such column: {}.{}",
++                        tbl.as_str(),
++                        col.as_str()
++                    ))
++                    .at_sql_name(tbl));
+                 }
+                 let cn = normalize_ident(col.as_str());
+                 if !column_names.iter().any(|c| normalize_ident(c) == cn)
+                     && !ROWID_STRS.iter().any(|r| r.eq_ignore_ascii_case(&cn))
+                 {
+-                    bail_parse_error!("no such column: {}", col.as_str());
++                    return Err(crate::error::parse_error(format_args!(
++                        "no such column: {}",
++                        col.as_str()
++                    ))
++                    .at_sql_name(tbl));
+                 }
+             }
+             ast::Expr::DoublyQualified(db, tbl, col) => {
+@@ -272,9 +285,13 @@ fn resolve_check_expr_type(
+                     return resolve_column_type(col, resolver);
+                 }
+             }
+-            bail_parse_error!("no such column: {}", name.as_str());
++            return Err(crate::error::parse_error(format_args!(
++                "no such column: {}",
++                name.as_str()
++            ))
++            .at_sql_name(name));
+         }
+-        ast::Expr::Qualified(_tbl, col) => {
++        ast::Expr::Qualified(tbl, col) => {
+             let cn = normalize_ident(col.as_str());
+             if ROWID_STRS.iter().any(|r| r.eq_ignore_ascii_case(&cn)) {
+                 return Ok(CheckExprType::Integer);
+@@ -284,7 +301,11 @@ fn resolve_check_expr_type(
+                     return resolve_column_type(c, resolver);
+                 }
+             }
+-            bail_parse_error!("no such column: {}", col.as_str());
++            return Err(crate::error::parse_error(format_args!(
++                "no such column: {}",
++                col.as_str()
++            ))
++            .at_sql_name(tbl));
+         }
+         ast::Expr::Literal(lit) => match lit {
+             Literal::Numeric(s) => {
+@@ -1301,10 +1322,18 @@ pub fn translate_create_table(
+                 let token = crate::util::identifier_token_for_error(&tbl_name.name);
+                 match object_type {
+                     SchemaObjectType::Table => {
+-                        bail_parse_error!("table {} already exists", token)
++                        return Err(crate::error::parse_error(format_args!(
++                            "table {} already exists",
++                            token
++                        ))
++                        .at_sql_name(&tbl_name.name))
+                     }
+                     SchemaObjectType::View => {
+-                        bail_parse_error!("view {} already exists", token)
++                        return Err(crate::error::parse_error(format_args!(
++                            "view {} already exists",
++                            token
++                        ))
++                        .at_sql_name(&tbl_name.name))
+                     }
+                     SchemaObjectType::Index => bail_parse_error!(
+                         "there is already an index named {}",
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 8db03a291..ad0e90d12 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -793,7 +793,8 @@ fn execute_trigger_commands(
+ 
+         Ok(true)
+     })();
+-    result.map_err(|error| {
++    result.map_err(|error: crate::LimboError| {
++        let error = error.without_sql_offset();
+         // SQLite keeps emitting trace labels after a SQL compilation error.
+         // A later allocation failure changes rc while retaining the first
+         // message. Do not replace I/O, interruption or memory failures.
+diff --git a/sqlite/parser/src/lexer.rs b/sqlite/parser/src/lexer.rs
+index 8b4b81b75..c00936641 100644
+--- a/sqlite/parser/src/lexer.rs
++++ b/sqlite/parser/src/lexer.rs
+@@ -835,6 +835,9 @@ impl<'a> Lexer<'a> {
+                 ))
+             }
+             Some(b) if is_identifier_start(b) => {
++                while self.peek().is_some_and(is_identifier_continue) {
++                    self.offset += 1;
++                }
+                 let token_text =
+                     String::from_utf8_lossy(&self.input[start..self.offset]).to_string();
+                 Err(Error::BadNumber {
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index 858802f8b..eadd46b4f 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -381,12 +381,17 @@ impl<'a> Parser<'a> {
+                 .and_then(|s| s.parse::<u32>().ok())
+                 .filter(|&id| id > 0 && id as usize <= self.variable_number_limit);
+             let Some(variable_id) = variable_id else {
+-                // Lemon reduces the variable after reading the next token.
++                // Preserve the variable start before reading the lookahead
++                // that determines the independent prepare tail.
++                let offset = self.offset() - token.len();
+                 self.peek()?;
+-                return Err(Error::Custom(format!(
+-                    "variable number must be between ?1 and ?{}",
+-                    self.variable_number_limit
+-                )));
++                return Err(Error::Located {
++                    message: format!(
++                        "variable number must be between ?1 and ?{}",
++                        self.variable_number_limit
++                    ),
++                    offset,
++                });
+             };
+             self.last_variable_id = self.last_variable_id.max(variable_id);
+             // Preserve the explicit spelling's index as the parameter name.
+@@ -404,8 +409,12 @@ impl<'a> Parser<'a> {
+             Variable::named(from_bytes_as_str(token), index)
+         };
+         if self.last_variable_id as usize > self.variable_number_limit {
++            let offset = self.offset() - token.len();
+             self.peek()?;
+-            return Err(Error::Custom("too many SQL variables".to_owned()));
++            return Err(Error::Located {
++                message: "too many SQL variables".to_owned(),
++                offset,
++            });
+         }
+         Ok(Expr::Variable(variable))
+     }
+@@ -430,7 +439,28 @@ impl<'a> Parser<'a> {
+     // entrypoint of parsing
+     pub fn next_cmd(&mut self) -> Result<Option<Cmd>> {
+         self.error_offset = None;
+-        let result = self.parse_command();
++        let result = self.parse_command().map_err(|err| match err {
++            Error::UnterminatedLiteral {
++                span,
++                offset,
++                token_text,
++            }
++            | Error::ExpectedEqualsSign {
++                span,
++                offset,
++                token_text,
++            }
++            | Error::BadNumber {
++                span,
++                offset,
++                token_text,
++            } => Error::UnrecognizedToken {
++                span,
++                offset,
++                token_text,
++            },
++            other => other,
++        });
+         if let Err(Error::UnrecognizedToken { offset, .. }) = &result {
+             self.error_offset = Some(*offset);
+         }
+@@ -987,7 +1017,7 @@ impl<'a> Parser<'a> {
+                 self.expression_resolution_deferred = previous;
+                 result
+             }
+-            TK_SELECT | TK_VALUES => Ok(Stmt::Select(self.parse_select()?)),
++            TK_SELECT | TK_VALUES => self.parse_select_statement(None),
+             TK_WITH => self.parse_with_stmt(),
+             TK_ANALYZE => self.parse_analyze(),
+             TK_ATTACH => self.parse_attach(),
+@@ -1030,10 +1060,15 @@ impl<'a> Parser<'a> {
+         eat_assert!(self, TK_LBRACKET);
+         let start = self.lexer.offset;
+         let rest = &self.lexer.input[start..];
+-        let end_pos = rest
+-            .iter()
+-            .position(|&b| b == b']')
+-            .ok_or(Error::ParseUnexpectedEOF)?;
++        let end_pos =
++            rest.iter()
++                .position(|&b| b == b']')
++                .ok_or_else(|| Error::UnrecognizedToken {
++                    offset: start - 1,
++                    token_text: String::from_utf8_lossy(&self.lexer.input[start - 1..])
++                        .into_owned(),
++                    span: (start - 1, rest.len() + 1).into(),
++                })?;
+         let raw = &self.lexer.input[start..start + end_pos];
+         let name = String::from_utf8_lossy(raw).into_owned();
+         // Advance lexer past the closing `]`
+@@ -1178,7 +1213,7 @@ impl<'a> Parser<'a> {
+         if self.last_variable_id == 0 {
+             return error;
+         }
+-        let Error::Custom(message) = &error else {
++        let (Error::Custom(message) | Error::Located { message, .. }) = &error else {
+             return error;
+         };
+         if !(message.starts_with("Expression tree is too large (maximum depth ")
+@@ -1387,6 +1422,20 @@ impl<'a> Parser<'a> {
+         }
+     }
+ 
++    fn parse_select_statement(&mut self, with: Option<With>) -> Result<Stmt> {
++        match self.parse_select_without_cte(with) {
++            // SQLite reduces the SELECT with its final variable when the
++            // lookahead ends the statement. An intervening comma or FROM
++            // stops parsing before the schema read.
++            Err(Error::Located { message, offset })
++                if self.peek()?.is_none_or(|tok| tok.token_type == TK_SEMI) =>
++            {
++                Err(Error::FinalSelectVariable { message, offset })
++            }
++            other => other.map(Stmt::Select),
++        }
++    }
++
+     fn parse_with_stmt(&mut self) -> Result<Stmt> {
+         let with = self.parse_with()?;
+         debug_assert!(with.is_some());
+@@ -1394,7 +1443,7 @@ impl<'a> Parser<'a> {
+             peek_expect!(self, TK_SELECT, TK_VALUES, TK_UPDATE, TK_DELETE, TK_INSERT, TK_REPLACE,);
+ 
+         match first_tok.token_type {
+-            TK_SELECT | TK_VALUES => Ok(Stmt::Select(self.parse_select_without_cte(with)?)),
++            TK_SELECT | TK_VALUES => self.parse_select_statement(with),
+             TK_UPDATE => self.parse_update_without_cte(with),
+             TK_DELETE => self.parse_delete_without_cte(with),
+             TK_INSERT | TK_REPLACE => self.parse_insert_without_cte(with),
+-- 
+2.43.0
+

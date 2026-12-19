@@ -414,11 +414,20 @@ passed 306 cases and each native engine passed 46. Both libraries now
 export 191 shared functions. The C inventory lacks 87 functions and
 three public globals.
 
-Next, implement `sqlite3_error_offset` through the parser, name resolver
-and connection diagnostics. The pinned reference gave different error
-and tail offsets in the 17-case preparation probe. Preserve UTF-8 byte
-positions across UTF-16 input and check how later calls clear diagnostics.
-The wider corpus and recovery checks remain open.
+[Error positions](../testing/turso-sql/error-offset.md) in patch 0179 add
+`sqlite3_error_offset`. The eight new C cases cover 60 observations,
+including UTF-16 input, stored triggers, first schema load and DDL from
+another connection. The KV model passed 314 cases and each native engine
+passed 86. Both libraries now export 192 shared functions. The inventory
+lacks 86 functions and three public globals.
+
+Next, close the five direct probe differences recorded with patch 0179.
+Start with the ambiguous star expansion and preserve its source position
+through name resolution. Compare the choice of error for repeated
+functions and compound SELECT terms, the duplicate table prepare tail
+and deferred validation of unused collations. Run these small cases on
+the KV model before the next native checkpoint. The wider corpus and
+recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

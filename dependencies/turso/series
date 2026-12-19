@@ -177,3 +177,4 @@
 0176-implement-dynamic-strings-and-va-list-formatting.patch
 0177-enforce-vdbe-instruction-limits.patch
 0178-implement-legacy-statement-preparation.patch
+0179-report-sqlite-error-offsets.patch
