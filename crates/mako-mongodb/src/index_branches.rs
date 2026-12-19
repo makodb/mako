@@ -137,6 +137,13 @@ impl Cursor {
         }
     }
 
+    pub fn keys_examined(&self) -> usize {
+        self.branches
+            .iter()
+            .map(|branch| branch.scan.keys_examined)
+            .sum()
+    }
+
     pub fn documents_fetched(&self) -> usize {
         self.fetched
     }

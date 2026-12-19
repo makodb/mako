@@ -8724,8 +8724,23 @@
       ]
     },
     "$planCacheStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/plancachestats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/planCacheStats/",
+      "evidence": [
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/src/plan_trial.rs",
+        "crates/mako-mongodb/src/secondary_trial_cache.rs",
+        "crates/mako-mongodb/src/collection_source.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/plan_cache_stats.hex",
+        "tests/mongodb/plan_cache_stats_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The local planner generates its own opaque shape, plan and solution identifiers, size estimates and candidate sets. Full bounds, filters, stage details, execution times, projection canonicalization and slot-based execution are incomplete.",
+        "Partial coverage for complex queries, lookup and foreign sources, missing debug details, nested pipelines, error precedence, concurrent DDL, explain, authorization, sharded deployments and resource limits."
+      ]
     },
     "$project": {
       "status": "partial",

@@ -117,7 +117,7 @@ struct Cursor {
 
 enum DocumentInput {
     ClusterCatalog(crate::storage::catalog_stage::Request),
-    IndexStats(String),
+    CollectionStats(crate::collection_source::Kind, String),
     Snapshot(Box<Snapshot>),
     Single(Option<crate::expression_value::Value>),
     Statistics(crate::collection_stats::Stage),
@@ -190,8 +190,14 @@ impl Cursor {
             if batch_size != 0 && pipeline.needs_input() {
                 let snapshot = match input {
                     DocumentInput::ClusterCatalog(stage) => Some(stage.open(tx, &self.database)?),
-                    DocumentInput::IndexStats(collection) => {
-                        Some(tx.index_stats(&self.database, collection)?)
+                    DocumentInput::CollectionStats(kind, collection) => {
+                        Some(kind.open(tx, &self.database, collection).map_err(|error| {
+                            error.with_executor_context(if self.diagnostic.is_new() {
+                                "PlanExecutor error during aggregation"
+                            } else {
+                                "Executor error during getMore"
+                            })
+                        })?)
                     }
                     _ => None,
                 };
@@ -201,7 +207,7 @@ impl Cursor {
             }
             return pipeline
                 .page_document_source(tx, &self.database, batch_size, || match input {
-                    DocumentInput::ClusterCatalog(_) | DocumentInput::IndexStats(_) => {
+                    DocumentInput::ClusterCatalog(_) | DocumentInput::CollectionStats(..) => {
                         unreachable!("catalog opened before paging")
                     }
                     DocumentInput::Snapshot(snapshot) => snapshot
@@ -1765,7 +1771,14 @@ impl Context {
             ));
         }
         if !operation_source {
-            crate::read_metadata::collection_concern(command, "aggregate", raw)?;
+            if values
+                .iter()
+                .any(|stage| stage.as_document().unwrap().contains_key("$planCacheStats"))
+            {
+                crate::read_metadata::stage_concern(command, raw, "$planCacheStats")?;
+            } else {
+                crate::read_metadata::collection_concern(command, "aggregate", raw)?;
+            }
             crate::write_concern::parse(command)?;
         }
         if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
@@ -1836,7 +1849,7 @@ impl Context {
                 ));
             }
             crate::write_concern::parse(command)?;
-            crate::read_metadata::local_concern(command, "aggregate", raw)?;
+            crate::read_metadata::stage_concern(command, raw, "$currentOp")?;
         }
         crate::operation::set_deadline(deadline);
         crate::session_cache::check_interrupt()?;
@@ -1888,8 +1901,8 @@ impl Context {
             collection.is_some(),
             context.api_strict(),
         )?;
-        let index_stats =
-            crate::storage::index_stats::source(values, collection, &context, allow_disk)?;
+        let collection_stats =
+            crate::collection_source::source(values, collection, &context, allow_disk)?;
         let document_source = if let Some(users) = local {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
@@ -1903,16 +1916,16 @@ impl Context {
                 pipeline,
                 DocumentInput::ClusterCatalog(catalog),
             ))
-        } else if let Some((name, pipeline)) = index_stats {
+        } else if let Some((kind, name, pipeline)) = collection_stats {
             crate::collection_stats::validate_namespace(database, name)?;
             let (source, prefix) = self
                 .engine
                 .store
                 .read_transaction(&mut self.worker, |tx| tx.resolve_view(database, name))?;
             if !prefix.is_empty() {
-                return Err(crate::storage::index_stats::placement());
+                return Err(kind.placement());
             }
-            Some((name, pipeline, DocumentInput::IndexStats(source)))
+            Some((name, pipeline, DocumentInput::CollectionStats(kind, source)))
         } else if values
             .iter()
             .any(|stage| stage.as_document().unwrap().contains_key("$collStats"))

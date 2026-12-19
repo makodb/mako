@@ -228,11 +228,11 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
 }
 
 pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<()> {
-    concern_ordered(concern, name, false)
+    concern_ordered(concern, name, false, None)
 }
 
 pub(crate) fn collection_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
-    command_concern(command, name, raw, true)
+    command_concern(command, name, raw, true, None)
 }
 
 /// Distinct checks a nullish legacy concern after parsing its query. Concern
@@ -253,7 +253,11 @@ pub(crate) fn distinct_concern_is_null(command: &Document, raw: Option<&[u8]>) -
 }
 
 pub(crate) fn local_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
-    command_concern(command, name, raw, false)
+    command_concern(command, name, raw, false, None)
+}
+
+pub(crate) fn stage_concern(command: &Document, raw: Option<&[u8]>, stage: &str) -> Result<()> {
+    command_concern(command, "aggregate", raw, false, Some(stage))
 }
 
 fn command_concern(
@@ -261,6 +265,7 @@ fn command_concern(
     name: &str,
     raw: Option<&[u8]>,
     collection: bool,
+    stage: Option<&str>,
 ) -> Result<()> {
     let fields = match raw {
         Some(raw) => Fields::raw(
@@ -286,10 +291,15 @@ fn command_concern(
             ),
         ));
     }
-    concern_ordered(&field.document("readConcern")?, name, collection)
+    concern_ordered(&field.document("readConcern")?, name, collection, stage)
 }
 
-fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result<()> {
+fn concern_ordered(
+    concern: &Fields<'_>,
+    name: &str,
+    collection: bool,
+    stage: Option<&str>,
+) -> Result<()> {
     let mut level = None;
     let mut provenance = None;
     let mut after = None;
@@ -477,8 +487,8 @@ fn concern_ordered(concern: &Fields<'_>, name: &str, collection: bool) -> Result
         parsed.insert("provenance", provenance.unwrap_or("clientSupplied"));
         let mut message = format!("Command {name} does not support ").into_bytes();
         crate::bson_diagnostic::document(&mut message, &doc! {"readConcern": parsed})?;
-        if !collection && name == "aggregate" {
-            message.extend(format!(" :: caused by :: Aggregation stage $currentOp cannot run with a readConcern other than 'local'. Current readConcern: {effective_level}").as_bytes());
+        if let Some(stage) = stage {
+            message.extend(format!(" :: caused by :: Aggregation stage {stage} cannot run with a readConcern other than 'local'. Current readConcern: {effective_level}").as_bytes());
         } else {
             message.extend_from_slice(if abort {
                 b" :: caused by :: only read concerns valid in transactions are supported"

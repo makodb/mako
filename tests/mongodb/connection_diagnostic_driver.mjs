@@ -108,6 +108,21 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             result.push(checked);
             await rows.dropIndex('optional',{session});
             assert.deepEqual((await checkMetadata()).apiVersionErrors,[]);
+            const competing={$and:[{$or:[{_id:{$gte:1,$lt:5}},{_id:{$gte:6,$lt:11}}]},
+                {_id:{$lte:10}}]};
+            const cached=()=>rows.aggregate([{$planCacheStats:{}}],{session,batchSize:1}).toArray();
+            for (const active of [false,true]) {
+                await rows.find(competing,{session}).toArray();
+                const entries=await cached();
+                assert.equal(entries.length,1);
+                const entry=entries[0];
+                assert.equal(entry.isActive,active);
+                assert.ok(entry.timeOfCreation instanceof Date);
+                assert.equal(entry.queryHash,entry.planCacheShapeHash);
+                result.push([entry.createdFromQuery,entry.works,entry.candidatePlanScores]);
+            }
+            await db.command({planCacheClear:'rows'},{session});
+            assert.deepEqual(await cached(),[]);
             for (const name of ['dbHash','dbhash']) {
                 const checksums=await db.command({[name]:1,collections:['rows']},{session});
                 assert.deepEqual(checksums.uuids.rows,catalog.info.uuid);

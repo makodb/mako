@@ -12,6 +12,7 @@ mod catalog;
 mod checksum_tests;
 mod codec;
 mod collation;
+mod collection_source;
 mod collection_stats;
 mod collection_validation_options;
 mod collection_validator;

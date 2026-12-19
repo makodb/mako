@@ -12,6 +12,7 @@ pub(crate) enum Step<T> {
 }
 
 pub(crate) struct Scan {
+    pub keys_examined: usize,
     bounds: Bounds,
     after: Option<Vec<u8>>,
     interval: usize,
@@ -22,6 +23,7 @@ pub(crate) struct Scan {
 impl Scan {
     pub fn new(bounds: Bounds) -> Self {
         Self {
+            keys_examined: 0,
             bounds,
             after: None,
             interval: 0,
@@ -81,6 +83,7 @@ impl Scan {
             return Ok(Step::Eof);
         };
         self.seek = false;
+        self.keys_examined += 1;
         self.after = Some(key.clone());
         if multiple {
             loop {

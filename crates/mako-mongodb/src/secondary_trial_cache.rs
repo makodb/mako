@@ -53,13 +53,44 @@ impl Executor {
             })?;
         let best = self.best_candidate();
         if let (Some(namespace), Some(key)) = (namespace, &self.cache_key) {
-            tx.plan_cache()?.record(
+            let ranked = self.ranked_candidates();
+            let trials = self
+                .candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.failed)
+                .map(|(i, c)| {
+                    let mut score = c.score();
+                    if ranked.len() > 1 {
+                        if let Some((_, adjusted)) = ranked.iter().find(|(n, _)| *n == i) {
+                            score = *adjusted;
+                        }
+                    }
+                    (
+                        i,
+                        crate::plan_cache::stats::Trial {
+                            score,
+                            works: c.works,
+                            returned: c.results.len(),
+                            fetched: c.fetched,
+                            keys: c.scan.stats.keys,
+                            branches: 1,
+                            reversed: c.scan.reversed(),
+                            sorted: c.sort.is_some(),
+                        },
+                    )
+                })
+                .collect();
+            let index = indexes[self.candidates[best].index_position];
+            let info = crate::plan_cache::stats::trial_info(key, Some(index), best, trials);
+            tx.plan_cache()?.record_trial(
                 namespace,
                 key.clone(),
                 CachedPlan {
                     index: best,
                     works: self.candidates[best].works,
                 },
+                info,
             );
         }
         Ok(best)

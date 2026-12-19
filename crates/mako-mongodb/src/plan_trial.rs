@@ -318,13 +318,49 @@ impl Executor {
                 })?;
             let index = self.best_candidate();
             if let (Some(namespace), Some(key)) = (namespace, &self.cache_key) {
-                tx.plan_cache()?.record(
+                let top = &self.candidates[index];
+                let tied = self
+                    .candidates
+                    .iter()
+                    .filter(|c| (c.score() - top.score()).abs() <= 1e-10)
+                    .count()
+                    > 1;
+                let plans = self
+                    .plans
+                    .as_ref()
+                    .expect("cold trial retains all branches");
+                let trials = self
+                    .candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let bonus = tied
+                            && (c.score() - top.score()).abs() <= 1e-10
+                            && c.cursor.documents_fetched() == top.cursor.documents_fetched();
+                        (
+                            i,
+                            crate::plan_cache::stats::Trial {
+                                score: c.score() + f64::from(bonus) * 0.0001,
+                                works: c.works,
+                                returned: c.results.len(),
+                                fetched: c.cursor.documents_fetched(),
+                                keys: c.cursor.keys_examined(),
+                                branches: plans[i].branches.len(),
+                                reversed: self.reverse.unwrap_or(false),
+                                sorted: self.reverse.is_some(),
+                            },
+                        )
+                    })
+                    .collect();
+                let info = crate::plan_cache::stats::trial_info(key, None, index, trials);
+                tx.plan_cache()?.record_trial(
                     namespace,
                     key.clone(),
                     CachedPlan {
                         index,
                         works: self.candidates[index].works,
                     },
+                    info,
                 );
             }
             index

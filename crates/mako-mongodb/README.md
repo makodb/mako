@@ -1182,6 +1182,15 @@ keeps at most 5,000 entries per collection and evicts the least recently used.
 Committed drops and cross-database renames clear entries; renames within a
 database preserve the source collection's entries. Aborted catalog changes
 preserve the cache. Bounds and predicates are rebuilt for every request.
+
+`$planCacheStats` returns a snapshot of active and inactive plans for a
+collection. It requires local read concern and accepts `allHosts: false`.
+Classic identifier and secondary trials record measured work, keys, document
+fetches, rows returned and candidate scores. Cache identifiers and size
+estimates are specific to Mako. The plan descriptions are partial.
+Optional query and trial details are limited to 64 KiB per entry and 64 MiB
+per process. Diagnostics can include literal values from earlier queries.
+
 `planCacheClear` removes all entries in a collection or entries matching the
 implemented query, projection-dependency and sort shape. Shape removal covers
 both strict API modes and inactive entries. Explicit binary collation matches

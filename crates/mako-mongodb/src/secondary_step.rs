@@ -58,6 +58,10 @@ impl Scan {
         self.seen = dedup.then(RecordSet::new);
     }
 
+    pub fn reversed(&self) -> bool {
+        self.reverse
+    }
+
     pub fn exhausted(&self) -> bool {
         self.exhausted
     }

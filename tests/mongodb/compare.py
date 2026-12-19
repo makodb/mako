@@ -29,6 +29,12 @@ from validate_metadata_cases import validate_metadata_cases
 from validate_cases import validate_cases
 from catalog_stage_cases import catalog_stage_cases
 from index_stats_cases import index_stats_cases
+from plan_cache_stats_cases import plan_cache_stats_cases
+from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
+from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
+from plan_cache_namespace_cases import plan_cache_namespace_cases
+from plan_cache_metadata_cases import (plan_cache_deadline_validation, plan_cache_generic_metadata,
+                                       plan_cache_duplicate_fields)
 from count_cases import (count_queries, count_parser, count_depth, count_trials, count_uuid_and_driver,
                          count_trial_errors, count_exact_depth, count_identifier_depth)
 from automatic_sparse_api_cases import automatic_sparse_api_counts
@@ -67,6 +73,10 @@ SUITES = {suite.__name__: suite for suite in (
     validate_cases,
     catalog_stage_cases,
     index_stats_cases,
+    plan_cache_stats_cases,
+    plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
+    plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
+    plan_cache_duplicate_fields,
     count_queries, count_parser, count_depth, count_trials, count_uuid_and_driver,
     count_trial_errors, count_exact_depth, count_identifier_depth, automatic_sparse_api_counts,
     distinct_commands, distinct_indexes, distinct_numeric_updates, distinct_query_plans,

@@ -44,7 +44,7 @@ mod index_multikey;
 mod index_read;
 #[cfg(test)]
 mod index_selection_tests;
-pub(crate) mod index_stats;
+mod index_stats;
 mod key_upgrade;
 mod record_sequence;
 mod sessions;

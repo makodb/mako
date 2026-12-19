@@ -5,6 +5,8 @@ use bson::FieldPath;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, MutexGuard};
 
+pub(crate) mod stats;
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Key {
     predicate: Vec<u8>,
@@ -88,6 +90,7 @@ struct Entry {
     plan: Plan,
     active: bool,
     touched: u64,
+    info: Arc<stats::Info>,
 }
 
 pub(crate) struct Cache {
@@ -125,6 +128,17 @@ impl Cache {
     }
 
     pub fn record(&mut self, namespace: Namespace, key: Key, plan: Plan) {
+        let info = stats::Info::new(&key, None);
+        self.record_with_info(namespace, key, plan, info);
+    }
+
+    fn record_with_info(
+        &mut self,
+        namespace: Namespace,
+        key: Key,
+        plan: Plan,
+        info: Arc<stats::Info>,
+    ) {
         let touched = self.tick();
         let entries = self.collections.entry(namespace).or_default();
         if let Some(entry) = entries.get_mut(&key) {
@@ -132,6 +146,7 @@ impl Cache {
             if plan.works <= entry.plan.works {
                 entry.plan = plan;
                 entry.active = true;
+                entry.info = info;
             } else if !entry.active {
                 entry.plan = Plan {
                     index: plan.index,
@@ -159,6 +174,7 @@ impl Cache {
                 plan,
                 active: false,
                 touched,
+                info,
             },
         );
     }
@@ -256,6 +272,18 @@ impl<'a> Access<'a> {
     pub fn record(&mut self, namespace: Namespace, key: Key, plan: Plan) {
         if self.current() {
             self.cache.record(namespace, key, plan);
+        }
+    }
+
+    pub fn record_trial(
+        &mut self,
+        namespace: Namespace,
+        key: Key,
+        plan: Plan,
+        info: Arc<stats::Info>,
+    ) {
+        if self.current() {
+            self.cache.record_with_info(namespace, key, plan, info);
         }
     }
 
