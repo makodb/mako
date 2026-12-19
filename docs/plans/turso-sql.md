@@ -449,13 +449,19 @@ passed on rerun with generated databases. The remaining upstream
 locale expectation differs from pinned SQLite and Mako, which both
 require registration.
 
-Next, address multiple missing collations during one prepare. Use probes
-13 through 18 from the collation checkpoint to distinguish failed lookup
-from immediate registration. Start with the order and duplicate keys of
-compound SELECT. Preserve the first usable collation when a callback
-registers it and bound retries when it leaves the name unresolved. Recheck
-the full collation registry and index lifetime cases on the model. Wider
-SQL compatibility and distributed recovery gates remain open.
+[Key collation requests](../testing/turso-sql/key-collation.md) in
+patch 0184 reduce differences from 143 to 17 in 444 preparations.
+The new fixture matched 308 observations on the KV model and both
+engines. The model passed 434 C cases and 513 SQL cases. Each native
+engine passed 62 C cases. All 40 nested callback probes matched.
+
+Next, handle comparison reversal in constraint analysis. Probes 35 and
+36 show five predicates per schema that prepare when SQLite rejects
+them even without a callback. Their matching result expressions must
+continue to succeed. Use probes 28 through 31 for callback order and
+indexed predicates, then repeat probes 12 through 18. Preserve the
+remaining positional error offsets as a separate follow-up. The full
+compatibility and recovery gates remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

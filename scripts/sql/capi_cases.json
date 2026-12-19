@@ -533,6 +533,20 @@
     "void": false
   },
   {
+    "name": "key-collation",
+    "file": "sqlite3_key_collation_tests.c",
+    "modes": {
+      "plain": 74,
+      "decline": 74,
+      "register": 74,
+      "second": 74,
+      "rows": 12
+    },
+    "guard": "KEY_COLLATION_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "error-offset",
     "file": "sqlite3_error_offset_tests.c",
     "modes": {
