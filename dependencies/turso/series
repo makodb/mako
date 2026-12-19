@@ -181,3 +181,4 @@
 0180-preserve-wildcard-diagnostics.patch
 0181-check-table-names-before-definitions.patch
 0182-resolve-select-diagnostics-in-scope-order.patch
+0183-resolve-collations-when-used.patch

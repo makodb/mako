@@ -439,12 +439,23 @@ patch 0182 matches 202 preparation and 22 execution observations on the
 model and each native engine. The model passed 222 C fixture cases and
 209 SQL corpus cases. Each engine passed 52 C fixture cases.
 
-Next, defer unused collation validation. Recheck all 64 statements
-with and without an index on t(x) using probes 08 through 11 from
-the SELECT checkpoint. There are 30 differences without the index and
-31 with it. Check ordering, grouping, comparisons, aggregate calls and
-subqueries on the model before native qualification. The wider corpus
-and recovery checks remain open.
+[Collation lookup](../testing/turso-sql/collation-use.md) in patch 0183
+fixes all 61 differences across the original 128 preparations. Five new
+C cases matched 245 observations on the KV model and each engine. The
+installed model passed 429 C cases across three selections. Each native
+engine passed 57 cases. The 17-file model selection passed 374 SQL
+cases. The broader name filter passed 679 of 682. Two cases with setup errors
+passed on rerun with generated databases. The remaining upstream
+locale expectation differs from pinned SQLite and Mako, which both
+require registration.
+
+Next, address multiple missing collations during one prepare. Use probes
+13 through 18 from the collation checkpoint to distinguish failed lookup
+from immediate registration. Start with the order and duplicate keys of
+compound SELECT. Preserve the first usable collation when a callback
+registers it and bound retries when it leaves the name unresolved. Recheck
+the full collation registry and index lifetime cases on the model. Wider
+SQL compatibility and distributed recovery gates remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

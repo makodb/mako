@@ -519,6 +519,20 @@
     "void": false
   },
   {
+    "name": "collation-use",
+    "file": "sqlite3_collation_use_tests.c",
+    "modes": {
+      "plain": 64,
+      "indexed": 64,
+      "callbacks": 64,
+      "extra": 33,
+      "rows": 20
+    },
+    "guard": "COLLATION_USE_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "error-offset",
     "file": "sqlite3_error_offset_tests.c",
     "modes": {

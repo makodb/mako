@@ -1,0 +1,466 @@
+From 0cbf791cf55b7987bad539606202052b9aa476b0 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 07:45:27 +0000
+Subject: [PATCH] sqlite: resolve collations when a comparison uses them
+
+---
+ .../c/tests/sqlite3_collation_use_tests.c     | 208 ++++++++++++++++++
+ core/translate/collate.rs                     |  24 +-
+ core/translate/compound_select.rs             |  10 +-
+ core/translate/compound_select/merge.rs       |  29 ++-
+ core/translate/expr/binary.rs                 |  18 +-
+ core/translate/expr/condition.rs              |   4 +-
+ core/translate/expr/translator.rs             |   9 +-
+ core/translate/optimizer/constraints.rs       |  11 +-
+ 8 files changed, 292 insertions(+), 21 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_collation_use_tests.c
+
+diff --git a/bindings/c/tests/sqlite3_collation_use_tests.c b/bindings/c/tests/sqlite3_collation_use_tests.c
+new file mode 100644
+index 000000000..3387f531e
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_use_tests.c
+@@ -0,0 +1,208 @@
++#include <assert.h>
++#include <stdio.h>
++#include <sqlite3.h>
++#include <string.h>
++
++#ifdef COLLATION_USE_STANDALONE
++static const char *const queries[] = {
++    "SELECT 1 COLLATE absent",
++    "SELECT 1 COLLATE absent AS x ORDER BY x",
++    "SELECT 1 COLLATE absent IS NULL",
++    "SELECT NULL COLLATE absent = 1",
++    "SELECT (1 COLLATE absent)+2",
++    "SELECT DISTINCT 1 COLLATE absent",
++    "SELECT x COLLATE absent FROM t",
++    "SELECT x COLLATE absent FROM t ORDER BY x",
++    "SELECT x COLLATE absent FROM t ORDER BY 1",
++    "SELECT x FROM t ORDER BY x COLLATE absent",
++    "SELECT 1 COLLATE absent UNION ALL SELECT 2",
++    "SELECT 1 COLLATE absent UNION SELECT 2",
++    "SELECT 1 UNION SELECT 2 COLLATE absent",
++    "SELECT max(x COLLATE absent) FROM t",
++    "SELECT abs(x COLLATE absent) FROM t",
++    "SELECT 1 WHERE 1 COLLATE absent",
++    "SELECT 1 COLLATE absent = NULL",
++    "SELECT 1 COLLATE absent IS NULL OR 1",
++    "SELECT 1 COLLATE absent COLLATE BINARY = 1",
++    "SELECT 1 COLLATE BINARY COLLATE absent = 1",
++    "SELECT x COLLATE absent AS a FROM t GROUP BY a",
++    "SELECT x COLLATE absent AS a FROM t WHERE a=1",
++    "SELECT x COLLATE absent AS a FROM t WHERE a IS NULL",
++    "SELECT lower(x COLLATE absent) FROM t",
++    "SELECT x COLLATE absent IS NOT NULL FROM t",
++    "SELECT x COLLATE absent IS NULL FROM t",
++    "SELECT x COLLATE absent IS 5 FROM t",
++    "SELECT x COLLATE absent IS NOT 5 FROM t",
++    "SELECT x COLLATE absent IS true FROM t",
++    "SELECT x COLLATE absent = NULL FROM t",
++    "SELECT x COLLATE absent = x COLLATE BINARY FROM t",
++    "SELECT x COLLATE BINARY = x COLLATE absent FROM t",
++    "SELECT x = x COLLATE absent COLLATE NOCASE FROM t",
++    "SELECT 1 WHERE 0 AND x COLLATE absent=1",
++    "SELECT 1 FROM t WHERE x COLLATE absent IS NULL",
++    "SELECT 1 FROM t WHERE x COLLATE absent IS NOT NULL",
++    "SELECT 1 FROM t WHERE x COLLATE absent LIKE 'x'",
++    "SELECT 1 FROM t WHERE x COLLATE absent IN (1,2)",
++    "SELECT 1 FROM t WHERE x COLLATE absent BETWEEN 1 AND 3",
++    "SELECT x COLLATE absent IN () FROM t",
++    "SELECT count(x COLLATE absent) FROM t",
++    "SELECT sum(x COLLATE absent) FROM t",
++    "SELECT group_concat(x COLLATE absent) FROM t",
++    "SELECT count(DISTINCT x COLLATE absent) FROM t",
++    "SELECT max(x COLLATE absent,1) FROM t",
++    "SELECT nullif(x COLLATE absent,1) FROM t",
++    "SELECT ifnull(x COLLATE absent,1) FROM t",
++    "SELECT coalesce(x COLLATE absent, 1) FROM t",
++    "SELECT x COLLATE absent AS v FROM t ORDER BY v COLLATE BINARY",
++    "SELECT x COLLATE absent FROM t GROUP BY x",
++    "SELECT 1 FROM (SELECT x COLLATE absent AS v FROM t)",
++    "SELECT * FROM (SELECT x COLLATE absent AS v FROM t)",
++    "SELECT v FROM (SELECT x COLLATE absent AS v FROM t) ORDER BY v",
++    "SELECT x COLLATE absent FROM t UNION ALL SELECT x FROM u",
++    "SELECT x COLLATE absent FROM t UNION ALL SELECT x FROM u ORDER BY 1",
++    "SELECT x COLLATE absent FROM t EXCEPT SELECT x FROM u",
++    "SELECT x COLLATE absent FROM t INTERSECT SELECT x FROM u",
++    "SELECT EXISTS(SELECT x COLLATE absent FROM t)",
++    "SELECT CASE WHEN 1 THEN 1 COLLATE absent ELSE 0 END",
++    "SELECT CASE x COLLATE absent WHEN 'a' THEN 1 END FROM t",
++    "SELECT 1 COLLATE absent AS v ORDER BY 1",
++    "SELECT 1 COLLATE absent AS v ORDER BY 1 COLLATE BINARY",
++    "SELECT 1 COLLATE absent AS v WHERE v IS NULL",
++    "SELECT 1 COLLATE absent AS v WHERE v IN (1)",
++};
++static const char *const extra[] = {
++    "SELECT NULL IS x COLLATE absent FROM t",
++    "SELECT x COLLATE absent IS (NULL) FROM t",
++    "SELECT x COLLATE absent IS NOT (NULL) FROM t",
++    "SELECT x COLLATE absent IS NULL COLLATE absent FROM t",
++    "SELECT x COLLATE absent ISNULL FROM t",
++    "SELECT x COLLATE absent NOTNULL FROM t",
++    "SELECT x COLLATE absent IS TRUE FROM t",
++    "SELECT x COLLATE absent IS FALSE FROM t",
++    "SELECT x COLLATE absent IS NOT FALSE FROM t",
++    "SELECT x COLLATE absent IS NOT DISTINCT FROM NULL FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE absent",
++    "SELECT 1 FROM t WHERE NOT (x COLLATE absent)",
++    "SELECT 1 FROM t WHERE x COLLATE absent AND 1",
++    "SELECT 1 FROM t WHERE x COLLATE absent IS FALSE",
++    "SELECT 1 FROM t WHERE x COLLATE absent IS (NULL)",
++    "SELECT x COLLATE absent, x FROM t UNION ALL SELECT x,x FROM u ORDER BY 2",
++    "SELECT x COLLATE absent AS a, x AS b FROM t UNION ALL SELECT x,x FROM u ORDER BY b",
++    "SELECT x COLLATE absent FROM t UNION ALL SELECT x FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x COLLATE BINARY FROM t UNION ALL SELECT x COLLATE absent FROM u ORDER BY 1",
++    "SELECT x FROM t UNION ALL SELECT x COLLATE absent FROM u ORDER BY 1",
++    "SELECT x FROM t UNION SELECT x COLLATE absent FROM u",
++    "SELECT 1 UNION ALL SELECT 2 COLLATE absent",
++    "SELECT x COLLATE absent FROM t UNION ALL SELECT x FROM u LIMIT 2",
++    "SELECT (SELECT x COLLATE absent FROM t LIMIT 1)",
++    "SELECT 1 FROM (SELECT DISTINCT x COLLATE absent FROM t)",
++    "SELECT 1 FROM (SELECT x COLLATE absent FROM t LIMIT 1)",
++    "WITH c AS MATERIALIZED (SELECT x COLLATE absent AS a FROM t) SELECT a FROM c",
++    "WITH c AS (SELECT x COLLATE absent AS a FROM t) SELECT a FROM c ORDER BY a",
++    "SELECT 1 COLLATE absent IN (SELECT x FROM t)",
++    "SELECT 1 FROM t WHERE x IN (SELECT x COLLATE absent FROM u)",
++    "SELECT x COLLATE absent IS NULL FROM t WHERE x IS NOT NULL",
++    "SELECT 1 COLLATE absent AS c UNION ALL SELECT 2 ORDER BY c COLLATE BINARY",
++    "SELECT 1, 2 COLLATE absent UNION ALL SELECT 2, 3 ORDER BY 1",
++};
++static const char *const rows[] = {
++    "SELECT x COLLATE absent AS val FROM t ORDER BY rowid",
++    "SELECT x COLLATE absent IS NULL AS a, x COLLATE absent IS NOT NULL AS b FROM t ORDER BY rowid",
++    "SELECT x FROM t WHERE x COLLATE absent ORDER BY rowid",
++    "SELECT x FROM t WHERE x COLLATE absent IS NULL",
++    "SELECT x FROM t WHERE x COLLATE absent IS NOT NULL ORDER BY rowid",
++    "SELECT x COLLATE absent AS a FROM t WHERE a IS NULL",
++    "SELECT x COLLATE absent AS a FROM t ORDER BY a COLLATE BINARY",
++    "SELECT x COLLATE absent AS a, rowid AS i FROM t UNION ALL SELECT x, 10 FROM u ORDER BY i",
++    "SELECT x COLLATE absent AS a FROM t UNION ALL SELECT x FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x FROM t UNION ALL SELECT x COLLATE absent FROM u ORDER BY 1",
++    "SELECT x COLLATE BINARY FROM t UNION ALL SELECT x COLLATE absent FROM u ORDER BY 1",
++    "SELECT 1 COLLATE absent AS a UNION ALL SELECT 2",
++    "SELECT count(x COLLATE absent) AS n FROM t",
++    "SELECT CASE WHEN 1 THEN 1 COLLATE absent ELSE 0 END AS v",
++    "SELECT x COLLATE BINARY = x COLLATE absent AS ok FROM t ORDER BY rowid",
++    "SELECT lower(x COLLATE absent) AS val FROM t ORDER BY rowid",
++    "SELECT 1 WHERE 1 COLLATE absent",
++    "SELECT 1 COLLATE absent IS NULL OR 1 AS yes",
++    "SELECT x COLLATE absent IS NOT DISTINCT FROM NULL AS nil FROM t ORDER BY rowid",
++    "SELECT 1, 2 COLLATE absent AS b UNION ALL SELECT 2, 3 ORDER BY 1",
++};
++
++static int requests;
++static char last[80];
++static void request(void *user, sqlite3 *db, int enc, const char *name) {
++    (void)user;
++    (void)db;
++    assert(enc == SQLITE_UTF8);
++    ++requests;
++    snprintf(last, sizeof last, "%s", name);
++}
++
++static void hex(const char *p) {
++    while (*p) printf("%02x", (unsigned)(unsigned char)*p++);
++}
++
++static void check(sqlite3 *db, int id, const char *sql, int execute) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    requests = 0;
++    last[0] = 0;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    printf("{\"id\":%d,\"rc\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           id, rc, sqlite3_error_offset(db), tail ? (int)(tail - sql) : -1);
++    hex(sqlite3_errmsg(db));
++    printf("\",\"requested\":%d,\"last\":\"", requests);
++    hex(last);
++    printf("\",\"result\":\"");
++    if (execute && rc == SQLITE_OK) {
++        int n = sqlite3_column_count(s);
++        for (int j = 0; j < n; ++j) {
++            putchar('/');
++            hex(sqlite3_column_name(s, j));
++        }
++        while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++            putchar('|');
++            for (int j = 0; j < n; ++j) {
++                int type = sqlite3_column_type(s, j);
++                printf("/%d.", type);
++                if (type != SQLITE_NULL) hex((const char *)sqlite3_column_text(s, j));
++            }
++        }
++    }
++    printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++}
++
++#define CHECK_GROUP(group, execute) \
++    for (size_t i = 0; i < sizeof(group) / sizeof(group[0]); ++i) \
++        check(db, (int)i, group[i], execute)
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(!sqlite3_exec(db,
++        "CREATE TABLE t(x); CREATE TABLE u(x); CREATE TABLE w(y);"
++        "CREATE VIEW v AS SELECT x FROM t", NULL, NULL, NULL));
++    if (!strcmp(argv[1], "plain")) {
++        CHECK_GROUP(queries, 0);
++    } else if (!strcmp(argv[1], "indexed")) {
++        assert(!sqlite3_exec(db, "CREATE INDEX ix ON t(x)", NULL, NULL, NULL));
++        CHECK_GROUP(queries, 0);
++    } else {
++        assert(!sqlite3_collation_needed(db, NULL, request));
++        if (!strcmp(argv[1], "callbacks")) {
++            CHECK_GROUP(queries, 0);
++        } else if (!strcmp(argv[1], "extra")) {
++            CHECK_GROUP(extra, 0);
++        } else {
++            assert(!strcmp(argv[1], "rows"));
++            assert(!sqlite3_exec(db,
++                "INSERT INTO t VALUES(NULL),(0),(1),('A'),('b');"
++                "INSERT INTO u VALUES('c')", NULL, NULL, NULL));
++            CHECK_GROUP(rows, 1);
++        }
++    }
++    assert(!sqlite3_close(db));
++    return 0;
++}
++#endif
+diff --git a/core/translate/collate.rs b/core/translate/collate.rs
+index 1dd34fbcc..e59f282f4 100644
+--- a/core/translate/collate.rs
++++ b/core/translate/collate.rs
+@@ -584,6 +584,28 @@ pub fn comparison_collation(
+     comparison_collation_across_queries(lhs, context, rhs, context)
+ }
+ 
++/// SQLite implements IS [NOT] NULL as a null test. No text comparison
++/// is needed, even for an explicitly collated operand. Keep the usual
++/// index collation for plain columns.
++pub(crate) fn binary_comparison_collation(
++    op: Option<crate::ast::Operator>,
++    lhs: &Expr,
++    rhs: &Expr,
++    context: &ExprContext<'_, '_>,
++) -> Result<CollationSeq> {
++    use crate::ast::{Literal, Operator};
++    if matches!(op, Some(Operator::Is | Operator::IsNot))
++        && matches!(
++            crate::translate::expr::unwrap_parens(rhs)?,
++            Expr::Literal(Literal::Null)
++        )
++        && has_collate_operator(lhs)
++    {
++        return Ok(CollationSeq::BINARY);
++    }
++    comparison_collation(lhs, rhs, context)
++}
++
+ /// [comparison_collation] for `x IN (SELECT y ...)` and other comparisons
+ /// whose operands belong to different queries, so each operand's columns are
+ /// looked up in its own tables.
+@@ -1432,7 +1454,7 @@ pub(crate) fn column_collation(column: &crate::schema::Column) -> Option<TextCol
+ 
+ /// Whether the expression contains a COLLATE operator outside of a subquery
+ /// (SQLite's `EP_Collate` flag).
+-fn has_collate_operator(expr: &Expr) -> bool {
++pub(crate) fn has_collate_operator(expr: &Expr) -> bool {
+     if matches!(expr, Expr::Collate(..)) {
+         return true;
+     }
+diff --git a/core/translate/compound_select.rs b/core/translate/compound_select.rs
+index 7be8352c9..9813c7f9f 100644
+--- a/core/translate/compound_select.rs
++++ b/core/translate/compound_select.rs
+@@ -264,7 +264,15 @@ fn prepare_compound_select<'a>(
+ 
+     let real_query_destination = right_most.query_destination.clone();
+     let num_result_cols = right_most.result_columns.len();
+-    let collations = compound_collations(left, right_most, resolver)?;
++    // UNION ALL streams its rows without a duplicate index. The merge
++    // resolves the collations of its ORDER BY keys separately.
++    let collations = if resolver.catalog.dialect.name() == "sqlite"
++        && left.iter().all(|(_, op)| *op == CompoundOperator::UnionAll)
++    {
++        Vec::new()
++    } else {
++        compound_collations(left, right_most, resolver)?
++    };
+ 
+     // When ORDER BY is present, redirect compound output to a collection index,
+     // then sort and emit to the real destination afterwards.
+diff --git a/core/translate/compound_select/merge.rs b/core/translate/compound_select/merge.rs
+index bc6f50dae..a72cd8054 100644
+--- a/core/translate/compound_select/merge.rs
++++ b/core/translate/compound_select/merge.rs
+@@ -39,10 +39,13 @@ pub(crate) fn prepare_arm_orders(
+         for (column, direction, nulls, collation) in node.order {
+             let mut expr = plan.result_columns[column].expr.clone();
+             let collation = collation.expect("merge keys have resolved collations");
+-            if ExprContext::new(Some(&plan.table_references), resolver).expr_collation(&expr)?
+-                != collation
+-            {
+-                if let CollationSeq::Text(text) = collation {
++            if let CollationSeq::Text(text) = collation {
++                // The compound key overrides any COLLATE on this arm.
++                if crate::translate::collate::has_collate_operator(&expr)
++                    || ExprContext::new(Some(&plan.table_references), resolver)
++                        .expr_collation(&expr)?
++                        != collation
++                {
+                     expr = Expr::collate(expr, crate::ast::Name::exact(text.name()));
+                 }
+             }
+@@ -117,9 +120,13 @@ fn build_nodes(
+         }
+         let operator = operators[last - 1];
+         let arms = &plans[leaves[first].arm..=leaves[last].arm];
+-        let collations = (0..right.result_columns.len())
+-            .map(|column| compound_column_collation(arms, column, resolver))
+-            .collect::<crate::Result<Vec<_>>>()?;
++        let collations = if operator == CompoundOperator::UnionAll {
++            Vec::new()
++        } else {
++            (0..right.result_columns.len())
++                .map(|column| compound_column_collation(arms, column, resolver))
++                .collect::<crate::Result<Vec<_>>>()?
++        };
+         if operator != CompoundOperator::UnionAll {
+             for column in 0..collations.len() {
+                 if !order.iter().any(|key| key.0 == column) {
+@@ -128,7 +135,13 @@ fn build_nodes(
+             }
+         }
+         for key in &mut order {
+-            key.3 = Some(key.3.unwrap_or(collations[key.0]));
++            if key.3.is_none() {
++                key.3 = Some(if operator == CompoundOperator::UnionAll {
++                    compound_column_collation(arms, key.0, resolver)?
++                } else {
++                    collations[key.0]
++                });
++            }
+         }
+         let mut count = 1;
+         if matches!(
+diff --git a/core/translate/expr/binary.rs b/core/translate/expr/binary.rs
+index 185f0b643..14bc34b4a 100644
+--- a/core/translate/expr/binary.rs
++++ b/core/translate/expr/binary.rs
+@@ -548,7 +548,14 @@ pub(super) fn emit_binary_insn(
+     if op.is_comparison() {
+         affinity = comparison_affinity(lhs_expr, rhs_expr, &metadata);
+     }
+-    let collation = || comparison_collation(lhs_expr, rhs_expr, &metadata);
++    let collation = || {
++        crate::translate::collate::binary_comparison_collation(
++            Some(*op),
++            lhs_expr,
++            rhs_expr,
++            &metadata,
++        )
++    };
+     let cmp_flags = || CmpInsFlags::default().with_affinity(affinity);
+ 
+     match op {
+@@ -836,7 +843,14 @@ pub(super) fn emit_binary_condition_insn(
+     if op.is_comparison() {
+         affinity = comparison_affinity(lhs_expr, rhs_expr, &metadata);
+     }
+-    let collation = || comparison_collation(lhs_expr, rhs_expr, &metadata);
++    let collation = || {
++        crate::translate::collate::binary_comparison_collation(
++            Some(*op),
++            lhs_expr,
++            rhs_expr,
++            &metadata,
++        )
++    };
+ 
+     let opposite_op = match op {
+         ast::Operator::NotEquals => ast::Operator::Equals,
+diff --git a/core/translate/expr/condition.rs b/core/translate/expr/condition.rs
+index 5d01513f8..3bc707299 100644
+--- a/core/translate/expr/condition.rs
++++ b/core/translate/expr/condition.rs
+@@ -402,7 +402,9 @@ fn translate_leaf_condition_expr(
+             );
+         }
+         ast::Expr::Collate(_, _) => {
+-            crate::bail_parse_error!("Collate in WHERE clause is not supported");
++            let reg = program.alloc_register();
++            translate_expr(program, Some(referenced_tables), expr, reg, resolver)?;
++            emit_cond_jump(program, condition_metadata, reg);
+         }
+         ast::Expr::DoublyQualified(_, _, _) | ast::Expr::Id(_) | ast::Expr::Qualified(_, _) => {
+             crate::bail_parse_error!(
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 7114ba3ad..b4a91c261 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -1186,11 +1186,12 @@ fn translate_collate_expr(
+     let ast::Expr::Collate(expr, collation) = expr else {
+         unreachable!("translate_collate_expr expects Expr::Collate");
+     };
+-    // COLLATE does not change the value. Comparisons read the collation from
+-    // the expression tree; resolving it here only rejects unknown names and
+-    // types that take no collation, such as `d COLLATE nocase` for a date d.
++    // SQLite carries COLLATE on the expression. Only a consumer that
++    // compares values needs to resolve the name or request a callback.
+     translate_expr_value(program, referenced_tables, expr, target_register, resolver)?;
+-    resolver.resolve_collation(collation.as_str())?;
++    if resolver.catalog.dialect.name() != "sqlite" {
++        resolver.resolve_collation(collation.as_str())?;
++    }
+     // Binding checks this too, but an upsert's DO UPDATE binds its expressions
+     // with its own code, so they are checked here.
+     check_collate_operand(expr, &ExprContext::new(referenced_tables, resolver))?;
+diff --git a/core/translate/optimizer/constraints.rs b/core/translate/optimizer/constraints.rs
+index ef4e82f38..c46d3cc08 100644
+--- a/core/translate/optimizer/constraints.rs
++++ b/core/translate/optimizer/constraints.rs
+@@ -6,7 +6,7 @@ use crate::translate::expr_context::{ExprContext, ExprProperties, TableMetadata}
+ use crate::{
+     schema::{Column, Index, IndexColumn, Schema, Table},
+     translate::{
+-        collate::{comparison_collation, in_list_collation, CollationSeq},
++        collate::{binary_comparison_collation, in_list_collation, CollationSeq},
+         expr::{
+             as_binary_components, get_expr_affinity, truth_test_rhs, unwrap_parens, walk_expr_mut,
+             WalkControl,
+@@ -890,7 +890,8 @@ pub fn table_constraints_from_where_clause(
+             let cmp_collation = match operator.as_ast_operator() {
+                 Some(op) if op.is_comparison() => {
+                     Some(decide_once(&mut term_collations[i], || {
+-                        comparison_collation(
++                        binary_comparison_collation(
++                            operator.as_ast_operator(),
+                             lhs,
+                             rhs,
+                             &ExprContext::new(Some(table_references), resolver),
+@@ -2284,7 +2285,8 @@ pub(crate) fn summarize_binary_term_for_index(
+     if !lhs_mask.is_empty() {
+         return None;
+     }
+-    let comparison_collation = comparison_collation(
++    let comparison_collation = binary_comparison_collation(
++        operator.as_ast_operator(),
+         lhs,
+         rhs,
+         &ExprContext::new(Some(table_references), resolver),
+@@ -2348,7 +2350,8 @@ pub(crate) fn analyze_binary_term_for_index(
+         side,
+         is_rowid,
+     } = analyze_binary_term_index_info(expr, table_id, rowid_alias_column)?;
+-    let comparison_collation = comparison_collation(
++    let comparison_collation = binary_comparison_collation(
++        operator.as_ast_operator(),
+         lhs,
+         rhs,
+         &ExprContext::new(Some(table_references), resolver),
+-- 
+2.43.0
+
