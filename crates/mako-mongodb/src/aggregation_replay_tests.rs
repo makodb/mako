@@ -33,6 +33,7 @@ const QUERY_SOURCES: &str = include_str!("../tests/fixtures/query_sources.hex");
 const QUERY_CONTROLS: &str = include_str!("../tests/fixtures/query_controls.hex");
 const DEPLOYMENT_STAGES: &str = include_str!("../tests/fixtures/deployment_stages.hex");
 const SEARCH_INDEXES: &str = include_str!("../tests/fixtures/search_indexes.hex");
+const GEO_PREDICATES: &str = include_str!("../tests/fixtures/geo_predicates.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -172,6 +173,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn geo_predicates_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GEO_PREDICATES, 1959));
+}
+
+#[test]
+fn geo_predicates_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), GEO_PREDICATES, 1959);
     });
 }
 

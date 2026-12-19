@@ -1388,9 +1388,9 @@ impl Context {
             }
         }
         if acknowledged {
-            write_response(inserted, errors)
+            write_response(inserted, errors, None)
         } else {
-            write_response(0, Vec::new())
+            write_response(0, Vec::new(), None)
         }
     }
 
@@ -1540,19 +1540,9 @@ impl Context {
             return Err(error);
         }
         if !acknowledged {
-            return Ok(doc! {"ok": 1.0, "n": 0, "nModified": 0});
+            return write_response(0, Vec::new(), Some((0, Vec::new())));
         }
-        let mut response = write_response(count, errors)?;
-        response.insert(
-            "nModified",
-            i32::try_from(modified)
-                .map(Bson::Int32)
-                .unwrap_or(Bson::Int64(modified)),
-        );
-        if !inserted.is_empty() {
-            response.insert("upserted", inserted);
-        }
-        Ok(response)
+        write_response(count, errors, Some((modified, inserted)))
     }
 
     fn delete(&mut self, command: &Document) -> Result<Document> {
@@ -1640,9 +1630,9 @@ impl Context {
             }
         }
         if acknowledged {
-            write_response(removed, errors)
+            write_response(removed, errors, None)
         } else {
-            write_response(0, Vec::new())
+            write_response(0, Vec::new(), None)
         }
     }
 
@@ -2936,7 +2926,11 @@ fn write_error(index: usize, error: Error, preceding_errors: usize) -> Document 
     error.write_result(index, preceding_errors)
 }
 
-fn write_response(count: i64, errors: Vec<Document>) -> Result<Document> {
+fn write_response(
+    count: i64,
+    errors: Vec<Document>,
+    update: Option<(i64, Vec<Document>)>,
+) -> Result<Document> {
     // Serialization follows batch execution. A large diagnostic must not
     // prevent later unordered statements from performing their writes.
     for error in &errors {
@@ -2960,13 +2954,18 @@ fn write_response(count: i64, errors: Vec<Document>) -> Result<Document> {
             ));
         }
     }
-    let count = i32::try_from(count)
-        .map(Bson::Int32)
-        .unwrap_or(Bson::Int64(count));
-    let mut response = doc! { "ok": 1.0, "n": count };
+    let number = |n: i64| i32::try_from(n).map(Bson::Int32).unwrap_or(Bson::Int64(n));
+    let mut response = doc! { "n": number(count) };
     if !errors.is_empty() {
         response.insert("writeErrors", errors);
     }
+    if let Some((modified, upserted)) = update {
+        if !upserted.is_empty() {
+            response.insert("upserted", upserted);
+        }
+        response.insert("nModified", number(modified));
+    }
+    response.insert("ok", 1.0);
     Ok(response)
 }
 

@@ -35,6 +35,7 @@ from query_sources_cases import query_sources_cases
 from query_controls_cases import query_controls_cases
 from deployment_stages_cases import deployment_stages_cases
 from search_indexes_cases import search_indexes_cases
+from geo_predicates_cases import geo_predicates_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -61,13 +62,25 @@ from session_kill_cases import session_kill_commands, session_kill_cursors
 from session_listing_cases import session_listing_cases
 
 
-def node_discovery(addresses, client):
+def node_driver(addresses, filename):
     paths = json.loads((Path(os.environ["CARGO_TARGET_DIR"]) / "mongo-tools/paths.json").read_text())
     with tempfile.TemporaryDirectory(dir=paths["node_project"]) as directory:
-        script = Path(directory) / "connection_diagnostic_driver.mjs"
+        script = Path(directory) / filename
         shutil.copyfile(Path(__file__).with_name(script.name), script)
         subprocess.run([paths["node"], str(script), json.dumps(addresses)], check=True, timeout=90)
     return 1
+
+
+def node_discovery(addresses, client):
+    return node_driver(addresses, "connection_diagnostic_driver.mjs")
+
+
+def node_geo(addresses, client):
+    return node_driver(addresses, "geo_driver.mjs")
+
+
+def node_write_reply(addresses, client):
+    return node_driver(addresses, "write_reply_driver.mjs")
 
 
 SUITES = {suite.__name__: suite for suite in (
@@ -84,6 +97,7 @@ SUITES = {suite.__name__: suite for suite in (
     query_controls_cases,
     deployment_stages_cases,
     search_indexes_cases,
+    geo_predicates_cases,
     plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
     plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
     plan_cache_duplicate_fields,
@@ -92,7 +106,7 @@ SUITES = {suite.__name__: suite for suite in (
     distinct_commands, distinct_indexes, distinct_numeric_updates, distinct_query_plans,
     find_modify_commands, find_modify_phases,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
-    list_commands_wire, node_discovery,
+    list_commands_wire, node_discovery, node_geo, node_write_reply,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
     kill_all_sessions, session_interrupt_operations, session_interrupt_cursors,

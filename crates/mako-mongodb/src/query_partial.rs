@@ -38,8 +38,8 @@ fn check(node: &Node, depth: usize) -> Result<()> {
             }
             Ok(())
         }
-        // Comparison, existence, membership and BSON type predicates.
-        8..=12 | 15 | 16 | 23 => Ok(()),
+        // Comparison, existence, membership, geographic and BSON type predicates.
+        8..=12 | 15 | 16 | GEO | 23 => Ok(()),
         _ => {
             let mut message = b"Expression not supported in partial index: ".to_vec();
             node.write(&mut message, 0);

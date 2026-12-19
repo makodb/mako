@@ -659,6 +659,7 @@ dependencies = [
  "pcre2",
  "pkg-config",
  "rand",
+ "s2rst",
  "sha2",
  "sto-rocksdb",
  "tempfile",
@@ -1099,6 +1100,16 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "s2rst"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dddc6271fb9012d6609955bfc08fde21f62327b6aafb7437d113bf111aded51f"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+]
 
 [[package]]
 name = "scoped-tls"

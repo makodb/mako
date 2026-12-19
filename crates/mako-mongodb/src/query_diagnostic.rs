@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "query_partial.rs"]
 mod partial;
 
+const GEO: u8 = 22;
+
 pub(crate) enum ProjectionSpec<'a> {
     Bson(&'a Document),
     Shared(&'a Value),
@@ -208,7 +210,8 @@ impl Node {
 
     fn write(&self, output: &mut Vec<u8>, depth: usize) {
         output.resize(output.len() + 4 * depth, b' ');
-        if let Some(path) = &self.path {
+        // GEO displays the original object including the path.
+        if let Some(path) = self.path.as_ref().filter(|_| self.kind != GEO) {
             output.extend_from_slice(path.as_bytes());
             output.push(b' ');
         }
@@ -363,6 +366,13 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
         }
         Condition::Modulo(modulo) => modulo.diagnostic(&mut text),
         Condition::Bits(bits) => bits.diagnostic(&mut text),
+        Condition::Geo(predicate) => {
+            text.extend_from_slice(b"GEO raw = { ");
+            text.extend_from_slice(path);
+            text.extend_from_slice(b": ");
+            bson_text::document(&mut text, &predicate.source)?;
+            text.extend_from_slice(b" }");
+        }
         Condition::Size(size) => text.extend_from_slice(format!("$size : {size}").as_bytes()),
         Condition::ElemObject(child) => {
             let mut node = Node::leaf(5, Some(path.into()), b"$elemMatch (obj)".to_vec(), None);

@@ -468,6 +468,15 @@ not claim full API support.
   and `killCursors`. Eligible `_id` equality keeps its direct lookup shortcut.
   Null, array, Symbol and DBPointer predicates use ordinary plan exhaustion and
   sort validation, even when a stored identifier can match at most one document.
+- `$geoWithin` (including the legacy `$within` spelling) accepts boxes,
+  polygons and circles in Cartesian coordinates, spherical caps in radians
+  and GeoJSON regions. `$geoIntersects` uses spherical geometry. The shared
+  matcher handles ordinary BSON and pipeline rows, holes, antimeridian
+  crossings, strict winding order and multi-geometries. An array of
+  locations matches if any element qualifies. A GeoJSON MultiPoint must
+  have every point inside a region to satisfy containment.
+  These predicates also work in partial filters on ordinary indexes.
+  Degenerate shapes and numerical boundary behavior still need more tests.
 - `count` and driver `estimatedDocumentCount` support collection names and UUIDs,
   numeric skip/limit conversions, simple collation, standalone local/available/
   majority reads and explicit ordinary index hints. Exact single-interval counts
@@ -3549,8 +3558,8 @@ At the membership checkpoint, automatic plans excluded partial indexes.
 Filter implication, automatic selection, plan-cache behavior, additional option
 and raw-BSON combinations, duplicate specification diagnostics and specialized
 index families remain open. The original option audit retains 624 hashed-index
-cases outside this ordered-index matrix. Nonbinary collation and geospatial
-predicates remain unsupported. This checkpoint does not complete index support.
+cases outside this ordered-index matrix. The later geospatial checkpoint
+adds geographic predicates to partial filters. Nonbinary collation remains open.
 That checkpoint retained a separate automatic-selection audit with 1280 cases and
 132 cursor update-visibility differences; all returned document identifiers
 matched. Another 320 reference explain cases record index eligibility for the

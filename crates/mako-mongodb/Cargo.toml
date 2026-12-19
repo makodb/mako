@@ -21,6 +21,7 @@ mako-mongodb-decimal = { path = "../mako-mongodb-decimal" }
 num-bigint = "0.4"
 pcre2 = { version = "=0.2.11", path = "../../third-party/pcre2-0.2.11" }
 rand = "=0.9.5"
+s2rst = "=0.5.2"
 sha2 = "0.10"
 sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
 tempfile = "3"

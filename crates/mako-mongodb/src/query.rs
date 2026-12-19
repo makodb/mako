@@ -168,6 +168,7 @@ impl PullMatcher {
                             | Some("$bitsAnySet")
                             | Some("$bitsAnyClear")
                             | Some("$geoWithin")
+                            | Some("$within")
                             | Some("$geoIntersects")
                             | Some("$near")
                             | Some("$nearSphere")
@@ -244,6 +245,7 @@ enum Condition {
     Types(Types),
     Modulo(Modulo),
     Bits(Bits),
+    Geo(Arc<crate::geo::Predicate>),
     Size(usize),
     ElemObject(Box<Expression>),
     ElemValue(Box<Condition>),
@@ -822,7 +824,10 @@ fn parse_operators(
             Some("$near" | "$nearSphere") if mode.validator() => {
                 return Err(Error::new(5626500, "Location5626500", "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider using $geoWithin instead. Check out https://dochub.mongodb.org/core/near-sort-operation and https://dochub.mongodb.org/core/nearSphere-sort-operationfor more details."));
             }
-            Some("$geoWithin") | Some("$geoIntersects") | Some("$near") | Some("$nearSphere") => {
+            Some(op @ ("$geoWithin" | "$within" | "$geoIntersects")) => {
+                Condition::Geo(Arc::new(crate::geo::Predicate::parse(document, op, value)?))
+            }
+            Some("$near") | Some("$nearSphere") => {
                 return Err(Error::unsupported(format!(
                     "query operator {operator} is not implemented"
                 )))
@@ -1174,6 +1179,7 @@ impl Condition {
             Self::Exists => 12,
             Self::In(_) => 13,
             Self::Bits(bits) => 14 + bits.position_order(),
+            Self::Geo(_) => 19,
             Self::Types(_) => 20,
             _ => 0,
         }
@@ -1236,6 +1242,7 @@ impl Condition {
                     | Self::Types(_)
                     | Self::Modulo(_)
                     | Self::Bits(_)
+                    | Self::Geo(_)
             )
         {
             if let Some(values) = value.and_then(ValueView::array) {
@@ -1275,6 +1282,10 @@ impl Condition {
             },
             Self::Bits(bits) => match value.and_then(ValueView::scalar) {
                 Some(value) => bits.matches(value),
+                None => Ok(false),
+            },
+            Self::Geo(predicate) => match value {
+                Some(value) => predicate.matches(value),
                 None => Ok(false),
             },
             Self::Size(size) => Ok(value

@@ -40,6 +40,7 @@ mod expression;
 mod expression_value;
 mod filemd5;
 mod find_modify;
+mod geo;
 mod hint;
 mod identifier_index;
 mod index_bounds;

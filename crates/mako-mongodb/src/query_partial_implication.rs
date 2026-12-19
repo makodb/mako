@@ -179,6 +179,9 @@ fn implies_condition(query: &Condition, filter: &Condition) -> Result<bool> {
         (Condition::Regex(left), Condition::Regex(right)) => {
             Ok(left.predicate_identity() == right.predicate_identity())
         }
+        (Condition::Geo(left), Condition::Geo(right)) => {
+            Ok(crate::codec::encode(&left.source)? == crate::codec::encode(&right.source)?)
+        }
         _ => Ok(false),
     }
 }
@@ -312,6 +315,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn geographic_partial_index_requires_the_same_path_and_shape() {
+        let inside = doc! {"$geoWithin":{"$box":[[0,0],[1,1]]}};
+        let filter = doc! {"loc":inside.clone()};
+        let spec = doc! {"key":{"tag":1}, "partialFilterExpression":filter.clone()};
+        let query = Query::parse(&doc! {"loc":inside.clone(),"tag":1}).unwrap();
+        assert!(query.permits_partial_index(&spec).unwrap());
+        let residual = query.without_partial_guarantees(&spec).unwrap();
+        assert!(residual.matches(&doc! {"tag":1}).unwrap());
+        assert!(!residual.matches(&doc! {"tag":2}).unwrap());
+        for different in [
+            doc! {"other":inside},
+            doc! {"loc":{"$geoWithin":{"$box":[[0,0],[2,2]]}}},
+            doc! {"loc":{"$geoIntersects":{"$geometry":[0,0]}}},
+        ] {
+            assert!(!Query::partial_equivalent(&filter, &different).unwrap());
+            assert!(!Query::parse(&different)
+                .unwrap()
+                .permits_partial_index(&spec)
+                .unwrap());
         }
     }
 

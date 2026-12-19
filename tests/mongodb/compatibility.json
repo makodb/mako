@@ -4372,12 +4372,50 @@
       ]
     },
     "$geoIntersects": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/geointersects/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/geoIntersects/",
+      "evidence": [
+        "crates/mako-mongodb/src/geo.rs",
+        "crates/mako-mongodb/src/geo/parse.rs",
+        "crates/mako-mongodb/src/geo/polygon.rs",
+        "crates/mako-mongodb/src/geo/sphere.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/query_partial_implication.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/geo_predicates.hex",
+        "tests/mongodb/geo_predicates_cases.py",
+        "tests/mongodb/geo_driver.mjs"
+      ],
+      "gaps": [
+        "Unindexed matching and ordinary partial indexes are covered. Geospatial index planning, mixed coordinate systems, complex topology, degenerate shapes, floating-point boundaries, duplicate raw fields and resource limits need further work."
+      ]
     },
     "$geoWithin": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/geowithin/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/geoWithin/",
+      "evidence": [
+        "crates/mako-mongodb/src/geo.rs",
+        "crates/mako-mongodb/src/geo/parse.rs",
+        "crates/mako-mongodb/src/geo/polygon.rs",
+        "crates/mako-mongodb/src/geo/sphere.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_diagnostic.rs",
+        "crates/mako-mongodb/src/query_partial.rs",
+        "crates/mako-mongodb/src/query_partial_implication.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/geo_predicates.hex",
+        "tests/mongodb/geo_predicates_cases.py",
+        "tests/mongodb/geo_driver.mjs"
+      ],
+      "gaps": [
+        "Unindexed matching and ordinary partial indexes are covered. Geospatial index planning, mixed coordinate systems, complex topology, degenerate shapes, floating-point boundaries, duplicate raw fields and resource limits need further work."
+      ]
     },
     "$gt": {
       "status": "partial",

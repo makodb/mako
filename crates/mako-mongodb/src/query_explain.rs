@@ -180,6 +180,7 @@ fn condition(value: &Condition) -> Result<Document> {
         }
         Condition::Modulo(modulo) => modulo.explain_document(),
         Condition::Bits(bits) => bits.explain_document(),
+        Condition::Geo(predicate) => predicate.source.clone(),
         Condition::Size(size) => doc! {"$size":*size as i32},
         Condition::ElemObject(child) => doc! {"$elemMatch":expression(&child.clone().normalize())?},
         Condition::ElemValue(child) => doc! {"$elemMatch":condition(child)?},

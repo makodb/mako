@@ -47,7 +47,7 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic containment and intersection work in the shared matcher. Distance ordering, server-side JavaScript, remaining options and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 46 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. This includes standalone deployment errors for replication, sharding and search features. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. See the inventory for remaining options and execution gaps. |
@@ -1141,6 +1141,35 @@ passed 10,666 live comparisons in 19 suites and ordinary and strict PyMongo
 and Node smoke checks across restart. The inventory has 58 partial and 102
 pending commands, plus 46 partial stages and one pending stage, `$geoNear`.
 The separate run on `5133b2329` predates these changes.
+
+## Geospatial predicates across reads and writes
+
+`$geoWithin`, `$within` and `$geoIntersects` use the same predicate in
+`find`, aggregation, views, validation, count, distinct and write filters.
+The matcher distinguishes a single coordinate pair, an array of locations
+and a GeoJSON multi-geometry. Flat boxes, circles and polygons use Cartesian
+coordinates. Spherical caps take radians. GeoJSON uses `s2rst` 0.5.2 to
+handle spherical edges, holes, strict winding order and the antimeridian.
+The parser checks rings, CRS declarations, finite coordinates and bounds.
+A malformed stored geometry fails the predicate. A malformed query fails
+during parsing. An ordinary partial index can use a geographic filter and
+updates change its membership when a point crosses the boundary.
+
+Comparing complete write replies exposed a field ordering difference.
+Insert, update and delete now put the count first, optional write errors
+and upsert details next, then the modified count for updates, and `ok`
+last. This also applies to replies with unacknowledged write concern.
+
+The 1,959-case trace from MongoDB 8.0.38 has SHA-256
+`92e07e6f19c98f495420e3a3a1e280b8147c94118edd2c59decf6f807f325c46`.
+All 35 traces regenerated identically and passed 17,159 in-memory cases.
+The native gate passed 549 tests and strict Clippy. Binary
+`73409099bdb6576d929ab786196d0e4fef3c2e4a5c6e290f7e766a864937ba5f`
+passed 29,748 live comparisons in 15 suites. Ordinary and strict PyMongo
+and Node cases included geospatial reads and writes. The smoke suite also
+verified durable restart. The inventory has 28 partial and three pending
+query operators. Distance queries, spatial indexes, numerical edge cases,
+degenerate topology and resource limits remain open at this checkpoint.
 
 ## References
 
