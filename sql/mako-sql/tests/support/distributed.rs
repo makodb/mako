@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(feature = "test-hooks")]
+pub const AUX_NAMESPACE: [u8; 16] = [12; 16];
 pub const NAMESPACE: [u8; 16] = [11; 16];
 const TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -155,6 +157,14 @@ pub fn child() {
                 if request["lose_commit_reply"] == true {
                     mako_kv::runtime::drop_next_commit_reply();
                 }
+                #[cfg(feature = "test-hooks")]
+                let db = if request["with_aux"] == true {
+                    db.clone()
+                        .with_catalog("aux", &Database::new(observed.clone(), 1, AUX_NAMESPACE))
+                        .unwrap()
+                } else {
+                    db.clone()
+                };
                 let reply = match db.connect() {
                     Ok(connection) => {
                         conn = Some(connection);
@@ -559,12 +569,18 @@ impl Cluster {
     }
     #[cfg(feature = "test-hooks")]
     pub fn observed_history(&self) -> (Database, impl Fn() -> Vec<mako_kv::TransactionId>) {
+        let (backend, captures) = self.observed_backend();
+        (Database::new(backend, 1, NAMESPACE), captures)
+    }
+    #[cfg(feature = "test-hooks")]
+    pub fn observed_backend(&self) -> (Arc<dyn Backend>, impl Fn() -> Vec<mako_kv::TransactionId>) {
         let observed = Arc::new(Observed {
             runtime: self.backend.clone(),
             ids: std::sync::Mutex::new(Vec::new()),
         });
-        let db = Database::new(observed.clone(), 1, NAMESPACE);
-        (db, move || observed.ids.lock().unwrap().clone())
+        (observed.clone(), move || {
+            observed.ids.lock().unwrap().clone()
+        })
     }
 
     pub fn database(&self) -> Database {

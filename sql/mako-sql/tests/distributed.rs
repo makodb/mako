@@ -1,6 +1,10 @@
 //! SQL table/index objects distributed through the public migration protocol.
+#[cfg(feature = "test-hooks")]
+#[path = "support/attached_recovery.rs"]
+mod attached_recovery;
 #[path = "support/distributed.rs"]
 mod support;
+
 use mako_sql::{Connection, Database, StepResult};
 use serde_json::json;
 use support::{owner, query, root, tree_prefix, wait, Cluster};

@@ -191,3 +191,32 @@ These two tests extend the previous 12-case suite. The component run
 preceded the port-only correction. The [manifest](cursor-owner-logs.sha256)
 includes the failed startup, the oracle output and the retained fixture
 inventory with endpoints, the recovered participant observation and rows.
+
+## Attached catalogs on separate owners
+
+The fixture configures two rollback-journal catalogs on one shared Mako
+backend. It moves the entire attached namespace, including its metadata,
+tables and indexes, to owner 1. Owner 0 keeps the main catalog. One explicit
+transaction updates an indexed key and value in each catalog and creates
+and populates two marker tables.
+
+The coordinator journal must identify both participants. In the first
+history the attached owner dies after registration and before prepare.
+The original transaction resolves Abort. In the second history owner 0
+has committed locally and the attached owner confirms prepared rows without
+an outcome before it dies. The original transaction resolves Commit.
+
+In both cases COMMIT loses its reply. SQL reports UnknownCommit and the
+old connection remains fenced after resolution. The restarted participant
+reports the original ID and expected decision. Fresh connections on both
+processors compare table scans, index scans, integrity checks, marker
+definitions and marker rows. A later update adds two to both values.
+Resolving the original transaction again leaves that update intact. The
+cross-catalog join returns (12, 22) after Abort and (13, 23) after Commit.
+
+Both histories passed in fresh processes on RocksDB and Masstree. The
+distributed target passed strict Clippy. The
+[manifest](attached-restart-logs.sha256) records the guarded runs and
+fixture inventory. It includes checks of the restarted processor's row
+sets and transaction journal. These are targeted additions to the previous
+distributed runs. A combined recovery run remains due before release.
