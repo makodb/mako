@@ -562,35 +562,40 @@ impl<'a> Input<'a> {
             .map_err(|error| invalid(error.to_string()))?
             .map(|field| field.key_bytes());
         let preserve_duplicates = ordered.is_some()
-            && (name.is_some_and(|name| !crate::command_catalog::contains(name))
-                || matches!(
-                    name,
-                    Some(
-                        b"commitTransaction"
-                            | b"abortTransaction"
-                            | b"buildInfo"
-                            | b"buildinfo"
-                            | b"connectionStatus"
-                            | b"getCmdLineOpts"
-                            | b"getParameter"
-                            | b"setParameter"
-                            | b"whatsmyuri"
-                            | b"listCommands"
-                            | b"explain"
-                            | b"currentOp"
-                            | b"killOp"
-                            | b"planCacheClear"
-                            | b"planCacheSetFilter"
-                            | b"configureQueryAnalyzer"
-                            | b"createSearchIndexes"
-                            | b"dropSearchIndex"
-                            | b"updateSearchIndex"
-                            | b"setQuerySettings"
-                            | b"removeQuerySettings"
-                            | b"planCacheListFilters"
-                            | b"planCacheClearFilters"
-                    )
-                ));
+            && (name.is_some_and(|name| {
+                !crate::command_catalog::contains(name)
+                    || std::str::from_utf8(name)
+                        .ok()
+                        .and_then(crate::deployment_command::lookup)
+                        .is_some()
+            }) || matches!(
+                name,
+                Some(
+                    b"commitTransaction"
+                        | b"abortTransaction"
+                        | b"buildInfo"
+                        | b"buildinfo"
+                        | b"connectionStatus"
+                        | b"getCmdLineOpts"
+                        | b"getParameter"
+                        | b"setParameter"
+                        | b"whatsmyuri"
+                        | b"listCommands"
+                        | b"explain"
+                        | b"currentOp"
+                        | b"killOp"
+                        | b"planCacheClear"
+                        | b"planCacheSetFilter"
+                        | b"configureQueryAnalyzer"
+                        | b"createSearchIndexes"
+                        | b"dropSearchIndex"
+                        | b"updateSearchIndex"
+                        | b"setQuerySettings"
+                        | b"removeQuerySettings"
+                        | b"planCacheListFilters"
+                        | b"planCacheClearFilters"
+                )
+            ));
         let ordered_documents = if ordered.is_some()
             && raw
                 .iter_elements()

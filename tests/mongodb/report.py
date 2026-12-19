@@ -29,7 +29,13 @@ def main():
                   or any(status != "verified" for status in inventory["deployment"].values()))
     if inventory["complete"] and incomplete:
         raise SystemExit("inventory claims complete support while gaps remain")
+    absent = [name for name, entry in inventory["commands"].items()
+              if entry.get("standalone") == "CommandNotFound"]
+    for name in absent:
+        if not inventory["commands"][name].get("evidence"):
+            raise SystemExit(f"missing standalone discovery evidence for {name}")
     print(json.dumps({"target": inventory["target"], **{name: dict(counts) for name, counts in statuses.items()},
+                      "commands_absent_on_reference_standalone": len(absent),
                       "inventory_audited": inventory["inventory_audited"], "complete": not bool(incomplete)}, indent=2))
     if args.require_complete and incomplete:
         raise SystemExit(1)

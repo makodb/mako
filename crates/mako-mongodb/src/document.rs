@@ -817,7 +817,7 @@ impl Context {
                 | "dropDatabase"
                 | "renameCollection"
         ) {
-            return command::execute(command, connection_id);
+            return command::execute_with_raw(command, raw, has_document_sequences, connection_id);
         }
         let collection_read = matches!(
             name,

@@ -199,14 +199,19 @@ These builds omit debug symbols and retain debug assertions. The primary
 target still holds captured traces, drivers and the reference server.
 `native`, `compare`, `smoke` and `full` use the regular Cargo settings.
 
-For aggregation suites, `capture NAME...` calls `capture` from each
+For pipeline, command and wire suites, `capture NAME...` calls `capture` from each
 `tests/mongodb/NAME_cases.py` twice on a disposable reference server.
 It checks the pinned server version and rejects empty or changing results.
 The in-memory executor compares ordered BSON, batch boundaries and errors.
 The files in `/mako-target/mongodb-captures` persist even when the Mako
 comparison fails. Capturing leaves the checked-in fixtures untouched.
 
-`replay FILE...` reads aggregation traces at runtime. It also works with
+Wire fixtures preserve the OP_MSG request bytes, reply flags, response ID
+and ordered BSON body. Capture and live comparison also send a second request
+to check connection reuse after each command. Use `capture deployment_wire`
+to record duplicate fields and other requests that a driver would rewrite.
+
+`replay FILE...` reads these traces at runtime. It also works with
 checked-in files such as `crates/mako-mongodb/tests/fixtures/window.hex`.
 Changes to externally captured cases can reuse a compiled Rust test binary.
 Use `focused window_reference` to check the committed window cases on both
@@ -363,6 +368,12 @@ not claim full API support.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.
+- The local server reports sharding disabled and validates standalone requests
+  for replica-set configuration, oplog management, cluster defaults and shard
+  operations. It returns MongoDB's standalone errors where these require a
+  configured deployment. No replica-set or shard state is changed. The
+  `router_commands` suite also checks 38 commands absent on a MongoDB 8.0
+  Community standalone. Router and edition-specific execution remain pending.
 - `validate` scans a committed collection snapshot. It checks BSON, collection
   validators, index order, key counts, record references and multikey metadata.
   Use `metadata: true` to check catalog and index headers without reading data.

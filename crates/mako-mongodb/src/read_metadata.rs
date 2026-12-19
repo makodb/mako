@@ -228,7 +228,12 @@ pub(crate) fn read_concern(command: &Document, name: &str) -> Result<()> {
 }
 
 pub(crate) fn read_concern_ordered(concern: &Fields<'_>, name: &str) -> Result<()> {
-    concern_ordered(concern, name, false, None)
+    concern_ordered(concern, Some(name), false, None)
+}
+
+/// A proposed default is parsed as data, without applying it to the command.
+pub(crate) fn default_concern(concern: &Fields<'_>) -> Result<()> {
+    concern_ordered(concern, None, false, None)
 }
 
 pub(crate) fn collection_concern(command: &Document, name: &str, raw: Option<&[u8]>) -> Result<()> {
@@ -291,12 +296,17 @@ fn command_concern(
             ),
         ));
     }
-    concern_ordered(&field.document("readConcern")?, name, collection, stage)
+    concern_ordered(
+        &field.document("readConcern")?,
+        Some(name),
+        collection,
+        stage,
+    )
 }
 
 fn concern_ordered(
     concern: &Fields<'_>,
-    name: &str,
+    name: Option<&str>,
     collection: bool,
     stage: Option<&str>,
 ) -> Result<()> {
@@ -467,6 +477,7 @@ fn concern_ordered(
             return Err(invalid(format!("{key} cannot be a null timestamp")));
         }
     }
+    let Some(name) = name else { return Ok(()) };
     let abort = name == "abortTransaction";
     let supported = if stage == Some("$changeStream") {
         level.is_none() || effective_level == "majority"

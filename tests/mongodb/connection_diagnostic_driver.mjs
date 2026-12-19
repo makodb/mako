@@ -46,8 +46,11 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 59 : 58);
+                listing.commands.refreshLogicalSessionCacheNow ? 84 : 83);
         }
+        result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
+        assert.deepEqual(await client.db('admin').command({shardingState:1},{session}),{enabled:false,ok:1});
+        await assert.rejects(client.db('admin').command({replSetGetStatus:1},{session}),error=>error.code===76);
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
         result.push(listing.commands.validate);

@@ -7,11 +7,21 @@
   "commands": {
     "abortMoveCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortmovecollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortmovecollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "abortReshardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortreshardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortreshardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "abortTransaction": {
       "status": "partial",
@@ -43,15 +53,30 @@
     },
     "abortUnshardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortunshardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/abortunshardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "addShard": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshard/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshard/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "addShardToZone": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshardtozone/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/addshardtozone/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "aggregate": {
       "status": "partial",
@@ -615,12 +640,32 @@
       ]
     },
     "analyzeShardKey": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/analyzeshardkey/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "appendOplogNote": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/appendoplognote/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/appendOplogNote/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes oplog appends, cluster-time fencing and replication.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "applyOps": {
       "status": "pending",
@@ -636,19 +681,39 @@
     },
     "balancerCollectionStatus": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancercollectionstatus/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancercollectionstatus/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "balancerStart": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstart/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstart/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "balancerStatus": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstatus/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstatus/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "balancerStop": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstop/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/balancerstop/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "buildInfo": {
       "status": "partial",
@@ -771,19 +836,44 @@
     },
     "checkMetadataConsistency": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/checkmetadataconsistency/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/checkmetadataconsistency/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "cleanupOrphaned": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanuporphaned/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanupOrphaned/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "cleanupReshardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanupreshardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cleanupreshardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "clearJumboFlag": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clearjumboflag/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clearjumboflag/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "cloneCollectionAsCapped": {
       "status": "pending",
@@ -917,7 +1007,12 @@
     },
     "commitReshardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/commitreshardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/commitreshardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "commitTransaction": {
       "status": "partial",
@@ -957,7 +1052,12 @@
     },
     "configureCollectionBalancing": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurecollectionbalancing/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurecollectionbalancing/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "configureQueryAnalyzer": {
       "status": "partial",
@@ -1938,7 +2038,12 @@
     },
     "enableSharding": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/enablesharding/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/enablesharding/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "endSessions": {
       "status": "partial",
@@ -2679,8 +2784,18 @@
       ]
     },
     "flushRouterConfig": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/flushrouterconfig/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/flushRouterConfig/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "fsync": {
       "status": "pending",
@@ -2692,7 +2807,12 @@
     },
     "getAuditConfig": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getauditconfig/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getauditconfig/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "getClusterParameter": {
       "status": "pending",
@@ -2716,8 +2836,18 @@
       ]
     },
     "getDefaultRWConcern": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getdefaultrwconcern/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getDefaultRWConcern/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes cluster defaults, persistence, propagation, cache invalidation and replication.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "getLog": {
       "status": "pending",
@@ -2743,8 +2873,18 @@
       ]
     },
     "getShardMap": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getshardmap/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getShardMap/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "grantPrivilegesToRole": {
       "status": "pending",
@@ -2923,7 +3063,12 @@
     },
     "isdbgrid": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/isdbgrid/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/isdbgrid/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "killAllSessions": {
       "status": "partial",
@@ -3096,7 +3241,9 @@
         "crates/mako-mongodb/tests/fixtures/list_commands.tsv",
         "tests/mongodb/list_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/list_commands_observations_provenance.json"
+        "tests/mongodb/list_commands_observations_provenance.json",
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/router_commands_cases.py"
       ],
       "gaps": [
         "Authentication and authorization, replication/topology-specific command registration and complete generic metadata, wire, cancellation, resource and concurrency audits remain incomplete.",
@@ -3247,7 +3394,12 @@
     },
     "listShards": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listshards/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listshards/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "lockInfo": {
       "status": "pending",
@@ -3255,7 +3407,12 @@
     },
     "logApplicationMessage": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logapplicationmessage/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logapplicationmessage/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "logout": {
       "status": "pending",
@@ -3271,27 +3428,62 @@
     },
     "mergeAllChunksOnShard": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergeallchunksonshard/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergeallchunksonshard/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "mergeChunks": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergechunks/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mergeChunks/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "moveChunk": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movechunk/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movechunk/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "moveCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movecollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/movecollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "movePrimary": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moveprimary/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moveprimary/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "moveRange": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moverange/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/moverange/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "ping": {
       "status": "partial",
@@ -3451,7 +3643,12 @@
     },
     "refineCollectionShardKey": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refinecollectionshardkey/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/refinecollectionshardkey/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "refreshSessions": {
       "status": "partial",
@@ -3509,11 +3706,21 @@
     },
     "removeShard": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshard/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshard/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "removeShardFromZone": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshardfromzone/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeshardfromzone/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "renameCollection": {
       "status": "partial",
@@ -3556,48 +3763,153 @@
       ]
     },
     "replSetAbortPrimaryCatchUp": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetabortprimarycatchup/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetAbortPrimaryCatchUp/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetFreeze": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetfreeze/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetGetConfig": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetgetconfig/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetGetConfig/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetGetStatus": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetgetstatus/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetGetStatus/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetInitiate": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetinitiate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetInitiate/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetMaintenance": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetmaintenance/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetMaintenance/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetReconfig": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetreconfig/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetReconfig/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetResizeOplog": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetresizeoplog/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetResizeOplog/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetStepDown": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetstepdown/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "replSetSyncFrom": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replsetsyncfrom/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/replSetSyncFrom/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes replica-set membership, election state, replication and oplog management.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "reshardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reshardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reshardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "revokePrivilegesFromRole": {
       "status": "pending",
@@ -3625,19 +3937,39 @@
     },
     "setAllowMigrations": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setallowmigrations/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setallowmigrations/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "setAuditConfig": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setauditconfig/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setauditconfig/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "setClusterParameter": {
       "status": "pending",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setclusterparameter/"
     },
     "setDefaultRWConcern": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setdefaultrwconcern/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setDefaultRWConcern/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes cluster defaults, persistence, propagation, cache invalidation and replication.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "setFeatureCompatibilityVersion": {
       "status": "pending",
@@ -3684,20 +4016,50 @@
       ]
     },
     "setUserWriteBlockMode": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setuserwriteblockmode/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setUserWriteBlockMode/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/replica_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint handles standalone admission and errors. Remaining work includes distributed write blocking, exemptions and persistence.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "shardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "shardConnPoolStats": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardconnpoolstats/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardconnpoolstats/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "shardingState": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardingstate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shardingState/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_command.rs",
+        "tests/mongodb/sharding_commands_cases.py",
+        "tests/mongodb/deployment_wire_cases.py",
+        "crates/mako-mongodb/tests/fixtures/sharding_commands.hex"
+      ],
+      "gaps": [
+        "The local endpoint reports sharding disabled. Remaining work includes shard membership, router and config-server metadata, distributed locks and shard operations.",
+        "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
+      ]
     },
     "shutdown": {
       "status": "pending",
@@ -3705,7 +4067,12 @@
     },
     "split": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/split/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/split/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "startSession": {
       "status": "partial",
@@ -3744,19 +4111,39 @@
     },
     "transitionFromDedicatedConfigServer": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitionfromdedicatedconfigserver/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitionfromdedicatedconfigserver/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "transitionToDedicatedConfigServer": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitiontodedicatedconfigserver/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/transitiontodedicatedconfigserver/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "unsetSharding": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unsetsharding/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unsetsharding/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "unshardCollection": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unshardcollection/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/unshardcollection/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "update": {
       "status": "partial",
@@ -4115,7 +4502,12 @@
     },
     "updateZoneKeyRange": {
       "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updatezonekeyrange/"
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updatezonekeyrange/",
+      "standalone": "CommandNotFound",
+      "evidence": [
+        "tests/mongodb/router_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/router_commands.hex"
+      ]
     },
     "usersInfo": {
       "status": "pending",

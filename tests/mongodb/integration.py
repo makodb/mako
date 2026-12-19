@@ -317,6 +317,10 @@ from text_options_cases import text_options_cases
 from text_aggregate_cases import text_aggregate_cases
 from text_commands_cases import text_commands_cases
 from text_explain_cases import text_explain_cases
+from replica_commands_cases import replica_commands_cases
+from router_commands_cases import router_commands_cases
+from deployment_wire_cases import deployment_wire_cases
+from sharding_commands_cases import sharding_commands_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1156,6 +1160,10 @@ def main():
                     text_aggregate_checks = text_aggregate_cases(addresses, client)
                     text_commands_checks = text_commands_cases(addresses, client)
                     text_explain_checks = text_explain_cases(addresses, client)
+                    replica_commands_checks = replica_commands_cases(addresses, client)
+                    router_commands_checks = router_commands_cases(addresses, client)
+                    deployment_wire_checks = deployment_wire_cases(addresses, client)
+                    sharding_commands_checks = sharding_commands_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2163,6 +2171,10 @@ def main():
                               "python_text_aggregate_cases": text_aggregate_checks,
                               "python_text_commands_cases": text_commands_checks,
                               "python_text_explain_cases": text_explain_checks,
+                              "python_replica_commands_cases": replica_commands_checks,
+                              "python_router_commands_cases": router_commands_checks,
+                              "python_deployment_wire_cases": deployment_wire_checks,
+                              "python_sharding_commands_cases": sharding_commands_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,
                               "python_startup_options": startup_checks,

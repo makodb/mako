@@ -18,7 +18,12 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          process, range_window_cases, redact_cases, sample_cases,
                          server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases,
                          window_calculus_cases, window_covariance_cases, window_ranked_cases,
-                         window_selection_cases, window_statistics_cases)
+                         window_selection_cases, window_statistics_cases,
+                         read_concern_validation, read_concern_phases, read_concern_raw,
+                         read_concern_wire, read_concern_operations, read_concern_cursors,
+                         shared_write_concerns, shared_write_concern_phases,
+                         shared_concern_order, concern_provenance, ddl_write_concerns,
+                         ddl_concern_phases)
 from group_ranked_cases import group_ranked_parser, group_ranked_order, group_ranked_errors
 from group_ranked_sort_cases import group_ranked_array_keys, group_ranked_key_paths
 from sort_ties_cases import sort_ties_cases
@@ -49,6 +54,10 @@ from text_options_cases import text_options_cases
 from text_aggregate_cases import text_aggregate_cases
 from text_commands_cases import text_commands_cases
 from text_explain_cases import text_explain_cases
+from replica_commands_cases import replica_commands_cases
+from router_commands_cases import router_commands_cases
+from deployment_wire_cases import deployment_wire_cases
+from sharding_commands_cases import sharding_commands_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -128,6 +137,13 @@ SUITES = {suite.__name__: suite for suite in (
     text_aggregate_cases,
     text_commands_cases,
     text_explain_cases,
+    replica_commands_cases,
+    router_commands_cases,
+    deployment_wire_cases,
+    sharding_commands_cases,
+    read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
+    read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,
+    shared_concern_order, concern_provenance, ddl_write_concerns, ddl_concern_phases,
     plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
     plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
     plan_cache_duplicate_fields,

@@ -218,6 +218,10 @@ fn analyzer(fields: &Fields<'_>) -> Result<()> {
         .value
         .as_string_bytes()
         .ok_or_else(|| wrong_type(path, &field.value, "string"))?;
+    namespace(ns)
+}
+
+pub(crate) fn namespace(ns: &[u8]) -> Result<()> {
     if ns.contains(&0) {
         return Err(Error::new(
             73,

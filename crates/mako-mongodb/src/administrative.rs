@@ -62,6 +62,14 @@ impl<'a> Request<'a> {
     }
 
     pub fn options(&self, admin_only: bool) -> Result<Option<Instant>> {
+        self.check_options(admin_only, false)
+    }
+
+    pub fn check_options(
+        &self,
+        admin_only: bool,
+        accepts_write_concern: bool,
+    ) -> Result<Option<Instant>> {
         if admin_only && self.metadata.database != b"admin" {
             return Err(Error::new(
                 13,
@@ -74,7 +82,9 @@ impl<'a> Request<'a> {
         if let Some(field) = request_metadata::optional_field(&self.fields, "readConcern") {
             read_metadata::read_concern_ordered(&field.document("readConcern")?, self.name)?;
         }
-        if command.contains_key("writeConcern") {
+        if accepts_write_concern {
+            crate::write_concern::parse(command)?;
+        } else if command.contains_key("writeConcern") {
             return Err(Error::new(
                 72,
                 "InvalidOptions",

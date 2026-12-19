@@ -6,8 +6,10 @@ from connection_diagnostic_wire_cases import requests as wire_requests
 from transaction_command_raw_cases import wire_command
 from transaction_generic_wire_cases import exchange
 from parameter_cases import DISK, NAMES as PARAMETERS
+from replica_commands_cases import REPLICA
+from sharding_commands_cases import SHARDING
 
-NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
+NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'collStats',
     'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
     'dataSize', 'dbHash', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',

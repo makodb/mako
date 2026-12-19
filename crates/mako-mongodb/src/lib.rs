@@ -30,6 +30,7 @@ mod data_size;
 mod database_listing;
 mod database_stats;
 mod ddl_request;
+mod deployment_command;
 mod deployment_stage;
 mod distinct;
 pub mod document;

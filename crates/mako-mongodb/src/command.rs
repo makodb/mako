@@ -143,6 +143,11 @@ pub(crate) fn execute_with_raw(
         )
         .unwrap_or_else(|error| error.response());
     }
+    if let Some(entry) = crate::deployment_command::lookup(name) {
+        return entry
+            .execute(command, raw, has_document_sequences)
+            .unwrap_or_else(|error| error.response());
+    }
     dispatch(command, connection_id).unwrap_or_else(|error| error.response())
 }
 

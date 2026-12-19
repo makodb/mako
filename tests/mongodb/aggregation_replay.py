@@ -78,6 +78,26 @@ def capture_commands(address, client, database, cases, normalize=None):
     return records
 
 
+def capture_wire(address, cases):
+    """Retain an OP_MSG frame byte-for-byte. Check the reply and a following ping."""
+    from transaction_generic_wire_cases import exchange
+
+    records = []
+    for name, encoded in cases:
+        result = exchange(address, encoded)
+        assert not result["closed"], name
+        responses = result["replies"]
+        ping = responses.pop()
+        assert ping["response_to"] == 10 and BSON(bytes.fromhex(ping["reply"])).decode() == {"ok": 1.0}
+        expected = {}
+        if responses:
+            reply, = responses
+            expected = {"responseTo": reply["response_to"], "flags": reply["flags"],
+                        "body": BSON(bytes.fromhex(reply["reply"])).decode()}
+        records.append({"case": name, "setup": [], "frame": encoded, "expected": expected})
+    return records
+
+
 def compare_pipeline(addresses, client, capture):
     actual, reference = [capture(address, client) for address in addresses]
     for left, right in zip(actual, reference, strict=True):

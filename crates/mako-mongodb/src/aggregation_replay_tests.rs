@@ -47,6 +47,10 @@ const TEXT_OPTIONS: &str = include_str!("../tests/fixtures/text_options.hex");
 const TEXT_AGGREGATE: &str = include_str!("../tests/fixtures/text_aggregate.hex");
 const TEXT_COMMANDS: &str = include_str!("../tests/fixtures/text_commands.hex");
 const TEXT_EXPLAIN: &str = include_str!("../tests/fixtures/text_explain.hex");
+const REPLICA_COMMANDS: &str = include_str!("../tests/fixtures/replica_commands.hex");
+const ROUTER_COMMANDS: &str = include_str!("../tests/fixtures/router_commands.hex");
+const DEPLOYMENT_WIRE: &str = include_str!("../tests/fixtures/deployment_wire.hex");
+const SHARDING_COMMANDS: &str = include_str!("../tests/fixtures/sharding_commands.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -99,7 +103,34 @@ fn text_explain_result(reply: &Document) -> Document {
     result
 }
 
+fn observe_frame(context: &mut Context, frame: &[u8]) -> Document {
+    let request = crate::wire::decode(frame).unwrap();
+    let reply = match &request.command_error {
+        Some(error) => error.response(),
+        None => context.execute_with_raw(
+            &request.command,
+            request.ordered_command.as_deref(),
+            request.has_document_sequences,
+            1,
+        ),
+    };
+    let mut response = Vec::new();
+    crate::wire::write_response(&mut response, &request, 1, &reply).unwrap();
+    if response.is_empty() {
+        return Document::new();
+    }
+    let int = |offset| i32::from_le_bytes(response[offset..offset + 4].try_into().unwrap());
+    assert_eq!(int(0) as usize, response.len());
+    assert_eq!(int(12), crate::wire::OP_MSG);
+    assert_eq!(response[20], 0);
+    let end = response.len() - if request.checksum { 4 } else { 0 };
+    bson::doc! {"responseTo":int(8), "flags":int(16), "body":crate::codec::decode(&response[21..end]).unwrap()}
+}
+
 fn observe(context: &mut Context, row: &Document) -> Document {
+    if let Ok(frame) = row.get_binary_generic("frame") {
+        return observe_frame(context, frame);
+    }
     let command = row.get_document("command").unwrap();
     let mut reply = context.execute(command, 1);
     if row.get_bool("reply") == Ok(true) {
@@ -421,6 +452,74 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn sharding_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), SHARDING_COMMANDS, 920));
+}
+
+#[test]
+fn sharding_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            SHARDING_COMMANDS,
+            920,
+        );
+    });
+}
+
+#[test]
+fn deployment_wire_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), DEPLOYMENT_WIRE, 1029));
+}
+
+#[test]
+fn deployment_wire_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            DEPLOYMENT_WIRE,
+            1029,
+        );
+    });
+}
+
+#[test]
+fn router_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), ROUTER_COMMANDS, 2280));
+}
+
+#[test]
+fn router_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            ROUTER_COMMANDS,
+            2280,
+        );
+    });
+}
+
+#[test]
+fn replica_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), REPLICA_COMMANDS, 1598));
+}
+
+#[test]
+fn replica_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            REPLICA_COMMANDS,
+            1598,
+        );
     });
 }
 

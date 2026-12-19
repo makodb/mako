@@ -65,7 +65,12 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         catalog.insert("validate", doc! {"help": crate::validate::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("validateDBMetadata", doc! {"help": crate::storage::validate_metadata::HELP, "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("whatsmyuri", doc! {"help": "{whatsmyuri:1}", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
-        catalog
+        for entry in crate::deployment_command::COMMANDS {
+            catalog.insert(entry.name, entry.descriptor());
+        }
+        let mut entries: Vec<_> = catalog.into_iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        entries.into_iter().collect()
     }).clone();
     if include_test_commands {
         commands.insert("refreshLogicalSessionCacheNow", doc! {"help": "force the logical session cache to refresh. Test command only.", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});

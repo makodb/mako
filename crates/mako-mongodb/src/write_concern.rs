@@ -45,7 +45,7 @@ pub(crate) fn parse(command: &Document) -> Result<Concern> {
             ),
         )
     })?;
-    parse_ordered(&Fields::borrowed(document))
+    parse_ordered(&Fields::borrowed(document), true)
 }
 
 pub(crate) fn parse_field(field: &Field<'_>) -> Result<Concern> {
@@ -54,10 +54,16 @@ pub(crate) fn parse_field(field: &Field<'_>) -> Result<Concern> {
         command.insert("writeConcern", field.value.as_ref().clone());
         return parse(&command);
     }
-    parse_ordered(&field.document("writeConcern")?)
+    parse_ordered(&field.document("writeConcern")?, true)
 }
 
-fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
+/// A proposed default can name a replication mode even when the receiving
+/// server cannot apply that mode to a local write.
+pub(crate) fn default_concern(document: &Fields<'_>) -> Result<()> {
+    parse_ordered(document, false).map(|_| ())
+}
+
+fn parse_ordered(document: &Fields<'_>, local: bool) -> Result<Concern> {
     let mut count = 1;
     let mut mode = None;
     let mut journal = false;
@@ -211,12 +217,12 @@ fn parse_ordered(document: &Fields<'_>) -> Result<Concern> {
         message.extend_from_slice(name);
         return Err(Error::from_bytes(103742, "Location103742", message));
     }
-    if count > 1 {
+    if local && count > 1 {
         return Err(Error::bad_value(
             "cannot use 'w' > 1 when a host is not replicated",
         ));
     }
-    if let Some(mode) = mode.filter(|name| *name != b"majority") {
+    if let Some(mode) = mode.filter(|name| local && *name != b"majority") {
         let mut message = b"cannot use non-majority 'w' mode \"".to_vec();
         message.extend_from_slice(mode);
         message.extend_from_slice(b"\" when a host is not a member of a replica set");
