@@ -2459,5 +2459,30 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "error16",
+    "file": "sqlite3_error16_tests.c",
+    "modes": {
+      "builtin": 4,
+      "native": 4,
+      "unaligned": 4,
+      "big": 4,
+      "little": 4,
+      "odd": 4,
+      "nul": 4,
+      "null": 4,
+      "empty": 4,
+      "malformed": 4,
+      "limit": 4,
+      "limit-scan": 4,
+      "expand": 4,
+      "extended": 4,
+      "overwrite": 4,
+      "number": 4
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

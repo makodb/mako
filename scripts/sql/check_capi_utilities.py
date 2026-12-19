@@ -121,6 +121,8 @@ int (*match_glob)(const char *,const char *) = sqlite3_strglob;
 int (*match_like)(const char *,const char *,unsigned int) = sqlite3_strlike;
 void *(*client_get)(sqlite3 *, const char *) = sqlite3_get_clientdata;
 int (*client_set)(sqlite3 *, const char *, void *, destructor) = sqlite3_set_clientdata;
+const void *(*message16)(sqlite3 *) = sqlite3_errmsg16;
+void (*error16)(sqlite3_context *, const void *, int) = sqlite3_result_error16;
 """)
         image = output / "source.db"
         run("create-image", [str(sqlite / "sqlite3"), str(image),

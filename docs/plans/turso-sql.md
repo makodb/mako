@@ -383,9 +383,12 @@ build on the tested target. [Keyword and pattern utilities](../testing/turso-sql
 in patch 0171 bring both native builds to 169 shared function declarations
 and exports. All 184 selected SQL cases passed on the KV model. [Connection
 client data](../testing/turso-sql/client-data.md) in patch 0172 passes
-95 cases on the KV model and 59 on each native engine. Both libraries
-now export 171 shared functions. The C inventory lacks 107 functions
-and three public globals. The wider corpus and recovery checks remain open.
+95 cases on the KV model and 59 on each native engine.
+[UTF-16 diagnostics](../testing/turso-sql/error16.md) in patch 0173 also
+align the primary and extended codes for a null connection. The KV model
+passed 160 cases and each native engine passed 46. Both libraries now
+export 173 shared functions. The C inventory lacks 105 functions and
+three public globals. The wider corpus and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

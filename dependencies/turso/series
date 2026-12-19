@@ -171,3 +171,4 @@
 0170-align-public-declarations-and-extended-result-codes.patch
 0171-expose-keyword-and-string-pattern-utilities.patch
 0172-own-client-data-through-connection-close.patch
+0173-carry-utf16-callback-diagnostics.patch
