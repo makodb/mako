@@ -485,3 +485,42 @@ Cargo reported 0.33 and 0.32 seconds respectively. Both matched all
 of the 172-patch series. These wall times apply to this selection on the
 development host. The [manifest](dev-c-fixtures-logs.sha256) records the
 commands, model libraries, comparison reports and controls.
+
+## Fast SQL corpus checks
+
+After preparing the frontend, run the eight default SQL cases with
+`bash ci/sql.sh dev-corpus`. To reproduce the [query-plan checks](corpus-replay.md),
+run the following inside the container.
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh dev-corpus \
+    turso-sqltests/explain-query-plan-json.sqltest \
+    --filter the-json-tree-matches-the-text-rows \
+    --filter descending-index-json-ranges-show-column-value-order
+```
+
+This uses the production SQL adapter, logical trees and in-memory KV
+backend. The SQL files come from the same installed checkout that Cargo
+links. It requires no running Mako service or standalone SQLite oracle.
+Use `adapter-model-corpus` with the same arguments to verify the pinned
+series at a checkpoint. Both commands use one runner job and the same
+snapshot exclusions.
+
+| Warm run on the same two cases | Wall time | Cargo build |
+| --- | ---: | ---: |
+| Original checkpoint command | 26.723 s | 0.44 s |
+| Development command | 0.669 s | 0.42 s |
+| Checkpoint command after the change | 26.299 s | 0.38 s |
+
+The development command reused the installed 173-patch series. The two
+cases took 33 ms in the runner. These times measure a focused edit
+cycle on this host. Fixture imports and execution can dominate larger
+selections.
+
+The development command reads the runner's JSON summary. Both an unmatched
+filter and a skipped-only selection failed, even though the runner itself
+returned success. A date-type mismatch and an unavailable recovery
+checkpoint also failed. The eight defaults passed, as did all 16 UTF-16
+C fixture cases and their expected positive and negative controls.
+The [manifest](dev-corpus-logs.sha256) records both commands, the initial
+console-based draft and the final structured checks.

@@ -76,14 +76,18 @@ if [[ "${1:-core}" == dev ]]; then
     echo "sql: development tests PASS; $run_dir"
     exit 0
 fi
-if [[ "${1:-core}" == dev-c-fixtures ]]; then
-    # Cargo links the installed frontend. Read C fixtures from the same checkout.
+if [[ "${1:-core}" == dev-c-fixtures || "${1:-core}" == dev-corpus ]]; then
+    # Cargo links the installed frontend. Read fixtures from the same checkout.
     source_dir="$root/build_sql/turso"
-    if [[ ! -f "$source_dir/core/Cargo.toml" || ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
-        echo 'Prepare Turso and run bash ci/sql.sh adapter-model-capi first' >&2
+    if [[ ! -f "$source_dir/core/Cargo.toml" ]]; then
+        echo 'Prepare the frontend first: python3 scripts/sql/prepare_turso.py' >&2
         exit 1
     fi
-    echo 'sql: development C fixtures against the installed frontend and KV mock'
+    if [[ "$1" == dev-c-fixtures && ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
+        echo 'Prepare SQLite first: bash ci/sql.sh adapter-model-capi' >&2
+        exit 1
+    fi
+    echo "sql: $1 against the installed frontend and KV mock"
 else
     run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
 fi
@@ -265,7 +269,7 @@ case "${1:-core}" in
             --library "$run_dir/model-fixture-library/libc_fixture_model.so" \
             --output "$run_dir/model-c-fixture-controls"
         ;;
-    adapter-model-corpus)
+    adapter-model-corpus|dev-corpus)
         run adapter-model-runner-build cargo build --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-corpus --no-default-features --features model --bin mako_sqltest
         paths=("${@:2}")
@@ -273,8 +277,24 @@ case "${1:-core}" in
             paths=(sqlite-sqltests/logical-model-runner.sqltest
                 sqlite-sqltests/logical-model-integrity.sqltest)
         fi
+        if [[ "$1" == dev-corpus ]]; then
+            paths+=(--output json)
+        fi
         run adapter-model-conformance conformance "$CARGO_TARGET_DIR/debug/mako_sqltest" run \
             "${paths[@]}" --backend mako-model --jobs 1 --snapshot-mode no --snapshot-filter __never__
+        if [[ "$1" == dev-corpus ]]; then
+            # The upstream runner also exits successfully for empty selections.
+            python3 - "$run_dir/adapter-model-conformance.log" <<'SUMMARY'
+import json
+import sys
+
+with open(sys.argv[1]) as log:
+    summary = json.load(log)["summary"]
+print(f"{summary['passed']} passed, {summary['skipped']} skipped in {summary['duration_ms']} ms")
+if summary["passed"] == 0:
+    sys.exit("No SQL cases ran successfully. Check paths, filters and skips.")
+SUMMARY
+        fi
         ;;
     adapter)
         run oracle python3 scripts/sql/build_sqlite_oracle.py \
@@ -390,6 +410,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|dev-c-fixtures [suite...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

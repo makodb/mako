@@ -56,7 +56,21 @@ describes test selection and the provider's limits. It does not model networking
 durability or recovery. Run `bash ci/sql.sh adapter` at integration checkpoints
 with the native build environment configured.
 
-`adapter-model-corpus` also imports existing SQLite fixtures through the shared
+For SQL corpus tests against the installed frontend and shared KV mock,
+run the following in the build container.
+
+```sh
+bash ci/sql.sh dev-corpus
+bash ci/sql.sh dev-corpus turso-sqltests/explain-query-plan-json.sqltest \
+    --filter the-json-tree-matches-the-text-rows
+```
+
+The default runs eight cases. Supply paths relative to Turso's
+`sqlite/conformance` and repeat `--filter` to select multiple names.
+The log includes JSON results. An empty or all-skipped selection fails.
+Use `adapter-model-corpus` to verify the patch series as well.
+
+Both commands import existing SQLite fixtures through the shared
 loader. Set `MAKO_SQL_CORPUS_DEFAULTS` to the generated defaults directory when
 using `:default:` cases. Each model case gets an isolated KV store. The runner
 retains source database/WAL copies and SQL traces under `MAKO_SQL_CORPUS_ROOT`,

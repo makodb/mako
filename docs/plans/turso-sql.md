@@ -97,6 +97,10 @@ Use the following cadence for subsequent development batches:
   If that suite finds a failure, rerun the failing test first after correction.
   Repeat the whole suite only when the correction affects behavior beyond that
   selection; a representation-only correction does not need another broad run.
+- Use `bash ci/sql.sh dev-corpus <path> --filter <pattern>` to rerun
+  individual SQL cases on the KV mock. The [focused SQL checks](../testing/turso-sql/model-development.md#fast-sql-corpus-checks)
+  include empty and skipped selections. Use `adapter-model-corpus` for
+  patch verification and `mako-corpus` for native integration.
 - Use `bash ci/sql.sh dev-c-fixtures <suite>...` for external C comparisons
   after setup. This keeps the same model controls and checks the pinned
   oracle. The [timing comparison](../testing/turso-sql/model-development.md#fast-c-fixture-comparisons)
