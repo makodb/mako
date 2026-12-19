@@ -169,3 +169,4 @@
 0168-preserve-index-order-on-repeated-logical-join-scans.patch
 0169-expose-connection-controls-and-explain-mode.patch
 0170-align-public-declarations-and-extended-result-codes.patch
+0171-expose-keyword-and-string-pattern-utilities.patch

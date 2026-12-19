@@ -2435,5 +2435,16 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "string-utilities",
+    "file": "sqlite3_string_utilities_tests.c",
+    "modes": {
+      "keywords": 148,
+      "patterns": 38
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

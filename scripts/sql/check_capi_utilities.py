@@ -114,6 +114,11 @@ void (*check_set_rowid)(sqlite3 *, long long) = sqlite3_set_last_insert_rowid;
 unsigned char *(*check_serialize)(sqlite3 *, const char *, long long *, unsigned int) =
     sqlite3_serialize;
 void *(*check_malloc)(unsigned long long) = sqlite3_malloc64;
+int (*count_words)(void) = sqlite3_keyword_count;
+int (*name_word)(int,const char **,int *) = sqlite3_keyword_name;
+int (*check_word)(const char *,int) = sqlite3_keyword_check;
+int (*match_glob)(const char *,const char *) = sqlite3_strglob;
+int (*match_like)(const char *,const char *,unsigned int) = sqlite3_strlike;
 """)
         image = output / "source.db"
         run("create-image", [str(sqlite / "sqlite3"), str(image),

@@ -1,0 +1,604 @@
+From c31bc7866ed807883742c69430377f0725fede66 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 04:00:04 +0000
+Subject: [PATCH] bindings/c: expose SQLite keyword and string pattern
+ utilities
+
+Use one iterative UTF-8 matcher for SQL and the standalone API, keeping their distinct escape and length behavior. Report the pinned SQLite keyword vocabulary independently of Turso extensions.
+---
+ bindings/c/include/sqlite3.h                  |   6 +
+ bindings/c/src/lib.rs                         |   2 +
+ bindings/c/src/string_utilities.rs            |  94 ++++++
+ .../c/tests/sqlite3_string_utilities_tests.c  |  87 +++++
+ core/lib.rs                                   |   1 +
+ core/vdbe/value.rs                            | 298 +++++++-----------
+ 6 files changed, 303 insertions(+), 185 deletions(-)
+ create mode 100644 bindings/c/src/string_utilities.rs
+ create mode 100644 bindings/c/tests/sqlite3_string_utilities_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 91717f505..2df759fe6 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -548,6 +548,12 @@ int sqlite3_blob_close(sqlite3_blob *_blob);
+ 
+ int sqlite3_blob_reopen(sqlite3_blob *_blob, sqlite3_int64 _rowid);
+ 
++int sqlite3_keyword_count(void);
++int sqlite3_keyword_name(int index, const char **name, int *length);
++int sqlite3_keyword_check(const char *name, int length);
++int sqlite3_strglob(const char *pattern, const char *text);
++int sqlite3_strlike(const char *pattern, const char *text, unsigned int escape);
++
+ int sqlite3_stricmp(const char *_a, const char *_b);
+ 
+ int sqlite3_strnicmp(const char *_a, const char *_b, int _n);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index a8c993e71..6e88644ae 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -36,6 +36,8 @@ pub use column_metadata::*;
+ mod function_registration;
+ mod prepare16;
+ mod scalar;
++mod string_utilities;
++pub use string_utilities::*;
+ pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
+ mod text64;
+ pub use text64::{
+diff --git a/bindings/c/src/string_utilities.rs b/bindings/c/src/string_utilities.rs
+new file mode 100644
+index 000000000..c8464cff8
+--- /dev/null
++++ b/bindings/c/src/string_utilities.rs
+@@ -0,0 +1,94 @@
++//! Standalone SQLite C string utilities. No connection or catalog is required.
++use super::{SQLITE_ERROR, SQLITE_OK};
++use std::ffi::{c_char, c_int, c_uint, CStr};
++use turso_core::{strglob, strlike};
++
++// The SQLite 3.50.4 keyword_name order is observable. Turso's lexer also
++// recognizes dialect extensions, which are not SQLite keywords.
++#[rustfmt::skip]
++static KEYWORDS: &[&[u8]] = &[
++    b"REINDEX", b"INDEXED", b"INDEX", b"DESC", b"ESCAPE", b"EACH", b"CHECK", b"KEY", b"BEFORE",
++    b"FOREIGN", b"FOR", b"IGNORE", b"REGEXP", b"EXPLAIN", b"INSTEAD", b"ADD", b"DATABASE", b"AS",
++    b"SELECT", b"TABLE", b"LEFT", b"THEN", b"END", b"DEFERRABLE", b"ELSE", b"EXCLUDE", b"DELETE",
++    b"TEMPORARY", b"TEMP", b"OR", b"ISNULL", b"NULLS", b"SAVEPOINT", b"INTERSECT", b"TIES",
++    b"NOTNULL", b"NOT", b"NO", b"NULL", b"LIKE", b"EXCEPT", b"TRANSACTION", b"ACTION", b"ON",
++    b"NATURAL", b"ALTER", b"RAISE", b"EXCLUSIVE", b"EXISTS", b"CONSTRAINT", b"INTO", b"OFFSET",
++    b"OF", b"SET", b"TRIGGER", b"RANGE", b"GENERATED", b"DETACH", b"HAVING", b"GLOB", b"BEGIN",
++    b"INNER", b"REFERENCES", b"UNIQUE", b"QUERY", b"WITHOUT", b"WITH", b"OUTER", b"RELEASE",
++    b"ATTACH", b"BETWEEN", b"NOTHING", b"GROUPS", b"GROUP", b"CASCADE", b"ASC", b"DEFAULT",
++    b"CASE", b"COLLATE", b"CREATE", b"CURRENT_DATE", b"IMMEDIATE", b"JOIN", b"INSERT", b"MATCH",
++    b"PLAN", b"ANALYZE", b"PRAGMA", b"MATERIALIZED", b"DEFERRED", b"DISTINCT", b"IS", b"UPDATE",
++    b"VALUES", b"VIRTUAL", b"ALWAYS", b"WHEN", b"WHERE", b"RECURSIVE", b"ABORT", b"AFTER",
++    b"RENAME", b"AND", b"DROP", b"PARTITION", b"AUTOINCREMENT", b"TO", b"IN", b"CAST", b"COLUMN",
++    b"COMMIT", b"CONFLICT", b"CROSS", b"CURRENT_TIMESTAMP", b"CURRENT_TIME", b"CURRENT",
++    b"PRECEDING", b"FAIL", b"LAST", b"FILTER", b"REPLACE", b"FIRST", b"FOLLOWING", b"FROM",
++    b"FULL", b"LIMIT", b"IF", b"ORDER", b"RESTRICT", b"OTHERS", b"OVER", b"RETURNING", b"RIGHT",
++    b"ROLLBACK", b"ROWS", b"ROW", b"UNBOUNDED", b"UNION", b"USING", b"VACUUM", b"VIEW",
++    b"WINDOW", b"DO", b"BY", b"INITIALLY", b"ALL", b"PRIMARY",
++];
++
++#[no_mangle]
++pub extern "C" fn sqlite3_keyword_count() -> c_int {
++    KEYWORDS.len() as c_int
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_keyword_name(
++    index: c_int,
++    name: *mut *const c_char,
++    length: *mut c_int,
++) -> c_int {
++    let Some(word) = KEYWORDS.get(index as usize) else {
++        return SQLITE_ERROR;
++    };
++    if name.is_null() || length.is_null() {
++        return SQLITE_ERROR;
++    }
++    // The API returns a counted slice with static lifetime.
++    *name = word.as_ptr().cast();
++    *length = word.len() as c_int;
++    SQLITE_OK
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_keyword_check(name: *const c_char, length: c_int) -> c_int {
++    if name.is_null() || !(2..=17).contains(&length) {
++        return 0;
++    }
++    let input = std::slice::from_raw_parts(name.cast::<u8>(), length as usize);
++    // Match the ASCII keyword comparator, including its treatment of '_'.
++    KEYWORDS.iter().any(|word| {
++        word.len() == input.len()
++            && word
++                .iter()
++                .zip(input)
++                .all(|(&upper, &c)| c & !0x20 == upper)
++    }) as c_int
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_strglob(pattern: *const c_char, text: *const c_char) -> c_int {
++    if pattern.is_null() || text.is_null() {
++        return (pattern != text) as c_int;
++    }
++    strglob(
++        CStr::from_ptr(pattern).to_bytes(),
++        CStr::from_ptr(text).to_bytes(),
++    )
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_strlike(
++    pattern: *const c_char,
++    text: *const c_char,
++    escape: c_uint,
++) -> c_int {
++    if pattern.is_null() || text.is_null() {
++        return (pattern != text) as c_int;
++    }
++    strlike(
++        CStr::from_ptr(pattern).to_bytes(),
++        CStr::from_ptr(text).to_bytes(),
++        escape,
++    )
++}
+diff --git a/bindings/c/tests/sqlite3_string_utilities_tests.c b/bindings/c/tests/sqlite3_string_utilities_tests.c
+new file mode 100644
+index 000000000..4cf02d2cd
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_string_utilities_tests.c
+@@ -0,0 +1,87 @@
++/* Exercise the standalone utilities and SQL ESCAPE precedence independently. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++static void keywords(void) {
++    int count = sqlite3_keyword_count();
++    for (int i = 0; i < count; ++i) {
++        const char *name = NULL;
++        int len = -1;
++        assert(sqlite3_keyword_name(i, &name, &len) == SQLITE_OK);
++        assert(name && len > 0 && len < 32);
++        char buf[32];
++        for (int j = 0; j < len; ++j) {
++            char ch = name[j];
++            buf[j] = ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
++        }
++        buf[len] = '!';
++        assert(sqlite3_keyword_check(name, len));
++        assert(sqlite3_keyword_check(buf, len));
++        assert(!sqlite3_keyword_check(buf, len + 1));
++        printf("{\"index\":%d,\"name\":\"%.*s\"}\n", i, len, name);
++    }
++    const char *sentinel = "unchanged";
++    const char *name = sentinel;
++    int len = -1;
++    assert(sqlite3_keyword_name(-1, &name, &len) == SQLITE_ERROR);
++    assert(sqlite3_keyword_name(count, &name, &len) == SQLITE_ERROR);
++    assert(name == sentinel && len == -1);
++    printf("{\"count\":%d,\"short\":%d,\"nul\":%d,\"extension\":%d}\n",
++           count, sqlite3_keyword_check("select", -1), sqlite3_keyword_check("se\0ect", 6),
++           sqlite3_keyword_check("RETURNINGX", 10));
++}
++
++static void patterns(void) {
++    static const struct {
++        const char *pattern, *text;
++        unsigned escape;
++    } cases[] = {
++        {NULL, NULL, 0}, {NULL, "a", 0}, {"*", NULL, 0}, {"", "", 0},
++        {"a%", "A", 0}, {"%aB", "xAby", 0}, {"a%b", "a", 0},
++        {"a%b", "d", 0}, {"%_", "", 0}, {"%__%", "a", 0},
++        {"%\\%", "a%", '\\'}, {"%\\", "a", '\\'}, {"a\\", "a", '\\'},
++        {"%", "any", '%'}, {"%_", "x", '_'}, {"_a", "A", '_'},
++        {"_%", "%", '_'}, {"%_a", "a", '_'}, {"___", "_", '_'},
++        {"é%", "%", 0xe9}, {"%Ä", "ä", 0}, {"_", "🐈", 0},
++        {"*?*", "🐈", 0}, {"*[^a-z]", "hello7", 0}, {"[a-z]", "A", 0},
++        {"*[]-]", "abc]", 0}, {"*[^]]", "]", 0}, {"[", "a", 0},
++        {"*[", "a", 0}, {"*a*b*c", "aaabbb", 0}, {"[ä-æ]", "å", 0},
++        {"\xff", "\xfe", 0}, {"*\x80", "\x80", 0}, {"a\0b", "a", 0},
++        {"%_x", "yX", 0}, {"%_", "x", 0x110000}, {"%a_", "a", 0}
++    };
++    for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
++        printf("{\"like\":%d,\"glob\":%d}\n",
++               sqlite3_strlike(cases[i].pattern, cases[i].text, cases[i].escape),
++               sqlite3_strglob(cases[i].pattern, cases[i].text));
++    }
++    char large[50002];
++    memset(large, 'a', sizeof(large) - 1);
++    large[sizeof(large) - 1] = 0;
++    assert(sqlite3_strglob(large, large) == 0);
++    assert(sqlite3_strlike(large, large, 0) == 0);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    if (!strcmp(argv[1], "keywords")) {
++        keywords();
++    } else {
++        patterns();
++        sqlite3 *db = NULL;
++        sqlite3_stmt *stmt = NULL;
++        assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++        assert(sqlite3_prepare_v2(db,
++            "SELECT 'x' LIKE '%_' ESCAPE '_', 'any' LIKE '%' ESCAPE '%', "
++            "'a' LIKE '%_a' ESCAPE '_', 'hello7' GLOB '*[^a-z]'",
++            -1, &stmt, NULL) == SQLITE_OK);
++        assert(sqlite3_step(stmt) == SQLITE_ROW);
++        printf("{\"one\":%d,\"many\":%d,\"literal\":%d,\"set\":%d}\n",
++               sqlite3_column_int(stmt, 0), sqlite3_column_int(stmt, 1),
++               sqlite3_column_int(stmt, 2), sqlite3_column_int(stmt, 3));
++        assert(sqlite3_finalize(stmt) == SQLITE_OK);
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/core/lib.rs b/core/lib.rs
+index 0912e6dd9..bea48c0d1 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -233,6 +233,7 @@ pub use vdbe::array_value::ArrayValue;
+ pub use vdbe::builder::{CursorType, ProgramBuilder};
+ pub use vdbe::insn::{to_u32, CmpInsFlags, IdxInsertFlags, InsertFlags, Insn, RegisterOrLiteral};
+ pub use vdbe::metrics::CursorWork;
++pub use vdbe::value::{strglob, strlike};
+ pub use vdbe::{
+     builder::QueryMode, explain::EXPLAIN_COLUMNS, explain::EXPLAIN_QUERY_PLAN_COLUMNS,
+     explain::EXPLAIN_QUERY_PLAN_JSON_COLUMNS, FromValueRow, PrepareContext, PreparedProgram,
+diff --git a/core/vdbe/value.rs b/core/vdbe/value.rs
+index 7d13d822e..6c0a2eef5 100644
+--- a/core/vdbe/value.rs
++++ b/core/vdbe/value.rs
+@@ -1845,14 +1845,11 @@ fn parse_n_hex(bytes: &[u8], n: usize) -> Result<u32> {
+     Ok(v)
+ }
+ 
+-/// Result of LIKE pattern comparison.
+-/// `NoWildcardMatch` signals an early abort when a literal after `%` cannot be found,
+-/// allowing the algorithm to skip unnecessary backtracking.
+ #[derive(PartialEq)]
+ enum CompareResult {
+-    Match,
+-    NoMatch,
+-    NoWildcardMatch,
++    Match = 0,
++    NoMatch = 1,
++    NoWildcardMatch = 2,
+ }
+ 
+ struct PatternInfo {
+@@ -1947,10 +1944,6 @@ const GLOB_INFO: PatternInfo = PatternInfo {
+     no_case: false,
+ };
+ 
+-/// LIKE and GLOB pattern matching based on SQLite's patternCompare algorithm (src/func.c).
+-/// Uses recursive descent with early termination via `NoWildcardMatch` to avoid
+-/// exponential backtracking on patterns like `%a%a%a%...%b`.
+-/// Ref: https://github.com/sqlite/sqlite/blob/master/src/func.c#L728
+ #[cfg(test)]
+ fn pattern_compare(
+     pattern: &str,
+@@ -1966,204 +1959,139 @@ fn pattern_compare(
+     )
+ }
+ 
++/// SQLite's standalone C functions have no SQL pattern length limit.
++/// Return 0 for a match, 1 for a mismatch before a wildcard run, and 2
++/// for a mismatch after reaching a '*' or '%'.
++pub fn strglob(pattern: &[u8], text: &[u8]) -> i32 {
++    pattern_compare_bytes(pattern, text, &GLOB_INFO, None) as i32
++}
++
++pub fn strlike(pattern: &[u8], text: &[u8], escape: u32) -> i32 {
++    // The C interface keeps both wildcard operators active. SQL LIKE
++    // disables a wildcard when the caller selects it as the escape.
++    match_pattern(pattern, text, &LIKE_INFO, Some(escape)) as i32
++}
++
+ fn pattern_compare_bytes(
+     pattern: &[u8],
+     text: &[u8],
+     info: &PatternInfo,
+     escape: Option<u32>,
+ ) -> CompareResult {
+-    let mut p_indices = sqlite_text::CharIndices::new(pattern);
+-    let mut t_indices = sqlite_text::CharIndices::new(text);
+-
+-    let mut p_curr = p_indices.next();
+-    let mut t_curr = t_indices.next();
+-
+-    // Checkpoints for backtracking
+-    let mut wildcard_p_iter: Option<sqlite_text::CharIndices<'_>> = None;
+-    let mut wildcard_t_iter: Option<sqlite_text::CharIndices<'_>> = None;
++    let wildcard = |c: char| {
++        if Some(u32::from(c)) == escape {
++            '\0'
++        } else {
++            c
++        }
++    };
++    let sql = PatternInfo {
++        match_all: wildcard(info.match_all),
++        match_one: wildcard(info.match_one),
++        ..*info
++    };
++    match_pattern(pattern, text, &sql, escape)
++}
+ 
++fn match_pattern(
++    pattern: &[u8],
++    text: &[u8],
++    info: &PatternInfo,
++    escape: Option<u32>,
++) -> CompareResult {
++    use CompareResult::*;
++    let mut p = sqlite_text::CharIndices::new(pattern);
++    let mut t = sqlite_text::CharIndices::new(text);
++    let all = u32::from(info.match_all);
++    let one = u32::from(info.match_one);
++    // Once a later wildcard is reached it can absorb any additional
++    // input that an earlier wildcard might have consumed. Only the
++    // latest retry point is needed, even for a very long C pattern.
++    let mut retry = None;
+     loop {
+-        match (p_curr, t_curr) {
+-            (Some((_, p_char)), Some((_, t_char))) => {
+-                if p_char == (info.match_all as u32) && Some(p_char) != escape {
+-                    // Consume consecutive match_alls
+-                    let mut next_p = p_indices.clone();
+-                    while let Some((_, c)) = next_p.clone().next() {
+-                        if c == (info.match_all as u32) && Some(c) != escape {
+-                            next_p.next();
+-                        } else {
+-                            break;
+-                        }
+-                    }
+-
+-                    let mut lookahead_p = next_p.clone();
+-                    if let Some((_, next_char)) = lookahead_p.next() {
+-                        let is_wildcard = (next_char == (info.match_all as u32)
+-                            && Some(next_char) != escape)
+-                            || (next_char == (info.match_one as u32) && Some(next_char) != escape)
+-                            || (info.match_set.map(u32::from) == Some(next_char));
+-
+-                        let is_escaped_next = Some(next_char) == escape;
+-
+-                        if !is_wildcard && !is_escaped_next {
+-                            let mut found = false;
+-
+-                            // Check current text char
+-                            if compare_chars(next_char, t_char, info.no_case) {
+-                                found = true;
+-                            } else {
+-                                // Scan remaining text
+-                                let lookahead_t = t_indices.clone();
+-                                for (_, t_c) in lookahead_t {
+-                                    if compare_chars(next_char, t_c, info.no_case) {
+-                                        found = true;
+-                                        break;
+-                                    }
+-                                }
+-                            }
+-
+-                            if !found {
+-                                return CompareResult::NoWildcardMatch;
+-                            }
++        match p.next() {
++            Some((_, c)) if c == all => {
++                // After '*' or '%', SQLite first consumes a whole run
++                // of wildcards. Each '?' or '_' requires one input unit.
++                while let Some((_, next)) = p.clone().next() {
++                    if next == one {
++                        if t.next().is_none() {
++                            return NoWildcardMatch;
+                         }
++                    } else if next != all {
++                        break;
+                     }
+-
+-                    p_indices = next_p;
+-                    wildcard_p_iter = Some(p_indices.clone());
+-                    p_curr = p_indices.next();
+-
+-                    if p_curr.is_none() {
+-                        return CompareResult::Match;
+-                    }
+-
+-                    wildcard_t_iter = Some(t_indices.clone());
+-                    continue;
++                    p.next();
+                 }
+-
+-                if p_char == (info.match_one as u32) && Some(p_char) != escape {
+-                    p_curr = p_indices.next();
+-                    t_curr = t_indices.next();
+-                    continue;
++                if p.clone().next().is_none() {
++                    return Match;
+                 }
+-
+-                // Handle Set (GLOB only)
+-                if info.match_set.map(u32::from) == Some(p_char) {
+-                    let mut seen = false;
+-                    let mut invert = false;
+-                    let c = t_char;
+-
+-                    let mut next_c_opt = p_indices.next();
+-
+-                    if let Some((_, c2)) = next_c_opt {
+-                        if c2 == '^' as u32 {
+-                            invert = true;
+-                            next_c_opt = p_indices.next();
+-                        }
+-                    }
+-
+-                    let mut c2_opt = next_c_opt;
+-                    if let Some((_, c2)) = c2_opt {
+-                        if c2 == ']' as u32 {
+-                            if c == ']' as u32 {
+-                                seen = true;
+-                            }
+-                            c2_opt = p_indices.next();
+-                        }
+-                    }
+-
+-                    let mut prior_c: Option<u32> = None;
+-
+-                    while let Some((_, c2)) = c2_opt {
+-                        if c2 == ']' as u32 {
+-                            break;
+-                        }
+-
+-                        let mut is_range = false;
+-                        if c2 == '-' as u32 && prior_c.is_some() {
+-                            let lookahead = p_indices.clone().next();
+-                            if let Some((_, c3)) = lookahead {
+-                                if c3 != ']' as u32 {
+-                                    is_range = true;
+-                                    let start = prior_c.unwrap();
+-                                    let end = c3;
+-                                    if c >= start && c <= end {
+-                                        seen = true;
+-                                    }
+-                                    p_indices.next();
+-                                    prior_c = None;
+-                                }
+-                            }
+-                        }
+-
+-                        if !is_range {
+-                            if c == c2 {
+-                                seen = true;
+-                            }
+-                            prior_c = Some(c2);
+-                        }
+-
+-                        c2_opt = p_indices.next();
+-                    }
+-
+-                    if c2_opt.is_none() || !(seen ^ invert) {
+-                        // Fallthrough to backtracking
+-                    } else {
+-                        p_curr = p_indices.next();
+-                        t_curr = t_indices.next();
+-                        continue;
+-                    }
+-                } else {
+-                    let (expected_char, next_p_iter) = if Some(p_char) == escape {
+-                        if let Some((_, literal)) = p_indices.next() {
+-                            (literal, p_indices.clone())
+-                        } else {
+-                            return CompareResult::NoMatch;
+-                        }
++                retry = Some((p.clone(), t.clone()));
++                continue;
++            }
++            Some((_, c)) => {
++                if let Some((_, input)) = t.next() {
++                    let matched = if Some(c) == escape {
++                        p.next()
++                            .is_some_and(|(_, literal)| compare_chars(literal, input, info.no_case))
++                    } else if Some(c) == info.match_set.map(u32::from) {
++                        glob_set(&mut p, input)
+                     } else {
+-                        (p_char, p_indices.clone())
++                        c == one || compare_chars(c, input, info.no_case)
+                     };
+-
+-                    if compare_chars(expected_char, t_char, info.no_case) {
+-                        p_indices = next_p_iter;
+-                        p_curr = p_indices.next();
+-                        t_curr = t_indices.next();
++                    if matched {
+                         continue;
+                     }
+                 }
+             }
+-            (None, None) => return CompareResult::Match,
+-            (Some((_, p_char)), None)
+-                if p_char == (info.match_all as u32) && Some(p_char) != escape =>
+-            {
+-                let mut temp = p_indices.clone();
+-                loop {
+-                    match temp.next() {
+-                        Some((_, c)) if c == (info.match_all as u32) && Some(c) != escape => {
+-                            continue
+-                        }
+-                        None => return CompareResult::Match,
+-                        _ => break,
+-                    }
+-                }
+-            }
+-            _ => {}
++            None if t.next().is_none() => return Match,
++            None => {}
+         }
++        let Some((after, start)) = &mut retry else {
++            return NoMatch;
++        };
++        if start.next().is_none() {
++            return NoWildcardMatch;
++        }
++        p = after.clone();
++        t = start.clone();
++    }
++}
+ 
+-        // Backtracking
+-        if let (Some(wp), Some(wt)) = (wildcard_p_iter.clone(), wildcard_t_iter.clone()) {
+-            p_indices = wp;
+-            p_curr = p_indices.next();
+-            t_indices = wt.clone();
+-            t_curr = t_indices.next();
+-
+-            if t_curr.is_some() {
+-                wildcard_t_iter = Some(t_indices.clone());
+-                continue;
++// The opening '[' has been consumed. A leading ']' is literal, even
++// after '^'. An unterminated set never matches, including an inverted set.
++fn glob_set(pattern: &mut sqlite_text::CharIndices<'_>, input: u32) -> bool {
++    let mut next = || pattern.next().map(|(_, c)| c);
++    let mut c = next();
++    let invert = c == Some('^' as u32);
++    if invert {
++        c = next();
++    }
++    let mut seen = false;
++    if c == Some(']' as u32) {
++        seen = c == Some(input);
++        c = next();
++    }
++    let mut previous = None;
++    while let Some(item) = c {
++        if item == ']' as u32 {
++            return seen != invert;
++        }
++        c = next();
++        if item == '-' as u32 {
++            if let (Some(start), Some(end)) = (previous, c) {
++                if end != ']' as u32 {
++                    seen |= (start..=end).contains(&input);
++                    previous = None;
++                    c = next();
++                    continue;
++                }
+             }
+         }
+-
+-        return CompareResult::NoMatch;
++        seen |= input == item;
++        previous = Some(item);
+     }
++    false
+ }
+ 
+ fn compare_chars(p: u32, t: u32, no_case: bool) -> bool {
+-- 
+2.43.0
+
