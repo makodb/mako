@@ -34,6 +34,9 @@ mod grouping;
 mod lookup;
 #[path = "aggregate_lookup_trial.rs"]
 mod lookup_trial;
+#[path = "aggregate_metadata.rs"]
+mod metadata;
+pub(crate) use metadata::Metadata;
 #[path = "aggregate_plan.rs"]
 mod plan;
 #[path = "aggregate_sample.rs"]
@@ -88,6 +91,7 @@ pub(crate) struct Pipeline {
     natural_hint: bool,
     source_projection: Option<Box<crate::projection::Projection>>,
     source_materialized: bool,
+    source_metadata: Metadata,
     source_batch: source::SourceBatch,
     source_batch_count: usize,
     lookup_input_cache: Option<source::LookupInputCache>,
@@ -1016,6 +1020,7 @@ impl Pipeline {
                 projection: None,
                 empty: false,
                 materialized: false,
+                metadata: Metadata::default(),
             }
         };
         let source_end = source_plan.end;
@@ -1130,6 +1135,7 @@ impl Pipeline {
                         projection: source_plan.projection.clone(),
                         empty: source_plan.empty,
                         materialized: source_plan.materialized,
+                        metadata: source_plan.metadata.clone(),
                     };
                     let cache_key = if hint.explicit() {
                         None
@@ -1203,6 +1209,7 @@ impl Pipeline {
             natural_hint,
             source_projection: source_plan.projection,
             source_materialized: source_plan.materialized,
+            source_metadata: source_plan.metadata,
             source_batch: source::SourceBatch::new(source_plan.empty),
             source_batch_count,
             lookup_input_cache,
@@ -1429,7 +1436,11 @@ impl Pipeline {
                         // constructs its reference document and field cache.
                         value.enable_cursor_cache();
                     }
-                    value = transform.apply(&value)?.with_metadata(&value);
+                    let output = transform.apply(&value)?;
+                    if self.source_materialized && index + 1 == self.source_end {
+                        value = value.without_record_id();
+                    }
+                    value = output.with_metadata(&value);
                 }
                 Stage::Match(query) => {
                     if !(index == 0 && self.source_match_in_branches) && !query.matches(&value)? {
@@ -1779,7 +1790,7 @@ impl Pipeline {
                 let after = self.after.clone();
                 let bounds = self.source_bounds.clone();
                 let mut branches = self.source_branches.take();
-                let result = tx.visit_documents_after(
+                let result = tx.visit_records_after(
                     database,
                     collection,
                     after.as_deref(),
@@ -1788,8 +1799,8 @@ impl Pipeline {
                         bounds: bounds.as_deref(),
                         branches: branches.as_mut(),
                     },
-                    |key, document| {
-                        let output = self.apply(Value::from_document(document)?, 0)?;
+                    |key, document, id| {
+                        let output = self.apply(self.collection_row(document, id)?, 0)?;
                         self.after = Some(key.to_vec());
                         if let Some(value) = output {
                             self.emit(value, &mut batch)?;

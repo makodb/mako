@@ -502,12 +502,7 @@ impl Prepared<'_> {
             }
         }
         if plans.len() > 1 {
-            let output = crate::plan_trial::Output::Pipeline {
-                transform: None,
-                projection: None,
-                empty: false,
-                materialized: false,
-            };
+            let output = crate::plan_trial::Output::raw(false);
             let mut trial =
                 crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new())
                     .with_index_positions(&positions);

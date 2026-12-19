@@ -33,6 +33,16 @@ for (const address of JSON.parse(process.argv[2])) {
             {_id: 5, idx: {x: 1}, sk: [5]},
             {_id: -9, idx: {x: 3}, sk: [-9]},
         ]);
+        const pushed = await rows.aggregate([
+            {$project: {rid: {$meta: 'recordId'}, idx: {$meta: 'indexKey'}}},
+        ], {hint: index, batchSize: 1}).toArray();
+        assert.deepEqual(pushed.map(row => row.rid.toNumber()), [3, 1, 2]);
+        assert.deepEqual(pushed.map(row => row.idx), keys);
+        const residual = await rows.aggregate([
+            {$sort: {_id: -1}},
+            {$project: {rid: {$meta: 'recordId'}, idx: {$meta: 'indexKey'}, sk: {$meta: 'sortKey'}}},
+        ], {hint: index, batchSize: 1}).toArray();
+        assert.deepEqual(residual, metadata);
         await rows.updateOne({_id: 20}, {$set: {x: 9}});
         assert.equal((await rows.findOne({_id: 20}, {showRecordId: true})).$recordId.toNumber(), 1);
         await rows.deleteOne({_id: 20});

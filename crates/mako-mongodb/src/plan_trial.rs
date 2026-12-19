@@ -35,10 +35,28 @@ pub(crate) enum Output {
         projection: Option<Box<Projection>>,
         empty: bool,
         materialized: bool,
+        metadata: crate::aggregate::Metadata,
     },
 }
 
 impl Output {
+    pub(crate) fn raw(empty: bool) -> Self {
+        Self::Pipeline {
+            transform: None,
+            projection: None,
+            empty,
+            materialized: false,
+            metadata: Default::default(),
+        }
+    }
+
+    pub(crate) fn needs_index_key(&self) -> bool {
+        match self {
+            Self::Find { projection, .. } => projection.needs_index_key(),
+            Self::Pipeline { metadata, .. } => metadata.index_key,
+        }
+    }
+
     pub fn cache_fields(&self) -> Vec<bson::FieldName> {
         match self {
             Self::Find { projection, .. } => projection.cache_fields(),
@@ -73,16 +91,19 @@ impl Output {
                 projection,
                 empty,
                 materialized,
+                metadata,
             } => {
-                let mut value = Value::from_document(document)?;
+                let mut value = metadata.trial_input(document, id, key)?;
                 if *materialized {
                     value.enable_cursor_cache();
                 }
                 if let Some(transform) = transform {
-                    value = transform.apply(&value)?;
+                    value = transform
+                        .apply(&value)?
+                        .with_metadata(&value.without_record_id());
                 }
                 if let Some(projection) = projection {
-                    value = projection.apply_pipeline(&value)?;
+                    value = projection.apply_pipeline(&value)?.with_metadata(&value);
                 }
                 if *empty {
                     return Ok(Value::object(Vec::new()));
@@ -188,6 +209,12 @@ pub(crate) struct Executor {
 }
 
 impl Executor {
+    pub(crate) fn set_source_metadata(&mut self, requested: &crate::aggregate::Metadata) {
+        if let Output::Pipeline { metadata, .. } = &mut self.output {
+            *metadata = requested.clone();
+        }
+    }
+
     pub fn diagnostic_query(&self) -> &Query {
         match &self.output {
             Output::Find { query, .. } => query,

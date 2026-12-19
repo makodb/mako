@@ -2188,6 +2188,31 @@ Binary `58e09a70` passed 36,148 comparisons across 44 live suites, four
 PyMongo and Node smoke scenarios with durable restart, and 625 security and
 scripting checks including TLS and X.509. Full compatibility remains open.
 
+## Aggregation source metadata
+
+The [metadata expression](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/) now has a separate
+2,016-case aggregation trace. All 79 traces passed a combined 65,268-case
+in-memory replay in 256 seconds without a reference server. The
+`aggregate_metadata.hex` SHA-256 is
+`7220fc9a993c8aee61304c61ebc88b06b4b9335d72a653ffd750e2fc03513991`.
+
+A computed projection that runs in the scan can inspect the record number.
+Materialization drops that number. A projection after nonzero skip, limit or
+sort receives the metadata carried by the input stream. Index entries and
+sort keys survive the tested projections and sort spills. A direct identifier
+lookup may omit both. The source tracks metadata dependencies through field
+pruning and rejects a pushed sort-key projection without a sort.
+
+Aggregation and find share the trial for competing filtering and ordering
+indexes. Tests include metadata as nested expressions, the selected multikey
+entry, hashed and wildcard scans, strict API errors, absent namespaces and
+batch continuation. Other query plans, nested streams, text and geographic
+sources, optimizer choices and limits still need differential coverage.
+
+Staged tree `dbc3c1080` passed formatting, strict Clippy and 700 native tests.
+Binary `be21363e` passed 27,255 live comparisons in 25 suites, four driver
+smoke scenarios with restart and 625 security and scripting checks.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

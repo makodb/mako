@@ -347,6 +347,7 @@ from find_sort_ties_cases import find_sort_ties_cases
 from record_ids_cases import record_ids_cases
 from competing_sorts_cases import competing_sorts_cases
 from find_metadata_cases import find_metadata_cases
+from aggregate_metadata_cases import aggregate_metadata_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1218,6 +1219,7 @@ def main():
                     record_ids_checks = record_ids_cases(addresses, client)
                     competing_sorts_checks = competing_sorts_cases(addresses, client)
                     find_metadata_checks = find_metadata_cases(addresses, client)
+                    aggregate_metadata_checks = aggregate_metadata_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2257,6 +2259,7 @@ def main():
                               "python_record_ids_cases": record_ids_checks,
                               "python_competing_sorts_cases": competing_sorts_checks,
                               "python_find_metadata_cases": find_metadata_checks,
+                              "python_aggregate_metadata_cases": aggregate_metadata_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

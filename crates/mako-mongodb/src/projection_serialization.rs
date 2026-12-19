@@ -5,6 +5,20 @@ use bson::Bson;
 
 impl Projection {
     pub fn diagnostic_spec(&self) -> Result<Value> {
+        if !self.include {
+            // Exclusion projections emit exclusions before computed fields
+            // and make the retained identifier explicit at the end.
+            let mut children: Vec<_> = self.root.children.iter().collect();
+            children.sort_by_key(|(_, node)| !matches!(node.action, Some(Action::Exclude)));
+            let mut fields = children
+                .into_iter()
+                .map(|(name, node)| Ok((name.clone(), node.serialize_for_plan()?)))
+                .collect::<Result<Vec<_>>>()?;
+            if self.root.child("_id").is_none() {
+                fields.push(("_id".into(), Value::from_bson(Bson::Boolean(true))?));
+            }
+            return Ok(Value::object(fields));
+        }
         self.root.serialize_for_plan()
     }
 

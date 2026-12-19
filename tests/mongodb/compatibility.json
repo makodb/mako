@@ -99,7 +99,8 @@
         "standalone readConcern parsing and local/available/majority reads are covered; replicated consistency, snapshot/causal/linearizable execution, default concern configuration and complete generic/validation/resource audits remain open",
         "Equality and pipeline $lookup joins now have initial support; foreign caches and incarnation dependencies, lookup/unwind coalescing, large intermediates and full optimizer/resource/context audits remain incomplete.",
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
-        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending."
+        "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending.",
+        "Direct and residual aggregation projections of recordId, indexKey and sortKey have differential coverage. Further tests are needed for compound source plans, metadata in nested and joined streams, optimizer rewrites, exact memory charges and nonbinary or distributed execution."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -638,7 +639,13 @@
         "tests/mongodb/array_access_diagnostic_provenance.json",
         "tests/mongodb/text_aggregate_cases.py",
         "crates/mako-mongodb/src/authorization/pipeline.rs",
-        "tests/mongodb/authorization_cases.py"
+        "tests/mongodb/authorization_cases.py",
+        "crates/mako-mongodb/src/aggregate_metadata.rs",
+        "crates/mako-mongodb/src/secondary_competition.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/aggregate_metadata.hex",
+        "tests/mongodb/aggregate_metadata_cases.py",
+        "tests/mongodb/record_ids_driver.mjs"
       ]
     },
     "analyzeShardKey": {
@@ -6333,12 +6340,23 @@
         "crates/mako-mongodb/tests/fixtures/metadata.hex",
         "tests/mongodb/text_options_cases.py",
         "tests/mongodb/text_aggregate_cases.py",
-        "tests/mongodb/text_commands_cases.py"
+        "tests/mongodb/text_commands_cases.py",
+        "crates/mako-mongodb/src/aggregate_metadata.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/secondary_competition.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/aggregate_metadata.hex",
+        "tests/mongodb/aggregate_metadata_cases.py",
+        "tests/mongodb/record_ids_driver.mjs"
       ],
       "gaps": [
         "Audit geoNearDistance and geoNearPoint for all plans, projections, and writes.",
         "Remaining metadata fields, nested projection paths, planner behavior and errors.",
-        "Audit textScore across alternate execution plans, mixed metadata, views, optimizer rewrites and concurrent updates."
+        "Audit textScore across alternate execution plans, mixed metadata, views, optimizer rewrites and concurrent updates.",
+        "Direct and residual aggregation projections of recordId, indexKey and sortKey have differential coverage. Further tests are needed for compound source plans, metadata in nested and joined streams, optimizer rewrites, exact memory charges and nonbinary or distributed execution."
       ]
     },
     "$slice": {
@@ -7971,12 +7989,21 @@
         "tests/mongodb/smoke.mjs",
         "tests/mongodb/text_options_cases.py",
         "tests/mongodb/text_aggregate_cases.py",
-        "tests/mongodb/text_commands_cases.py"
+        "tests/mongodb/text_commands_cases.py",
+        "crates/mako-mongodb/src/aggregate_metadata.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/secondary_competition.rs",
+        "crates/mako-mongodb/tests/fixtures/aggregate_metadata.hex",
+        "tests/mongodb/aggregate_metadata_cases.py",
+        "tests/mongodb/record_ids_driver.mjs"
       ],
       "gaps": [
         "Remaining metadata fields including recordId, indexKey, sortKey and search metadata. Audit all paths for geographic metadata.",
         "Audit Stable API restrictions, parse and execution error ordering, all propagation paths, ranked accumulators, storage plans and distributed operations.",
-        "Audit textScore across alternate execution plans, mixed metadata, views, optimizer rewrites and concurrent updates."
+        "Audit textScore across alternate execution plans, mixed metadata, views, optimizer rewrites and concurrent updates.",
+        "Direct and residual aggregation projections of recordId, indexKey and sortKey have differential coverage. Further tests are needed for compound source plans, metadata in nested and joined streams, optimizer rewrites, exact memory charges and nonbinary or distributed execution."
       ]
     },
     "$millisecond": {
@@ -10684,7 +10711,8 @@
       "gaps": [
         "remaining expressions, variables, collation and command options",
         "complete parsing, error ordering, depth and resource audit",
-        "remaining dependency rewrites, index plan behavior"
+        "remaining dependency rewrites, index plan behavior",
+        "Direct and residual aggregation projections of recordId, indexKey and sortKey have differential coverage. Further tests are needed for compound source plans, metadata in nested and joined streams, optimizer rewrites, exact memory charges and nonbinary or distributed execution."
       ],
       "evidence": [
         "tests/mongodb/pipeline_update_cases.py",
@@ -10695,7 +10723,17 @@
         "crates/mako-mongodb/src/aggregate.rs",
         "tests/mongodb/aggregate_source_cases.py",
         "tests/mongodb/field_path_hint_cases.py",
-        "tests/mongodb/sort_by_count_provenance.json"
+        "tests/mongodb/sort_by_count_provenance.json",
+        "crates/mako-mongodb/src/aggregate_metadata.rs",
+        "crates/mako-mongodb/src/aggregate_plan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/secondary_competition.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/aggregate_metadata.hex",
+        "tests/mongodb/aggregate_metadata_cases.py",
+        "tests/mongodb/record_ids_driver.mjs"
       ]
     },
     "$querySettings": {

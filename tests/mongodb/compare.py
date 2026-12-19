@@ -84,6 +84,7 @@ from find_sort_ties_cases import find_sort_ties_cases
 from record_ids_cases import record_ids_cases
 from competing_sorts_cases import competing_sorts_cases
 from find_metadata_cases import find_metadata_cases
+from aggregate_metadata_cases import aggregate_metadata_cases
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
 from view_find_options_cases import view_find_options
@@ -219,6 +220,7 @@ SUITES = {suite.__name__: suite for suite in (
     record_ids_cases,
     competing_sorts_cases,
     find_metadata_cases,
+    aggregate_metadata_cases,
     tailable_runtime,
     node_tailable,
     node_record_ids,

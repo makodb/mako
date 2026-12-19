@@ -296,23 +296,35 @@ impl Secondary {
             .transpose()
     }
 
-    pub fn next(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {
-        if let Some(merge) = &mut self.merge {
+    pub fn next(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        metadata: &Metadata,
+    ) -> Result<Option<Value>> {
+        let (document, key, id, plan) = if let Some(merge) = &mut self.merge {
             loop {
                 let Some((key, record)) = merge.next(tx, &self.index)? else {
                     return Ok(None);
                 };
                 if let Some(document) = tx.fetch_secondary_reference(&self.index, &key, &record)? {
-                    return Ok(Some(document));
+                    let plan = &merge.branches().next().expect("nonempty merge").0.plan;
+                    break (document, key, record.record_id(), plan);
                 }
             }
-        }
-        crate::secondary_scan::next_document(
-            self.scan.as_mut().unwrap(),
-            &mut self.positions,
-            tx,
-            &self.index,
-        )
+        } else {
+            let scan = self.scan.as_mut().unwrap();
+            let Some((document, key, id)) =
+                crate::secondary_scan::next_entry(scan, &mut self.positions, tx, &self.index)?
+            else {
+                return Ok(None);
+            };
+            (document, key, id, &scan.plan)
+        };
+        let key = metadata
+            .index_key
+            .then(|| self.index.key_document(&document, &key, plan))
+            .transpose()?;
+        metadata.input(document, id, key, false).map(Some)
     }
 }
 
@@ -355,6 +367,23 @@ impl Pipeline {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,
         };
+        if self.source_metadata.record_id {
+            self.source_metadata.record_id = tx.sequenced_collection(database, collection)?;
+        }
+        if !self.hinted
+            && query.literal_id
+            && query.fast_point_id().is_some()
+            && !self.stages[..self.source_end]
+                .iter()
+                .any(|s| matches!(s, Stage::Skip(_)))
+        {
+            // The direct _id lookup bypasses index and sort key generation.
+            self.source_metadata.index_key = false;
+            self.source_metadata.sort_key = false;
+        }
+        if let Some(trial) = &mut self.source_trial {
+            trial.set_source_metadata(&self.source_metadata);
+        }
         let sort = self
             .source_sort
             .and_then(|position| match &self.stages[position] {
@@ -382,6 +411,7 @@ impl Pipeline {
                     projection: self.source_projection.clone(),
                     empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
                     materialized: self.source_materialized,
+                    metadata: self.source_metadata.clone(),
                 }
                 .cache_fields()
             },
@@ -409,7 +439,31 @@ impl Pipeline {
             }
         }
         let hint = policy.hint(hint);
-        let index = if self.secondary_hint {
+        let competition = if exists
+            && !hint.explicit()
+            && !self.point_sort_elided()
+            && self.source_branches.is_none()
+            && self.source_trial.is_none()
+        {
+            sort.map(|sort| {
+                crate::secondary_scan::Competition::plan(
+                    tx,
+                    database,
+                    collection,
+                    &query,
+                    sort,
+                    &policy,
+                    self.api_strict,
+                )
+            })
+            .transpose()?
+            .flatten()
+        } else {
+            None
+        };
+        let index = if competition.is_some() {
+            None
+        } else if self.secondary_hint {
             let Hint::Index(value) = hint else {
                 unreachable!()
             };
@@ -467,12 +521,14 @@ impl Pipeline {
                 lookup.prepare(tx, database)?;
             }
         }
-        let Some(index) = index else {
+        if competition.is_none() && index.is_none() {
             return hint.validate_collection(exists);
-        };
-        for stage in &mut self.stages[..self.source_end] {
-            if let Stage::Match(query) = stage {
-                query.prepare_secondary_expression_constants(&index)?;
+        }
+        if let Some(index) = &index {
+            for stage in &mut self.stages[..self.source_end] {
+                if let Stage::Match(query) = stage {
+                    query.prepare_secondary_expression_constants(index)?;
+                }
             }
         }
         let query = match self.stages.first() {
@@ -506,7 +562,43 @@ impl Pipeline {
             projection: self.source_projection.clone(),
             empty: matches!(self.source_batch, source::SourceBatch::Empty { .. }),
             materialized: self.source_materialized,
+            metadata: self.source_metadata.clone(),
         };
+        let allow_disk = self
+            .source_sort
+            .is_none_or(|position| match &self.stages[position] {
+                Stage::Sort(sort) => sort.allows_disk(),
+                _ => unreachable!(),
+            });
+        if let Some(competition) = competition {
+            let (mut indexes, mut trial) = competition.trial(
+                &query,
+                sort.expect("competing sort"),
+                output,
+                cardinality,
+                allow_disk,
+            )?;
+            if self.group_replay {
+                trial.replay_after_selection();
+            }
+            let selected = trial.prepare_sorted(tx, &indexes, (database, collection), 0, None)?;
+            self.secondary_sorted = true;
+            self.secondary = Some(Secondary {
+                index: indexes.swap_remove(selected),
+                scan: None,
+                positions: Slots::new(1),
+                merge: None,
+                trial: Some(trial),
+                prefetch_count: matches!(
+                    self.stages.get(self.source_end),
+                    Some(Stage::Count { .. })
+                ),
+                count_cache: None,
+                sort_components: None,
+            });
+            return Ok(());
+        }
+        let index = index.expect("resolved secondary index");
         let key = if !hint.explicit()
             && (sort.is_some() && index.spec.contains_key("partialFilterExpression")
                 || query.secondary_read_trial_plans(&index)?.is_some()
@@ -540,14 +632,13 @@ impl Pipeline {
             sort,
             self.source_sort.is_none() || sort.is_some(),
             !hint.explicit(),
-            self.source_sort
-                .is_none_or(|position| match &self.stages[position] {
-                    Stage::Sort(sort) => sort.allows_disk(),
-                    _ => unreachable!(),
-                }),
+            allow_disk,
             output,
             cardinality,
         )?;
+        if self.source_metadata.requested() {
+            source.sort_components = None;
+        }
         if let Some(trial) = &mut source.trial {
             trial.set_cache(key);
         }
@@ -572,10 +663,10 @@ impl Pipeline {
         self.secondary_sorted && self.source_sort.is_some_and(|index| matches!(&self.stages[index], Stage::Sort(sort) if sort.ordered_limit_exhausted()))
     }
 
-    pub(super) fn secondary_row(&mut self, document: Document) -> Result<Option<Value>> {
+    pub(super) fn secondary_row(&mut self, value: Value) -> Result<Option<Value>> {
         if self.secondary_sorted {
             let index = self.source_sort.unwrap();
-            let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? else {
+            let Some(row) = self.apply_range(value, 0, index)? else {
                 return Ok(None);
             };
             let Stage::Sort(sort) = &mut self.stages[index] else {
@@ -584,9 +675,10 @@ impl Pipeline {
             if !sort.accept_ordered() {
                 return Ok(None);
             }
+            let row = self.source_metadata.ordered(row, sort)?;
             self.apply_range(row, index + 1, self.source_end)
         } else {
-            self.apply_range(Value::from_document(document)?, 0, self.source_end)
+            self.apply_range(value, 0, self.source_end)
         }
     }
 
@@ -608,7 +700,12 @@ impl Pipeline {
                 };
                 self.emit(row, batch)?;
             } else {
-                let Some(document) = self.secondary.as_mut().unwrap().next(tx)? else {
+                let Some(document) = self
+                    .secondary
+                    .as_mut()
+                    .unwrap()
+                    .next(tx, &self.source_metadata)?
+                else {
                     self.close_source(self.source_end);
                     return Ok(());
                 };

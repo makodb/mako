@@ -411,6 +411,9 @@ impl Sorting {
                 record.row.rand_val().is_some()
                     || record.row.text_score().is_some()
                     || record.row.proximity().is_some()
+                    || record.row.index_key().is_some()
+                    || record.row.sort_key().is_some()
+                    || record.row.record_id().is_some()
                     || record.row.has_missing_slots()
                     || record.key.iter().any(Value::has_missing_slots)
             });
@@ -793,6 +796,33 @@ mod tests {
             let row = sort.next().unwrap().unwrap();
             assert_eq!(row.text_score(), Some(f64::from(id / 2)));
             assert_eq!(row.get("_id").unwrap().scalar(), Some(&Bson::Int32(id ^ 1)));
+        }
+        assert!(sort.next().unwrap().is_none());
+    }
+
+    #[test]
+    fn index_and_sort_metadata_survive_sort_spills() {
+        let mut sort = Sorting::parse(&Bson::Document(doc! {"_id": -1}), true).unwrap();
+        sort.memory_limit = 256;
+        for id in 0..40 {
+            let row = Value::from_document(doc! {"_id": id})
+                .unwrap()
+                .with_index_key(Value::from_document(doc! {"x": id*2}).unwrap())
+                .with_sort_key(Value::array(vec![Value::int32(id)]));
+            sort.push(row).unwrap();
+        }
+        assert!(sort.runs.iter().any(Option::is_some));
+        sort.finish().unwrap();
+        for id in (0..40).rev() {
+            let row = sort.next().unwrap().unwrap();
+            assert_eq!(
+                row.index_key().unwrap().get("x").unwrap().scalar(),
+                Some(&Bson::Int32(id * 2))
+            );
+            assert_eq!(
+                row.sort_key().unwrap().materialize(1024).unwrap(),
+                Bson::Array(vec![Bson::Int32(id)])
+            );
         }
         assert!(sort.next().unwrap().is_none());
     }

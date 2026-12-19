@@ -599,7 +599,7 @@ pub(crate) fn next_document(
     Ok(next_entry(scan, positions, tx, index)?.map(|(doc, _, _)| doc))
 }
 
-fn next_entry(
+pub(crate) fn next_entry(
     scan: &mut Scan,
     positions: &mut Slots,
     tx: &mut DocumentTransaction<'_>,

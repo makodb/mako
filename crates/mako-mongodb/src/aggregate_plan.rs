@@ -1,6 +1,6 @@
 //! Separate the source query from residual stages and prune its output using
 //! every field read before an exhaustive projection or replacement.
-use super::Stage;
+use super::{Metadata, Stage};
 use crate::{error::Result, expression::Dependencies, projection::Projection};
 
 pub(super) struct SourcePlan {
@@ -9,6 +9,7 @@ pub(super) struct SourcePlan {
     pub projection: Option<Box<Projection>>,
     pub empty: bool,
     pub materialized: bool,
+    pub metadata: Metadata,
 }
 
 impl SourcePlan {
@@ -48,6 +49,7 @@ impl SourcePlan {
             projection: None,
             empty: false,
             materialized: false,
+            metadata: Metadata::default(),
         };
         // Computed projections stay residual when a sort, skip or limit was
         // pushed into the source query. This also preserves cursor cache state.
@@ -56,10 +58,17 @@ impl SourcePlan {
         }
         // Projection pushdown serializes the whole optimized projection before
         // checking dependencies or whether expressions can run in the source.
-        if let Stage::Transform(transform) = &stages[end] {
-            if let super::Transform::Project(projection) = transform.as_ref() {
+        let mut pushed = false;
+        if let Stage::Transform(transform) = &mut stages[end] {
+            if let super::Transform::Project(projection) = transform.as_mut() {
                 if projection.inclusion() {
                     projection.validate_serialization(true)?;
+                }
+                if !cardinality && sort.is_none() && projection.pipeline_project() {
+                    let mut dependencies = Dependencies::default();
+                    projection.dependencies(&mut dependencies);
+                    Metadata::validate(&dependencies)?;
+                    pushed = dependencies.record_id || dependencies.index_key;
                 }
             }
         }
@@ -70,15 +79,17 @@ impl SourcePlan {
             }
         }
         residual_dependencies(&mut stages[end..], &mut dependencies);
-        if !dependencies.whole && dependencies.paths.is_empty() {
+        plan.metadata = Metadata::plan(stages, &dependencies, pushed, sort);
+        if !dependencies.whole && dependencies.paths.is_empty() && !plan.metadata.requested() {
             plan.empty = true;
-        } else if matches!(&stages[end], Stage::Transform(transform)
+        } else if pushed
+            || matches!(&stages[end], Stage::Transform(transform)
             if transform.inclusion_projection() && transform.source_projection(!cardinality && plan.sort.is_none()))
         {
             plan.materialized = matches!(&stages[end], Stage::Transform(transform)
                 if !transform.source_projection(false));
             plan.end += 1;
-        } else if !dependencies.whole {
+        } else if !dependencies.whole && !plan.metadata.requested() && !dependencies.record_id {
             plan.projection = Some(Box::new(Projection::from_dependencies(dependencies)?));
         } else if matches!(&stages[end], Stage::Transform(transform)
             if transform.source_projection(false))
@@ -123,69 +134,86 @@ pub(super) fn plan_proximity(source: &mut crate::geo::stage::Source, stages: &mu
 
 pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dependencies) {
     let mut exhaustive = false;
+    // Field pruning ends at a projection. Index and sort metadata can still
+    // be consumed by a later stage even after all ordinary fields change.
+    let mut later = Dependencies::default();
     for stage in stages {
-        exhaustive = match stage {
-            Stage::Transform(transform) => transform.dependencies(dependencies),
-            Stage::Match(query) => {
-                query.dependencies(dependencies);
-                false
-            }
-            Stage::Count { .. } => true,
-            Stage::Sample(_) => {
-                dependencies.random = true;
-                false
-            }
-            Stage::GraphLookup(graph) => {
-                dependencies.whole = true;
-                dependencies.random |= graph.uses_random();
-                false
-            }
-            Stage::Redact(redact) => {
-                // CURRENT can read the same path at any nesting level.
-                dependencies.whole = true;
-                dependencies.random |= redact.uses_random();
-                false
-            }
-            Stage::Facet(facet) => {
-                facet.dependencies(dependencies);
-                true
-            }
-            Stage::Group(group) => {
-                group.dependencies(dependencies);
-                true
-            }
-            Stage::BucketAuto(bucket) => {
-                bucket.dependencies(dependencies);
-                true
-            }
-            Stage::Densify(densify) => {
-                densify.dependencies(dependencies);
-                false
-            }
-            Stage::Window(window) => {
-                window.dependencies(dependencies);
-                false
-            }
-            Stage::Sort(sort) => {
-                sort.dependencies(dependencies);
-                false
-            }
-            Stage::Unwind(unwind) => {
-                unwind.dependencies(dependencies);
-                false
-            }
-            Stage::GeoNear(_) | Stage::Lookup(_) | Stage::LookupCache => {
-                // A prefix cache must retain fields needed by later outer
-                // bindings, including branches folded away for this row.
-                // Join dependency rewriting also requires the whole input.
-                dependencies.whole = true;
-                false
-            }
-            Stage::Skip(_) | Stage::Limit(_) | Stage::Union(_) => false,
+        let next = if exhaustive {
+            &mut later
+        } else {
+            &mut *dependencies
         };
-        if exhaustive {
+        exhaustive |= stage_dependencies(stage, next);
+        if matches!(
+            stage,
+            Stage::Count { .. } | Stage::Group(_) | Stage::BucketAuto(_) | Stage::Facet(_)
+        ) {
             break;
         }
     }
+    dependencies.index_key |= later.index_key;
+    dependencies.sort_key |= later.sort_key;
     dependencies.whole |= !exhaustive;
+}
+
+fn stage_dependencies(stage: &mut Stage, dependencies: &mut Dependencies) -> bool {
+    match stage {
+        Stage::Transform(transform) => transform.dependencies(dependencies),
+        Stage::Match(query) => {
+            query.dependencies(dependencies);
+            false
+        }
+        Stage::Count { .. } => true,
+        Stage::Sample(_) => {
+            dependencies.random = true;
+            false
+        }
+        Stage::GraphLookup(graph) => {
+            dependencies.whole = true;
+            dependencies.random |= graph.uses_random();
+            false
+        }
+        Stage::Redact(redact) => {
+            // CURRENT can read the same path at any nesting level.
+            dependencies.whole = true;
+            dependencies.random |= redact.uses_random();
+            false
+        }
+        Stage::Facet(facet) => {
+            facet.dependencies(dependencies);
+            true
+        }
+        Stage::Group(group) => {
+            group.dependencies(dependencies);
+            true
+        }
+        Stage::BucketAuto(bucket) => {
+            bucket.dependencies(dependencies);
+            true
+        }
+        Stage::Densify(densify) => {
+            densify.dependencies(dependencies);
+            false
+        }
+        Stage::Window(window) => {
+            window.dependencies(dependencies);
+            false
+        }
+        Stage::Sort(sort) => {
+            sort.dependencies(dependencies);
+            false
+        }
+        Stage::Unwind(unwind) => {
+            unwind.dependencies(dependencies);
+            false
+        }
+        Stage::GeoNear(_) | Stage::Lookup(_) | Stage::LookupCache => {
+            // A prefix cache must retain fields needed by later outer
+            // bindings, including branches folded away for this row.
+            // Join dependency rewriting also requires the whole input.
+            dependencies.whole = true;
+            false
+        }
+        Stage::Skip(_) | Stage::Limit(_) | Stage::Union(_) => false,
+    }
 }

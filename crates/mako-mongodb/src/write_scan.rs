@@ -205,12 +205,7 @@ impl Cursor {
                         remaining: 0..0,
                     }
                 } else {
-                    let output = crate::plan_trial::Output::Pipeline {
-                        transform: None,
-                        projection: None,
-                        empty: false,
-                        materialized: false,
-                    };
+                    let output = crate::plan_trial::Output::raw(false);
                     crate::secondary_trial::Executor::with_output(plans, false, output, Vec::new())
                         .with_index_positions(&positions)
                         .prepare_write(tx, indexes, database, collection)?

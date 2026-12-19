@@ -195,8 +195,7 @@ impl Executor {
         output: Output,
         cardinality: Vec<Cardinality>,
     ) -> Self {
-        let emit_index_key =
-            matches!(&output, Output::Find{projection,..} if projection.needs_index_key());
+        let emit_index_key = output.needs_index_key();
         let mut maximum: Option<u64> = None;
         for stage in &cardinality {
             maximum = match stage {

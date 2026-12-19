@@ -167,9 +167,16 @@ impl SourceBatch {
 }
 
 impl Pipeline {
+    pub(super) fn collection_row(&self, document: Document, id: Option<i64>) -> Result<Value> {
+        let identifier = matches!(self.source_order, ScanOrder::Identifier(_))
+            || self.source_branches.is_some()
+            || self.source_match_in_branches;
+        self.source_metadata.input(document, id, None, identifier)
+    }
+
     fn push_source(&mut self, value: Value) -> Result<usize> {
         let value = match &self.source_projection {
-            Some(projection) => projection.apply_pipeline(&value)?,
+            Some(projection) => projection.apply_pipeline(&value)?.with_metadata(&value),
             None => value,
         };
         self.source_batch.push(value, self.source_materialized)
@@ -351,9 +358,9 @@ impl Pipeline {
             _ => None,
         };
         if let Some(id) = point {
-            if let Some(document) = tx.get(database, collection, &id)? {
+            if let Some((document, record)) = tx.get_with_record(database, collection, &id)? {
                 if let Some(value) =
-                    self.apply_range(Value::from_document(document)?, 0, self.source_end)?
+                    self.apply_range(self.collection_row(document, record)?, 0, self.source_end)?
                 {
                     self.push_source(value)?;
                 }
@@ -366,7 +373,7 @@ impl Pipeline {
         let mut bytes = self.source_batch.charge(self.source_materialized);
         let bounds = self.source_bounds.clone();
         let mut branches = self.source_branches.take();
-        let result = tx.visit_documents_after(
+        let result = tx.visit_records_after(
             database,
             collection,
             after.as_deref(),
@@ -375,12 +382,12 @@ impl Pipeline {
                 bounds: bounds.as_deref(),
                 branches: branches.as_mut(),
             },
-            |key, document| {
+            |key, document, record| {
                 if self.source_trial_work_limit.is_some() {
                     self.source_trial_works += 1;
                 }
                 let output =
-                    self.apply_range(Value::from_document(document)?, 0, self.source_end)?;
+                    self.apply_range(self.collection_row(document, record)?, 0, self.source_end)?;
                 self.after = Some(key.to_vec());
                 if let Some(value) = output {
                     bytes = bytes.saturating_add(self.push_source(value)?);
@@ -432,7 +439,8 @@ impl Pipeline {
             self.close_source(self.source_end);
             return Ok(None);
         }
-        let Some(value) = self.apply_range(Value::from_document(document)?, 0, index)? else {
+        let value = self.source_metadata.input(document, None, None, true)?;
+        let Some(value) = self.apply_range(value, 0, index)? else {
             return Ok(None);
         };
         let Stage::Sort(sort) = &mut self.stages[index] else {
@@ -442,7 +450,7 @@ impl Pipeline {
             self.close_source(self.source_end);
             return Ok(None);
         }
-        Ok(Some(value))
+        Ok(Some(self.source_metadata.ordered(value, sort)?))
     }
 
     fn load_identifier_source(
@@ -561,7 +569,12 @@ impl Pipeline {
                     break;
                 }
             } else {
-                let Some(document) = self.secondary.as_mut().unwrap().next(tx)? else {
+                let Some(document) = self
+                    .secondary
+                    .as_mut()
+                    .unwrap()
+                    .next(tx, &self.source_metadata)?
+                else {
                     self.close_source(self.source_end);
                     break;
                 };
@@ -589,8 +602,8 @@ impl Pipeline {
         Ok(())
     }
 
-    fn push_sort_source(&mut self, document: Document, index: usize) -> Result<()> {
-        if let Some(row) = self.apply_range(Value::from_document(document)?, 0, index)? {
+    fn push_sort_source(&mut self, value: Value, index: usize) -> Result<()> {
+        if let Some(row) = self.apply_range(value, 0, index)? {
             let Stage::Sort(sort) = &self.stages[index] else {
                 unreachable!()
             };
@@ -599,10 +612,11 @@ impl Pipeline {
             } else {
                 sort.key(&row)?
             };
+            let row = self.source_metadata.sorted(row, &key);
             let row = if matches!(self.source_batch, SourceBatch::Empty { .. }) {
                 Value::object(Vec::new())
             } else if let Some(projection) = &self.source_projection {
-                projection.apply_pipeline(&row)?
+                projection.apply_pipeline(&row)?.with_metadata(&row)
             } else if let Some(Stage::Transform(transform)) =
                 self.stages.get(self.source_end.saturating_sub(1))
             {
@@ -614,7 +628,7 @@ impl Pipeline {
                         .paths()
                         .all(|path| transform.input_path(path).as_deref() == Some(path))
                 {
-                    transform.apply(&row)?
+                    transform.apply(&row)?.with_metadata(&row)
                 } else {
                     row
                 }
@@ -652,7 +666,12 @@ impl Pipeline {
                 sort.push_keyed(row, key)?;
             }
         } else if self.secondary.is_some() {
-            while let Some(document) = self.secondary.as_mut().unwrap().next(tx)? {
+            while let Some(document) = self
+                .secondary
+                .as_mut()
+                .unwrap()
+                .next(tx, &self.source_metadata)?
+            {
                 self.push_sort_source(document, index)?;
             }
         } else {
@@ -668,7 +687,7 @@ impl Pipeline {
                     branches: branches.as_mut(),
                 },
                 |_, document| {
-                    self.push_sort_source(document, index)?;
+                    self.push_sort_source(self.collection_row(document, None)?, index)?;
                     Ok(true)
                 },
             )?;

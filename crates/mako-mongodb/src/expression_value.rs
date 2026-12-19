@@ -373,6 +373,19 @@ impl Value {
         self.metadata()?.record_id
     }
 
+    pub(crate) fn without_record_id(mut self) -> Self {
+        if self.record_id().is_some() {
+            if let Data::Object {
+                metadata: Some(metadata),
+                ..
+            } = &mut Arc::make_mut(&mut self.0).data
+            {
+                Arc::make_mut(metadata).record_id = None;
+            }
+        }
+        self
+    }
+
     pub(crate) fn with_record_id(mut self, id: i64) -> Self {
         if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
             Arc::make_mut(metadata.get_or_insert_with(Default::default)).record_id = Some(id);

@@ -793,6 +793,12 @@ and exact syntax and stack diagnostics remain open.
   the choice by the participating index identities and multikey paths.
   Tested choices include the identifier tree and multiple range assignments
   for an array. More complex trials and their explain output remain partial.
+- Aggregation can project `recordId` while a source record is available.
+  A computed projection after a sort, skip or limit generally runs later
+  and omits the number. The selected index entry and sort tuple can survive
+  field projection, unwinding, batches and disk spills. Comparisons cover
+  plain scans, explicit hints, competing indexes, grouping and strict API
+  errors. More nested pipelines and specialized sources need coverage.
 - Projections include or exclude fields, traverse nested objects and arrays,
   and support positional `$`, find `$slice` and `$elemMatch`. Positional
   projection records the matching array offset and preserves it across sorted

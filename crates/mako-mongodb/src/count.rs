@@ -427,12 +427,7 @@ impl<'a> Request<'a> {
 }
 
 fn output() -> crate::plan_trial::Output {
-    crate::plan_trial::Output::Pipeline {
-        transform: None,
-        projection: None,
-        empty: true,
-        materialized: false,
-    }
+    crate::plan_trial::Output::raw(true)
 }
 
 struct Counter {

@@ -29,6 +29,15 @@ impl Projection {
         self.include
     }
 
+    pub(crate) fn pipeline_project(&self) -> bool {
+        // A $set/$addFields tree consists entirely of computed leaves.
+        fn excludes(node: &Node) -> bool {
+            matches!(node.action, Some(Action::Exclude))
+                || node.children.iter().any(|(_, child)| excludes(child))
+        }
+        self.include || excludes(&self.root)
+    }
+
     pub fn parsed_classic_group(&self) -> bool {
         fn visit(node: &Node) -> bool {
             matches!(&node.action, Some(Action::Computed(value)) if value.parsed_classic_group())
@@ -120,7 +129,10 @@ impl Projection {
             ..Parser::default()
         };
         parser.parse_aggregation(document, &[], add_fields)?;
-        let include = !add_fields && parser.mode.unwrap_or(parser.id == Some(true));
+        let include = !add_fields
+            && parser
+                .mode
+                .unwrap_or(parser.meta || parser.id == Some(true));
         if include && parser.root.child("_id").is_none() {
             parser.root.insert(&["_id".into()], Action::Include)?;
         }
@@ -252,6 +264,7 @@ impl Parser {
             let kind = match action {
                 Action::Include => 1,
                 Action::Exclude => 0,
+                ref action if action.is_metadata() => 3,
                 _ => 2,
             };
             self.root.insert(&path, action).map_err(|error| {
@@ -262,6 +275,13 @@ impl Parser {
                 }
             })?;
             if add_fields {
+                continue;
+            }
+            // A direct $meta field permits either projection mode. With no
+            // other fields, $project includes only the computed metadata and
+            // the implicit identifier, unlike the find projection default.
+            if kind == 3 {
+                self.meta = true;
                 continue;
             }
             if kind < 2 && path.as_slice() == ["_id"] {

@@ -48,6 +48,23 @@ enum Action {
     Computed(Expression),
 }
 
+impl Action {
+    fn is_metadata(&self) -> bool {
+        matches!(
+            self,
+            Self::Computed(
+                Expression::RandVal
+                    | Expression::GeoDistance
+                    | Expression::GeoPoint
+                    | Expression::RecordId
+                    | Expression::IndexKey
+                    | Expression::SortKey
+                    | Expression::TextScore,
+            )
+        )
+    }
+}
+
 #[derive(Default)]
 struct Parser {
     context: Context,
@@ -56,6 +73,7 @@ struct Parser {
     id: Option<bool>,
     slices: bool,
     elements: bool,
+    meta: bool,
     positional: Option<Vec<bson::FieldName>>,
 }
 
@@ -443,15 +461,7 @@ impl Parser {
                 Action::Element(_) => 3,
                 // A metadata projection alone retains the other fields and
                 // can be mixed with either inclusion or exclusion.
-                Action::Computed(
-                    Expression::RandVal
-                    | Expression::GeoDistance
-                    | Expression::GeoPoint
-                    | Expression::RecordId
-                    | Expression::IndexKey
-                    | Expression::SortKey
-                    | Expression::TextScore,
-                ) => 5,
+                action if action.is_metadata() => 5,
                 Action::Computed(_) => 4,
             };
             // A path collision is reported before a conflicting projection mode.

@@ -1,4 +1,4 @@
-//! Find trials where different indexes can filter and supply the sort order.
+//! Read trials where different indexes can filter and supply the sort order.
 //! A buffered result, including known EOF, belongs to the winning cursor.
 use super::*;
 use crate::{
@@ -132,6 +132,38 @@ impl Competition {
     }
 }
 
+impl Competition {
+    pub(crate) fn trial(
+        self,
+        query: &Query,
+        sort: &Sort,
+        output: crate::plan_trial::Output,
+        cardinality: Vec<crate::plan_trial::Cardinality>,
+        allow_disk: bool,
+    ) -> Result<(Vec<Index>, Executor)> {
+        let Competition {
+            indexes,
+            positions,
+            plans,
+            blocking,
+            strict,
+        } = self;
+        sort.validate_collection()
+            .map_err(Error::before_execution)?;
+        let mut key = crate::plan_cache::Key::sorted(query, output.cache_fields(), sort, strict)?;
+        for index in &indexes {
+            key = key.with_secondary(index);
+        }
+        let mut trial = Executor::with_output(plans, false, output, cardinality)
+            .with_index_positions(&positions);
+        for plan in blocking {
+            trial = trial.with_blocking_sort(plan, sort.clone(), allow_disk);
+        }
+        trial.set_cache(Some(key));
+        Ok((indexes, trial))
+    }
+}
+
 impl Cursor {
     pub(crate) fn resolve_competition(
         &mut self,
@@ -141,31 +173,13 @@ impl Cursor {
         skip: usize,
         limit: Option<usize>,
     ) -> Result<()> {
-        let Competition {
-            mut indexes,
-            positions,
-            plans,
-            blocking,
-            strict,
-        } = competition;
         let sort = self.sort.take().expect("competing sort");
-        sort.validate_collection()
-            .map_err(Error::before_execution)?;
-        let mut key = crate::plan_cache::Key::sorted(
-            &self.query,
-            self.projection.cache_fields(),
-            &sort,
-            strict,
-        )?;
-        for index in &indexes {
-            key = key.with_secondary(index);
-        }
-        let mut trial = Executor::new(plans, false, self.query.clone(), self.projection.clone())
-            .with_index_positions(&positions);
-        for plan in blocking {
-            trial = trial.with_blocking_sort(plan, sort.clone(), self.allow_disk);
-        }
-        trial.set_cache(Some(key));
+        let output = crate::plan_trial::Output::Find {
+            query: Box::new(self.query.clone()),
+            projection: Box::new(self.projection.clone()),
+        };
+        let (mut indexes, mut trial) =
+            competition.trial(&self.query, &sort, output, Vec::new(), self.allow_disk)?;
         let selected = trial.prepare_sorted(tx, &indexes, namespace, skip, limit)?;
         self.index = Some(indexes.swap_remove(selected));
         self.trial = Some(trial);

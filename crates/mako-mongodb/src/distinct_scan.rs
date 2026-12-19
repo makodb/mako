@@ -290,12 +290,7 @@ impl Request<'_> {
                 assignments.push(*position);
             }
         }
-        let output = crate::plan_trial::Output::Pipeline {
-            transform: None,
-            projection: None,
-            empty: false,
-            materialized: false,
-        };
+        let output = crate::plan_trial::Output::raw(false);
         let mut trial =
             crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new())
                 .with_index_positions(&assignments);
@@ -355,12 +350,7 @@ impl Request<'_> {
                     .into_iter()
                     .map(|(plan, prefix, filter)| (plan, prefix, false, filter))
                     .collect();
-                let output = crate::plan_trial::Output::Pipeline {
-                    transform: None,
-                    projection: None,
-                    empty: false,
-                    materialized: false,
-                };
+                let output = crate::plan_trial::Output::raw(false);
                 let mut trial =
                     crate::secondary_trial::Executor::with_output(plans, true, output, Vec::new());
                 trial.prepare(tx, index, database, collection, 0, None)?;
