@@ -2,8 +2,8 @@
 //!
 //! Snapshots copy a whole image and write validation uses a store-wide version.
 //! This deliberately permits more conflicts than native Mako. It models no
-//! network, persistence, authority changes or recovery. Reader/connection
-//! exclusion and checkpoints remain explicitly unsupported.
+//! network, persistence, authority changes or recovery. Only catalog aliases
+//! support reader exclusion. Connection exclusion and checkpoints are unsupported.
 use mako_kv::{
     AliasCapture, Backend, Bound, CatalogAdmission, CatalogAlias, Checkpoint, ConnectionLease,
     Error, ErrorKind, MetadataRead, Outcome, ReadView, ReaderExclusion, Result, Row, Session,
@@ -15,6 +15,13 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
+};
+
+use sto_core::protocol::{
+    read_lease::Origin,
+    reader_exclusion::{self, AliasReadAdmission, Exclusion, GateId, ReadSetAdmission, ReaderId},
+    scope_set::ScopeSet,
+    write_reservations::Scope,
 };
 
 type Rows = BTreeMap<(u64, Vec<u8>), Vec<u8>>;
@@ -31,6 +38,7 @@ struct State {
     image: Snapshot,
     decisions: BTreeMap<TransactionId, Outcome>,
     claims: BTreeMap<(TransactionId, u64), Claim>,
+    readers: reader_exclusion::Registry,
     lose_commit_reply: bool,
     fail_reader_exclusion: bool,
     alias_validation: Result<bool>,
@@ -46,6 +54,37 @@ struct Snapshot {
 struct Claim {
     scope: SqlScope,
     mode: WriteMode,
+    gate: Option<GateId>,
+}
+
+// One model participant, with the same admission registry and lock ordering
+// for snapshot capture, writer reservation and exclusion as a native owner.
+fn origin(id: TransactionId) -> Origin {
+    Origin {
+        transaction: id,
+        participant_lease: id.attempt,
+        term: 0,
+    }
+}
+
+fn native_scope(scope: &SqlScope) -> Scope {
+    Scope::new(scope.table(), scope.prefix().to_vec()).expect("validated SQL scope")
+}
+
+struct ReaderPin {
+    backend: MemoryBackend,
+    owner: Origin,
+    id: ReaderId,
+}
+
+impl Drop for ReaderPin {
+    fn drop(&mut self) {
+        let mut state = self.backend.0.lock().unwrap();
+        assert!(state
+            .readers
+            .release_reader(self.id, self.owner, true)
+            .unwrap());
+    }
 }
 
 impl MemoryBackend {
@@ -61,14 +100,28 @@ impl MemoryBackend {
     /// Test observation of live writer ownership, without changing admission.
     #[allow(dead_code, reason = "Used by backup ownership tests.")]
     pub fn active_writers(&self) -> Vec<(TransactionId, SqlScope)> {
-        self.0.lock().unwrap().claims.iter()
+        self.0
+            .lock()
+            .unwrap()
+            .claims
+            .iter()
             .map(|((id, _), claim)| (*id, claim.scope.clone()))
             .collect()
     }
     pub fn new(sql_tables: impl IntoIterator<Item = u64>) -> Self {
+        let incarnation = INCARNATION.fetch_add(1, Ordering::Relaxed);
+        let mut readers = reader_exclusion::Registry::new(
+            0,
+            incarnation,
+            reader_exclusion::MAX_READERS,
+            reader_exclusion::MAX_GATES,
+        )
+        .unwrap();
+        readers.finish_recovery().unwrap();
         Self(Arc::new(Mutex::new(State {
             sql_tables: sql_tables.into_iter().collect(),
-            incarnation: INCARNATION.fetch_add(1, Ordering::Relaxed),
+            incarnation,
+            readers,
             sequence: 0,
             image: Snapshot::default(),
             decisions: BTreeMap::new(),
@@ -88,8 +141,7 @@ impl MemoryBackend {
     pub fn lose_next_commit_reply(&self) {
         self.0.lock().unwrap().lose_commit_reply = true;
     }
-    /// Fail the next attempted exclusion before granting any lock. The
-    /// default model still rejects requests for actual reader exclusion.
+    /// Fail the next alias exclusion before granting any lock.
     #[allow(dead_code, reason = "Used by SQL precommit tests.")]
     pub fn fail_next_reader_exclusion(&self) {
         self.0.lock().unwrap().fail_reader_exclusion = true;
@@ -130,6 +182,7 @@ impl MemoryBackend {
                 "attempt is pending",
             )))),
             base_view: None,
+            base_readers: Vec::new(),
             base_connection: None,
             finished: false,
             legacy_read: false,
@@ -198,6 +251,8 @@ impl Backend for MemoryBackend {
 
 struct Alias {
     handle: CatalogAlias,
+    reader: Arc<ReaderPin>,
+    source: Option<Arc<ReaderPin>>,
     snapshot: Snapshot,
     successor: Option<Snapshot>,
     view: Option<Arc<View>>,
@@ -213,6 +268,7 @@ struct Attempt {
     writes: Changes,
     completion: Completion,
     base_view: Option<Arc<View>>,
+    base_readers: Vec<Arc<ReaderPin>>,
     base_connection: Option<Arc<Membership>>,
     finished: bool,
     legacy_read: bool,
@@ -244,12 +300,7 @@ impl Attempt {
             .filter(|alias| alias.handle == *handle)
             .ok_or_else(|| Error::invalid("alias was not captured by this attempt"))
     }
-    fn add_alias(
-        &mut self,
-        scope: SqlScope,
-        snapshot: Snapshot,
-        successor: Option<Snapshot>,
-    ) -> Result<AliasCapture> {
+    fn add_alias(&mut self, scope: SqlScope, inherited: Option<&View>) -> Result<AliasCapture> {
         self.snapshot()?;
         if self
             .scopes
@@ -262,10 +313,30 @@ impl Attempt {
             return Ok(AliasCapture::Capacity);
         }
         let handle = CatalogAlias::new(self.id, self.aliases.len() as u64 + 1, scope)?;
+        let mut state = self.backend.0.lock().unwrap();
+        let owner = origin(self.id);
+        let id = match state
+            .readers
+            .acquire_alias_reader(owner, handle.serial(), native_scope(handle.scope()), true)
+            .expect("valid model alias identity")
+        {
+            AliasReadAdmission::Blocked => return Ok(AliasCapture::Blocked),
+            AliasReadAdmission::Capacity => return Ok(AliasCapture::Capacity),
+            AliasReadAdmission::Granted(reader) => reader.id,
+        };
+        let snapshot = inherited.map_or_else(|| state.image.clone(), |v| v.snapshot.clone());
+        let successor = inherited.and_then(|v| v.successor.lock().unwrap().clone());
+        drop(state);
         self.aliases.insert(
             handle.serial(),
             Alias {
                 handle: handle.clone(),
+                reader: Arc::new(ReaderPin {
+                    backend: self.backend.clone(),
+                    owner,
+                    id,
+                }),
+                source: inherited.map(|v| v.readers[0].clone()),
                 snapshot,
                 successor,
                 view: None,
@@ -306,9 +377,14 @@ impl Attempt {
         }) {
             return Ok(WriteAdmission::WriterBusy);
         }
-        state
-            .claims
-            .insert((self.id, serial), Claim { scope, mode });
+        state.claims.insert(
+            (self.id, serial),
+            Claim {
+                scope,
+                mode,
+                gate: None,
+            },
+        );
         if serial != 0 {
             let alias = self.aliases.get_mut(&serial).unwrap();
             if let Some(successor) = alias.successor.take() {
@@ -336,6 +412,13 @@ impl Attempt {
     }
     fn finish(&mut self, commit: bool) -> Result<()> {
         let mut state = self.backend.0.lock().unwrap();
+        let pending = commit
+            && state.claims.iter().any(|((id, _), claim)| {
+                *id == self.id
+                    && claim.gate.is_some_and(|gate| {
+                        !state.readers.state(gate, origin(self.id)).unwrap().granted
+                    })
+            });
         let conflict = commit
             && !self.writes.is_empty()
             && ((self.legacy_read || self.writes.keys().any(|(serial, _, _)| *serial == 0))
@@ -344,7 +427,7 @@ impl Attempt {
                     .aliases
                     .values()
                     .any(|alias| alias.snapshot.version != state.image.version));
-        let outcome = if commit && !conflict {
+        let outcome = if commit && !conflict && !pending {
             Outcome::Commit
         } else {
             Outcome::Abort
@@ -365,7 +448,20 @@ impl Attempt {
             state.image.version += 1;
         }
         state.decisions.insert(self.id, outcome);
-        state.claims.retain(|(id, _), _| *id != self.id);
+        // Release gates only after the decision and effects are installed.
+        // A lost reply must not leave an otherwise completed writer pending.
+        let State {
+            claims, readers, ..
+        } = &mut *state;
+        claims.retain(|(id, _), claim| {
+            if *id != self.id {
+                return true;
+            }
+            if let Some(gate) = claim.gate {
+                assert!(readers.finish(gate, origin(*id), true).unwrap());
+            }
+            false
+        });
         self.finished = true;
         let lost = if outcome == Outcome::Commit && std::mem::take(&mut state.lose_commit_reply) {
             Some("injected lost commit reply")
@@ -416,7 +512,10 @@ impl Attempt {
             *view.successor.lock().unwrap() = Some(snapshot);
         }
         completed?;
-        if conflict {
+        if pending {
+            Err(Error::new(ErrorKind::Busy, "reader exclusion is pending")
+                .with_transaction(self.id))
+        } else if conflict {
             Err(Error::new(ErrorKind::Busy, "model write validation failed")
                 .with_transaction(self.id))
         } else {
@@ -432,6 +531,36 @@ impl Drop for Attempt {
     }
 }
 
+fn capture_scopes(
+    backend: &MemoryBackend,
+    state: &mut State,
+    id: TransactionId,
+    scopes: &SqlScopes,
+    pins: &mut Vec<Arc<ReaderPin>>,
+) -> CatalogAdmission {
+    let scopes = ScopeSet::new(scopes.as_slice().iter().map(native_scope).collect())
+        .expect("validated SQL scope set");
+    let owner = origin(id);
+    match state
+        .readers
+        .acquire_readers(owner, &scopes, true)
+        .expect("valid model reader identity")
+    {
+        ReadSetAdmission::Granted(readers) => {
+            for reader in readers.into_iter().filter(|r| r.newly_acquired) {
+                pins.push(Arc::new(ReaderPin {
+                    backend: backend.clone(),
+                    owner,
+                    id: reader.id,
+                }));
+            }
+            CatalogAdmission::Admitted
+        }
+        ReadSetAdmission::Blocked => CatalogAdmission::Blocked,
+        ReadSetAdmission::Capacity => CatalogAdmission::Capacity,
+    }
+}
+
 impl Session for Attempt {
     fn track_catalog_publication(
         &mut self,
@@ -444,7 +573,11 @@ impl Session for Attempt {
         self.export_catalog_alias(handle)?;
         Ok(Some(Arc::new(Publication {
             base,
-            view: self.aliases[&handle.serial()].view.as_ref().unwrap().clone(),
+            view: self.aliases[&handle.serial()]
+                .view
+                .as_ref()
+                .unwrap()
+                .clone(),
         })))
     }
     fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {
@@ -468,14 +601,51 @@ impl Session for Attempt {
     fn exclude_catalog_readers(&mut self, _: SqlScope) -> Result<ReaderExclusion> {
         self.exclude_readers()
     }
-    fn exclude_alias_readers(&mut self, _: &CatalogAlias) -> Result<ReaderExclusion> {
-        if std::mem::take(&mut self.backend.0.lock().unwrap().fail_reader_exclusion) {
-            return Err(Error::new(ErrorKind::IOError, "injected reader exclusion failure")
-                .with_transaction(self.id));
+    fn exclude_alias_readers(&mut self, handle: &CatalogAlias) -> Result<ReaderExclusion> {
+        let alias = self.alias(handle)?;
+        let mut state = self.backend.0.lock().unwrap();
+        let State {
+            readers,
+            claims,
+            fail_reader_exclusion,
+            ..
+        } = &mut *state;
+        let claim = claims
+            .get_mut(&(self.id, handle.serial()))
+            .filter(|claim| claim.mode == WriteMode::Reserved)
+            .ok_or_else(|| {
+                Error::invalid("alias exclusion requires its Reserved writer")
+                    .with_transaction(self.id)
+            })?;
+        if std::mem::take(fail_reader_exclusion) {
+            return Err(
+                Error::new(ErrorKind::IOError, "injected reader exclusion failure")
+                    .with_transaction(self.id),
+            );
         }
-        Err(self
-            .backend
-            .unsupported("catalog alias reader exclusion is unsupported"))
+        let scope = native_scope(handle.scope());
+        // Inheritance verifies the exact source backend, scope and completed
+        // outcome. Keep its pin alive across retries, even after caller drop.
+        let source = alias.source.as_ref().map(|pin| {
+            readers
+                .completed_source(pin.id, pin.owner, &scope, true, true)
+                .expect("retained completed model reader")
+        });
+        match readers
+            .request_alias(origin(self.id), handle.serial(), scope, source, true, true)
+            .expect("validated model reservation")
+        {
+            Exclusion::Granted(gate) => {
+                claim.gate = Some(gate);
+                Ok(ReaderExclusion::Granted)
+            }
+            Exclusion::Pending(gate) => {
+                claim.gate = Some(gate);
+                Ok(ReaderExclusion::Pending)
+            }
+            Exclusion::Blocked => Ok(ReaderExclusion::Pending),
+            Exclusion::Capacity => Ok(ReaderExclusion::Capacity),
+        }
     }
     fn exclude_connections(&mut self) -> Result<ReaderExclusion> {
         Err(self
@@ -506,7 +676,21 @@ impl Session for Attempt {
     }
     fn capture_read_view(&mut self) -> Result<()> {
         if self.snapshot.is_none() {
-            self.snapshot = Some(self.backend.0.lock().unwrap().image.clone());
+            let mut state = self.backend.0.lock().unwrap();
+            if let Some(scopes) = &self.scopes {
+                let result = capture_scopes(
+                    &self.backend,
+                    &mut state,
+                    self.id,
+                    scopes,
+                    &mut self.base_readers,
+                );
+                if result != CatalogAdmission::Admitted {
+                    return Err(Error::new(ErrorKind::TryAgain, "SQL read view unavailable")
+                        .with_transaction(self.id));
+                }
+            }
+            self.snapshot = Some(state.image.clone());
         }
         Ok(())
     }
@@ -537,7 +721,7 @@ impl Session for Attempt {
             .scopes
             .as_ref()
             .ok_or_else(|| Error::invalid("ordinary session has no SQL scopes"))?;
-        let state = self.backend.0.lock().unwrap();
+        let mut state = self.backend.0.lock().unwrap();
         if previous
             .as_slice()
             .iter()
@@ -549,12 +733,23 @@ impl Session for Attempt {
         {
             return Err(Error::invalid("invalid SQL scope extension"));
         }
+        if self.snapshot.is_some() {
+            let admission = capture_scopes(
+                &self.backend,
+                &mut state,
+                self.id,
+                &desired,
+                &mut self.base_readers,
+            );
+            if admission != CatalogAdmission::Admitted {
+                return Ok(admission);
+            }
+        }
         self.scopes = Some(desired);
         Ok(CatalogAdmission::Admitted)
     }
     fn capture_catalog_alias(&mut self, scope: SqlScope) -> Result<AliasCapture> {
-        let snapshot = self.backend.0.lock().unwrap().image.clone();
-        self.add_alias(scope, snapshot, None)
+        self.add_alias(scope, None)
     }
     fn inherit_catalog_alias(
         &mut self,
@@ -570,8 +765,7 @@ impl Session for Attempt {
         {
             return Err(Error::invalid("reader belongs to another backend or scope"));
         }
-        let successor = view.successor.lock().unwrap().clone();
-        self.add_alias(scope, view.snapshot.clone(), successor)
+        self.add_alias(scope, Some(view))
     }
     fn validate_catalog_alias(&mut self, alias: &CatalogAlias) -> Result<bool> {
         self.alias(alias)?;
@@ -650,6 +844,7 @@ impl Session for Attempt {
             .get_or_insert_with(|| {
                 Arc::new(View {
                     backend: self.backend.clone(),
+                    readers: vec![alias.reader.clone()],
                     snapshot: alias.snapshot.clone(),
                     scopes: handle.scope().clone().into(),
                     completion: self.completion.clone(),
@@ -672,6 +867,7 @@ impl Session for Attempt {
             .get_or_insert_with(|| {
                 Arc::new(View {
                     backend: self.backend.clone(),
+                    readers: self.base_readers.clone(),
                     snapshot,
                     scopes,
                     completion: self.completion.clone(),
@@ -796,8 +992,11 @@ impl Session for Attempt {
     }
 }
 
+// Base and alias exports hold the same reader beyond transaction completion.
+// Membership alone never owns a reader.
 struct View {
     backend: MemoryBackend,
+    readers: Vec<Arc<ReaderPin>>,
     snapshot: Snapshot,
     scopes: SqlScopes,
     completion: Completion,
@@ -829,7 +1028,8 @@ impl mako_kv::CatalogPublication for Publication {
         mako_kv::CatalogSnapshot::new(
             scope.clone(),
             vec![(0, state.incarnation, 1, successor.version)],
-        ).map(Some)
+        )
+        .map(Some)
     }
 }
 impl ReadView for View {

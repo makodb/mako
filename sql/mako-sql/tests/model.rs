@@ -129,10 +129,21 @@ mod buffered_commit;
 
 #[test]
 fn buffered_writers_resolve_last_close_by_original_id() {
+    check_buffered_resolution(mako_sql::JournalPolicy::Wal);
+}
+
+#[test]
+fn buffered_writers_resolve_last_close_with_reader_exclusion() {
+    check_buffered_resolution(mako_sql::JournalPolicy::Rollback);
+}
+
+fn check_buffered_resolution(policy: mako_sql::JournalPolicy) {
     use mako_kv::{ErrorKind, Outcome};
     for older_first in [false, true] {
         for commit in [false, true] {
-            let (backend, db) = database();
+            let backend = Arc::new(MemoryBackend::new([1]));
+            let db = Database::new(backend.clone(), 1, [7; 16]);
+            db.initialize_with_policy(policy).unwrap();
             let conn = db.connect().unwrap();
             conn.execute(
                 "PRAGMA foreign_keys=ON;
@@ -411,4 +422,15 @@ fn seek_path_propagates_authority_failure_without_reading_more_rows() {
         "{error}"
     );
     assert_eq!(backend.alias_gets(), before);
+}
+
+#[path = "support/reader_exclusion.rs"]
+mod reader_exclusion;
+
+#[test]
+fn rollback_catalog_reader_exclusion() {
+    let backend = Arc::new(MemoryBackend::new([1]));
+    reader_exclusion::rollback_readers(Database::new(backend.clone(), 1, [7; 16]));
+    assert!(backend.active_writers().is_empty());
+    assert!(backend.unavailable_contracts().is_empty());
 }

@@ -1364,3 +1364,12 @@ mod vacuum_native;
 
 #[path = "support/vacuum_into_native.rs"]
 mod vacuum_into;
+
+#[path = "support/reader_exclusion.rs"]
+mod reader_exclusion;
+
+#[test]
+fn rollback_catalog_reader_exclusion() {
+    let backend = Arc::new(support::Cluster::new_sql());
+    reader_exclusion::rollback_readers(Database::new(backend, 1, [7; 16]));
+}

@@ -36,13 +36,17 @@ fn publication_receipt_certifies_only_known_commits_without_foreign_writes() {
             assert_eq!(receipt.committed().unwrap(), None);
             continue;
         }
-        if mode == "lost" { backend.lose_next_commit_reply(); }
+        if mode == "lost" {
+            backend.lose_next_commit_reply();
+        }
         let id = writer.id();
         let result = writer.commit();
         if mode == "lost" {
             assert!(matches!(result, Err(error) if error.kind() == ErrorKind::UnknownCommit));
             assert_eq!(backend.resolve(id).unwrap(), Outcome::Commit);
-            assert!(matches!(receipt.committed(), Err(error) if error.kind() == ErrorKind::UnknownCommit));
+            assert!(
+                matches!(receipt.committed(), Err(error) if error.kind() == ErrorKind::UnknownCommit)
+            );
             continue;
         }
         result.unwrap();
@@ -52,7 +56,8 @@ fn publication_receipt_certifies_only_known_commits_without_foreign_writes() {
         let next_alias = alias(next.as_mut());
         assert_eq!(next.catalog_snapshot(&next_alias).unwrap(), published);
         if mode == "foreign" {
-            next.put_alias(&next_alias, b"db/other", b"foreign").unwrap();
+            next.put_alias(&next_alias, b"db/other", b"foreign")
+                .unwrap();
             next.commit().unwrap();
             assert_eq!(receipt.committed().unwrap(), None);
         } else {
@@ -152,6 +157,173 @@ fn catalog_snapshot_rejects_foreign_aliases_and_invalid_participant_sets() {
 }
 
 #[test]
+fn alias_exclusion_waits_for_exported_readers_and_blocks_new_captures() {
+    use mako_kv::ReaderExclusion::{Granted, Pending};
+    for commit in [false, true] {
+        let backend = MemoryBackend::new([1]);
+        let mut reader = attempt(&backend);
+        let old = alias(reader.as_mut());
+        let view = reader.export_catalog_alias(&old).unwrap();
+        let mut writer = attempt(&backend);
+        let handle = alias(writer.as_mut());
+        let id = writer.id();
+        assert_eq!(
+            writer.exclude_alias_readers(&handle).unwrap_err().kind(),
+            ErrorKind::InvalidArgument
+        );
+        assert_eq!(
+            writer
+                .admit_alias_write(&handle, WriteMode::Reserved)
+                .unwrap(),
+            WriteAdmission::Admitted
+        );
+        writer.put_alias(&handle, b"db/key", b"value").unwrap();
+        assert_eq!(writer.exclude_alias_readers(&handle).unwrap(), Pending);
+        assert_eq!(reader.get_alias(&old, b"db/key").unwrap(), None);
+        reader.commit().unwrap();
+        let held = view.clone();
+        drop(view);
+        assert_eq!(held.get(1, b"db/key").unwrap(), None);
+        assert_eq!(writer.exclude_alias_readers(&handle).unwrap(), Pending);
+        let mut blocked = backend.begin_sql_scoped(scope()).unwrap();
+        assert!(blocked.capture_read_view().is_err());
+        assert!(matches!(
+            writer.capture_catalog_alias(scope()).unwrap(),
+            AliasCapture::Blocked
+        ));
+        let other = SqlScope::new(1, b"other/".to_vec()).unwrap();
+        let mut outside = backend.begin_sql_scoped(other.clone()).unwrap();
+        outside.capture_read_view().unwrap();
+        assert!(matches!(
+            outside.capture_catalog_alias(other).unwrap(),
+            AliasCapture::Ready(_)
+        ));
+        drop(held);
+        assert_eq!(writer.exclude_alias_readers(&handle).unwrap(), Granted);
+        assert_eq!(writer.exclude_alias_readers(&handle).unwrap(), Granted);
+        assert!(blocked.capture_read_view().is_err());
+        let expected = if commit {
+            backend.lose_next_commit_reply();
+            assert_eq!(
+                writer.commit().unwrap_err().kind(),
+                ErrorKind::UnknownCommit
+            );
+            Outcome::Commit
+        } else {
+            backend.lose_next_rollback_reply();
+            assert_eq!(
+                writer.rollback().unwrap_err().kind(),
+                ErrorKind::UnknownCommit
+            );
+            Outcome::Abort
+        };
+        assert_eq!(backend.resolve(id).unwrap(), expected);
+        blocked.capture_read_view().unwrap();
+        assert_eq!(
+            blocked.get(1, b"db/key").unwrap(),
+            commit.then(|| b"value".to_vec())
+        );
+        assert!(backend.unavailable_contracts().is_empty());
+    }
+}
+
+#[test]
+fn pending_alias_cannot_publish_or_extend_foreign_reader_scopes() {
+    use mako_kv::{CatalogAdmission, ReaderExclusion, SqlScopes};
+    let backend = MemoryBackend::new([1]);
+    let reader = attempt(&backend);
+    let mut writer = attempt(&backend);
+    let handle = alias(writer.as_mut());
+    let id = writer.id();
+    assert_eq!(
+        writer
+            .admit_alias_write(&handle, WriteMode::Reserved)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    writer.put_alias(&handle, b"db/key", b"private").unwrap();
+    assert_eq!(
+        writer.exclude_alias_readers(&handle).unwrap(),
+        ReaderExclusion::Pending
+    );
+    let unrelated = SqlScope::new(1, b"other/".to_vec()).unwrap();
+    let mut outside = backend.begin_sql_scoped(unrelated.clone()).unwrap();
+    outside.capture_read_view().unwrap();
+    let desired = SqlScopes::new(vec![scope(), unrelated.clone()]).unwrap();
+    assert_eq!(
+        outside.extend_catalog_scopes(desired.clone()).unwrap(),
+        CatalogAdmission::Blocked
+    );
+    assert_eq!(outside.sql_scope(), Some(unrelated));
+    // A direct KV caller must not bypass the pending gate with commit().
+    assert_eq!(writer.commit().unwrap_err().kind(), ErrorKind::Busy);
+    assert_eq!(backend.resolve(id).unwrap(), Outcome::Abort);
+    assert_eq!(
+        outside.extend_catalog_scopes(desired).unwrap(),
+        CatalogAdmission::Admitted
+    );
+    assert_eq!(outside.get(1, b"db/key").unwrap(), None);
+    reader.rollback().unwrap();
+}
+
+#[test]
+fn alias_exclusion_counts_siblings_and_releases_pending_on_drop() {
+    let backend = MemoryBackend::new([1]);
+    let mut writer = attempt(&backend);
+    let handle = alias(writer.as_mut());
+    let sibling = alias(writer.as_mut());
+    assert_eq!(
+        writer
+            .admit_alias_write(&handle, WriteMode::Reserved)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    assert_eq!(
+        writer.exclude_alias_readers(&sibling).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        writer.exclude_alias_readers(&handle).unwrap(),
+        mako_kv::ReaderExclusion::Pending
+    );
+    let id = writer.id();
+    drop(writer);
+    assert_eq!(backend.resolve(id).unwrap(), Outcome::Abort);
+    attempt(&backend).commit().unwrap();
+}
+
+#[test]
+fn alias_exclusion_exempts_only_the_confirmed_source() {
+    use mako_kv::ReaderExclusion::{Granted, Pending};
+    let backend = MemoryBackend::new([1]);
+    let mut reader = attempt(&backend);
+    let handle = alias(reader.as_mut());
+    let source = reader.export_catalog_alias(&handle).unwrap();
+    reader.commit().unwrap();
+    let mut peer = attempt(&backend);
+    let other = peer.export_read_view().unwrap();
+    peer.commit().unwrap();
+    let mut writer = attempt(&backend);
+    let AliasCapture::Ready(handle) = writer
+        .inherit_catalog_alias(scope(), source.clone())
+        .unwrap()
+    else {
+        panic!("expected inherited alias")
+    };
+    assert_eq!(
+        writer
+            .admit_alias_write(&handle, WriteMode::Reserved)
+            .unwrap(),
+        WriteAdmission::Admitted
+    );
+    assert_eq!(writer.exclude_alias_readers(&handle).unwrap(), Pending);
+    drop(other);
+    assert_eq!(writer.exclude_alias_readers(&handle).unwrap(), Granted);
+    writer.rollback().unwrap();
+    source.check().unwrap();
+}
+
+#[test]
 fn unavailable_contracts_remain_visible_after_errors_are_consumed() {
     let backend = MemoryBackend::new([1]);
     let mut transaction = attempt(&backend);
@@ -162,10 +334,7 @@ fn unavailable_contracts_remain_visible_after_errors_are_consumed() {
         ErrorKind::NotSupported
     );
     assert_eq!(
-        transaction
-            .exclude_alias_readers(&catalog)
-            .unwrap_err()
-            .kind(),
+        transaction.exclude_readers().unwrap_err().kind(),
         ErrorKind::NotSupported
     );
     assert_eq!(

@@ -139,5 +139,6 @@ the recorded release and debug builds of
 [upstream correction 793922f2568b80cc](window-callbacks.md#open-compatibility-work)
 for all 184 cases and 304 observations including admission. The SQLite
 pin is unchanged and the 12 failed comparisons remain in the evidence.
-Full compatibility, reader exclusion on the model and broader recovery
-qualification remain open.
+The [reader exclusion update](model-readers.md) now runs the lost reply
+model histories with both WAL and rollback journals. Full compatibility
+and broader recovery qualification remain open.

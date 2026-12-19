@@ -206,6 +206,44 @@ async fn default_fixture_names_preserve_rowid_aliases() {
 }
 
 #[tokio::test]
+async fn rollback_fixture_preserves_journal_mode_and_isolates_writes() {
+    let model = Model::new(Duration::from_secs(30));
+    std::fs::create_dir_all(&model.directory).unwrap();
+    let path = model.directory.join("rollback.sqlite");
+    let source = Sqlite::open(&path).unwrap();
+    source
+        .execute_batch(
+            "PRAGMA journal_mode=DELETE; CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT UNIQUE);
+         INSERT INTO t VALUES(1,'old')",
+        )
+        .unwrap();
+    drop(source);
+    let original = std::fs::read(&path).unwrap();
+    let mut first = model.create_database(&config(&path, false)).await.unwrap();
+    let query = "SELECT v FROM t WHERE id=1";
+    assert_eq!(
+        rows(first.as_mut(), "PRAGMA journal_mode").await,
+        [vec!["delete"]]
+    );
+    first
+        .execute_setup("BEGIN EXCLUSIVE; UPDATE t SET v='discarded'; ROLLBACK")
+        .await
+        .unwrap();
+    assert_eq!(rows(first.as_mut(), query).await, [vec!["old"]]);
+    first
+        .execute_setup("BEGIN IMMEDIATE; UPDATE t SET v='new'; COMMIT")
+        .await
+        .unwrap();
+    assert_eq!(rows(first.as_mut(), query).await, [vec!["new"]]);
+    first.close().await.unwrap();
+    let mut second = model.create_database(&config(&path, false)).await.unwrap();
+    assert_eq!(rows(second.as_mut(), query).await, [vec!["old"]]);
+    second.close().await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(!path.with_extension("sqlite-wal").exists());
+}
+
+#[tokio::test]
 async fn unsupported_or_corrupt_fixtures_are_framework_errors() {
     let model = Model::new(Duration::from_secs(30));
     std::fs::create_dir_all(&model.directory).unwrap();
@@ -215,29 +253,19 @@ async fn unsupported_or_corrupt_fixtures_are_framework_errors() {
         model.create_database(&config(&corrupt, false)).await,
         Err(BackendError::CreateDatabase(_))
     ));
-    for (name, setup, reason) in [
-        (
-            "rollback",
-            "CREATE TABLE t(v)",
-            "reader exclusion is unsupported",
-        ),
-        (
-            "without-rowid",
-            "PRAGMA journal_mode=WAL; CREATE TABLE t(id INT PRIMARY KEY) WITHOUT ROWID",
-            "WITHOUT ROWID",
-        ),
-    ] {
-        let path = model.directory.join(format!("{name}.sqlite"));
-        let source = Sqlite::open(&path).unwrap();
-        source.execute_batch(setup).unwrap();
-        drop(source);
-        let original = std::fs::read(&path).unwrap();
-        let result = model.create_database(&config(&path, false)).await;
-        let error = result
-            .err()
-            .expect("unsupported fixture must fail")
-            .to_string();
-        assert!(error.contains(reason), "{name}: {error}");
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-    }
+    let path = model.directory.join("without-rowid.sqlite");
+    let source = Sqlite::open(&path).unwrap();
+    source
+        .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(id INT PRIMARY KEY) WITHOUT ROWID")
+        .unwrap();
+    drop(source);
+    let original = std::fs::read(&path).unwrap();
+    let error = model
+        .create_database(&config(&path, false))
+        .await
+        .err()
+        .expect("unsupported fixture must fail")
+        .to_string();
+    assert!(error.contains("WITHOUT ROWID"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
 }

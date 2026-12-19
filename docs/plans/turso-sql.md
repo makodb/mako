@@ -60,8 +60,9 @@ cases and five SQL cases cover scoped snapshots, catalog aliases, retained
 handles, tables, indexes, schema changes, statement/savepoint rollback,
 attached-catalog atomicity, conflicts and lost commit replies. Keep the older
 staging model's fault-injection tests intact. The new provider uses whole-image
-snapshots and conservative store-wide write validation; exclusion and checkpoint
-operations explicitly return unsupported errors.
+snapshots and conservative store-wide write validation. Catalog alias
+reader exclusion now uses the Mako registry. Idle connection exclusion
+and checkpoints still return unsupported errors.
 [Bounded model scans](../testing/turso-sql/rebuild-cost.md) reduced a
 50-case development run from 227.72 to 25.14 seconds with the same SQL.
 
@@ -77,8 +78,9 @@ promotion, accounting and reclamation. Targeted native qualification passes on b
 the 32 MiB Mako transaction budget and full SQLite size compatibility remain open.
 
 Compare shared contract histories with native Mako at an integration checkpoint.
-Extend reader/connection exclusion before using the model to qualify
-rollback-journal locking. `adapter-model-c-fixtures` now runs external C fixtures
+The [reader exclusion checks](../testing/turso-sql/model-readers.md)
+cover pending writers and retained readers under rollback journals.
+Use native Mako for idle connection exclusion and recovery. `adapter-model-c-fixtures` now runs external C fixtures
 through the production registry and KV model. Unavailable model contracts fail
 the runner even when a fixture accepts their SQL error. Do not replace unsupported
 operations with unconditional success or try to simulate networking, replication
@@ -484,12 +486,18 @@ now cover participant loss before prepare and after durable Commit.
 Both engines resolve the original transaction twice, verify exact index
 keys from both owners and preserve subsequent key reuse.
 
-Next, extend MemoryBackend to model catalog alias reader exclusion for a
-Reserved writer. Check pending admission, refusal of new readers, retained
-reader release and cleanup on both decisions. Compare the supported subset
-with rollback-journal Mako before relying on it for SQL development. Keep
-unsupported connection exclusion and checkpoints explicit. Full SQLite
-compatibility and recovery qualification remain open.
+[Model reader exclusion](../testing/turso-sql/model-readers.md) now
+supports Reserved catalog alias writers, pending admission and retained
+reader release. All 18 KV tests, 159 component tests and nine corpus
+runner tests pass. The same three-connection SQL history passes on the
+mock and both native engines. DELETE-mode fixture import now works
+without a journal mode change.
+
+Next, compare journal mode changes with a second idle connection on
+Mako and MemoryBackend. Track the exact alias membership that an
+exclusion request may exempt. Preserve unsupported results for operations
+the model cannot represent. Full SQLite compatibility and recovery
+qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

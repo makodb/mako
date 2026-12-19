@@ -74,8 +74,10 @@ Both commands import existing SQLite fixtures through the shared
 loader. Set `MAKO_SQL_CORPUS_DEFAULTS` to the generated defaults directory when
 using `:default:` cases. Each model case gets an isolated KV store. The runner
 retains source database/WAL copies and SQL traces under `MAKO_SQL_CORPUS_ROOT`,
-or the system temporary directory when unset. Unsupported import formats and
-rollback-journal reader exclusion remain explicit framework errors.
+or the system temporary directory when unset. DELETE-mode fixtures retain
+their journal policy. The [reader exclusion tests](../docs/testing/turso-sql/model-readers.md)
+cover pending writers and retained cursors in the model. Unsupported import
+formats, idle connection exclusion and checkpoints still fail explicitly.
 
 `adapter` rebuilds and checks the pinned SQLite oracle, runs native SQL histories, sequential
 result/error/transaction-state comparisons, and the existing KV histories under this workspace's lockfile, then runs strict

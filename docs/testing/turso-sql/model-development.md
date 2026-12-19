@@ -150,7 +150,9 @@ audit excludes Mako runtime, RocksDB, Masstree and SRPC from this target.
 
 This provider copies whole images and validates writes against a store-wide
 version, so it can reject more concurrent writes than native Mako. It explicitly
-refuses reader/connection exclusion, historical HLC reads and checkpoints.
+supports [reader exclusion for catalog aliases](model-readers.md). It refuses
+generic reader exclusion, idle connection exclusion, historical HLC reads
+and checkpoints.
 It does not simulate networking, persistence, leases or crash recovery.
 Use native tests for those contracts and to compare model behavior with Mako.
 A continuation regression initially failed because a read-only transaction
@@ -427,9 +429,9 @@ the parent directory for preserved inputs and per-case SQL traces; model mode
 uses the system temporary directory when it is unset. Memory/temp-only cases
 still need no fixture files or directories.
 
-The provider continues to reject reader/connection exclusion and checkpoints.
-Rollback-journal fixtures that need exclusion fail during import; the loader
-does not change their policy to WAL. Corrupt files, WITHOUT ROWID imports and
+The [reader exclusion update](model-readers.md) enables rollback-journal
+fixture imports and preserves their journal mode. Idle connection exclusion
+and checkpoints remain unsupported. Corrupt files, WITHOUT ROWID imports and
 other unavailable import contracts remain framework errors. Turso MVCC and
 SQLite file cross-checks remain unavailable. These limitations do not waive
 the corresponding SQLite compatibility requirements.
