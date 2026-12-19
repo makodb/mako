@@ -2,24 +2,24 @@
 
 The [symbol inventory](c-api-symbols.tsv) compares pinned SQLite 3.50.4 with
 production RocksDB and Masstree libraries from the
-[aggregate count checkpoint](aggregate-count.md). Patch 0174 adds one function.
+[statement explain checkpoint](stmt-explain.md). Patch 0175 adds one function.
 
 | Surface | Functions | Globals |
 | --- | ---: | ---: |
 | SQLite header | 292 | 3 |
 | Pinned SQLite shared library | 278 | 3 |
-| Turso C header | 174 | 0 |
-| Each Mako shared library | 174 | 1 |
+| Turso C header | 175 | 0 |
+| Each Mako shared library | 175 | 1 |
 
-Both engines export the same set. All 174 functions are in the reference
-library. **104 reference functions and three globals are missing.** The one
+Both engines export the same set. All 175 functions are in the reference
+library. **103 reference functions and three globals are missing.** The one
 extra global is the private `sqlite3_search_count`. The previously recorded
 seven aborting macro stubs for backup and image transfer have been replaced.
 The scan detects no remaining uses of that macro. It cannot establish that
 every path through a function works.
 
 Patch 0170 resolves the 36 differences that Clang previously found after
-expanding typedefs. All 174 shared declarations now match on the tested
+expanding typedefs. All 175 shared declarations now match on the tested
 target. The [header checks](header-types.md) cover C11 and C++17 function
 pointers and all 77 extended result codes.
 
@@ -33,8 +33,8 @@ python3 scripts/sql/inventory_capi.py \
   --sqlite-library /build/sqlite-oracle/libsqlite3.so \
   --frontend-header build_sql/turso/bindings/c/include/sqlite3.h \
   --frontend-source build_sql/turso/bindings/c/src/lib.rs \
-  --library rocksdb=/build/artifacts/sql-aggregate-count-rocksdb-01/libmako_sql_capi.so \
-  --library masstree=/build/artifacts/sql-aggregate-count-masstree-01/libmako_sql_capi.so \
+  --library rocksdb=/build/artifacts/sql-stmt-explain-rocksdb-01/libmako_sql_capi.so \
+  --library masstree=/build/artifacts/sql-stmt-explain-masstree-01/libmako_sql_capi.so \
   --output /build/new-capi-inventory
 ```
 
@@ -44,8 +44,8 @@ It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
-`/build/artifacts/sql-aggregate-count-inventory-01/inventory.json`.
-The [aggregate count manifest](aggregate-count-logs.sha256) identifies these builds
+`/build/artifacts/sql-stmt-explain-inventory-01/inventory.json`.
+The [statement explain manifest](stmt-explain-logs.sha256) identifies these builds
 and the audit. The [transaction state manifest](catalog-transaction-state-logs.sha256)
 retains the previous checkpoint. The [database image manifest](deserialization-logs.sha256)
 retains the earlier builds, audits and native utility tests. The

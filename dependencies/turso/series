@@ -173,3 +173,4 @@
 0172-own-client-data-through-connection-close.patch
 0173-carry-utf16-callback-diagnostics.patch
 0174-count-aggregate-and-window-callbacks.patch
+0175-switch-prepared-statement-explain-modes.patch

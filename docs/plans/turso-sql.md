@@ -394,9 +394,13 @@ passed 160 cases and each native engine passed 46.
 [Aggregate callback counts](../testing/turso-sql/aggregate-count.md)
 in patch 0174 include window inverse calls and cleanup after errors.
 The installed model passed 52 cases and each native engine passed 28.
-Both libraries now export 174 shared functions. The C inventory lacks
-104 functions and three public globals. The wider corpus and recovery
-checks remain open.
+[Prepared statement mode changes](../testing/turso-sql/stmt-explain.md)
+in patch 0175 preserve bindings and the original SQL when switching
+between execution, EXPLAIN and EXPLAIN QUERY PLAN. The model matched
+117 cases and each engine matched 14, with eight additional schema and
+transaction checks on each provider. Both libraries export 175 shared
+functions. The C inventory lacks 103 functions and three public globals.
+The wider corpus and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

@@ -1028,6 +1028,23 @@
     "void": true
   },
   {
+    "name": "stmt-explain",
+    "file": "sqlite3_stmt_explain_tests.c",
+    "modes": {
+      "select": 17,
+      "explain": 17,
+      "plan": 17,
+      "update": 17,
+      "explained-update": 17,
+      "planned-update": 17,
+      "schema": 17,
+      "returning": 17
+    },
+    "guard": "STMT_EXPLAIN_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "explain-metadata",
     "file": "sqlite3_explain_metadata_tests.c",
     "modes": {

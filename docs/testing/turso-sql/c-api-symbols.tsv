@@ -213,7 +213,7 @@
 "sqlite3_status64"	"function"	""	"missing_frontend_declaration"	"0"	"int (int, sqlite3_int64 *, sqlite3_int64 *, int)"	""	"function"	""	""
 "sqlite3_step"	"function"	"function"	"same"	"0"	"int (sqlite3_stmt *)"	"int (sqlite3_stmt *)"	"function"	"function"	"function"
 "sqlite3_stmt_busy"	"function"	"function"	"same"	"0"	"int (sqlite3_stmt *)"	"int (sqlite3_stmt *)"	"function"	"function"	"function"
-"sqlite3_stmt_explain"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3_stmt *, int)"	""	"function"	""	""
+"sqlite3_stmt_explain"	"function"	"function"	"same"	"0"	"int (sqlite3_stmt *, int)"	"int (sqlite3_stmt *, int)"	"function"	"function"	"function"
 "sqlite3_stmt_isexplain"	"function"	"function"	"same"	"0"	"int (sqlite3_stmt *)"	"int (sqlite3_stmt *)"	"function"	"function"	"function"
 "sqlite3_stmt_readonly"	"function"	"function"	"same"	"0"	"int (sqlite3_stmt *)"	"int (sqlite3_stmt *)"	"function"	"function"	"function"
 "sqlite3_stmt_scanstatus"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3_stmt *, int, int, void *)"	""	""	""	""
