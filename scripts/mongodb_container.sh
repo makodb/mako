@@ -9,6 +9,11 @@ cargo_cache=${MAKO_MONGODB_CARGO_HOME:-$checkout/.cargo-docker}
 common_git=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)
 mkdir -p "$target" "$cargo_cache"
 mounts=(-v "$checkout:$checkout" -v "$target:/mako-target" -v "$cargo_cache:/mako-cargo")
+if [ -n "${MAKO_MONGODB_FAST_TARGET_DIR:-}" ]; then
+  mkdir -p "$MAKO_MONGODB_FAST_TARGET_DIR"
+  fast_target=$(cd "$MAKO_MONGODB_FAST_TARGET_DIR" && pwd -P)
+  mounts+=(-v "$fast_target:/mako-fast" -e MAKO_MONGODB_FAST_TARGET_DIR=/mako-fast)
+fi
 case "$common_git" in
   "$checkout"/*) ;;
   *) mounts+=(-v "$common_git:$common_git:ro") ;;

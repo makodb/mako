@@ -19,6 +19,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | capture NAME..
 
 Run through scripts/mongodb_container.sh. Use focused mode while editing;
 reserve full mode for compatibility milestones.
+Set MAKO_MONGODB_FAST_TARGET_DIR on the wrapper to keep incremental library
+tests in a separate local Cargo cache without debug symbols.
 EOF
 }
 
@@ -76,6 +78,12 @@ if [ "$mode" = focused ] || [ "$mode" = replay ]; then
   # A misspelled filter must not produce a successful zero-test run.
   output=$(mktemp)
   trap 'rm -f "$output"' EXIT
+  if [ -n "${MAKO_MONGODB_FAST_TARGET_DIR:-}" ]; then
+    # Keep tools, traces, the server and the full suite in the primary
+    # target. The capture helper also invokes this branch for replay.
+    export CARGO_TARGET_DIR="$MAKO_MONGODB_FAST_TARGET_DIR"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=1
+  fi
   cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "${filters[@]}" | tee "$output"
   if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$output"; then
     echo "No MongoDB library tests ran for: ${filters[*]}" >&2

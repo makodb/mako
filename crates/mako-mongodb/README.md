@@ -147,6 +147,21 @@ in process. They need neither a Mako cluster nor a running MongoDB reference
 server. Real-storage variants still exercise local STO/RocksDB.
 Reuse the same target directory to avoid rebuilding dependencies.
 
+If the main Cargo directory is on network storage, set
+`MAKO_MONGODB_FAST_TARGET_DIR` to a separate writable directory on local
+storage. For example, run the following from the checkout.
+
+```sh
+MAKO_MONGODB_FAST_TARGET_DIR="$HOME/.cache/mako-mongodb-fast" \
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused window_statistics_reference
+```
+
+The first run builds a separate incremental library test cache. Subsequent
+`focused`, `replay` and `capture` invocations using this setting can reuse it.
+These builds omit debug symbols and retain debug assertions. The primary
+target still holds captured traces, drivers and the reference server.
+`native`, `compare`, `smoke` and `full` use the regular Cargo settings.
+
 For aggregation suites, `capture NAME...` calls `capture` from each
 `tests/mongodb/NAME_cases.py` twice on a disposable reference server.
 It checks the pinned server version and rejects empty or changing results.

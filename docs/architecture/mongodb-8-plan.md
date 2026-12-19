@@ -754,6 +754,23 @@ accounting and spill remain open. The stage still needs covariance,
 integration, derivatives and ranked selection. The full run pinned to
 `5133b2329` predates these changes.
 
+## Local incremental library tests
+
+The container wrapper accepts `MAKO_MONGODB_FAST_TARGET_DIR` for a disposable
+writable local Cargo target shared by `focused`, `replay` and the replay
+step of `capture`. These builds keep debug assertions and drop debug symbols.
+Reference tools, saved traces and server builds keep their original paths.
+The setting is optional and has no effect on native or live build profiles.
+
+In this worktree a fresh local test target took 48.52 seconds to build
+and run both window statistics replays. A warm run took 2.69 seconds.
+A revision change triggered a 34.37-second rebuild and test. Two fresh
+MongoDB captures plus one in-memory replay of all 270 cases took 5.06
+seconds with a warm cache. Both the unmatched filter and missing fixture
+checks still failed as intended. These timings depend on the filesystem,
+host and build state. Allow space for incremental artifacts, which grew
+to about 1.5 GiB here.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
