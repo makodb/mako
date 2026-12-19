@@ -2,11 +2,11 @@
 use crate::{
     administrative::Request,
     ddl_request::{missing, unknown, wrong_type},
-    error::{Error, Result},
+    error::Result,
     request_fields::Fields,
     request_metadata,
 };
-use bson::{doc, spec::BinarySubtype, Bson, Document};
+use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 
 pub(crate) fn help(name: &str) -> &'static str {
@@ -109,31 +109,7 @@ pub(crate) fn execute(
 ) -> Result<Document> {
     let request = Request::parse(command, raw, name, sequences)?;
     options(&request.fields, name)?;
-    let target = request.fields.0[0].value.as_ref();
-    let collection = match target {
-        Bson::String(name) | Bson::Symbol(name) => name,
-        Bson::Binary(b) if b.subtype == BinarySubtype::Uuid => {
-            return Err(Error::bad_value(
-                "Collection name must be provided. UUID is not valid in this context",
-            ))
-        }
-        value => {
-            return Err(Error::new(
-                14,
-                "TypeMismatch",
-                format!(
-                    "collection name has invalid type {}",
-                    crate::command::bson_type_name(value)
-                ),
-            ))
-        }
-    };
-    let database = request
-        .metadata
-        .command
-        .get_str("$db")
-        .map_err(|_| missing("$db"))?;
-    crate::collection_stats::validate_namespace(database, collection)?;
+    request.collection()?;
     if request.help_requested()? {
         return Ok(doc! {"help":format!("help for: {name} {}",help(name)),"ok":1.0});
     }

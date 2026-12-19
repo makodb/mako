@@ -1,12 +1,13 @@
 //! Shared envelope for administrative commands outside Stable API v1.
 //! Command-specific field parsing runs before help and authorization.
 use crate::{
+    ddl_request::missing,
     error::{Error, Result},
     read_metadata,
     request_fields::Fields,
     request_metadata,
 };
-use bson::Document;
+use bson::{spec::BinarySubtype, Bson, Document};
 use std::time::Instant;
 
 pub(crate) struct Request<'a> {
@@ -53,6 +54,35 @@ impl<'a> Request<'a> {
             metadata,
             name,
         })
+    }
+
+    pub fn collection(&self) -> Result<(&str, &str)> {
+        let target = self.fields.0[0].value.as_ref();
+        let collection = match target {
+            Bson::String(name) | Bson::Symbol(name) => name,
+            Bson::Binary(b) if b.subtype == BinarySubtype::Uuid => {
+                return Err(Error::bad_value(
+                    "Collection name must be provided. UUID is not valid in this context",
+                ))
+            }
+            value => {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    format!(
+                        "collection name has invalid type {}",
+                        crate::command::bson_type_name(value)
+                    ),
+                ))
+            }
+        };
+        let database = self
+            .metadata
+            .command
+            .get_str("$db")
+            .map_err(|_| missing("$db"))?;
+        crate::collection_stats::validate_namespace(database, collection)?;
+        Ok((database, collection))
     }
 
     pub fn help_requested(&self) -> Result<bool> {

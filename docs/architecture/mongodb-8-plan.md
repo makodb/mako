@@ -1400,6 +1400,26 @@ See [replica status](https://www.mongodb.com/docs/v8.0/reference/command/replSet
 [sharding status](https://www.mongodb.com/docs/v8.0/reference/command/shardingState/) and
 [oplog notes](https://www.mongodb.com/docs/v8.0/reference/command/appendOplogNote/).
 
+## Standalone index commit quorum
+
+The [setIndexCommitQuorum](https://www.mongodb.com/docs/v8.0/reference/command/setIndexCommitQuorum/) command now parses the
+namespace, quorum and ordered index names before checking command options.
+A catalog snapshot distinguishes missing collections, views and collections
+without a quorum-controlled build. The parser shares quorum validation with
+[createIndexes](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/). Doubles truncate and Decimal128
+ties round to even before checking the allowed range. For repeated options,
+type errors precede duplicate detection, which precedes range and array
+element checks. The typed command reads the OP_MSG body independently of
+additional document sequences.
+
+The 726 checks include 54 raw wire requests. They passed on both the memory
+and durable test backends and strict Clippy passed. Executable
+`9d72fb095d7306ec7dee7c83caf80fd1904e32ba73cd8acd5d960311895579d7`
+passed 9,403 comparisons across 14 live suites plus ordinary and Stable API
+PyMongo and Node.js smoke tests and a restart. The inventory tracks 79
+partial and 81 pending commands. Changes to active replicated builds,
+elections, authorization, deadline and malformed BSON audits remain open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -725,6 +725,15 @@ impl Context {
             return crate::search_index::execute(command, raw, has_document_sequences, name)
                 .unwrap_or_else(|error| error.response());
         }
+        if name == "setIndexCommitQuorum" {
+            return crate::commit_quorum::execute(
+                &self.engine.store,
+                &mut self.worker,
+                command,
+                raw,
+            )
+            .unwrap_or_else(|error| error.response());
+        }
         if crate::operation_command::handles(name) {
             return crate::operation_command::execute(
                 command,

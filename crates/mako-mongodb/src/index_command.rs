@@ -125,22 +125,9 @@ impl Create {
                 (Some("indexes"), _) => {
                     return Err(wrong_type("createIndexes.indexes", value, "array"))
                 }
-                (
-                    Some("commitQuorum"),
-                    Bson::Null
-                    | Bson::Undefined
-                    | Bson::String(_)
-                    | Bson::Int32(_)
-                    | Bson::Int64(_)
-                    | Bson::Double(_)
-                    | Bson::Decimal128(_),
-                ) => (),
-                (Some("commitQuorum"), _) => {
-                    return Err(wrong_types(
-                        "createIndexes.commitQuorum",
-                        value,
-                        "double, string, long, int, decimal",
-                    ))
+                (Some("commitQuorum"), Bson::Null | Bson::Undefined) => (),
+                (Some("commitQuorum"), value) => {
+                    crate::commit_quorum::Quorum::parse(value, true)?.validate()?
                 }
                 (
                     Some("ignoreUnknownIndexOptions"),

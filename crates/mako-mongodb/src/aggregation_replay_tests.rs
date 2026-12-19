@@ -51,6 +51,7 @@ const REPLICA_COMMANDS: &str = include_str!("../tests/fixtures/replica_commands.
 const ROUTER_COMMANDS: &str = include_str!("../tests/fixtures/router_commands.hex");
 const DEPLOYMENT_WIRE: &str = include_str!("../tests/fixtures/deployment_wire.hex");
 const SHARDING_COMMANDS: &str = include_str!("../tests/fixtures/sharding_commands.hex");
+const COMMIT_QUORUM: &str = include_str!("../tests/fixtures/commit_quorum.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -452,6 +453,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn commit_quorum_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COMMIT_QUORUM, 726));
+}
+
+#[test]
+fn commit_quorum_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), COMMIT_QUORUM, 726);
     });
 }
 

@@ -58,6 +58,7 @@ from replica_commands_cases import replica_commands_cases
 from router_commands_cases import router_commands_cases
 from deployment_wire_cases import deployment_wire_cases
 from sharding_commands_cases import sharding_commands_cases
+from commit_quorum_cases import commit_quorum_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -141,6 +142,7 @@ SUITES = {suite.__name__: suite for suite in (
     router_commands_cases,
     deployment_wire_cases,
     sharding_commands_cases,
+    commit_quorum_cases,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,
     shared_concern_order, concern_provenance, ddl_write_concerns, ddl_concern_phases,

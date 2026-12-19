@@ -20,6 +20,7 @@ mod collection_validator;
 pub mod command;
 mod command_catalog;
 mod command_listing;
+mod commit_quorum;
 mod compare;
 mod compression;
 mod connection_diagnostic;
