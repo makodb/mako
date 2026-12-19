@@ -37,6 +37,7 @@ pub(crate) fn target(command: &Document) -> Result<Target> {
 }
 
 pub(crate) struct Request<'a> {
+    ordering: crate::collation::Collation,
     collation: Option<&'a Document>,
     query: Query,
     hint: Hint,
@@ -62,6 +63,7 @@ fn object<'a>(
 
 impl<'a> Request<'a> {
     pub fn parse(command: &'a Document, context: &crate::expression::Context) -> Result<Self> {
+        let mut ordering = crate::collation::Collation::default();
         let mut query = Document::new();
         let mut skip = 0;
         let mut limit = None;
@@ -124,7 +126,7 @@ impl<'a> Request<'a> {
                 Some("hint") => hint = Hint::parse(Some(value))?,
                 Some("collation") => {
                     if let Some(spec) = object(value, field)?.filter(|spec| !spec.is_empty()) {
-                        crate::collation::binary(spec)?;
+                        ordering = crate::collation::Collation::parse(spec)?;
                     }
                 }
                 Some("$queryOptions") => {
@@ -150,6 +152,7 @@ impl<'a> Request<'a> {
             }
         }
         hint.natural_direction()?;
+        let _collation = ordering.enter();
         let mut query = Query::parse_with_context(&query, context, false)?;
         if query.uses_expression() && !hint.secondary() {
             let bounded =
@@ -157,6 +160,7 @@ impl<'a> Request<'a> {
             query.prepare_expression_constants(bounded);
         }
         Ok(Self {
+            ordering,
             collation: command
                 .get_document("collation")
                 .ok()
@@ -175,6 +179,7 @@ impl<'a> Request<'a> {
         database: &str,
         collection: Option<&str>,
     ) -> Result<u64> {
+        let _collation = self.ordering.enter();
         let Some(collection) = collection else {
             if self.query.text().is_some() && self.hint.explicit() {
                 return Err(Error::bad_value("text and hint not allowed in same query"));

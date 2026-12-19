@@ -490,7 +490,7 @@ pub(super) fn digest(value: &Value) -> Result<u64> {
             }
             Data::Scalar(value) => {
                 0u8.hash(&mut hash);
-                crate::ordered_key::encode(value)?.hash(&mut hash);
+                crate::collation::key(value)?.hash(&mut hash);
             }
             Data::Array(values) => {
                 1u8.hash(&mut hash);

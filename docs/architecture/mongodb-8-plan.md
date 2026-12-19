@@ -2213,6 +2213,49 @@ Staged tree `dbc3c1080` passed formatting, strict Clippy and 700 native tests.
 Binary `be21363e` passed 27,255 live comparisons in 25 suites, four driver
 smoke scenarios with restart and 625 security and scripting checks.
 
+## Explicit locale-sensitive reads
+
+The [8.0 collation options](https://www.mongodb.com/docs/v8.0/reference/collation/) and
+[locale defaults](https://www.mongodb.com/docs/v8.0/reference/collation-locales-defaults/) govern comparison of
+strings, including strings in arrays and nested documents. BSON field names
+remain bytewise. The standalone reference reports version 57.1. The build
+wrapper caches [ICU 57.1](https://github.com/unicode-org/icu/releases/tag/release-57-1) after checking
+the [source archive checksum](https://sourceforge.net/projects/icu/files/ICU4C/57.1/icu4c-57_1-src.tgz/download).
+A separate Rust crate owns the versioned C handles and checks lengths.
+Locale options become immutable before sharing with another worker.
+An operation scope restores the previous comparator on success or error.
+Cursor continuations reinstall the original collation, including when
+another request with different options was served between batches.
+
+The query layer skips incompatible binary bounds and preordered sort plans.
+A hinted scan can still fetch and check documents. Grouping, set equality,
+membership and distinct keys use the same collation as scalar comparison.
+A wire test compares the exact BSON strings produced by `$meta: "sortKey"`,
+including ICU comparison bytes outside UTF-8. The first representative of
+an equality class retains its spelling in the tested grouping and distinct
+cases. The driver test exercises both strict and ordinary reads.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| collation_options | 1,016 | `e06c6b59d53daffc8c8aa5067d99c4a475999d28f321c48d45d2bfc4eff4ba5d` |
+| collation_reads | 999 | `d99e97ee991cf53f1c9c33406a9789c03b495bcabfd3f4a7af1ca51306f564a1` |
+| collation_commands | 964 | `261b0d108d70826e555333733dcd0705a2f911404753048f80d356a84296788b` |
+| collation_raw | 126 | `ca0dcbcfebdc09e06ac566486c33d78fb7fd0d6a5de8461c7e21cd89866ed80e` |
+
+All 83 traces contain 68,373 cases. The incremental binary `40b2fd10`
+passed 3,105 new and 1,470 existing live comparisons, the Node collation
+suite and four driver smoke scenarios with restart. Tests still need to
+cover additional locale variants, mixed index eligibility, nested streams,
+comparison memory budgets, caching, diagnostic plans, write options and
+collection, index and view defaults. Stock ICU resolves Afrikaans to its root
+rules. Mako accepts the locale identifier supplied by the reference, but
+language-specific ordering there needs further review.
+
+Staged tree `0aff019c5` passed 712 native tests, formatting, strict Clippy,
+30,372 live comparisons across 23 suites, four PyMongo and Node smoke
+scenarios with durable restart, and 625 security and scripting checks
+including TLS and X.509. Full compatibility remains open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

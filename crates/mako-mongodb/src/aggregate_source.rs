@@ -612,7 +612,7 @@ impl Pipeline {
             } else {
                 sort.key(&row)?
             };
-            let row = self.source_metadata.sorted(row, &key);
+            let row = self.source_metadata.sorted(row, &key)?;
             let row = if matches!(self.source_batch, SourceBatch::Empty { .. }) {
                 Value::object(Vec::new())
             } else if let Some(projection) = &self.source_projection {

@@ -54,7 +54,8 @@ impl Query {
         &self,
         index: &Index,
     ) -> Result<Option<Vec<Assignment>>> {
-        if index.wildcard.is_some()
+        if !crate::collation::matches_index(&index.spec)
+            || index.wildcard.is_some()
             || crate::geo::index::geographic(&index.spec)
             || crate::text_search::catalog::is_text(&index.spec)
             || !self.permits_partial_index(&index.spec)?

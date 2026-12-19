@@ -166,6 +166,7 @@ impl Context {
             SnapshotWriter::bulk_write()?.finish()?
         };
         let mut cursor = Cursor {
+            collation: crate::collation::current(),
             diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: "admin".into(),
             collection: "$cmd.bulkWrite".into(),

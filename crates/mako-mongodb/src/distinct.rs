@@ -74,6 +74,7 @@ pub(crate) fn help_requested(command: &Document) -> Result<bool> {
 }
 
 pub(crate) struct Request<'a> {
+    ordering: crate::collation::Collation,
     key: &'a [u8],
     path: Vec<bson::FieldName>,
     query: Query,
@@ -230,8 +231,9 @@ impl<'a> Request<'a> {
                     }
                 }
             }
-            crate::collation::binary(spec)?;
         }
+        let ordering = crate::collation::Collation::for_read(collation)?;
+        let _collation = ordering.enter();
         let empty = Document::new();
         let query_doc = query.unwrap_or(&empty);
         let mut query = Query::parse_with_context(query_doc, context, false)?;
@@ -246,6 +248,7 @@ impl<'a> Request<'a> {
             query.prepare_expression_constants(bounded);
         }
         Ok(Self {
+            ordering,
             key,
             path,
             query,

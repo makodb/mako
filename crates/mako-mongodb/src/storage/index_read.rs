@@ -283,6 +283,7 @@ impl DocumentTransaction<'_> {
         let mut indexes = Vec::new();
         for entry in metadata.indexes {
             if entry.build.is_some()
+                || !crate::collation::matches_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
                 || crate::wildcard::is_wildcard(&entry.spec)
@@ -328,6 +329,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             crate::session_cache::check_interrupt()?;
             if entry.build.is_some()
+                || !crate::collation::matches_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
@@ -385,6 +387,7 @@ impl DocumentTransaction<'_> {
         let mut candidates = 0;
         for entry in metadata.indexes {
             if entry.build.is_some()
+                || !crate::collation::matches_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)

@@ -12,6 +12,7 @@ impl Request<'_> {
         command: &Document,
         context: &crate::expression::Context,
     ) -> Result<Vec<Bson>> {
+        self.ordering.validate_view()?;
         let (source, mut stages) = tx.resolve_view(database, view)?;
         if let Ok(query) = command.get_document("query") {
             if !query.is_empty() {

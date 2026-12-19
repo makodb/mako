@@ -623,7 +623,8 @@ pub(crate) fn index_order(
     sort: &Sort,
     plan: &crate::secondary_bounds::Plan,
 ) -> Result<Option<bool>> {
-    if crate::geo::index::geographic(&index.spec)
+    if !crate::collation::matches_index(&index.spec)
+        || crate::geo::index::geographic(&index.spec)
         || crate::text_search::catalog::is_text(&index.spec)
     {
         return Ok(None);

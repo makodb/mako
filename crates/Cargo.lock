@@ -748,6 +748,7 @@ dependencies = [
  "bson",
  "crc32c",
  "mako-mongodb-calendar",
+ "mako-mongodb-collation",
  "mako-mongodb-compression",
  "mako-mongodb-decimal",
  "md-5",
@@ -776,6 +777,13 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "sha2",
+]
+
+[[package]]
+name = "mako-mongodb-collation"
+version = "0.1.0"
+dependencies = [
+ "pkg-config",
 ]
 
 [[package]]

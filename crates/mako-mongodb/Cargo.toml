@@ -16,6 +16,7 @@ base64 = "=0.22.1"
 bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }
 crc32c = "0.6"
 mako-mongodb-calendar = { path = "../mako-mongodb-calendar" }
+mako-mongodb-collation = { path = "../mako-mongodb-collation" }
 mako-mongodb-compression = { path = "../mako-mongodb-compression" }
 mako-mongodb-decimal = { path = "../mako-mongodb-decimal" }
 md-5 = "0.10"

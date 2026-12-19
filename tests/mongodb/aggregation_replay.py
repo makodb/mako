@@ -129,8 +129,9 @@ def capture_commands(address, client, database, cases, normalize=None, *, send=N
     return records
 
 
-def capture_wire(address, cases):
+def capture_wire(address, cases, *, raw=False):
     """Retain an OP_MSG frame byte-for-byte. Check the reply and a following ping."""
+    from bson.raw_bson import RawBSONDocument
     from transaction_generic_wire_cases import exchange
 
     records = []
@@ -143,8 +144,9 @@ def capture_wire(address, cases):
         expected = {}
         if responses:
             reply, = responses
+            data = bytes.fromhex(reply["reply"])
             expected = {"responseTo": reply["response_to"], "flags": reply["flags"],
-                        "body": BSON(bytes.fromhex(reply["reply"])).decode()}
+                        "body": RawBSONDocument(data) if raw else BSON(data).decode()}
         records.append({"case": name, "setup": [], "frame": encoded, "expected": expected})
     return records
 

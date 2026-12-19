@@ -1,4 +1,4 @@
-//! BSON comparison with simple binary collation. Predicate type bracketing is
+//! BSON comparison with operation collation. Predicate type bracketing is
 //! applied by the query matcher; nested objects use the complete BSON ordering.
 use crate::error::{Error, Result};
 use crate::key::compare_numbers;
@@ -45,9 +45,10 @@ pub(crate) fn compare(left: &Bson, right: &Bson) -> Result<Ordering> {
         return compare_numbers(left, right);
     }
     if rank(left) == 15 {
-        return Ok(crate::legacy_value::text(left)
-            .unwrap()
-            .cmp(crate::legacy_value::text(right).unwrap()));
+        return crate::collation::compare(
+            crate::legacy_value::text(left).unwrap(),
+            crate::legacy_value::text(right).unwrap(),
+        );
     }
     if matches!(left, Bson::RawLegacy(_)) || matches!(right, Bson::RawLegacy(_)) {
         return Ok(match rank(left) {

@@ -448,6 +448,9 @@ impl Query {
     }
 
     pub fn point_id(&self) -> Option<&Bson> {
+        if !crate::collation::simple() {
+            return None;
+        }
         let mut root = &self.root;
         while let Expression::And(expressions) = root {
             if expressions.len() != 1 {

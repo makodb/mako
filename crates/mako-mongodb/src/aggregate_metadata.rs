@@ -101,7 +101,7 @@ impl Metadata {
                 .into_iter()
                 .map(Value::from_bson)
                 .collect::<Result<Vec<_>>>()?;
-            Ok(self.sorted(row, &key))
+            self.sorted(row, &key)
         } else {
             Ok(row)
         }
@@ -112,20 +112,24 @@ impl Metadata {
             return Ok(row);
         }
         let key = sort.key(&row)?;
-        Ok(self.sorted(row, &key))
+        self.sorted(row, &key)
     }
 
-    pub(super) fn sorted(&self, row: Value, key: &[Value]) -> Value {
+    pub(super) fn sorted(&self, row: Value, key: &[Value]) -> Result<Value> {
         if !self.sort_key {
-            return row;
+            return Ok(row);
         }
         let key = key
             .iter()
             .map(|value| match value.data() {
-                Data::Scalar(Bson::Undefined) => Value::null(),
-                _ => value.clone(),
+                Data::Scalar(Bson::Undefined) => Ok(Value::null()),
+                _ if !crate::collation::simple() => {
+                    let item = value.materialize(crate::expression::MAX_RESULT_BYTES)?;
+                    Value::from_bson(crate::collation::comparison_value(&item)?)
+                }
+                _ => Ok(value.clone()),
             })
-            .collect();
-        row.with_sort_key(Value::array(key))
+            .collect::<Result<_>>()?;
+        Ok(row.with_sort_key(Value::array(key)))
     }
 }

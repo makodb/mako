@@ -80,11 +80,9 @@ pub(super) fn normalize_in(
     for condition in conditions {
         match &condition {
             Condition::Compare(Comparison::Eq, value) => {
-                // Index ordering uses the same binary-collation equality as
-                // membership: numeric widths and string/symbol aliases share
-                // a key. Keep the first value when equal operands coalesce.
+                // Keep the first value when equivalent operands coalesce.
                 equalities
-                    .entry(crate::ordered_key::encode(value)?)
+                    .entry(crate::collation::key(value)?)
                     .or_insert(condition);
             }
             _ => regexes.push(condition),

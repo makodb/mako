@@ -121,7 +121,7 @@ impl Secondary {
             .map(|_| query.secondary_residual(&bounds))
             .transpose()?;
         let mut sort_components = None;
-        if !ordered {
+        if !ordered && crate::collation::matches_index(&index.spec) {
             if let (Some(sort), Some(paths)) = (sort, index.paths.as_ref()) {
                 let mut residual = query.secondary_residual(&bounds)?;
                 residual.optimize()?;

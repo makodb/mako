@@ -211,6 +211,8 @@ impl Sort {
                 }
             } else if matches!(item, Bson::Undefined) {
                 *item = Bson::Null;
+            } else if !crate::collation::simple() {
+                *item = crate::collation::comparison_value(item)?;
             }
         }
         crate::expression_value::Value::from_bson(Bson::Array(key))

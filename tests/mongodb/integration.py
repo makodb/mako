@@ -348,6 +348,10 @@ from record_ids_cases import record_ids_cases
 from competing_sorts_cases import competing_sorts_cases
 from find_metadata_cases import find_metadata_cases
 from aggregate_metadata_cases import aggregate_metadata_cases
+from collation_options_cases import collation_options_cases
+from collation_reads_cases import collation_reads_cases
+from collation_commands_cases import collation_commands_cases
+from collation_raw_cases import collation_raw_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1220,6 +1224,10 @@ def main():
                     competing_sorts_checks = competing_sorts_cases(addresses, client)
                     find_metadata_checks = find_metadata_cases(addresses, client)
                     aggregate_metadata_checks = aggregate_metadata_cases(addresses, client)
+                    collation_options_checks = collation_options_cases(addresses, client)
+                    collation_reads_checks = collation_reads_cases(addresses, client)
+                    collation_commands_checks = collation_commands_cases(addresses, client)
+                    collation_raw_checks = collation_raw_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2260,6 +2268,10 @@ def main():
                               "python_competing_sorts_cases": competing_sorts_checks,
                               "python_find_metadata_cases": find_metadata_checks,
                               "python_aggregate_metadata_cases": aggregate_metadata_checks,
+                              "python_collation_options_cases": collation_options_checks,
+                              "python_collation_reads_cases": collation_reads_checks,
+                              "python_collation_commands_cases": collation_commands_checks,
+                              "python_collation_raw_cases": collation_raw_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

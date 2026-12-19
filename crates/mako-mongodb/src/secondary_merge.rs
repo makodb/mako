@@ -42,6 +42,9 @@ pub(crate) struct Merge {
 
 impl Merge {
     pub fn plan(index: &Index, plan: &Plan, sort: &Sort) -> Option<Self> {
+        if !crate::collation::matches_index(&index.spec) {
+            return None;
+        }
         let paths = index.paths.as_ref()?;
         let prefix = plan
             .components

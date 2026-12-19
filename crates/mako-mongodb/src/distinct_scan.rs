@@ -19,6 +19,7 @@ impl Request<'_> {
         database: &str,
         collection: Option<&str>,
     ) -> Result<Vec<Bson>> {
+        let _collation = self.ordering.enter();
         let mut values = Values::default();
         if let Some(collection) = collection {
             self.scan(tx, database, collection, &mut values)

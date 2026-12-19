@@ -486,11 +486,14 @@ and exact syntax and stack diagnostics remain open.
   only after hint resolution fails. The complete normalization, validation-order
   and diagnostic resource audits remain open.
 
-- Explicit simple binary collation in `find` and `aggregate`, including empty
-  specifications, cursor continuation and strict Stable API reads. Find rejects
-  explicit null; aggregation treats it as omitted. Validation follows request
-  field order before query or pipeline parsing. Locale-sensitive collations and
-  exact collation error messages remain unfinished.
+- `find`, `aggregate`, `count` and `distinct` accept explicit locale
+  collations. The container builds and caches pinned ICU 57.1 alongside PCRE2.
+  Cursor continuations retain the original collation, even on a different
+  worker. A query with a different ordering from a hinted index can scan
+  and filter the entries. Tests cover predicate equality, range filters,
+  grouping, sorting, set membership, strict API reads and raw sort keys.
+  Field names still compare bytewise. Locale-specific collection, view and
+  index definitions and several planner optimizations remain open.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
   checksum validation and checksummed replies, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with

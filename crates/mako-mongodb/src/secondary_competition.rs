@@ -38,7 +38,7 @@ impl Competition {
             return Ok(None);
         }
         let mut primary = None;
-        if policy.identifier() {
+        if policy.identifier() && crate::collation::simple() {
             primary = query.identifier_bounds()?;
             if primary.is_some() || sort.sorts_identifier() {
                 if query.identifier_branches()?.is_some() {

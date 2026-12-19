@@ -113,7 +113,9 @@ impl Query {
         index: &crate::secondary_scan::Index,
         count: bool,
     ) -> Result<bool> {
-        if index.wildcard.as_ref().is_some_and(|access| access.broad) {
+        if !crate::collation::matches_index(&index.spec)
+            || index.wildcard.as_ref().is_some_and(|access| access.broad)
+        {
             return Ok(false);
         }
         fn condition_exact(value: &Condition, multikey: bool, count: bool) -> bool {
@@ -242,6 +244,9 @@ impl Query {
         index: &crate::secondary_scan::Index,
         position: usize,
     ) -> Result<FieldBounds> {
+        if !crate::collation::matches_index(&index.spec) {
+            return Ok(FieldBounds::default());
+        }
         if let Some(scan) = &index.wildcard {
             if position == scan.position {
                 return Ok(FieldBounds {

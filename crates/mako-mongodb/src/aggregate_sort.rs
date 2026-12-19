@@ -580,7 +580,8 @@ impl Sorting {
     }
 
     pub fn identifier_direction(&self) -> Option<bool> {
-        (!self.has_metadata && self.pattern.sorts_identifier()).then(|| !self.pattern.fields[0].1)
+        (crate::collation::simple() && !self.has_metadata && self.pattern.sorts_identifier())
+            .then(|| !self.pattern.fields[0].1)
     }
 
     pub fn accept_identifier(&mut self) -> bool {

@@ -22,7 +22,7 @@ pub(crate) struct IdentifierBranches {
 
 impl Query {
     pub fn count_identifier_exact(&self) -> bool {
-        filter_kind(&self.root) == FilterKind::Exact
+        crate::collation::simple() && filter_kind(&self.root) == FilterKind::Exact
     }
 
     /// Bounds already enforce exact identifier terms. Keep the predicates
@@ -63,6 +63,9 @@ impl Query {
         &self,
         split_simple: bool,
     ) -> Result<Option<[IdentifierBranches; 2]>> {
+        if !crate::collation::simple() {
+            return Ok(None);
+        }
         fn flatten<'a>(node: &'a Expression, parts: &mut Vec<&'a Expression>) {
             if let Expression::And(children) = node {
                 for child in children {
@@ -144,6 +147,9 @@ impl Query {
     }
 
     fn identifier_branches_inner(&self, split_simple: bool) -> Result<Option<IdentifierBranches>> {
+        if !crate::collation::simple() {
+            return Ok(None);
+        }
         fn unwrap(value: &Expression) -> &Expression {
             match value {
                 Expression::And(children) | Expression::Or(children) if children.len() == 1 => {
@@ -267,6 +273,9 @@ impl Query {
     }
 
     pub fn identifier_bounds(&self) -> Result<Option<Bounds>> {
+        if !crate::collation::simple() {
+            return Ok(None);
+        }
         expression(&self.root)
     }
 

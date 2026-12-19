@@ -14,7 +14,7 @@ pub(super) struct Values {
 
 impl Values {
     pub fn insert(&mut self, name: impl AsRef<[u8]>, value: &Bson) -> Result<()> {
-        let key = crate::ordered_key::encode(value)?;
+        let key = crate::collation::key(value)?;
         if let std::collections::btree_map::Entry::Vacant(entry) = self.values.entry(key) {
             self.size += crate::codec::value_size(value)? + name.as_ref().len() + 2;
             if self.size >= LIMIT {

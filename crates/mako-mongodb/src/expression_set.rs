@@ -459,7 +459,7 @@ pub(super) fn digest(root: &Value, memo: &mut HashMap<usize, u64>) -> Result<u64
             }
             Data::Scalar(scalar) => {
                 0u8.hash(&mut hash);
-                crate::ordered_key::encode(scalar)?.hash(&mut hash);
+                crate::collation::key(scalar)?.hash(&mut hash);
             }
             Data::Array(values) => {
                 1u8.hash(&mut hash);

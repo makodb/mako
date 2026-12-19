@@ -129,6 +129,7 @@ impl Drop for CursorPin {
 
 struct Cursor {
     diagnostic: crate::cursor_diagnostic::Diagnostic,
+    collation: crate::collation::Collation,
     database: String,
     collection: String,
     api: command::ApiParameters,
@@ -1621,6 +1622,7 @@ impl Context {
             database: database.into(),
             collection: "$cmd.listCollections".into(),
             api: command::ApiParameters::from_validated(command),
+            collation: crate::collation::current(),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             identifier: None,
@@ -1646,6 +1648,7 @@ impl Context {
             database: database.into(),
             collection,
             api: command::ApiParameters::from_validated(command),
+            collation: crate::collation::current(),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             identifier: None,
@@ -2189,9 +2192,7 @@ impl Context {
             }
             crate::write_concern::parse(command)?;
         }
-        if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
-            crate::collation::binary(spec)?;
-        }
+        let _collation = crate::collation::Collation::for_read(collation)?.enter();
         let mut operation_options = None;
         if operation_source {
             let raw_operands = match raw {
@@ -2295,6 +2296,7 @@ impl Context {
                 database: database.into(),
                 collection: "$cmd.aggregate".into(),
                 api: command::ApiParameters::from_validated(command),
+                collation: crate::collation::current(),
                 session: crate::session::Metadata::parse(command)?.id,
                 generation: None,
                 identifier: None,
@@ -2384,6 +2386,7 @@ impl Context {
                 database: database.into(),
                 collection: namespace.into(),
                 api: command::ApiParameters::from_validated(command),
+                collation: crate::collation::current(),
                 session: crate::session::Metadata::parse(command)?.id,
                 generation: None,
                 identifier: None,
@@ -2427,6 +2430,7 @@ impl Context {
             database: database.into(),
             collection: collection.into(),
             api: command::ApiParameters::from_validated(command),
+            collation: crate::collation::current(),
             session: crate::session::Metadata::parse(command)?.id,
             generation: None,
             identifier: None,
@@ -2442,6 +2446,11 @@ impl Context {
         };
         let (batch, more) = self
             .aggregate_page(&mut cursor, batch_size, true, |cursor, tx| {
+                if !crate::collation::simple()
+                    && tx.view_definition(database, collection)?.is_some()
+                {
+                    crate::collation::current().validate_view()?;
+                }
                 let (source, mut expanded) = tx.resolve_view(database, collection)?;
                 let CursorSource::Aggregate {
                     pipeline,
@@ -2622,9 +2631,7 @@ impl Context {
         if let Some(error) = unsupported {
             return Err(error);
         }
-        if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
-            crate::collation::binary(spec)?;
-        }
+        let _collation = crate::collation::Collation::for_read(collation)?.enter();
         crate::operation::set_deadline(deadline);
         crate::session_cache::check_interrupt()?;
         views::validate_find_options(command)?;
@@ -2733,6 +2740,7 @@ impl Context {
                 Ok(tx.view_definition(database, collection)?.is_some())
             })?
         {
+            crate::collation::current().validate_view()?;
             return self.find_view(command);
         }
         // These options are parsed for view conversion. Their ordinary find
@@ -2863,7 +2871,9 @@ impl Context {
                     || geographic.is_some()
                     || bounded_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
-                let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
+                let index_sort = primary
+                    && crate::collation::simple()
+                    && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
                     query.identifier_trials()?
                 } else {
@@ -2945,6 +2955,7 @@ impl Context {
                     database: database.into(),
                     collection: collection.into(),
                     api: command::ApiParameters::from_validated(command),
+                    collation: crate::collation::current(),
                     session: crate::session::Metadata::parse(command)?.id,
                     generation: None,
                     identifier: None,
@@ -3240,6 +3251,7 @@ impl Context {
     }
 
     fn page(&mut self, cursor: &mut Cursor, batch_size: usize) -> Result<(Vec<Document>, bool)> {
+        let _collation = cursor.collation.enter();
         cursor.touched = Instant::now();
         if !cursor.diagnostic.is_new() {
             crate::operation::set_deadline(

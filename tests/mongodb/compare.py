@@ -85,6 +85,11 @@ from record_ids_cases import record_ids_cases
 from competing_sorts_cases import competing_sorts_cases
 from find_metadata_cases import find_metadata_cases
 from aggregate_metadata_cases import aggregate_metadata_cases
+from collation_options_cases import collation_options_cases
+from collation_reads_cases import collation_reads_cases
+from collation_commands_cases import collation_commands_cases
+from collation_raw_cases import collation_raw_cases
+from read_collation_cases import read_collation_parser, read_collation_phases, read_collation_binary
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
 from view_find_options_cases import view_find_options
@@ -136,6 +141,10 @@ def node_tailable(addresses, client):
 
 def node_record_ids(addresses, client):
     return node_driver(addresses, "record_ids_driver.mjs")
+
+
+def node_read_collation(addresses, client):
+    return node_driver(addresses, "read_collation_driver.mjs")
 
 
 def node_javascript(addresses, client):
@@ -221,9 +230,17 @@ SUITES = {suite.__name__: suite for suite in (
     competing_sorts_cases,
     find_metadata_cases,
     aggregate_metadata_cases,
+    collation_options_cases,
+    collation_reads_cases,
+    collation_commands_cases,
+    collation_raw_cases,
     tailable_runtime,
     node_tailable,
     node_record_ids,
+    read_collation_parser,
+    read_collation_phases,
+    read_collation_binary,
+    node_read_collation,
     natural_cases, view_find_options, read_deadline_validation, read_deadline_continuations,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,

@@ -24,6 +24,23 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal(await rows.countDocuments({k: 'é'}, {collation}), 1);
             assert.deepEqual(await rows.find({k: 'a'}).collation({}).toArray(), [{_id: 4, k: 'a'}]);
             assert.deepEqual(await db.collection('missing').aggregate([], {collation}).toArray(), []);
+            const english = {locale: 'en', strength: 1, numericOrdering: true};
+            const insensitive = rows.find({k: 'a'}).collation(english).sort({_id: 1}).batchSize(1);
+            assert.equal((await insensitive.next())._id, 2);
+            assert.deepEqual(await rows.find({k: 'a'}).toArray(), [{_id: 4, k: 'a'}]);
+            assert.equal((await insensitive.next())._id, 4);
+            assert.equal(await insensitive.next(), null);
+            assert.equal(await rows.countDocuments({k: 'e'}, {collation: english}), 2);
+            const distinct = rows.distinct('k', {}, {collation: english});
+            if (strict) {
+                await assert.rejects(distinct, {code: 323});
+            } else {
+                assert.deepEqual(await distinct, ['A', 'a2', 'a10', 'é']);
+            }
+            const numeric = rows.aggregate([{$sort: {k: 1, _id: 1}}], {
+                collation: english, hint: 'candidate', batchSize: 1,
+            });
+            assert.deepEqual((await numeric.toArray()).map(row => row._id), [2, 4, 0, 3, 1, 5]);
             await assert.rejects(rows.find({}).collation({locale: 1}).toArray(), {code: 14});
             await assert.rejects(rows.aggregate([], {collation: {locale: 'simple', strength: 6}}).toArray(), {code: 2});
         } finally {
@@ -32,4 +49,4 @@ for (const address of JSON.parse(process.argv[2])) {
         }
     }
 }
-console.log('Node explicit binary collation, cursor continuation and Stable API passed');
+console.log('Node binary and locale collation, cursor continuation and Stable API passed');

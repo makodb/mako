@@ -355,7 +355,7 @@ impl Cache {
             }
             crate::session_cache::check_interrupt()?;
             value.validate_planned_field()?;
-            let key = crate::ordered_key::encode(&value.materialize(MEMORY_LIMIT)?)?;
+            let key = crate::collation::key(&value.materialize(MEMORY_LIMIT)?)?;
             if !queried.contains(&key) {
                 continue;
             }
@@ -409,7 +409,7 @@ impl Search {
             if key.as_document().is_some_and(crate::query::is_expression) {
                 return Err(Error::bad_value("cannot nest $ under $in"));
             }
-            let encoded = crate::ordered_key::encode(&key)?;
+            let encoded = crate::collation::key(&key)?;
             let bytes = value
                 .memory()
                 .max(value.bytes())

@@ -290,6 +290,7 @@ fn run(
         });
     }
     let mut cursor = Cursor {
+        collation: crate::collation::current(),
         diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
         database: db.into(),
         collection: src.into(),
