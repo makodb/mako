@@ -183,3 +183,4 @@
 0182-resolve-select-diagnostics-in-scope-order.patch
 0183-resolve-collations-when-used.patch
 0184-collect-key-collation-requests.patch
+0185-check-commuted-constraint-collations.patch

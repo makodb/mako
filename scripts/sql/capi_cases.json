@@ -547,6 +547,24 @@
     "void": false
   },
   {
+    "name": "predicate-collation",
+    "file": "sqlite3_predicate_collation_tests.c",
+    "modes": {
+      "plain": 100,
+      "plain_indexed": 100,
+      "decline": 100,
+      "decline_indexed": 100,
+      "register": 100,
+      "register_indexed": 100,
+      "affinity": 26,
+      "affinity_indexed": 26,
+      "rows": 18
+    },
+    "guard": "PREDICATE_COLLATION_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "error-offset",
     "file": "sqlite3_error_offset_tests.c",
     "modes": {

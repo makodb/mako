@@ -455,13 +455,20 @@ The new fixture matched 308 observations on the KV model and both
 engines. The model passed 434 C cases and 513 SQL cases. Each native
 engine passed 62 C cases. All 40 nested callback probes matched.
 
-Next, handle comparison reversal in constraint analysis. Probes 35 and
-36 show five predicates per schema that prepare when SQLite rejects
-them even without a callback. Their matching result expressions must
-continue to succeed. Use probes 28 through 31 for callback order and
-indexed predicates, then repeat probes 12 through 18. Preserve the
-remaining positional error offsets as a separate follow-up. The full
-compatibility and recovery gates remain open.
+[Predicate collation checks](../testing/turso-sql/predicate-collation.md)
+in patch 0185 resolve all 260 differences across 772 preparations.
+All 670 new C observations matched on the KV model and both engines.
+The model passed 443 C cases and 513 SQL cases. Each native engine
+passed 71 C cases.
+
+Next, handle positional ORDER BY and GROUP BY resolution. The draft
+`error-offset/positions` case in `sql-predcoll-baseline-01` reproduces
+84 differences in 132 preparations, including 12 status differences.
+Use probes 49 through 54 to check numeric syntax, ordinals and offsets
+for simple and compound queries. Repeat key collation probes 23 and 24
+for the original failures. Batch native checks for these frontend changes
+at the next integration checkpoint. Full compatibility and recovery
+qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

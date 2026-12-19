@@ -1,0 +1,776 @@
+From 92b864fd5ce9ab0915c9d4890b84970e1e8f2b75 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 08:22:57 +0000
+Subject: [PATCH] sqlite: check comparison collations while analyzing
+ constraints
+
+---
+ .../tests/sqlite3_predicate_collation_tests.c | 248 ++++++++++++
+ core/translate/optimizer/mod.rs               |  34 +-
+ .../optimizer/predicate_collations.rs         | 354 ++++++++++++++++++
+ core/translate/planner.rs                     |  24 +-
+ core/translate/select.rs                      |   2 +-
+ 5 files changed, 653 insertions(+), 9 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_predicate_collation_tests.c
+ create mode 100644 core/translate/optimizer/predicate_collations.rs
+
+diff --git a/bindings/c/tests/sqlite3_predicate_collation_tests.c b/bindings/c/tests/sqlite3_predicate_collation_tests.c
+new file mode 100644
+index 000000000..d87ce5830
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_predicate_collation_tests.c
+@@ -0,0 +1,248 @@
++#include <assert.h>
++#include <sqlite3.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef PREDICATE_COLLATION_STANDALONE
++static const char *const queries[] = {
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1",
++    "SELECT 1 FROM t WHERE 1 = x COLLATE aa",
++    "SELECT 1 FROM t WHERE NULL IS x COLLATE aa",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS NULL",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS NOT x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa != x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa < x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa >= x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa > x COLLATE aa",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x",
++    "SELECT 1 FROM t WHERE x = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE BINARY",
++    "SELECT 1 FROM t WHERE x COLLATE aa = +x COLLATE bb",
++    "SELECT 1 FROM t WHERE +x COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = (x COLLATE bb)",
++    "SELECT 1 FROM t WHERE x COLLATE aa = (x+0) COLLATE bb",
++    "SELECT 1 FROM t WHERE 1 COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE 1 COLLATE aa < x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa BETWEEN 1 AND 3",
++    "SELECT 1 FROM t WHERE x COLLATE aa NOT BETWEEN 1 AND 3",
++    "SELECT 1 FROM t WHERE x COLLATE aa IN (1,2,3)",
++    "SELECT 1 FROM t WHERE x COLLATE aa IN (1)",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 AND x COLLATE bb = 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE bb = 2",
++    "SELECT 1 FROM t WHERE 1=x COLLATE aa AND 2=x COLLATE bb",
++    "SELECT 1 FROM t WHERE 1=x COLLATE aa OR 2=x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 AND x COLLATE bb < 3",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 OR x COLLATE bb < 3",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 AND x COLLATE aa < 3",
++    "SELECT 1 FROM t WHERE x COLLATE aa BETWEEN 1 COLLATE bb AND 2 COLLATE cc",
++    "SELECT 1 FROM t WHERE x BETWEEN 1 COLLATE aa AND 2 COLLATE bb",
++    "SELECT 1 FROM t WHERE 1 BETWEEN x COLLATE aa AND x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS TRUE",
++    "SELECT x COLLATE aa = x COLLATE bb FROM t",
++    "SELECT 1 = x COLLATE aa FROM t",
++    "SELECT x COLLATE aa IS x COLLATE bb FROM t",
++    "SELECT x COLLATE aa < x COLLATE bb FROM t",
++    "SELECT x COLLATE BINARY = x COLLATE bb FROM t",
++    "SELECT x COLLATE BINARY IS x COLLATE bb FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY IS x COLLATE bb",
++    "SELECT x COLLATE BINARY < x COLLATE bb FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY < x COLLATE bb",
++    "SELECT x COLLATE BINARY != x COLLATE bb FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY != x COLLATE bb",
++    "SELECT x COLLATE BINARY = +x COLLATE bb FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY = +x COLLATE bb",
++    "SELECT x COLLATE BINARY = (x COLLATE bb) FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY = (x COLLATE bb)",
++    "SELECT x COLLATE BINARY = x COLLATE bb COLLATE BINARY FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY = x COLLATE bb COLLATE BINARY",
++    "SELECT x COLLATE BINARY = x COLLATE BINARY COLLATE bb FROM t",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY = x COLLATE BINARY COLLATE bb",
++    "SELECT 1 FROM t JOIN u ON t.x COLLATE aa = u.x COLLATE bb",
++    "SELECT 1 FROM t LEFT JOIN u ON t.x COLLATE aa = u.x COLLATE bb",
++    "SELECT 1 FROM t,u WHERE t.x COLLATE aa = u.x COLLATE bb",
++    "SELECT 1 FROM t,u WHERE t.x COLLATE aa < u.x COLLATE bb",
++    "SELECT 1 FROM t LEFT JOIN u ON t.x COLLATE BINARY = u.x COLLATE bb",
++    "SELECT 1 FROM t RIGHT JOIN u ON t.x COLLATE aa IS u.x COLLATE bb",
++    "SELECT 1 FROM t JOIN u ON t.x COLLATE aa = u.x COLLATE bb WHERE 1=t.x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa = rowid COLLATE bb",
++    "SELECT 1 FROM t WHERE rowid COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb AND 0",
++    "SELECT 1 FROM t WHERE 0 AND x COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE 1 OR x COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE NOT (x COLLATE aa = x COLLATE bb)",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS NOT DISTINCT FROM x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS DISTINCT FROM x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = CAST(x AS TEXT) COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = -x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = (x COLLATE bb COLLATE cc)",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb OR x COLLATE aa = x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb AND x COLLATE aa = x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE NOCASE = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE NOCASE",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE AA",
++    "SELECT 1 FROM t WHERE x COLLATE aa IN (x COLLATE bb)",
++    "SELECT 1 FROM t WHERE (1=x COLLATE aa) = (2=x COLLATE bb)",
++    "DELETE FROM t WHERE x COLLATE BINARY = x COLLATE bb",
++    "UPDATE t SET x=1 WHERE x COLLATE BINARY = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa=1 AND 2=x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa=1 OR 2=x COLLATE bb",
++    "SELECT 1 FROM t WHERE 1>=x COLLATE aa AND 1<=x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa < x COLLATE bb OR x COLLATE aa > x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb OR 1",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb OR x COLLATE cc = 1",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE bb = x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 OR x COLLATE bb = 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE bb > 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x = 2",
++    "SELECT 1 FROM t WHERE x=1 OR x COLLATE aa=2",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR 1=x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE BINARY=x COLLATE bb OR x COLLATE BINARY=x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb OR x COLLATE bb = x COLLATE cc OR x COLLATE cc = x COLLATE dd",
++    "SELECT 1 FROM t WHERE 1 = x COLLATE aa OR 2 = x COLLATE bb OR 3 = x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE bb = 2 OR 3 = x COLLATE cc",
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb OR x COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa < 3 OR x COLLATE bb > 5",
++};
++static const char *const affinity[] = {
++    "SELECT 1 FROM t WHERE x COLLATE aa = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = y COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS y COLLATE bb",
++    "SELECT 1 FROM t WHERE y COLLATE aa IS z COLLATE bb",
++    "SELECT 1 FROM t WHERE y COLLATE aa = z COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = +x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = y COLLATE bb COLLATE NOCASE",
++    "SELECT 1 FROM t WHERE x COLLATE NOCASE = x COLLATE bb",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE aa = 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE bb = 2 OR x COLLATE cc = 3",
++    "SELECT 1 FROM t NOT INDEXED WHERE x COLLATE aa = 1 OR x COLLATE bb = 2",
++    "SELECT 1 FROM t NOT INDEXED WHERE x COLLATE aa > 0 AND x COLLATE bb < 4",
++    "SELECT 1 FROM t WHERE 0 AND x COLLATE aa > 0 AND x COLLATE bb < 4",
++    "SELECT 1 FROM t WHERE x COLLATE aa IS NOT NULL",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR y COLLATE bb = 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 AND y COLLATE bb = 2",
++    "SELECT 1 FROM t WHERE y COLLATE bb = 1 AND x COLLATE aa = 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 OR x COLLATE bb = 1",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 OR x COLLATE bb > 0",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 AND x COLLATE bb > 1 AND x COLLATE cc < 5",
++    "SELECT 1 FROM t WHERE x COLLATE aa > 0 AND x COLLATE bb = 1",
++    "SELECT 1 FROM t WHERE x COLLATE aa = 1 AND x COLLATE bb > 0",
++    "SELECT 1 FROM t WHERE x COLLATE aa != 1 AND x COLLATE bb != 2",
++    "SELECT 1 FROM t WHERE x COLLATE aa BETWEEN y COLLATE bb AND z COLLATE cc",
++    "SELECT 1 FROM t WHERE x BETWEEN y COLLATE aa AND z COLLATE bb",
++    "SELECT 1 FROM t WHERE x NOT BETWEEN y COLLATE aa AND z COLLATE bb",
++};
++static const char *const rows[] = {
++    "SELECT x FROM t WHERE 'b' COLLATE aa < x COLLATE bb ORDER BY rowid",
++    "SELECT x FROM t WHERE 'b' COLLATE bb < x COLLATE aa ORDER BY rowid",
++    "SELECT x FROM t WHERE x COLLATE BINARY = x COLLATE bb ORDER BY rowid",
++    "SELECT x FROM t WHERE NULL IS x COLLATE aa",
++    "SELECT x FROM t WHERE x COLLATE aa IS NULL",
++    "SELECT x FROM t WHERE x COLLATE aa IS x COLLATE bb ORDER BY rowid",
++    "SELECT x FROM t WHERE 1 = x COLLATE aa OR 2 = x COLLATE bb ORDER BY rowid",
++    "SELECT x FROM t WHERE x COLLATE aa BETWEEN 'a' AND 'c' ORDER BY rowid",
++    "SELECT x FROM t WHERE x BETWEEN 'a' COLLATE aa AND 'c' COLLATE bb ORDER BY rowid",
++    "SELECT x FROM t WHERE x NOT BETWEEN 'a' COLLATE aa AND 'c' COLLATE bb ORDER BY rowid",
++    "SELECT x FROM t WHERE 'a' BETWEEN x COLLATE aa AND x COLLATE bb ORDER BY rowid",
++    "SELECT x COLLATE aa = x COLLATE bb AS same FROM t ORDER BY rowid",
++    "SELECT t.x,u.x FROM t JOIN u ON t.x COLLATE aa = u.x COLLATE bb ORDER BY t.rowid,u.rowid",
++    "SELECT t.x,u.x FROM t LEFT JOIN u ON t.x COLLATE BINARY = u.x COLLATE bb ORDER BY t.rowid,u.rowid",
++    "UPDATE t SET x='changed' WHERE x COLLATE BINARY = x COLLATE bb AND x='d'",
++    "SELECT x FROM t ORDER BY rowid",
++    "DELETE FROM t WHERE x COLLATE BINARY = x COLLATE bb AND x='a'",
++    "SELECT x FROM t ORDER BY rowid",
++};
++
++static char trace[256];
++static int requests;
++static int install;
++
++static int compare(void *reverse, int n, const void *left, int m, const void *right) {
++    int cmp = memcmp(left, right, (size_t)(n < m ? n : m));
++    if (cmp == 0) cmp = n - m;
++    return reverse ? (cmp < 0) - (cmp > 0) : cmp;
++}
++
++static void request(void *user, sqlite3 *db, int enc, const char *name) {
++    (void)user;
++    assert(enc == SQLITE_UTF8);
++    assert(strlen(trace) + strlen(name) + 2 <= sizeof trace);
++    strcat(trace, "/");
++    strcat(trace, name);
++    ++requests;
++    if (install) {
++        void *reverse = name[0] == 'b' ? &requests : NULL;
++        assert(sqlite3_create_collation(db, name, enc, reverse, compare) == SQLITE_OK);
++    }
++}
++
++static void hex(const char *p) {
++    while (*p) printf("%02x", (unsigned)(unsigned char)*p++);
++}
++
++static void check(sqlite3 *db, int id, const char *sql, int execute) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    requests = 0;
++    trace[0] = 0;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    printf("{\"id\":%d,\"rc\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           id, rc, sqlite3_error_offset(db), tail ? (int)(tail - sql) : -1);
++    hex(sqlite3_errmsg(db));
++    printf("\",\"requested\":%d,\"trace\":\"", requests);
++    hex(trace);
++    printf("\",\"result\":\"");
++    if (execute && rc == SQLITE_OK) {
++        int n = sqlite3_column_count(s);
++        for (int j = 0; j < n; ++j) {
++            putchar('/');
++            hex(sqlite3_column_name(s, j));
++        }
++        while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++            putchar('|');
++            for (int j = 0; j < n; ++j) {
++                int type = sqlite3_column_type(s, j);
++                printf("/%d.", type);
++                if (type != SQLITE_NULL) hex((const char *)sqlite3_column_text(s, j));
++            }
++        }
++    }
++    printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    int execute = !strcmp(argv[1], "rows");
++    int indexed = strstr(argv[1], "indexed") != NULL;
++    int plain = !strncmp(argv[1], "plain", 5);
++    int typed = !strncmp(argv[1], "affinity", 8);
++    install = execute || !strncmp(argv[1], "register", 8);
++    assert(plain || typed || install || !strncmp(argv[1], "decline", 7));
++
++    const char *const *sql = execute ? rows : typed ? affinity : queries;
++    size_t count = (execute ? sizeof rows : typed ? sizeof affinity : sizeof queries) / sizeof *sql;
++    for (size_t i = 0; i < count; ++i) {
++        /* Keep each collation factory independent of previous prepares. */
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++        if (i == 0) {
++            assert(!sqlite3_exec(db, typed ? "CREATE TABLE t(x TEXT,y INTEGER,z REAL)"
++                                          : "CREATE TABLE t(x)", NULL, NULL, NULL));
++            assert(!sqlite3_exec(db, "CREATE TABLE u(x)", NULL, NULL, NULL));
++            if (indexed || execute) {
++                assert(!sqlite3_exec(db, "CREATE INDEX ix ON t(x)", NULL, NULL, NULL));
++            }
++            if (execute) {
++                assert(!sqlite3_exec(db, "INSERT INTO t VALUES('d'),('a'),(NULL),(1),(2);"
++                    "INSERT INTO u VALUES('a'),('c')", NULL, NULL, NULL));
++            }
++        }
++        if (!plain) assert(!sqlite3_collation_needed(db, NULL, request));
++        check(db, (int)i, sql[i], execute);
++        assert(!sqlite3_close(db));
++    }
++    return 0;
++}
++#endif
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 52112e0d6..960339ca6 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -91,6 +91,7 @@ pub(crate) mod join;
+ pub(crate) mod lift_common_subexpressions;
+ pub(crate) mod multi_index;
+ pub(crate) mod order;
++mod predicate_collations;
+ pub(crate) mod unnest;
+ 
+ #[derive(Debug, Default)]
+@@ -1314,6 +1315,12 @@ fn choose_select_table_plan(
+     let params: &cost_params::CostModelParams = &cost_params::DEFAULT_PARAMS;
+     let available_indexes =
+         AvailableIndexes::for_table_references(resolver, &plan.table_references);
++    predicate_collations::check_predicate_collations(
++        &mut plan.where_clause,
++        &plan.table_references,
++        &available_indexes,
++        resolver,
++    )?;
+     rewrite_or_terms(&mut plan.where_clause, &available_indexes)?;
+     if let ConstantConditionEliminationResult::ImpossibleCondition = eliminate_constant_conditions(
+         &mut plan.where_clause,
+@@ -1580,6 +1587,12 @@ fn optimize_delete_plan(plan: &mut DeletePlan, resolver: &Resolver) -> Result<()
+     #[cfg(all(feature = "fts", not(target_family = "wasm")))]
+     transform_match_to_fts_match(&mut plan.where_clause, resolver, &plan.table_references)?;
+ 
++    predicate_collations::check_predicate_collations(
++        &mut plan.where_clause,
++        &plan.table_references,
++        &available_indexes,
++        resolver,
++    )?;
+     rewrite_or_terms(&mut plan.where_clause, &available_indexes)?;
+     if let ConstantConditionEliminationResult::ImpossibleCondition =
+         eliminate_constant_conditions(&mut plan.where_clause, false)?
+@@ -1635,6 +1648,12 @@ fn optimize_update_plan(
+     #[cfg(all(feature = "fts", not(target_family = "wasm")))]
+     transform_match_to_fts_match(&mut plan.where_clause, resolver, &target_tables)?;
+     let available_indexes = AvailableIndexes::for_table_references(resolver, &target_tables);
++    predicate_collations::check_predicate_collations(
++        &mut plan.where_clause,
++        &target_tables,
++        &available_indexes,
++        resolver,
++    )?;
+     rewrite_or_terms(&mut plan.where_clause, &available_indexes)?;
+     if let ConstantConditionEliminationResult::ImpossibleCondition = eliminate_constant_conditions(
+         &mut plan.where_clause,
+@@ -4314,6 +4333,13 @@ enum ConstantConditionEliminationResult {
+     ImpossibleCondition,
+ }
+ 
++// An outer ON term can make a NULL row. An inner ON term to the
++// left of a RIGHT or FULL JOIN can still leave unmatched right rows.
++fn preserves_join_rows(predicate: &WhereTerm, has_right_or_full_join: bool) -> bool {
++    let join = predicate.origin.join_origin();
++    join.is_some_and(JoinOrigin::is_outer) || (join.is_some() && has_right_or_full_join)
++}
++
+ /// Remove constant true terms and report when a constant false term means no rows.
+ ///
+ /// SQLite keeps every false inner ON term when the FROM list has a RIGHT or
+@@ -4330,13 +4356,7 @@ fn eliminate_constant_conditions(
+             where_clause[i].consumed = true;
+             i += 1;
+         } else if predicate.expr.is_always_false()? {
+-            let join_origin = predicate.origin.join_origin();
+-            // SQLite does not turn these ON terms into a whole-query pre-test.
+-            // An outer ON term can make a NULL row. An inner ON term to
+-            // the left of a RIGHT or FULL JOIN can still leave unmatched right rows.
+-            if join_origin.is_some_and(JoinOrigin::is_outer)
+-                || (join_origin.is_some() && has_right_or_full_join)
+-            {
++            if preserves_join_rows(predicate, has_right_or_full_join) {
+                 i += 1;
+                 continue;
+             }
+diff --git a/core/translate/optimizer/predicate_collations.rs b/core/translate/optimizer/predicate_collations.rs
+new file mode 100644
+index 000000000..493190019
+--- /dev/null
++++ b/core/translate/optimizer/predicate_collations.rs
+@@ -0,0 +1,354 @@
++//! SQLite compares both orientations of a predicate when it can move a
++//! column from the right to the left of a constraint. This can request a
++//! collation even when no index is ultimately selected. Leave the actual
++//! comparison and its operand precedence unchanged.
++use super::{AvailableIndexes, Optimizable};
++use crate::ast::{Expr, Indexed, Literal, Operator};
++use crate::translate::{
++    collate::{has_collate_operator, key_collation_error, CollationSeq},
++    expr::{get_expr_affinity, truth_test_rhs, unwrap_parens},
++    expr_context::ExprContext,
++    plan::{TableReferences, WhereTerm, WhereTermOrigin},
++    Resolver,
++};
++use crate::Result;
++
++fn operand(mut expr: &Expr) -> &Expr {
++    loop {
++        match expr {
++            Expr::Collate(inner, _) => expr = inner,
++            Expr::Parenthesized(items) if items.len() == 1 => expr = &items[0],
++            _ => return expr,
++        }
++    }
++}
++
++fn column(expr: &Expr) -> bool {
++    matches!(operand(expr), Expr::Column { .. } | Expr::RowId { .. })
++}
++
++fn indexed(expr: &Expr, tables: &TableReferences, indexes: &AvailableIndexes) -> bool {
++    let Expr::Column { table, column, .. } = operand(expr) else {
++        return false;
++    };
++    let Some(source) = tables.find_joined_table_by_internal_id(*table) else {
++        return false;
++    };
++    indexes
++        .btree_indexes_for_column(*table, *column)
++        .any(|index| match &source.indexed {
++            None => true,
++            Some(Indexed::NotIndexed) => false,
++            Some(Indexed::IndexedBy(name)) => index.name.eq_ignore_ascii_case(name.as_str()),
++        })
++}
++
++fn resolve(keys: &[&Expr], context: ExprContext<'_, '_>) -> Result<()> {
++    for &expr in keys {
++        if let Err(error) = context.expr_collation(expr) {
++            return Err(key_collation_error(
++                error,
++                keys.iter().map(|&key| [(key, context)]),
++                0..keys.len(),
++            ));
++        }
++    }
++    Ok(())
++}
++
++fn equality(op: Operator) -> bool {
++    matches!(op, Operator::Equals | Operator::Is)
++}
++
++fn constraint(expr: &Expr) -> Option<(&Expr, Operator, &Expr)> {
++    let Expr::Binary(left, op, right) = expr else {
++        return None;
++    };
++    match op {
++        Operator::Equals
++        | Operator::Less
++        | Operator::LessEquals
++        | Operator::Greater
++        | Operator::GreaterEquals => {}
++        Operator::Is
++            if truth_test_rhs(right).is_none()
++                && !matches!(unwrap_parens(right).ok()?, Expr::Literal(Literal::Null)) => {}
++        _ => return None,
++    }
++    Some((left, *op, right))
++}
++
++/// The first explicit COLLATE determines each orientation. A compatible
++/// equality also checks collation compatibility for transitive constraints.
++fn commute<'a>(
++    keys: &mut Vec<&'a Expr>,
++    left: &'a Expr,
++    op: Operator,
++    right: &'a Expr,
++    transitive: bool,
++    reversed: bool,
++    context: &ExprContext<'_, '_>,
++) {
++    let l = has_collate_operator(left);
++    let r = has_collate_operator(right);
++    if !l && !r {
++        return;
++    }
++    let forward = if l { left } else { right };
++    if transitive && equality(op) && column(left) {
++        let a = get_expr_affinity(left, context);
++        let b = get_expr_affinity(right, context);
++        if a == b || (a.is_numeric() && b.is_numeric()) {
++            // A virtual copy remembers the original precedence if
++            // swapping the operands changed the comparison collation.
++            // Two unresolved collations compare equal (both are NULL).
++            let compare = if reversed
++                && l
++                && r
++                && context.expr_collation(left).ok() != context.expr_collation(right).ok()
++            {
++                right
++            } else {
++                forward
++            };
++            keys.push(compare);
++            if matches!(context.expr_collation(compare), Ok(seq) if seq != CollationSeq::BINARY) {
++                if l {
++                    keys.push(left);
++                }
++                if r {
++                    keys.push(right);
++                }
++            }
++        }
++    }
++    keys.push(forward);
++    keys.push(if r { right } else { left });
++}
++
++fn same_source(a: &Expr, b: &Expr) -> bool {
++    let source = |e: &Expr| match operand(e) {
++        Expr::Column { table, .. } | Expr::RowId { table, .. } => Some(*table),
++        _ => None,
++    };
++    source(a).is_some() && source(a) == source(b)
++}
++
++/// SQLite considers OR-to-IN only for equalities on the same column.
++/// Its synthetic IN uses the left expression of the last equality.
++fn or_index_key<'a>(
++    arms: &[&'a Expr],
++    tables: &TableReferences,
++    indexes: &AvailableIndexes,
++) -> Option<&'a Expr> {
++    let (left, _, _) = constraint(arms[0])?;
++    let Expr::Column {
++        table, column: pos, ..
++    } = operand(left)
++    else {
++        return None;
++    };
++    if !indexed(left, tables, indexes) || !has_collate_operator(left) {
++        return None;
++    }
++    for arm in arms {
++        let (other, op, right) = constraint(arm)?;
++        if op != Operator::Equals
++            || column(right)
++            || !matches!(operand(other), Expr::Column { table: t, column: p, .. } if t==table && p==pos)
++        {
++            return None;
++        }
++    }
++    Some(left)
++}
++
++fn analyze_or<'a>(
++    expr: &'a Expr,
++    tables: &TableReferences,
++    indexes: &AvailableIndexes,
++    transitive: impl Fn(Operator) -> bool,
++    context: &ExprContext<'_, '_>,
++    commuted: &mut Vec<&'a Expr>,
++) -> Result<Option<&'a Expr>> {
++    let mut arms = Vec::new();
++    let mut pending = vec![expr];
++    while let Some(expr) = pending.pop() {
++        match unwrap_parens(expr)? {
++            Expr::Binary(left, Operator::Or, right) => {
++                pending.push(left);
++                pending.push(right);
++            }
++            arm => arms.push(arm),
++        }
++    }
++    // A comparison between columns of the same source cannot
++    // drive its own scan. OR analysis visits these subclauses
++    // again, then examines the generated reverse terms.
++    let mut copies = Vec::new();
++    for &arm in &arms {
++        if let Some((left, op, right)) = constraint(arm) {
++            if column(right) {
++                commute(commuted, left, op, right, transitive(op), false, context);
++                if same_source(left, right) {
++                    copies.push((left, op, right));
++                }
++            }
++        }
++    }
++    let mut indexable = true;
++    for &arm in arms.iter().rev() {
++        let Some((left, op, right)) = constraint(arm) else {
++            indexable = false;
++            break;
++        };
++        if same_source(left, right) {
++            commute(commuted, left, op, right, transitive(op), false, context);
++        }
++    }
++    if indexable {
++        for (left, op, right) in copies {
++            commute(commuted, right, op, left, transitive(op), true, context);
++        }
++        return Ok(or_index_key(&arms, tables, indexes));
++    }
++    Ok(None)
++}
++
++#[inline(never)]
++pub(super) fn check_predicate_collations(
++    terms: &mut Vec<WhereTerm>,
++    tables: &TableReferences,
++    indexes: &AvailableIndexes,
++    resolver: &Resolver,
++) -> Result<()> {
++    if terms.is_empty()
++        || resolver.catalog.dialect.name() != "sqlite"
++        || !resolver.catalog.requires_collation_registration()
++    {
++        return Ok(());
++    }
++    // Check original alternatives before the optimizer lifts common OR
++    // terms. Constant-false filters can discard the whole clause first.
++    if !terms.iter().any(|term| has_collate_operator(&term.expr)) {
++        return Ok(());
++    }
++    for term in terms.iter() {
++        if term.expr.is_always_false()?
++            && !super::preserves_join_rows(term, tables.has_right_or_full_join())
++        {
++            return Ok(());
++        }
++    }
++    let context = ExprContext::new(Some(tables), resolver);
++    let mut commuted = Vec::new();
++    let mut seeks = Vec::new();
++    let mut alternatives = Vec::new();
++    let mut ranges = false;
++    // SQLite appends ON conditions to WHERE and visits the resulting
++    // terms in reverse order. Keep nested expressions out of this pass.
++    let predicates = terms
++        .iter()
++        .rev()
++        .filter(|t| matches!(t.origin, WhereTermOrigin::Join(_)))
++        .chain(
++            terms
++                .iter()
++                .rev()
++                .filter(|t| t.origin == WhereTermOrigin::Where),
++        );
++    for term in predicates {
++        let expr = unwrap_parens(&term.expr)?;
++        if !matches!(expr, Expr::Binary(..) | Expr::Between { .. }) || !has_collate_operator(expr) {
++            continue;
++        }
++        if let Expr::Between {
++            lhs,
++            start,
++            end,
++            not,
++        } = expr
++        {
++            // BETWEEN produces virtual terms in lower/upper order during
++            // analysis. NOT BETWEEN has no such virtual constraints.
++            if !not {
++                for (bound, op) in [
++                    (start, Operator::GreaterEquals),
++                    (end, Operator::LessEquals),
++                ] {
++                    if column(bound) {
++                        commute(&mut commuted, lhs, op, bound, false, false, &context);
++                    }
++                }
++                if indexed(lhs, tables, indexes) {
++                    for bound in [end, start] {
++                        seeks.push(if has_collate_operator(lhs) {
++                            lhs.as_ref()
++                        } else {
++                            bound.as_ref()
++                        });
++                    }
++                }
++                ranges = true;
++            }
++            continue;
++        }
++        let transitive = |op| {
++            !term.origin.is_outer_join() && !(op == Operator::Is && tables.has_right_or_full_join())
++        };
++        if matches!(expr, Expr::Binary(_, Operator::Or, _)) {
++            if let Some(key) =
++                analyze_or(expr, tables, indexes, transitive, &context, &mut commuted)?
++            {
++                alternatives.push(key);
++            }
++        } else if let Some((left, op, right)) = constraint(expr) {
++            if column(right) {
++                commute(
++                    &mut commuted,
++                    left,
++                    op,
++                    right,
++                    transitive(op),
++                    false,
++                    &context,
++                );
++            } else if indexed(left, tables, indexes) {
++                seeks.push(if has_collate_operator(left) {
++                    left
++                } else {
++                    right
++                });
++            }
++        }
++    }
++    resolve(&commuted, context)?;
++    for key in alternatives {
++        context.expr_collation(key)?;
++    }
++    seeks.reverse();
++    resolve(&seeks, context)?;
++    if ranges {
++        // Restore ordinary range planning after recording bound order.
++        for i in (0..terms.len()).rev() {
++            if !matches!(terms[i].expr, Expr::Between { not: false, .. }) {
++                continue;
++            }
++            let term = &mut terms[i];
++            crate::translate::planner::rewrite_between_exprs(&mut term.expr, Some(resolver))?;
++            if matches!(term.expr, Expr::Binary(_, Operator::And, _)) {
++                let Expr::Binary(left, _, right) = std::mem::take(&mut term.expr) else {
++                    unreachable!()
++                };
++                term.expr = *left;
++                let upper = WhereTerm {
++                    expr: *right,
++                    origin: term.origin,
++                    consumed: term.consumed,
++                };
++                terms.insert(i + 1, upper);
++            }
++        }
++    }
++    Ok(())
++}
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index 40d66c0f7..41e9ee216 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -3173,7 +3173,7 @@ pub fn parse_where(
+         let start_idx = out_where_clause.len();
+         break_predicate_at_and_boundaries(*where_expr, out_where_clause);
+         for expr in out_where_clause[start_idx..].iter_mut() {
+-            rewrite_between_exprs(&mut expr.expr, Some(resolver))?;
++            prepare_between_exprs(&mut expr.expr, resolver)?;
+             bind_and_rewrite_expr(
+                 &mut expr.expr,
+                 Some(table_references),
+@@ -3214,7 +3214,21 @@ pub fn parse_where(
+     }
+ }
+ 
++pub(super) fn prepare_between_exprs(expr: &mut Expr, resolver: &Resolver<'_>) -> Result<()> {
++    let defer = resolver.catalog.dialect.name() == "sqlite"
++        && resolver.catalog.requires_collation_registration();
++    lower_between(expr, Some(resolver), defer)
++}
++
+ pub fn rewrite_between_exprs(expr: &mut Expr, resolver: Option<&Resolver<'_>>) -> Result<()> {
++    lower_between(expr, resolver, false)
++}
++
++fn lower_between(
++    expr: &mut Expr,
++    resolver: Option<&Resolver<'_>>,
++    defer_collated_bounds: bool,
++) -> Result<()> {
+     walk_expr_mut(expr, &mut |e: &mut Expr| -> Result<WalkControl> {
+         if let Expr::Between {
+             lhs,
+@@ -3223,6 +3237,14 @@ pub fn rewrite_between_exprs(expr: &mut Expr, resolver: Option<&Resolver<'_>>) -
+             end,
+         } = e
+         {
++            // Keep the bound order visible to SQLite constraint analysis.
++            // It lowers these ranges after checking both comparisons.
++            if defer_collated_bounds
++                && (super::collate::has_collate_operator(start)
++                    || super::collate::has_collate_operator(end))
++            {
++                return Ok(WalkControl::Continue);
++            }
+             if is_literal_between_bound(start) && is_literal_between_bound(end) {
+                 let mut lhs_has_subquery = false;
+                 walk_expr(lhs, &mut |expr| {
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index efe192313..cc69e7e71 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -1048,7 +1048,7 @@ fn finish_select_plan(
+                     &mut expr,
+                     resolver.catalog.expression_depth_origin.get(),
+                 );
+-                super::planner::rewrite_between_exprs(&mut expr, Some(resolver))?;
++                super::planner::prepare_between_exprs(&mut expr, resolver)?;
+                 if let Err(err) = bind_select_expression(
+                     &mut expr,
+                     &mut plan.table_references,
+-- 
+2.43.0
+
