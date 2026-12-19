@@ -120,7 +120,7 @@ fn replicated_sql_child() {
         Ok("masstree") => true,
         other => panic!("invalid engine: {other:?}"),
     };
-    let peers: Vec<_> = (0..3)
+    let peers: Vec<_> = (0..ports.len() / 2)
         .map(|i| ReplicaPeer {
             id: i as u16 + 1,
             raft_address: format!("127.0.0.1:{}", ports[i * 2]),
@@ -133,7 +133,7 @@ fn replicated_sql_child() {
         "tables":[{"id":1,"name":"sql","kind":"governed","warehouse":false,"initial_owner":0,"access":"sql"}],
         "engine":{"kind":"rocksdb","directory":root.join("data"),"masstree":masstree},
         "replication":{"group":87002,"id":id,"listen":local.raft_address,"directory":root.join("log"),
-            "peers":peers.iter().map(|p|json!({"id":p.id,"address":p.raft_address})).collect::<Vec<_>>(),
+            "peers":peers.iter().take(3).map(|p|json!({"id":p.id,"address":p.raft_address})).collect::<Vec<_>>(),
             "create":create,"sync_writes":true},
         "replica_groups":{"0":{"group":87002,"endpoints":peers.iter().map(|p|p.transaction_address.clone()).collect::<Vec<_>>()}}
     })).unwrap();
@@ -167,15 +167,22 @@ fn replicated_sql_child() {
                     Err(e) => json!({"ok":false,"error":e.to_string()}),
                 }
             }
-            "remove" => {
+            "remove" | "add" | "promote" => {
                 let id = u16::try_from(request["id"].as_u64().unwrap()).unwrap();
                 let result = backend.change_membership(
                     request["term"].as_u64().unwrap(),
                     request["index"].as_u64().unwrap(),
-                    mako_kv::MembershipChange::Remove(id),
+                    match command {
+                        "add" => mako_kv::MembershipChange::AddLearner(id),
+                        "promote" => mako_kv::MembershipChange::Promote(id),
+                        _ => mako_kv::MembershipChange::Remove(id),
+                    },
                     Duration::from_secs(5),
                 );
-                json!({"ok":result.is_ok(),"error":result.err().map(|e|e.to_string())})
+                let busy = result
+                    .as_ref()
+                    .is_err_and(|e| e.kind() == mako_kv::ErrorKind::Busy);
+                json!({"ok":result.is_ok(),"busy":busy,"error":result.err().map(|e|e.to_string())})
             }
             "status" | "authority" => {
                 let result = if command == "status" {
@@ -191,7 +198,7 @@ fn replicated_sql_child() {
                     Ok(s) => {
                         json!({"ok":true,"healthy":s.healthy,"serving":s.serving,"leader":s.leader_id,
                         "term":s.term,"commit":s.committed_index,"applied":s.applied_index,
-                        "membership":s.membership_index,"voters":s.voters,"removed":s.removed})
+                        "membership":s.membership_index,"voters":s.voters,"learners":s.learners,"removed":s.removed})
                     }
                     Err(e) => json!({"ok":false,"error":e.to_string()}),
                 }
@@ -410,6 +417,11 @@ struct Replicas {
 }
 impl Replicas {
     fn new() -> Self {
+        Self::with_directory(3)
+    }
+    // The initial voter set stays fixed even when the endpoint directory
+    // reserves a fourth slot for a future learner.
+    fn with_directory(peers: usize) -> Self {
         let root = std::env::temp_dir().join(format!(
             "mako-sql-replicated-{}-{}",
             std::process::id(),
@@ -437,9 +449,9 @@ impl Replicas {
                 let socket = TcpListener::bind(("127.0.0.1", port)).ok()?;
                 Some((guard, socket))
             })
-            .take(6)
+            .take(2 * peers)
             .unzip();
-        assert_eq!(sockets.len(), 6, "six free non-ephemeral replica ports");
+        assert_eq!(sockets.len(), 2 * peers, "free non-ephemeral replica ports");
         let ports: Vec<_> = sockets
             .iter()
             .map(|s| s.local_addr().unwrap().port())
@@ -508,15 +520,59 @@ fn rows(app: &mut Application, sql: &str, expected: Value) {
     );
 }
 
-fn membership_during_sql(commit: bool) {
-    let mut f = Replicas::new();
+fn apply_membership(app: &mut Application, before: &Value, command: &str, id: usize) -> Value {
+    let deadline = Instant::now() + TIMEOUT;
+    let request = json!({"command":command,"id":id,
+        "term":before["term"],"index":before["membership"]});
+    let mut reply = app.request(request.clone());
+    loop {
+        let status = ok(app, json!({"command":"status"}));
+        assert_eq!(status["term"], before["term"], "{status}");
+        let index = status["membership"].as_u64().unwrap();
+        if index > before["membership"].as_u64().unwrap()
+            && status["applied"].as_u64().unwrap() >= index
+        {
+            return status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "membership change {reply}: {status}"
+        );
+        thread::sleep(Duration::from_millis(40));
+        // The leader may still be waiting for the learner to acknowledge
+        // its log in this term. Retry only a refused promotion, with the
+        // original fence. Never resubmit an uncertain proposal.
+        if command == "promote"
+            && reply["busy"] == true
+            && status["membership"] == before["membership"]
+        {
+            reply = app.request(request.clone());
+        }
+    }
+}
+
+fn check_members(status: &Value, voters: &[usize], learners: &[usize], removed: &[usize]) {
+    let mut actual = status["voters"].as_array().unwrap().clone();
+    actual.sort_by_key(|v| v.as_u64().unwrap());
+    assert_eq!(Value::Array(actual), json!(voters), "{status}");
+    assert_eq!(status["learners"], json!(learners), "{status}");
+    assert_eq!(status["removed"], json!(removed), "{status}");
+}
+
+enum MembershipScenario {
+    RemoveFollower,
+    PromoteLearner,
+}
+
+fn membership_during_sql(change: MembershipScenario, commit: bool) {
+    let mut f = match change {
+        MembershipScenario::RemoveFollower => Replicas::new(),
+        MembershipScenario::PromoteLearner => Replicas::with_directory(4),
+    };
     let first = f.seed();
-    let retired = (first + 1) % 3;
-    let peer = (first + 2) % 3;
-    let removed = retired + 1;
     let app = f.apps[first].as_mut().unwrap();
     let before = ok(app, json!({"command":"authority"}));
-    assert_eq!(before["voters"].as_array().unwrap().len(), 3);
+    check_members(&before, &[1, 2, 3], &[], &[]);
     execute(
         app,
         "BEGIN; INSERT INTO t VALUES(2,'active'); CREATE TABLE marker(n); INSERT INTO marker VALUES(7)",
@@ -526,32 +582,30 @@ fn membership_during_sql(commit: bool) {
     assert_eq!(prefix["rows"], json!([[2, "active"]]));
     assert_eq!(prefix["auto"], false);
 
-    // Use the original term and configuration once. Even an uncertain reply
-    // requires checking the applied membership before disconnecting a voter.
-    let reply = app.request(json!({"command":"remove","id":removed,
-        "term":before["term"],"index":before["membership"]}));
-    let deadline = Instant::now() + TIMEOUT;
-    let membership = loop {
-        let status = ok(app, json!({"command":"status"}));
-        assert_eq!(status["term"], before["term"], "{status}");
-        if status["removed"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(removed))
-        {
-            let index = status["membership"].as_u64().unwrap();
-            assert!(index > before["membership"].as_u64().unwrap());
-            assert!(status["applied"].as_u64().unwrap() >= index);
-            assert_eq!(status["voters"].as_array().unwrap().len(), 2);
-            break index;
+    let (after, voters, removed, restart) = match change {
+        MembershipScenario::RemoveFollower => {
+            let retired = (first + 1) % 3;
+            let peer = (first + 2) % 3;
+            let voters = vec![first.min(peer) + 1, first.max(peer) + 1];
+            let after = apply_membership(app, &before, "remove", retired + 1);
+            check_members(&after, &voters, &[], &[retired + 1]);
+            drop(f.apps[retired].take());
+            (after, voters, vec![retired + 1], vec![first, peer])
         }
-        assert!(
-            Instant::now() < deadline,
-            "membership change {reply}: {status}"
-        );
-        thread::sleep(Duration::from_millis(40));
+        MembershipScenario::PromoteLearner => {
+            let learner = Application::start(&f.root, 4, &f.ports, true);
+            let added = apply_membership(app, &before, "add", 4);
+            check_members(&added, &[1, 2, 3], &[4], &[]);
+            let after = apply_membership(app, &added, "promote", 4);
+            check_members(&after, &[1, 2, 3, 4], &[], &[]);
+            f.apps.push(Some(learner));
+            // Leave the original leader offline after restart. Both other
+            // original voters and the promoted replica are needed for quorum.
+            let restart = (0..4).filter(|&i| i != first).collect();
+            (after, vec![1, 2, 3, 4], vec![], restart)
+        }
     };
-    drop(f.apps[retired].take());
+    let membership = after["membership"].as_u64().unwrap();
     let app = f.apps[first].as_mut().unwrap();
     let suffix = ok(app, json!({"command":"drain"}));
     assert_eq!(suffix["rows"], json!([[1, "seed"]]));
@@ -563,29 +617,23 @@ fn membership_during_sql(commit: bool) {
         .unwrap();
     assert!(durable >= membership);
 
-    // Restart only the two survivors using their original endpoint directory.
-    // The durable voter set must take precedence over bootstrap configuration.
-    for i in [first, peer] {
-        drop(f.apps[i].take());
+    // Restart from the unchanged bootstrap configuration. The log is the
+    // authority for the membership that must be recovered.
+    for app in &mut f.apps {
+        drop(app.take());
     }
-    for i in [first, peer] {
+    for &i in &restart {
         f.apps[i] = Some(Application::start(&f.root, i + 1, &f.ports, false));
     }
     let next = leader(&mut f.apps);
-    for i in [first, peer] {
+    for i in restart {
         let app = f.apps[i].as_mut().unwrap();
         let deadline = Instant::now() + TIMEOUT;
         loop {
             let status = ok(app, json!({"command":"status"}));
             if status["applied"].as_u64().unwrap() >= durable {
                 assert_eq!(status["membership"], membership);
-                assert_eq!(status["removed"], json!([removed]));
-                let mut voters = status["voters"].as_array().unwrap().clone();
-                voters.sort_by_key(|v| v.as_u64().unwrap());
-                assert_eq!(
-                    voters,
-                    vec![json!(first.min(peer) + 1), json!(first.max(peer) + 1)]
-                );
+                check_members(&status, &voters, &[], &removed);
                 break;
             }
             assert!(Instant::now() < deadline, "restart catch-up: {status}");
@@ -616,12 +664,22 @@ fn membership_during_sql(commit: bool) {
 
 #[test]
 fn sql_membership_change_during_scan_survives_commit_and_restart() {
-    membership_during_sql(true);
+    membership_during_sql(MembershipScenario::RemoveFollower, true);
 }
 
 #[test]
 fn sql_membership_change_during_scan_survives_rollback_and_restart() {
-    membership_during_sql(false);
+    membership_during_sql(MembershipScenario::RemoveFollower, false);
+}
+
+#[test]
+fn sql_learner_promotion_during_scan_survives_commit_and_restart() {
+    membership_during_sql(MembershipScenario::PromoteLearner, true);
+}
+
+#[test]
+fn sql_learner_promotion_during_scan_survives_rollback_and_restart() {
+    membership_during_sql(MembershipScenario::PromoteLearner, false);
 }
 
 #[test]

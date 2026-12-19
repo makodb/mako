@@ -106,5 +106,44 @@ python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
 All 26 tests per engine passed in fresh processes. The combined run
 covers earlier leader loss, catalog recovery, migration and participant
 faults. This checkpoint exercises removal of a follower in a single
-replicated shard. Learner promotion during active SQL and administration
-of multiple replicated owners remain open.
+replicated shard.
+
+## Learner promotion during an index scan
+
+Two further histories exercise commit and rollback with three initial
+voters and a fourth endpoint. The fourth process starts only after
+the leader has inserted a row, created a table and returned the first
+row of an indexed scan inside a transaction.
+
+The fixture adds replica 4 as a learner and checks that only the three
+original voters can vote. It then requests promotion using the same
+term and the applied index of the addition. A busy promotion can be
+retried after checking membership. The fixture observes an uncertain
+proposal without resubmitting it. All four focused histories observed
+`LearnerNotCaughtUp` before promotion succeeded. Each observed the
+four-voter configuration before draining the cursor and finishing SQL.
+
+After stopping every process the fixture restarts only the two original
+followers and the new voter. Electing a leader and serving writes requires
+all three processes. Each must apply through the saved commit index and
+recover the four voters, the promotion index and empty learner and
+removal lists. The new leader checks the index, schema and table contents
+against the transaction outcome, runs `PRAGMA integrity_check` and reads
+a later write through the unique index.
+
+On both RocksDB and Masstree, both focused histories and the complete
+replication suite passed. The suite now contains 11 SQL histories and
+one child process entry point. Formatting and strict Clippy checks passed
+for the replication target. The [manifest](learner-promotion-logs.sha256)
+covers source snapshots, commands, replies, binaries and test logs.
+
+Run the preceding native command with `--test replication` alone to
+repeat this suite. To select just the new histories, add both filters.
+
+```sh
+--case sql_learner_promotion_during_scan_survives_commit_and_restart \
+--case sql_learner_promotion_during_scan_survives_rollback_and_restart
+```
+
+This tests one replicated owner. Administration of several replicated
+owners during a distributed transaction remains open.
