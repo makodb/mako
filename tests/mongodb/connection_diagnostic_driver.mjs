@@ -67,6 +67,16 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         try {
             const db=client.db('driver_kill_probe');
             const [catalog]=await db.listCollections({name:'rows'},{session}).toArray();
+            for (const scope of [db,client.db('admin')]) {
+                const items=await scope.aggregate([
+                    {$listClusterCatalog:{tracked:true,shards:true,balancingConfiguration:true}},
+                    {$match:{ns:db.databaseName+'.rows'}},
+                ],{session,batchSize:1}).toArray();
+                assert.equal(items.length,1);
+                const {name,...fields}=catalog;
+                assert.deepEqual(items[0],{ns:db.databaseName+'.'+name,db:db.databaseName,
+                    ...fields,sharded:false,tracked:false,shards:[]});
+            }
             const checkMetadata=()=>db.command({
                 validateDBMetadata:1, db:db.databaseName, collection:'rows',
                 apiParameters:{version:'1',strict:true,deprecationErrors:true},

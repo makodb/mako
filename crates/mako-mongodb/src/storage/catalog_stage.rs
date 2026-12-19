@@ -1,0 +1,136 @@
+//! Standalone database aggregation over the same catalog records used by
+//! listCollections. An admin request spans the active databases in one read.
+use super::*;
+use crate::{collection_stats::parse_flag, ddl_request::unknown};
+
+pub(crate) const NAME: &str = "$listClusterCatalog";
+pub(crate) const EXPANDED: &str = "$_internalListCollections";
+
+#[derive(Default)]
+pub(crate) struct Request {
+    shards: bool,
+    tracked: bool,
+}
+
+impl Request {
+    pub(crate) fn parse(operand: &Bson, collection: bool, strict: bool) -> Result<Self> {
+        if strict {
+            return Err(Error::new(
+                323,
+                "APIStrictError",
+                "$listClusterCatalog is not allowed with 'apiStrict: true' in API Version 1",
+            ));
+        }
+        if collection {
+            return Err(Error::new(
+                9621301,
+                "Location9621301",
+                "The $listClusterCatalog stage must run on a database, not a collection.",
+            ));
+        }
+        let Some(options) = operand.as_document() else {
+            let mut message =
+                b"$listClusterCatalog must take an object but found: $listClusterCatalog: "
+                    .to_vec();
+            crate::bson_diagnostic::value(&mut message, operand)?;
+            return Err(Error::from_bytes(9621302, "Location9621302", message));
+        };
+        let mut request = Self::default();
+        for (key, value) in options {
+            match key.as_str() {
+                Some("shards") => request.shards = parse_flag(key, value)?,
+                Some("tracked") => request.tracked = parse_flag(key, value)?,
+                // Balancing fields are only emitted for sharded collections.
+                Some("balancingConfiguration") => {
+                    parse_flag(key, value)?;
+                }
+                _ => return Err(unknown(NAME, key)),
+            }
+        }
+        Ok(request)
+    }
+
+    pub(crate) fn split(stages: &[Bson], collection: bool, strict: bool) -> Result<Option<Self>> {
+        let mut source = None;
+        for (index, stage) in stages.iter().enumerate() {
+            let Some(value) = stage.as_document().unwrap().get(NAME) else {
+                continue;
+            };
+            let request = Self::parse(value, collection, strict)?;
+            if index != 0 {
+                let first = stages[0].as_document().unwrap().keys().next().unwrap();
+                if first != NAME && first != "$documents" && first != "$listLocalSessions" {
+                    return Err(Error::new(73,"InvalidNamespace",format!("{{aggregate: 1}} is not valid for '{first}'; a collection is required.")));
+                }
+                return Err(Self::placement());
+            }
+            source = Some(request);
+        }
+        Ok(source)
+    }
+
+    pub(crate) fn placement() -> Error {
+        Error::new(
+            40602,
+            "Location40602",
+            format!("{EXPANDED} is only valid as the first stage in a pipeline"),
+        )
+    }
+
+    fn push(
+        &self,
+        writer: &mut SnapshotWriter,
+        database: &str,
+        mut information: Document,
+    ) -> Result<()> {
+        let name = information
+            .get_str("name")
+            .expect("name from collection or view");
+        let mut row = doc! {"ns":format!("{database}.{name}"), "db":database};
+        information.remove("name");
+        row.extend(information);
+        row.insert("sharded", false);
+        if self.tracked {
+            row.insert("tracked", false);
+        }
+        if self.shards {
+            row.insert("shards", Bson::Array(Vec::new()));
+        }
+        writer.push(&row)
+    }
+
+    fn database(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        writer: &mut SnapshotWriter,
+        database: &str,
+    ) -> Result<()> {
+        tx.visit_collections(database, |_, name, metadata| {
+            self.push(writer, database, metadata.information(name))
+        })?;
+        for view in tx.view_definitions(database)?.values() {
+            crate::session_cache::check_interrupt()?;
+            self.push(writer, database, view.information(false))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn open(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+    ) -> Result<Snapshot> {
+        let mut writer = SnapshotWriter::new()?;
+        if database == "admin" {
+            let mut start = vec![0];
+            while let Some(name) = tx.next_catalog_database(&start)? {
+                crate::session_cache::check_interrupt()?;
+                self.database(tx, &mut writer, &name)?;
+                start = prefix_successor(&catalog_prefix(&name)?);
+            }
+        } else {
+            self.database(tx, &mut writer, database)?;
+        }
+        writer.finish()
+    }
+}

@@ -265,7 +265,7 @@ impl Lookup {
                 documents_random = Expression::parse(&operand, &validation)?.uses_random();
                 Some(operand)
             } else {
-                return Err(parse_error("$lookup stage without a 'from' field must have a pipeline with $documents as first stage"));
+                return Err(parse_error("$lookup stage without explicit collection must have a pipeline with $documents as first stage"));
             }
         } else {
             None

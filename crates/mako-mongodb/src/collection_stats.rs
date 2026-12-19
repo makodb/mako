@@ -137,7 +137,7 @@ impl Request {
     }
 }
 
-fn parse_flag(key: &bson::FieldName, value: &Bson) -> Result<bool> {
+pub(crate) fn parse_flag(key: &bson::FieldName, value: &Bson) -> Result<bool> {
     value.as_bool().ok_or_else(|| {
         Error::new(
             14,

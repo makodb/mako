@@ -18,7 +18,7 @@ def run(db, command, between):
         batches.append(len(rows))
         for change in between:
             db.command(change)
-        api = {key: command[key] for key in ("apiVersion", "apiStrict") if key in command}
+        api = {key: command[key] for key in ("apiVersion", "apiStrict", "apiDeprecationErrors") if key in command}
         while cursor["id"]:
             cursor = db.command({"getMore": cursor["id"], "collection": cursor["ns"].split(".", 1)[1],
                                  "batchSize": 2, **api})["cursor"]

@@ -25,6 +25,7 @@ const CONVERSION_ERRORS: &str = include_str!("../tests/fixtures/conversion_error
 const DENSIFY: &str = include_str!("../tests/fixtures/densify.hex");
 const VALIDATE_METADATA: &str = include_str!("../tests/fixtures/validate_metadata.hex");
 const VALIDATE: &str = include_str!("../tests/fixtures/validate.hex");
+const CATALOG_STAGE: &str = include_str!("../tests/fixtures/catalog_stage.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -69,7 +70,7 @@ fn observe(context: &mut Context, row: &Document) -> Document {
         }
         let (db, collection) = cursor.get_str("ns").unwrap().split_once('.').unwrap();
         let mut get_more = bson::doc! {"getMore":id,"collection":collection,"batchSize":2,"$db":db};
-        for key in ["apiVersion", "apiStrict"] {
+        for key in ["apiVersion", "apiStrict", "apiDeprecationErrors"] {
             if let Some(value) = command.get(key) {
                 get_more.insert(key, value.clone());
             }
@@ -164,6 +165,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn catalog_stage_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CATALOG_STAGE, 384));
+}
+
+#[test]
+fn catalog_stage_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), CATALOG_STAGE, 384);
     });
 }
 

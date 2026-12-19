@@ -388,6 +388,13 @@ not claim full API support.
   An empty list targets all sessions. Matching operations are interrupted
   and their cursors close. Session IDs remain reusable. The development
   server still lacks access control, so any client can interrupt sessions.
+- `db.aggregate([{$listClusterCatalog: {}}])` returns active collections and
+  views with their namespace, database, type, options, catalog information and
+  applicable identifier index. Run it on `admin` to include all Mako databases.
+  The first nonzero batch opens an immutable catalog snapshot. A standalone
+  collection reports `sharded: false`. Setting `tracked` and `shards` to true
+  adds `tracked: false` and an empty shard list. Balancing fields apply only to
+  sharded collections. Use an explicit sort when order matters.
 - Use `db.aggregate([{$listLocalSessions: {}}])` for recent activity. The
   cursor captures session IDs when it opens and reads the current `lastUse`
   as it returns each row. A cache flush can remove a pending row. For

@@ -987,6 +987,29 @@ conformance checks, remaining metadata and concurrency cases, replica sets and
 authorization. Mako has no independent cached count or WiredTiger tables.
 The inventory now has 49 partial and 111 pending commands.
 
+## Cluster catalog aggregation on a standalone store
+
+The `$listClusterCatalog` source reads the active collection and view metadata
+for a database, or all active databases when called on `admin`. It opens an
+immutable file-backed snapshot at the first nonzero batch. The pipeline can
+then sort or filter the results and a later getMore retains the original
+metadata. The standalone output supports `tracked`, `shards` and
+`balancingConfiguration`. Sharded routing and balancing, unsupported namespace
+types, internal system databases, detailed explain and authorization remain open.
+
+The replay harness now carries apiDeprecationErrors across getMore. Aggregation
+also checks writeConcern on read pipelines and matches the collectionless
+lookup error for a missing source. The MongoDB 8.0.38 catalog trace covers 384
+cases including 80 read pipeline write-concern checks. Its SHA-256 is
+`546bd13c44ad4b96d468c40b731dff068173bfc64d1037bc8739edcc9100b97f`.
+All 27 captures regenerated identically and passed 9,375 in-memory cases.
+The native gate passed 526 tests and strict Clippy. Binary
+`4a7d5f1d270602eafb452ec79f11bf3f2b58df94e43b2dd172cad5082f578c3c`
+passed 5,355 checks across 12 live suites including PyMongo and Node comparisons
+against listCollections. Both drivers also passed ordinary and strict smoke
+tests including durable restart. The earlier full run on `5133b2329` excludes
+this change. The inventory has 33 partial and 14 pending stages.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

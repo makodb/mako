@@ -171,7 +171,12 @@ fn forbidden(name: &str, operand: &Bson, context: &Context) -> Result<bool> {
 }
 
 impl Facet {
-    pub(crate) fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Self> {
+    pub(crate) fn parse(
+        operand: &Bson,
+        context: &Context,
+        allow_disk: bool,
+        collection_source: bool,
+    ) -> Result<Self> {
         let raw = shape(operand)?;
         for (_, stages) in &raw {
             envelopes(stages)?;
@@ -190,6 +195,15 @@ impl Facet {
             let mut blocked = None;
             for stage in stages {
                 let (stage_name, operand) = stage.as_document().unwrap().iter().next().unwrap();
+                if stage_name == crate::storage::catalog_stage::NAME {
+                    crate::storage::catalog_stage::Request::parse(
+                        operand,
+                        collection_source,
+                        context.api_strict(),
+                    )?;
+                    blocked.get_or_insert_with(|| crate::storage::catalog_stage::EXPANDED.into());
+                    continue;
+                }
                 if forbidden(stage_name.as_str().unwrap(), operand, &context)? {
                     blocked.get_or_insert_with(|| stage_name.clone());
                     continue;

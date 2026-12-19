@@ -116,6 +116,8 @@ struct Cursor {
 }
 
 enum DocumentInput {
+    ClusterCatalog(crate::storage::catalog_stage::Request),
+    Snapshot(Box<Snapshot>),
     Single(Option<crate::expression_value::Value>),
     Statistics(crate::collection_stats::Stage),
     Sessions(crate::session_listing::Local),
@@ -183,8 +185,23 @@ impl Cursor {
             pipeline, input, ..
         } = &mut self.source
         {
+            // A zero-sized first batch defers the catalog read until getMore.
+            if batch_size != 0 && pipeline.needs_input() {
+                if let DocumentInput::ClusterCatalog(stage) = input {
+                    *input = DocumentInput::Snapshot(Box::new(stage.open(tx, &self.database)?));
+                }
+            }
             return pipeline
                 .page_document_source(tx, &self.database, batch_size, || match input {
+                    DocumentInput::ClusterCatalog(_) => {
+                        unreachable!("catalog opened before paging")
+                    }
+                    DocumentInput::Snapshot(snapshot) => snapshot
+                        .page(1)?
+                        .0
+                        .pop()
+                        .map(crate::expression_value::Value::from_document)
+                        .transpose(),
                     DocumentInput::Single(value) => Ok(value.take()),
                     DocumentInput::Sessions(sessions) => sessions.next(),
                     DocumentInput::Statistics(_) => unreachable!("statistics read before paging"),
@@ -1687,6 +1704,15 @@ impl Context {
                         _ => return Err(type_error(field, "object")),
                     };
                 }
+                Some("writeConcern")
+                    if !matches!(value, Bson::Document(_) | Bson::Null | Bson::Undefined) =>
+                {
+                    return Err(crate::ddl_request::wrong_type(
+                        "aggregate.writeConcern",
+                        value,
+                        "object",
+                    ));
+                }
                 Some("collation") => collation = crate::collation::read_option(Some(value), false)?,
                 _ => (),
             }
@@ -1732,13 +1758,7 @@ impl Context {
         }
         if !operation_source {
             crate::read_metadata::collection_concern(command, "aggregate", raw)?;
-            if writes_output {
-                crate::write_concern::parse(command)?;
-            } else if command.contains_key("writeConcern") {
-                return Err(Error::unsupported(
-                    "aggregate option writeConcern is not implemented",
-                ));
-            }
+            crate::write_concern::parse(command)?;
         }
         if let Some(spec) = collation.filter(|spec| !spec.is_empty()) {
             crate::collation::binary(spec)?;
@@ -1855,11 +1875,24 @@ impl Context {
         let (local, stages) =
             crate::session_listing::split(values, database, collection, context.api_strict())?;
         let values = stages.as_ref();
+        let catalog = crate::storage::catalog_stage::Request::split(
+            values,
+            collection.is_some(),
+            context.api_strict(),
+        )?;
         let document_source = if let Some(users) = local {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
             let source = DocumentInput::Sessions(users.open(&self.engine.sessions)?);
             Some(("$cmd.aggregate", pipeline, source))
+        } else if let Some(catalog) = catalog {
+            let pipeline =
+                crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
+            Some((
+                "$cmd.aggregate",
+                pipeline,
+                DocumentInput::ClusterCatalog(catalog),
+            ))
         } else if values
             .iter()
             .any(|stage| stage.as_document().unwrap().contains_key("$collStats"))
@@ -1910,7 +1943,11 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
-        let mut pipeline = crate::aggregate::Pipeline::parse(values, &context, allow_disk, &hint)?;
+        let mut pipeline = if collection.is_none() {
+            crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?
+        } else {
+            crate::aggregate::Pipeline::parse(values, &context, allow_disk, &hint)?
+        };
         pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let collection = collection.ok_or_else(|| {
             Error::new(

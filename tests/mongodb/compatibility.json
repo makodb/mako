@@ -8504,8 +8504,21 @@
       ]
     },
     "$listClusterCatalog": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listclustercatalog/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listClusterCatalog/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/catalog_stage.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/catalog_stage.hex",
+        "tests/mongodb/catalog_stage_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Only active namespaces stored by Mako are visible. Server-owned namespaces, time series and other unsupported collection types, sharded routing, tracking and balancing metadata remain incomplete.",
+        "Explain and expanded stage limits, unsorted traversal order, compound error precedence, cancellation under concurrent DDL, authorization and distributed behavior."
+      ]
     },
     "$listLocalSessions": {
       "status": "partial",

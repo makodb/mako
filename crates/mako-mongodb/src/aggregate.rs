@@ -525,7 +525,20 @@ impl Pipeline {
                 )?)),
                 Some("$facet") => {
                     parsed_classic = true;
-                    Stage::Facet(Box::new(facet::Facet::parse(operand, context, allow_disk)?))
+                    Stage::Facet(Box::new(facet::Facet::parse(
+                        operand,
+                        context,
+                        allow_disk,
+                        collection_source,
+                    )?))
+                }
+                Some(crate::storage::catalog_stage::NAME) => {
+                    crate::storage::catalog_stage::Request::parse(
+                        operand,
+                        collection_source,
+                        context.api_strict(),
+                    )?;
+                    return Err(crate::storage::catalog_stage::Request::placement());
                 }
                 Some("$group") => {
                     let mut group = grouping::Grouping::parse(operand, context, allow_disk)?;

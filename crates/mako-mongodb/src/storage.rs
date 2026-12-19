@@ -24,6 +24,7 @@ pub(crate) mod backend;
 pub use backend::Worker;
 use backend::{Database, Transaction};
 
+pub(crate) mod catalog_stage;
 mod cleanup;
 mod collection_stats;
 mod data_size;

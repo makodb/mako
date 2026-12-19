@@ -27,6 +27,7 @@ from conversion_errors_cases import conversion_errors_cases
 from densify_cases import densify_cases, densify_resources
 from validate_metadata_cases import validate_metadata_cases
 from validate_cases import validate_cases
+from catalog_stage_cases import catalog_stage_cases
 from expression_cast_resource_cases import (expression_cast_resources, expression_cast_input_resources,
                                             expression_cast_cursor_resources)
 from expression_cast_cases import (expression_cast_fixtures, expression_cast_parser, expression_cast_optimization,
@@ -57,6 +58,7 @@ SUITES = {suite.__name__: suite for suite in (
     densify_cases, densify_resources,
     validate_metadata_cases,
     validate_cases,
+    catalog_stage_cases,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
