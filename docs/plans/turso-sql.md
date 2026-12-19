@@ -327,8 +327,11 @@ after switching between BLOB and text. The [database name tests](../testing/turs
 cover `sqlite3_db_name` and `PRAGMA database_list` across detach and slot reuse.
 The [transaction state checks](../testing/turso-sql/catalog-transaction-state.md)
 cover `sqlite3_txn_state` on the model and both engines, including TEMP,
-attachments, retained readers, writer reservations and rollback. The
-[C inventory](../testing/turso-sql/c-api-symbols.md) counts 161 of 278
+attachments, retained readers, writer reservations and rollback.
+[Connection controls](../testing/turso-sql/connection-controls.md) in
+patch 0169 add the last insert rowid setter, EXPLAIN mode and automatic
+checkpoint threshold. Both engines passed 43 selected C cases. The
+[C inventory](../testing/turso-sql/c-api-symbols.md) counts 164 of 278
 reference functions.
 
 [Replica membership during an indexed scan](../testing/turso-sql/replication.md#removing-a-voter-during-an-indexed-scan)

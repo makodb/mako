@@ -1,0 +1,300 @@
+From f659c3358be0e82f4ce4faa55afec52c9e87f105 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 03:19:44 +0000
+Subject: [PATCH] bindings/c: expose rowid and checkpoint setters and explain
+ mode
+
+Share the connection state already used by SQL. Keep the query mode on the C handle so trace callbacks and callers can inspect it without borrowing a running VM.
+---
+ bindings/c/include/sqlite3.h                  |   3 +
+ bindings/c/src/lib.rs                         |  45 +++++++
+ bindings/c/src/trace_callback.rs              |   7 +-
+ .../tests/sqlite3_connection_controls_tests.c | 113 ++++++++++++++++++
+ core/connection.rs                            |   4 +-
+ 5 files changed, 164 insertions(+), 8 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_connection_controls_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index c9e0b3121..b56383241 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -201,6 +201,7 @@ int sqlite3_changes(sqlite3 *_db);
+ int64_t sqlite3_changes64(sqlite3 *_db);
+ 
+ int sqlite3_stmt_readonly(sqlite3_stmt *_stmt);
++int sqlite3_stmt_isexplain(sqlite3_stmt *stmt);
+ 
+ int sqlite3_stmt_busy(sqlite3_stmt *_stmt);
+ 
+@@ -241,6 +242,7 @@ int sqlite3_total_changes(sqlite3 *_db);
+ int64_t sqlite3_total_changes64(sqlite3 *_db);
+ 
+ int64_t sqlite3_last_insert_rowid(sqlite3 *_db);
++void sqlite3_set_last_insert_rowid(sqlite3 *db, sqlite3_int64 rowid);
+ 
+ void sqlite3_interrupt(sqlite3 *_db);
+ int sqlite3_is_interrupted(sqlite3 *_db);
+@@ -539,6 +541,7 @@ const char *sqlite3_libversion(void);
+ 
+ int sqlite3_libversion_number(void);
+ 
++int sqlite3_wal_autocheckpoint(sqlite3 *db, int frames);
+ int sqlite3_wal_checkpoint(sqlite3 *_db, const char *_db_name);
+ 
+ int sqlite3_wal_checkpoint_v2(sqlite3 *db, const char *_db_name, int _mode, int *_log_size, int *_checkpoint_count);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index d516b6ef4..a8c993e71 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -444,6 +444,8 @@ pub struct sqlite3_stmt {
+     // their live handles, but must not take over their execution or lifetime.
+     engine_owned: bool,
+     trace: trace_callback::StatementTrace,
++    // Tracing and statement inspection can reenter while the VM is borrowed.
++    query_mode: turso_core::QueryMode,
+     state: UnsafeCell<StatementState>,
+     pub(crate) db: Arc<sqlite3>,
+     /// NUL-terminated SQL, valid until finalize, including during callbacks.
+@@ -560,6 +562,7 @@ impl sqlite3_stmt {
+             .collect();
+         Self {
+             engine_owned: false,
++            query_mode: stmt.get_query_mode(),
+             state: UnsafeCell::new(StatementState {
+                 profile_callback: false,
+                 profile_row_count: 0,
+@@ -1842,6 +1845,19 @@ pub unsafe extern "C" fn sqlite3_stmt_readonly(stmt: *mut sqlite3_stmt) -> ffi::
+     access.metadata().readonly as ffi::c_int
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_stmt_isexplain(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
++    let Some(stmt) = stmt.as_ref() else {
++        return 0;
++    };
++    match stmt.query_mode {
++        turso_core::QueryMode::Normal => 0,
++        turso_core::QueryMode::Explain => 1,
++        turso_core::QueryMode::ExplainQueryPlan { .. } => 2,
++    }
++}
++
+ /// True if the statement has been stepped but has neither returned
+ /// SQLITE_DONE nor been reset.
+ #[no_mangle]
+@@ -2041,6 +2057,18 @@ pub unsafe extern "C" fn sqlite3_total_changes(db: *mut sqlite3) -> ffi::c_int {
+     sqlite3_total_changes64(db) as ffi::c_int
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_set_last_insert_rowid(db: *mut sqlite3, rowid: i64) {
++    let _api = unsafe { enter_db(db) };
++    let Some(db) = db.as_ref() else {
++        return;
++    };
++    let inner = db.inner.lock().unwrap();
++    if let Some(conn) = inner.connection() {
++        conn.update_last_rowid(rowid);
++    }
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_last_insert_rowid(db: *mut sqlite3) -> i64 {
+     let _api = unsafe { enter_db(db) };
+@@ -4529,6 +4557,23 @@ fn sqlite3_errstr_impl(rc: i32) -> *const ffi::c_char {
+     msg.as_ptr() as *const ffi::c_char
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_wal_autocheckpoint(
++    db: *mut sqlite3,
++    frames: ffi::c_int,
++) -> ffi::c_int {
++    let _api = unsafe { enter_db(db) };
++    let Some(db) = db.as_ref() else {
++        return SQLITE_MISUSE;
++    };
++    let inner = db.inner.lock().unwrap();
++    let Some(conn) = inner.connection() else {
++        return SQLITE_MISUSE;
++    };
++    conn.set_wal_autocheckpoint(frames.max(0) as u32);
++    SQLITE_OK
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_wal_checkpoint(
+     db: *mut sqlite3,
+diff --git a/bindings/c/src/trace_callback.rs b/bindings/c/src/trace_callback.rs
+index aa735b98e..56d47f271 100644
+--- a/bindings/c/src/trace_callback.rs
++++ b/bindings/c/src/trace_callback.rs
+@@ -109,14 +109,9 @@ pub(super) struct StatementTrace {
+     pub(super) started: Cell<bool>,
+     pub(super) schema_retry: Cell<bool>,
+     profile_start: Cell<Option<Instant>>,
+-    explain: Cell<bool>,
+ }
+ 
+ pub(super) unsafe fn attach(stmt: *mut sqlite3_stmt) {
+-    (*stmt)
+-        .trace
+-        .explain
+-        .set((*(*stmt).state.get()).stmt.get_query_mode() != turso_core::QueryMode::Normal);
+     let address = stmt as usize;
+     // The observer belongs to this statement and its child programs. It is
+     // dropped before the C handle is freed; it never owns the connection.
+@@ -332,7 +327,7 @@ pub(super) unsafe fn finish(stmt: *mut sqlite3_stmt) {
+ }
+ 
+ pub(super) unsafe fn emit_row(stmt: *mut sqlite3_stmt) {
+-    if !(*stmt).trace.explain.get() {
++    if (*stmt).query_mode == turso_core::QueryMode::Normal {
+         let db = &(*stmt).db;
+         db.trace.emit(ROW, stmt.cast(), std::ptr::null_mut());
+     }
+diff --git a/bindings/c/tests/sqlite3_connection_controls_tests.c b/bindings/c/tests/sqlite3_connection_controls_tests.c
+new file mode 100644
+index 000000000..30aaac8e5
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_connection_controls_tests.c
+@@ -0,0 +1,113 @@
++/* Connection-local settings and statement inspection, including reentry. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++static void exec_sql(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc != SQLITE_OK) fprintf(stderr, "%s: %s\n", sql, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++
++static sqlite3_stmt *prepare(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++    return stmt;
++}
++
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *stmt = prepare(db, sql);
++    assert(sqlite3_step(stmt) == SQLITE_ROW);
++    sqlite3_int64 value = sqlite3_column_int64(stmt, 0);
++    assert(sqlite3_step(stmt) == SQLITE_DONE);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    return value;
++}
++
++static void observe_rowid(sqlite3 *db) {
++    sqlite3_int64 id = sqlite3_last_insert_rowid(db);
++    assert(scalar(db, "SELECT last_insert_rowid()") == id);
++    printf("{\"rowid\":%lld,\"total\":%d}\n", (long long)id, sqlite3_total_changes(db));
++}
++
++static int trace(unsigned type, void *arg, void *stmt, void *sql) {
++    (void)sql;
++    if (type == SQLITE_TRACE_STMT && stmt == arg) {
++        assert(sqlite3_stmt_isexplain(stmt) == 0);
++    }
++    return 0;
++}
++
++static void explain(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *stmt = prepare(db, sql);
++    int mode = sqlite3_stmt_isexplain(stmt);
++    if (mode == 0) assert(sqlite3_trace_v2(db, SQLITE_TRACE_STMT, trace, stmt) == SQLITE_OK);
++    assert(sqlite3_step(stmt) == SQLITE_ROW);
++    assert(sqlite3_stmt_isexplain(stmt) == mode);
++    assert(sqlite3_reset(stmt) == SQLITE_OK);
++    assert(sqlite3_stmt_isexplain(stmt) == mode);
++    assert(sqlite3_trace_v2(db, 0, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    printf("{\"mode\":%d}\n", mode);
++}
++
++static void observe_threshold(sqlite3 *db) {
++    printf("{\"frames\":%lld}\n", (long long)scalar(db, "PRAGMA wal_autocheckpoint"));
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    exec_sql(db, "CREATE TABLE t(id INTEGER PRIMARY KEY)");
++    if (!strcmp(argv[1], "rowid")) {
++        observe_rowid(db);
++        sqlite3_set_last_insert_rowid(db, INT64_MIN);
++        observe_rowid(db);
++        exec_sql(db, "INSERT INTO t VALUES(7)");
++        observe_rowid(db);
++        sqlite3_set_last_insert_rowid(db, INT64_MAX);
++        exec_sql(db, "INSERT OR IGNORE INTO t VALUES(7)");
++        observe_rowid(db);
++        exec_sql(db, "BEGIN");
++        sqlite3_set_last_insert_rowid(db, -17);
++        exec_sql(db, "ROLLBACK");
++        observe_rowid(db);
++        exec_sql(db, "INSERT INTO t DEFAULT VALUES");
++        observe_rowid(db);
++        assert(sqlite3_exec(db, "INSERT INTO t VALUES(7)", NULL, NULL, NULL) == SQLITE_CONSTRAINT);
++        sqlite3_set_last_insert_rowid(db, 0);
++        assert(sqlite3_errcode(db) == SQLITE_CONSTRAINT);
++        observe_rowid(db);
++    } else if (!strcmp(argv[1], "explain")) {
++        explain(db, "SELECT 'EXPLAIN QUERY PLAN'");
++        explain(db, "/* SELECT */ eXpLaIn SELECT 1");
++        explain(db, "EXPLAIN QUERY PLAN SELECT * FROM t");
++        explain(db, "EXPLAIN INSERT INTO t VALUES(3)");
++        sqlite3_stmt *stmt = prepare(db, "EXPLAIN QUERY PLAN SELECT * FROM t");
++        exec_sql(db, "ALTER TABLE t ADD COLUMN v TEXT");
++        assert(sqlite3_step(stmt) == SQLITE_ROW);
++        printf("{\"after_alter\":%d}\n", sqlite3_stmt_isexplain(stmt));
++        assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    } else if (!strcmp(argv[1], "checkpoint")) {
++        observe_threshold(db);
++        exec_sql(db, "PRAGMA wal_autocheckpoint=37");
++        observe_threshold(db);
++        exec_sql(db, "BEGIN");
++        assert(sqlite3_wal_autocheckpoint(db, 71) == SQLITE_OK);
++        exec_sql(db, "ROLLBACK");
++        observe_threshold(db);
++        assert(sqlite3_wal_autocheckpoint(db, -1) == SQLITE_OK);
++        observe_threshold(db);
++        assert(sqlite3_wal_autocheckpoint(db, INT32_MAX) == SQLITE_OK);
++        observe_threshold(db);
++        assert(sqlite3_wal_autocheckpoint(db, 0) == SQLITE_OK);
++        observe_threshold(db);
++    } else {
++        assert(0);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index e9cdb4ff1..634c18b1b 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -2972,7 +2972,7 @@ impl Connection {
+         self.wal_autocheckpoint.load(Ordering::SeqCst)
+     }
+ 
+-    pub(crate) fn set_wal_autocheckpoint(&self, frames: u32) {
++    pub fn set_wal_autocheckpoint(&self, frames: u32) {
+         self.wal_autocheckpoint.store(frames, Ordering::SeqCst);
+         self.bump_prepare_context_generation();
+     }
+@@ -3187,7 +3187,7 @@ impl Connection {
+         self.last_insert_rowid.load(Ordering::SeqCst)
+     }
+ 
+-    pub(crate) fn update_last_rowid(&self, rowid: i64) {
++    pub fn update_last_rowid(&self, rowid: i64) {
+         self.last_insert_rowid.store(rowid, Ordering::SeqCst);
+     }
+ 
+-- 
+2.43.0
+

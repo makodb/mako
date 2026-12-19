@@ -1421,4 +1421,9 @@ fixtures! {
         private: "private",
         returning: "returning",
     },
+    connection_controls: "connection-controls" {
+        rowid: "rowid",
+        explain: "explain",
+        checkpoint: "checkpoint",
+    },
 }

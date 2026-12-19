@@ -2423,5 +2423,17 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "connection-controls",
+    "file": "sqlite3_connection_controls_tests.c",
+    "modes": {
+      "rowid": 7,
+      "explain": 5,
+      "checkpoint": 6
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]
