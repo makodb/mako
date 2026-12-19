@@ -403,6 +403,13 @@ not claim full API support.
   collection reports `sharded: false`. Setting `tracked` and `shards` to true
   adds `tracked: false` and an empty shard list. Balancing fields apply only to
   sharded collections. Use an explicit sort when order matters.
+- `$querySettings` on a database and `$queryStats` on `admin` start a
+  collectionless pipeline. Both produce empty input on this standalone
+  server. Settings require replication, and the reference's default query
+  sampling rate is zero. Downstream stages such as `$facet` still run.
+  `setQuerySettings`, `removeQuerySettings`, `configureQueryAnalyzer`
+  and `$listSampledQueries` return the standalone deployment errors after
+  validation. Enabling sampling and applying replicated settings remain open.
 - Use `db.aggregate([{$listLocalSessions: {}}])` for recent activity. The
   cursor captures session IDs when it opens and reads the current `lastUse`
   as it returns each row. A cache flush can remove a pending row. For

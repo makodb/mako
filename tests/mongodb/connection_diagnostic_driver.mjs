@@ -46,12 +46,27 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 53 : 52);
+                listing.commands.refreshLogicalSessionCacheNow ? 56 : 55);
         }
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
         result.push(listing.commands.validate);
         result.push(listing.commands.validateDBMetadata);
+        const query={find:'rows',filter:{feature:1},$db:'driver_kill_probe'};
+        for (const command of [
+            {setQuerySettings:query,settings:{reject:true}},
+            {removeQuerySettings:query},
+            {configureQueryAnalyzer:'driver_kill_probe.rows',mode:'off'},
+        ]) {
+            result.push(listing.commands[Object.keys(command)[0]]);
+            await assert.rejects(client.db('admin').command(command,{session}),error=>error.code===20);
+        }
+        for (const stage of [{$querySettings:{showDebugQueryShape:true}},{$queryStats:{}}]) {
+            const shapes=await client.db('admin').aggregate([stage,{$facet:{items:[]}}],{session,batchSize:1}).toArray();
+            assert.deepEqual(shapes,[{items:[]}]);
+        }
+        await assert.rejects(client.db('admin').aggregate([{$listSampledQueries:{}}],{session}).toArray(),
+            error=>error.code===20);
         result.push(['planCacheClearFilters','planCacheListFilters','planCacheSetFilter']
             .map(name=>listing.commands[name]));
         const local=await client.db('admin').aggregate([

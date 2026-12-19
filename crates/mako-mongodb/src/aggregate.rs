@@ -454,6 +454,11 @@ impl Pipeline {
         let mut documents = Vec::new();
         for (index, value) in values.iter().enumerate() {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
+            if let Some(key @ (crate::query_source::SETTINGS | crate::query_source::STATS)) =
+                name.as_str()
+            {
+                crate::query_source::nested(key, operand, context, collection_source)?;
+            }
             if name == "$documents" {
                 let expression = crate::expression::Expression::parse(operand, context)
                     .map_err(|error| error.with_context("Invalid $documents"))?;

@@ -711,6 +711,13 @@ impl Context {
                 .explain(command, raw, has_document_sequences)
                 .unwrap_or_else(|error| error.response());
         }
+        if matches!(
+            name,
+            "configureQueryAnalyzer" | "setQuerySettings" | "removeQuerySettings"
+        ) {
+            return crate::query_controls::execute(command, raw, has_document_sequences, name)
+                .unwrap_or_else(|error| error.response());
+        }
         if crate::operation_command::handles(name) {
             return crate::operation_command::execute(
                 command,
@@ -1767,6 +1774,11 @@ impl Context {
                 ))
             }
         };
+        // Namespace errors take precedence over the preliminary stage parse,
+        // even for sources that normally require a database aggregation.
+        if let Some(name) = collection {
+            crate::collection_stats::validate_namespace(database, name)?;
+        }
         crate::pipeline_stage::validate_envelope(values)?;
         let writes_output = values.iter().any(|stage| {
             stage
@@ -1901,6 +1913,8 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
+        let query_source =
+            crate::query_source::source(values, collection.is_some(), &context, allow_disk)?;
         let (local, stages) =
             crate::session_listing::split(values, database, collection, context.api_strict())?;
         let values = stages.as_ref();
@@ -1911,7 +1925,9 @@ impl Context {
         )?;
         let collection_stats =
             crate::collection_source::source(values, collection, &context, allow_disk)?;
-        let document_source = if let Some(users) = local {
+        let document_source = if let Some(pipeline) = query_source {
+            Some(("$cmd.aggregate", pipeline, DocumentInput::Single(None)))
+        } else if let Some(users) = local {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
             let source = DocumentInput::Sessions(users.open(&self.engine.sessions)?);
@@ -1925,7 +1941,6 @@ impl Context {
                 DocumentInput::ClusterCatalog(catalog),
             ))
         } else if let Some((kind, name, pipeline)) = collection_stats {
-            crate::collection_stats::validate_namespace(database, name)?;
             let (source, prefix) = self
                 .engine
                 .store
@@ -1946,7 +1961,6 @@ impl Context {
                     "{aggregate: 1} is not valid for '$collStats'; a collection is required.",
                 )
             })?;
-            crate::collection_stats::validate_namespace(database, collection)?;
             let pipeline = crate::aggregate::Pipeline::parse_external(tail, &context, allow_disk)?;
             Some((collection, pipeline, DocumentInput::Statistics(stats)))
         } else if collection.is_none()

@@ -1087,6 +1087,33 @@ ordinary and strict smoke tests across restart. The long run on
 `5133b2329` predates the filter commands. The command inventory now
 contains 52 partial and 108 pending entries.
 
+## Standalone query settings and sampling
+
+`$querySettings` and `$queryStats` process their options and open database
+pipelines. These sources are empty under the current standalone defaults.
+The reference ran with `internalQueryStatsRateLimit` set to zero. The
+following pipeline can still generate rows, including through a facet or
+a union. The server checks the aggregate namespace before parsing stages.
+
+`setQuerySettings`, `removeQuerySettings`, `configureQueryAnalyzer` and
+`$listSampledQueries` report the standalone restrictions. The commands
+share validation for session attachment, API rules, read preference, help
+and admin database scope with connection and operation diagnostics. The
+positive replicated paths remain open. So do statistics collection,
+identifier transformation, nonzero sampling rates and resource controls.
+
+The 1,349-case stage trace from MongoDB 8.0.38 has SHA-256
+`f16ce2f4675f02b9061f0c15351ac67820f0ee429de3d81c5856cbb83fec29cb`.
+The 901-case command trace has SHA-256
+`743152de7827bfa0bd4a47a85ac78a37f93133a67035a6069b0f2e0324c30110`.
+All 32 traces regenerated identically and passed 13,089 in-memory cases.
+The native gate passed 542 tests and strict Clippy. Binary
+`00011d0604395a2b52b26c8ec4685f2173306ceee3c2ee66c7eb51713c318a2d`
+passed 6,854 live comparisons in 17 suites and ordinary and strict PyMongo
+and Node smoke checks across restart. The run on `5133b2329` predates these
+changes. The inventory has 55 partial and 105 pending commands, plus 38
+partial and nine pending stages.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

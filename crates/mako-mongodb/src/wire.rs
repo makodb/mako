@@ -581,6 +581,9 @@ impl<'a> Input<'a> {
                             | b"killOp"
                             | b"planCacheClear"
                             | b"planCacheSetFilter"
+                            | b"configureQueryAnalyzer"
+                            | b"setQuerySettings"
+                            | b"removeQuerySettings"
                             | b"planCacheListFilters"
                             | b"planCacheClearFilters"
                     )

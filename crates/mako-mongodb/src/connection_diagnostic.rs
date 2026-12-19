@@ -1,11 +1,5 @@
 //! Build metadata and the current unauthenticated connection's identity.
-use crate::{
-    error::{Error, Result},
-    parameters::Parameters,
-    read_metadata,
-    request_fields::Fields,
-    request_metadata,
-};
+use crate::{administrative::Request, error::Result, parameters::Parameters, request_metadata};
 use bson::{doc, Document};
 
 pub(crate) fn handles(name: &str) -> bool {
@@ -29,37 +23,18 @@ pub(crate) fn execute(
     name: &str,
     parameters: &Parameters,
 ) -> Result<Document> {
-    let fields = match raw {
-        Some(bytes) => Fields::raw(
-            bson::RawDocument::from_bytes(bytes)
-                .map_err(|error| Error::bad_value(error.to_string()))?,
-        )?,
-        None => Fields::borrowed(command),
-    };
     let name = if name == "buildinfo" {
         "buildInfo"
     } else {
         name
     };
-    let request = request_metadata::parse(&fields)?;
-    request_metadata::api(&request.command)?;
-    if request.command.get_bool("apiStrict") == Ok(true) {
-        return Err(Error::new(323,"APIStrictError",format!("Provided apiStrict:true, but the command {name} is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.")));
-    }
-    if let Some(field) = fields
-        .0
-        .iter()
-        .find(|field| field.name == "$readPreference")
-    {
-        read_metadata::read_preference_field(field)?;
-    }
-    if matches!(name, "buildInfo" | "whatsmyuri" | "listCommands") && has_document_sequences {
-        return Err(Error::new(
-            40472,
-            "Location40472",
-            format!("The {name} command does not support document sequences."),
-        ));
-    }
+    let request = Request::parse(
+        command,
+        raw,
+        name,
+        matches!(name, "buildInfo" | "whatsmyuri" | "listCommands") && has_document_sequences,
+    )?;
+    let fields = &request.fields;
     let mut privileges = false;
     if matches!(name, "connectionStatus" | "getCmdLineOpts") {
         let mut seen = std::collections::HashSet::new();
@@ -83,9 +58,7 @@ pub(crate) fn execute(
             privileges = value.unwrap_or(false);
         }
     }
-    request.session.validate(name)?;
-    request_metadata::validate_database(&request.database)?;
-    if crate::distinct::help_requested(&request.command)? {
+    if request.help_requested()? {
         let text = match name {
             "buildInfo" => "get version #, etc.\n{ buildinfo:1 }",
             "whatsmyuri" => "{whatsmyuri:1}",
@@ -95,27 +68,10 @@ pub(crate) fn execute(
         };
         return Ok(doc! {"help":format!("help for: {name} {text}"),"ok":1.0});
     }
-    if matches!(name, "getCmdLineOpts" | "getParameter" | "setParameter")
-        && request.database != b"admin"
-    {
-        return Err(Error::new(
-            13,
-            "Unauthorized",
-            format!("{name} may only be run against the admin database."),
-        ));
-    }
-    let deadline = read_metadata::deadline(&request.command)?;
-    if let Some(field) = request_metadata::optional_field(&fields, "readConcern") {
-        read_metadata::read_concern_ordered(&field.document("readConcern")?, name)?;
-    }
-    if request.command.contains_key("writeConcern") {
-        return Err(Error::new(
-            72,
-            "InvalidOptions",
-            "Command does not support writeConcern",
-        ));
-    }
-    read_metadata::check_deadline(deadline)?;
+    request.options(matches!(
+        name,
+        "getCmdLineOpts" | "getParameter" | "setParameter"
+    ))?;
     if name == "buildInfo" {
         return Ok(build_info());
     }
@@ -128,10 +84,10 @@ pub(crate) fn execute(
         ));
     }
     if name == "getParameter" {
-        return parameters.get(&request.command);
+        return parameters.get(&request.metadata.command);
     }
     if name == "setParameter" {
-        return parameters.set(&fields);
+        return parameters.set(fields);
     }
     if name == "getCmdLineOpts" {
         return Ok(parameters
@@ -300,7 +256,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 52);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 55);
                     assert_eq!(actual.len(), 2);
                 }
             } else {

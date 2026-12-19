@@ -959,8 +959,20 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurecollectionbalancing/"
     },
     "configureQueryAnalyzer": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configurequeryanalyzer/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/configureQueryAnalyzer/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_controls.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/query_controls.hex",
+        "tests/mongodb/query_controls_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers standalone validation and topology errors. Query analysis, sampling configuration on replica sets and routers, authorization and duplicate-field validation remain open."
+      ]
     },
     "connectionStatus": {
       "status": "partial",
@@ -3417,8 +3429,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/reindex/"
     },
     "removeQuerySettings": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removequerysettings/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/removeQuerySettings/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_controls.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/query_controls.hex",
+        "tests/mongodb/query_controls_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers validation and standalone deployment errors. Replicated settings, cluster persistence, application to planning, authorization and distributed behavior are pending.",
+        "Remaining audits include nested shapes, ordered duplicates, command sequences and resource bounds."
+      ]
     },
     "removeShard": {
       "status": "pending",
@@ -3580,8 +3605,21 @@
       ]
     },
     "setQuerySettings": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setquerysettings/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_controls.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/query_controls.hex",
+        "tests/mongodb/query_controls_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers validation and standalone deployment errors. Replicated settings, cluster persistence, application to planning, authorization and distributed behavior are pending.",
+        "Remaining audits include index hints, nested query shapes, command sequences, duplicate-field handling and resource bounds."
+      ]
     },
     "setUserWriteBlockMode": {
       "status": "pending",
@@ -8603,8 +8641,22 @@
       ]
     },
     "$listSampledQueries": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsampledqueries/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSampledQueries/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_source.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/query_sources.hex",
+        "tests/mongodb/query_sources_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Validates the operand and reports the standalone topology restriction. Sampling, retrieval by namespace, distributed cursors and authorization are pending.",
+        "Further work on nested sources, ordered duplicate fields, error precedence, authorization and concurrent deployment changes."
+      ]
     },
     "$listSearchIndexes": {
       "status": "pending",
@@ -8811,12 +8863,40 @@
       ]
     },
     "$querySettings": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/querysettings/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/querySettings/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_source.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/query_sources.hex",
+        "tests/mongodb/query_sources_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "A standalone server has no installed settings. Cluster retrieval and rendering debug shapes for installed settings remain pending.",
+        "Further work on nested sources, ordered duplicate fields, error precedence, authorization and concurrent deployment changes."
+      ]
     },
     "$queryStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/querystats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_source.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/query_sources.hex",
+        "tests/mongodb/query_sources_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Matches the standalone default sampling rate of zero. Enabling sampling, recording and evicting metrics, transforming identifiers, restart behavior and distributed retrieval remain pending.",
+        "Further work on nested sources, ordered duplicate fields, error precedence, authorization and concurrent deployment changes."
+      ]
     },
     "$rankFusion": {
       "status": "pending",

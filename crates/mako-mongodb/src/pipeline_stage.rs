@@ -251,6 +251,7 @@ pub(crate) fn validate_envelope(values: &[Bson]) -> Result<()> {
                 format!("Unrecognized pipeline stage name: '{name}'"),
             ));
         }
+        crate::query_source::preliminary(name.as_str().unwrap(), stage.values().next().unwrap())?;
     }
     Ok(())
 }

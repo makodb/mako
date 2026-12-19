@@ -2,6 +2,7 @@
 //! implemented behavior; this crate does not yet implement the complete API.
 #![forbid(unsafe_code)]
 
+mod administrative;
 mod aggregate;
 mod aggregation_names;
 mod arithmetic;
@@ -71,6 +72,8 @@ mod predicate;
 mod projection;
 mod quantile;
 mod query;
+mod query_controls;
+mod query_source;
 mod read_deadline;
 mod read_metadata;
 mod record_set;

@@ -1,8 +1,7 @@
 //! Client operation inspection and cooperative interruption commands.
 use crate::{
+    administrative::Request,
     error::{Error, Result},
-    read_metadata,
-    request_fields::Fields,
     request_metadata,
 };
 use bson::{doc, Bson, Document};
@@ -18,57 +17,12 @@ pub(crate) fn execute(
     name: &str,
     test_commands: bool,
 ) -> Result<Document> {
-    let fields = match raw {
-        Some(bytes) => Fields::raw(
-            bson::RawDocument::from_bytes(bytes)
-                .map_err(|error| Error::bad_value(error.to_string()))?,
-        )?,
-        None => Fields::borrowed(command),
-    };
-    let request = request_metadata::parse(&fields)?;
-    request_metadata::api(&request.command)?;
-    if request.command.get_bool("apiStrict") == Ok(true) {
-        return Err(Error::new(323,"APIStrictError",format!("Provided apiStrict:true, but the command {name} is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.")));
-    }
-    if let Some(field) = fields
-        .0
-        .iter()
-        .find(|field| field.name == "$readPreference")
-    {
-        read_metadata::read_preference_field(field)?;
-    }
-    if sequences {
-        return Err(Error::new(
-            40472,
-            "Location40472",
-            format!("The {name} command does not support document sequences."),
-        ));
-    }
-    request.session.validate(name)?;
-    request_metadata::validate_database(&request.database)?;
-    if crate::distinct::help_requested(&request.command)? {
+    let request = Request::parse(command, raw, name, sequences)?;
+    if request.help_requested()? {
         return Ok(doc! {"help":format!("help for: {name} no help defined"), "ok":1.0});
     }
-    if request.database != b"admin" {
-        return Err(Error::new(
-            13,
-            "Unauthorized",
-            format!("{name} may only be run against the admin database."),
-        ));
-    }
-    let deadline = read_metadata::deadline(&request.command)?;
-    if let Some(field) = request_metadata::optional_field(&fields, "readConcern") {
-        read_metadata::read_concern_ordered(&field.document("readConcern")?, name)?;
-    }
-    if request.command.contains_key("writeConcern") {
-        return Err(Error::new(
-            72,
-            "InvalidOptions",
-            "Command does not support writeConcern",
-        ));
-    }
-    read_metadata::check_deadline(deadline)?;
-    crate::operation::set_deadline(deadline);
+    crate::operation::set_deadline(request.options(true)?);
+    let fields = request.fields;
     let registry = crate::operation::registry()?;
     if name == "killOp" {
         let value = fields
