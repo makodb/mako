@@ -53,7 +53,7 @@ or advertised wire version does not establish complete compatibility.
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Command variables, JavaScript functions and accumulators, query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
-| 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
+| 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
 
 Each stage can be split into independently tested commits. Stages overlap where
 dependencies permit, but untested work remains pending. Update the status and
@@ -1987,6 +1987,39 @@ suites and the PyMongo and Node restart smoke tests.
 
 Exact batch boundaries, memory accounting, script engine diagnostics,
 concurrent interrupts and distributed merges still need coverage.
+
+## MapReduce and standalone command coverage
+
+[MongoDB 8.0 mapReduce](https://www.mongodb.com/docs/v8.0/reference/command/mapreduce/) and the lowercase alias
+share a typed parser. Map, reduce and finalize bodies accept strings and BSON
+Code. The command installs scope variables lazily and lowers its query, sort
+and limit to a private aggregation. Each emit snapshots its key and value.
+Grouping reduces values in reverse arrival order and can combine partial
+states after spilling. Inline reads use one source snapshot and count the
+encoded results array independently of the response envelope. The boundary
+test covers 16,793,599, 16,793,600 and 16,793,601 bytes.
+
+Replacement output publishes a complete collection with the existing
+`$out` path. Merge and reduce use `$merge`, with reduce combining and
+refinalizing matched rows. The same target parser supports authorization
+and execution. The authenticated matrix checks find on the source, insert
+and remove or update on the destination, explicit database names and
+validation bypass. A separate startup test checks `--noscripting`.
+
+All 842 captured command, operator and wire cases passed on both stores.
+The staged snapshot passed 672 native checks, strict Clippy, 20 scripting
+comparisons, 15 authentication settings checks, 31 TLS comparisons, 559
+authorization checks, 27,541 comparisons across 49 other suites and both
+driver smoke suites with restart. The 70 reference suites contain 52,359
+replay cases. The inventory tracks 124 partially supported commands out
+of 162. All 38 remaining command names are absent on the pinned standalone.
+The discovery catalog counts additional command names outside this inventory.
+
+Remaining work includes explain, exact JavaScript exceptions, variant and
+nonbinary collation, large-value reduction and memory thresholds, common
+stored functions, concurrent catalog changes, sharded output, and detailed
+option, protocol and deployment audits. All inventory completion flags
+remain false.
 
 ## References
 

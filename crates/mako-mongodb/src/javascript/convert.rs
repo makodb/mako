@@ -223,6 +223,7 @@ pub(super) fn reply(packet: Array<'_>) -> Result<Bson> {
         0 => budget.output(packet.get(1).map_err(engine_error)?, 0),
         2 => Err(Error::bad_value(budget.text(&packet, 1)?)),
         8 => Err(Error::new(8, "UnknownError", budget.text(&packet, 1)?)),
+        31220 => Err(Error::new(31220, "Location31220", budget.text(&packet, 1)?)),
         17279 => Err(depth_limit()),
         10334 => Err(overflow()),
         _ => Err(failure(budget.text(&packet, 1)?)),

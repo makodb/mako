@@ -4042,8 +4042,26 @@
       ]
     },
     "mapReduce": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mapreduce/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/mapreduce/",
+      "evidence": [
+        "crates/mako-mongodb/src/map_reduce.rs",
+        "crates/mako-mongodb/src/map_reduce/output.rs",
+        "crates/mako-mongodb/src/aggregate_group_reduce.rs",
+        "crates/mako-mongodb/src/expression_function.rs",
+        "crates/mako-mongodb/src/javascript.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/map_reduce.hex",
+        "tests/mongodb/map_reduce_cases.py",
+        "tests/mongodb/javascript_driver.mjs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/scripting_settings_cases.py",
+        "crates/mako-mongodb/src/javascript/runtime.js"
+      ],
+      "gaps": [
+        "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Explain output, uncommon BSON and JavaScript types, system.js, nonbinary collation, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open."
+      ]
     },
     "mergeAllChunksOnShard": {
       "status": "pending",

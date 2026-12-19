@@ -484,7 +484,9 @@ fn concern_ordered(
     } else if collection {
         name != "count" || effective_level != "snapshot"
     } else {
-        effective_level == "local" || (abort && matches!(effective_level, "majority" | "snapshot"))
+        effective_level == "local"
+            || (abort && matches!(effective_level, "majority" | "snapshot"))
+            || (name == "mapReduce" && effective_level == "available")
     };
     if !supported {
         let mut parsed = doc! {"level": effective_level};

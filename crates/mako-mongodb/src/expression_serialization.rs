@@ -102,6 +102,13 @@ impl Expression {
             Self::Compare(operator, values, _) => nary(operator.name(), values.as_slice())?,
             Self::Inspect(operator, value) => unary(operator.name(), value)?,
             Self::Random => object([("$rand", Value::object(Vec::new()))]),
+            Self::Javascript(function) if function.emit => object([(
+                "$_internalJsEmit",
+                object([
+                    ("eval", string(function.body.clone())?),
+                    ("this", function.args.serialize_for_plan()?),
+                ]),
+            )]),
             Self::Javascript(function) => object([(
                 "$function",
                 object([

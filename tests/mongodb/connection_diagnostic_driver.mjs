@@ -45,7 +45,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         if (index===0) {
             assert.equal(listing.commands.createUser.requiresAuth,true);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 129 : 128);
+                listing.commands.refreshLogicalSessionCacheNow ? 130 : 129);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');

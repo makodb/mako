@@ -642,6 +642,8 @@ impl<'a> Input<'a> {
                         | b"hostInfo"
                         | b"top"
                         | b"applyOps"
+                        | b"mapReduce"
+                        | b"mapreduce"
                         | b"profile"
                         | b"createRole"
                         | b"dropAllRolesFromDatabase"

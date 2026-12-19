@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod apply_ops;
 #[path = "document_explain.rs"]
 mod explain;
+#[path = "map_reduce.rs"]
+pub(crate) mod map_reduce;
 #[path = "document_merge.rs"]
 mod merge;
 #[path = "document_out.rs"]
@@ -839,6 +841,10 @@ impl Context {
             return self
                 .explain(command, raw, has_document_sequences)
                 .unwrap_or_else(|error| error.response());
+        }
+        if matches!(name, "mapReduce" | "mapreduce") {
+            return map_reduce::execute(command, raw, has_document_sequences, Some(self))
+                .unwrap_or_else(|e| e.response());
         }
         if name == "applyOps" {
             return apply_ops::execute(command, raw, has_document_sequences, Some(self))

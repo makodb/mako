@@ -75,6 +75,7 @@ from authentication_cases import authentication_cases
 from apply_ops_cases import apply_ops_cases
 from javascript_cases import javascript_cases
 from js_accumulator_cases import js_accumulator_cases
+from map_reduce_cases import map_reduce_cases
 from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
@@ -188,6 +189,7 @@ SUITES = {suite.__name__: suite for suite in (
     apply_ops_cases,
     javascript_cases,
     js_accumulator_cases,
+    map_reduce_cases,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,

@@ -338,6 +338,7 @@ from authentication_cases import authentication_cases
 from apply_ops_cases import apply_ops_cases
 from javascript_cases import javascript_cases
 from js_accumulator_cases import js_accumulator_cases
+from map_reduce_cases import map_reduce_cases
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
@@ -1199,6 +1200,7 @@ def main():
                     apply_ops_checks = apply_ops_cases(addresses, client)
                     javascript_checks = javascript_cases(addresses, client)
                     js_accumulator_checks = js_accumulator_cases(addresses, client)
+                    map_reduce_checks = map_reduce_cases(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
@@ -2228,6 +2230,7 @@ def main():
                               "python_apply_ops_cases": apply_ops_checks,
                               "python_javascript_cases": javascript_checks,
                               "python_js_accumulator_cases": js_accumulator_checks,
+                              "python_map_reduce_cases": map_reduce_checks,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

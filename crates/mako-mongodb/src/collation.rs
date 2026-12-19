@@ -95,13 +95,157 @@ pub(crate) fn binary(document: &Document) -> Result<()> {
             "BSON field 'collation.locale' is missing but a required field",
         )
     })?;
-    if locale.is_empty() || locale.contains('\0') {
-        return Err(Error::bad_value("invalid collation locale"));
-    }
+    validate_locale(document, locale)?;
     if locale != "simple" {
         return Err(Error::unsupported(
             "nonbinary collations are not implemented",
         ));
     }
     Ok(())
+}
+
+// Locale names accepted by the 8.0 ICU collation catalog. Invalid locales
+// are a BadValue even on commands with empty input. ICU supplies a fallback
+// name for regional spellings that do not have separate collation rules.
+const LOCALES: &[&str] = &[
+    "af",
+    "am",
+    "ar",
+    "as",
+    "az",
+    "be",
+    "bg",
+    "bn",
+    "bo",
+    "bs",
+    "bs_Cyrl",
+    "ca",
+    "chr",
+    "cs",
+    "cy",
+    "da",
+    "de",
+    "de_AT",
+    "dsb",
+    "dz",
+    "ee",
+    "el",
+    "en",
+    "en_US",
+    "en_US_POSIX",
+    "eo",
+    "es",
+    "et",
+    "fa",
+    "fa_AF",
+    "fi",
+    "fil",
+    "fo",
+    "fr",
+    "fr_CA",
+    "ga",
+    "gl",
+    "gu",
+    "ha",
+    "haw",
+    "he",
+    "hi",
+    "hr",
+    "hsb",
+    "hu",
+    "hy",
+    "id",
+    "ig",
+    "is",
+    "it",
+    "ja",
+    "ka",
+    "kk",
+    "kl",
+    "km",
+    "kn",
+    "ko",
+    "kok",
+    "ky",
+    "lb",
+    "lkt",
+    "ln",
+    "lo",
+    "lt",
+    "lv",
+    "mk",
+    "ml",
+    "mn",
+    "mr",
+    "ms",
+    "mt",
+    "my",
+    "nb",
+    "ne",
+    "nl",
+    "nn",
+    "om",
+    "or",
+    "pa",
+    "pl",
+    "ps",
+    "pt",
+    "ro",
+    "ru",
+    "se",
+    "si",
+    "sk",
+    "sl",
+    "smn",
+    "sq",
+    "sr",
+    "sr_Latn",
+    "sv",
+    "sw",
+    "ta",
+    "te",
+    "th",
+    "to",
+    "tr",
+    "ug",
+    "uk",
+    "ur",
+    "vi",
+    "wae",
+    "yi",
+    "yo",
+    "zh",
+    "zh_Hant",
+    "zu",
+];
+
+fn validate_locale(spec: &Document, locale: &str) -> Result<()> {
+    if locale == "simple" || LOCALES.binary_search(&locale).is_ok() {
+        return Ok(());
+    }
+    // Leave variant matching to the collation implementation.
+    if locale.contains('@') {
+        return Ok(());
+    }
+    let mut message = if locale.is_empty() {
+        b"Field 'locale' cannot be the empty string in: ".to_vec()
+    } else {
+        b"Field 'locale' is invalid in: ".to_vec()
+    };
+    crate::bson_diagnostic::document(&mut message, spec)?;
+    if locale.len() < 256 && locale.is_ascii() {
+        let normalized = locale.replace('-', "_");
+        let mut name = normalized.as_str();
+        loop {
+            if let Some(found) = LOCALES.iter().find(|code| code.eq_ignore_ascii_case(name)) {
+                message.extend_from_slice(format!(". Did you mean '{found}'?").as_bytes());
+                break;
+            }
+            let Some((shorter, _)) = name.rsplit_once('_') else {
+                break;
+            };
+            name = shorter;
+        }
+    }
+    Err(Error::from_bytes(2, "BadValue", message))
 }

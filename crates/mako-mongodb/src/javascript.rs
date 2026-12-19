@@ -24,6 +24,7 @@ thread_local! {
 struct Operation {
     enabled: bool,
     predicate: bool,
+    globals: Option<Document>,
     machine: Option<Machine>,
 }
 
@@ -34,6 +35,7 @@ impl Scope {
         Self(CURRENT.replace(Some(Operation {
             enabled,
             predicate: false,
+            globals: None,
             machine: None,
         })))
     }
@@ -48,6 +50,7 @@ impl Drop for Scope {
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Function,
+    Emit,
     Accumulate,
     Merge,
     CompilePredicate,
@@ -56,6 +59,20 @@ enum Mode {
 
 pub(crate) fn call(body: &str, args: &[Bson]) -> Result<Bson> {
     invoke(Mode::Function, body, args, None)
+}
+
+/// Install mapReduce's scope lazily. An empty input does not require a
+/// scripting engine and no script can observe a previous command's globals.
+pub(crate) fn set_globals(scope: &Document) {
+    CURRENT.with_borrow_mut(|slot| {
+        if let Some(operation) = slot {
+            operation.globals = Some(scope.clone());
+        }
+    });
+}
+
+pub(crate) fn emit(body: &str, document: &Document) -> Result<Bson> {
+    invoke(Mode::Emit, body, &[], Some(document))
 }
 
 pub(crate) fn fold(body: &str, args: &[Bson], merging: bool) -> Result<Bson> {
@@ -101,6 +118,7 @@ fn invoke(mode: Mode, body: &str, args: &[Bson], this: Option<&Document>) -> Res
         let mut local = Operation {
             enabled: true,
             predicate: false,
+            globals: None,
             machine: None,
         };
         let operation = slot.as_mut().unwrap_or(&mut local);
@@ -131,7 +149,7 @@ fn invoke(mode: Mode, body: &str, args: &[Bson], this: Option<&Document>) -> Res
             Some(machine) => machine,
             None => operation.machine.insert(Machine::new()?),
         };
-        let result = machine.run(mode, body, args, this);
+        let result = machine.run(mode, body, args, this, operation.globals.take().as_ref());
         if predicate && result.is_ok() {
             operation.predicate = true;
         }
@@ -193,21 +211,32 @@ impl Machine {
         })
     }
 
-    fn run(&self, mode: Mode, body: &str, args: &[Bson], this: Option<&Document>) -> Result<Bson> {
+    fn run(
+        &self,
+        mode: Mode,
+        body: &str,
+        args: &[Bson],
+        this: Option<&Document>,
+        globals: Option<&Document>,
+    ) -> Result<Bson> {
         self.until.set(Instant::now() + TIME_LIMIT);
         let result = self.context.with(|ctx| {
             let function = self.function.clone().restore(&ctx).map_err(engine_error)?;
             let arguments = convert::arguments(&ctx, args)?;
             let receiver = convert::object(&ctx, this)?;
+            let globals = globals
+                .map(|scope| convert::object(&ctx, Some(scope)))
+                .transpose()?;
             let mode = match mode {
                 Mode::Function => "function",
+                Mode::Emit => "emit",
                 Mode::Accumulate => "accumulate",
                 Mode::Merge => "merge",
                 Mode::CompilePredicate => "compile",
                 Mode::Predicate => "where",
             };
             let packet = function
-                .call::<_, rquickjs::Array>((mode, body, arguments, receiver))
+                .call::<_, rquickjs::Array>((mode, body, arguments, receiver, globals))
                 .map_err(engine_error)?;
             convert::reply(packet)
         });

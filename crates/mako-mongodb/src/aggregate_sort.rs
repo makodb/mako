@@ -96,7 +96,7 @@ impl Sorting {
                     return Err(Error::new(
                         17312,
                         "Location17312",
-                        "$sort only supports $meta expressions",
+                        "$meta is the only expression supported by $sort right now",
                     ));
                 }
                 if meta.len() != 1 {

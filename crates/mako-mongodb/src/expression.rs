@@ -570,6 +570,9 @@ impl Expression {
                         ));
                     }
                     match operator {
+                        "$_internalJsEmit" if !context.is_validator() => Ok(Self::Javascript(
+                            Box::new(javascript::Function::parse_emit(value, context)?),
+                        )),
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
                         "$function" => Ok(Self::Javascript(Box::new(javascript::Function::parse(
                             value, context,

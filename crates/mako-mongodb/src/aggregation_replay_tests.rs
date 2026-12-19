@@ -68,6 +68,7 @@ const AUTHENTICATION: &str = include_str!("../tests/fixtures/authentication.hex"
 const APPLY_OPS: &str = include_str!("../tests/fixtures/apply_ops.hex");
 const JAVASCRIPT: &str = include_str!("../tests/fixtures/javascript.hex");
 const JS_ACCUMULATOR: &str = include_str!("../tests/fixtures/js_accumulator.hex");
+const MAP_REDUCE: &str = include_str!("../tests/fixtures/map_reduce.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -528,6 +529,55 @@ fn apply_ops_uuid_and_unique_index_survive_reopen() {
                 assert_eq!(execute(doc! {"count":"c"}).get_i32("n"), Ok(0));
             }
         }
+    });
+}
+
+#[test]
+fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
+    on_worker(|| {
+        let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+        let inserted = ctx.execute(
+            &doc! {"insert":"c","documents":[{"_id":1},{"_id":2}],"$db":"mr"},
+            1,
+        );
+        assert_eq!(inserted.get_i32("n"), Ok(2));
+        // 5 bytes for the array, then 33 bytes per result excluding string data.
+        let limit = crate::expression::MAX_RESULT_BYTES;
+        for (extra, expected) in [(0, limit - 1), (1, limit), (2, limit + 1)] {
+            let cmd = doc! {
+                "mapReduce":"c","map":"function(){emit(this._id,1)}",
+                "reduce":"function(k,v){return Array.sum(v)}",
+                "finalize":format!("function(k){{return 'a'.repeat(8396764+(k===2?{extra}:0))}}"),
+                "out":{"inline":1},"$db":"mr"
+            };
+            let result = ctx.execute(&cmd, 1);
+            if expected <= limit {
+                assert_eq!(result.get_f64("ok"), Ok(1.0));
+                assert_eq!(result.get_array("results").unwrap().len(), 2);
+                assert_eq!(
+                    crate::codec::reply_value_size(result.get("results").unwrap()).unwrap(),
+                    expected
+                );
+            } else {
+                assert_eq!(result.get_i32("code"), Ok(10334));
+                assert!(result.get_str("errmsg").unwrap().starts_with(
+                    "MapReduce internal error :: caused by :: BSONObj size: 16793601 (0x1004001)"
+                ));
+            }
+        }
+    });
+}
+
+#[test]
+fn map_reduce_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), MAP_REDUCE, 842));
+}
+
+#[test]
+fn map_reduce_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), MAP_REDUCE, 842);
     });
 }
 

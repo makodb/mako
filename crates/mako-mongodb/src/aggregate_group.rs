@@ -608,6 +608,39 @@ mod tests {
     }
 
     #[test]
+    fn map_reduce_combines_spilled_values_by_key() {
+        let _scope = crate::javascript::Scope::enter(true);
+        let operand = Bson::Document(doc! {
+            "_id":"$key",
+            "result":{"$_internalJsReduce":{
+                "data":{"k":"$key","v":"$n"},
+                "eval":"function(k,v){return Array.sum(v)}"
+            }}
+        });
+        let mut groups = Grouping::parse(&operand, &Context::default(), true).unwrap();
+        groups.optimize().unwrap();
+        groups.memory_limit = 4096;
+        for n in 0..600 {
+            groups
+                .push(Value::from_document(doc! {"key":n%3,"n":n}).unwrap())
+                .unwrap();
+        }
+        assert!(groups.spill.is_some());
+        groups.finish().unwrap();
+        let mut seen = Vec::new();
+        while let Some(row) = groups.next().unwrap() {
+            let doc = row.materialize(4096).unwrap();
+            let doc = doc.as_document().unwrap();
+            let key = doc.get_i32("_id").unwrap();
+            let sum: i32 = (0..600).filter(|n| n % 3 == key).sum();
+            assert_eq!(doc.get_f64("result"), Ok(f64::from(sum)));
+            seen.push(key);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1, 2]);
+    }
+
+    #[test]
     fn js_accumulator_merges_partial_groups_before_finalization() {
         let _scope = crate::javascript::Scope::enter(true);
         let operand = Bson::Document(doc! {

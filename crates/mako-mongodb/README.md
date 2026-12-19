@@ -373,6 +373,16 @@ functions. For groups with document keys, `initArgs` can refer to the key
 fields. `accumulateArgs` is evaluated on each input row. Grouping can
 spill partial state to disk and call `merge` before finalization.
 
+[`mapReduce`](https://www.mongodb.com/docs/v8.0/reference/command/mapreduce/) and its alias `mapreduce`
+accept string or Code functions, query, sort, limit, scope, and optional
+finalization. Inline mode returns a single `results` array. Collection
+output uses the aggregation engine for replacement, merging, or reducing
+against existing values. Explicit `out.db` selects a destination database
+and changes the response to include both names. Authorization checks read
+access on the source and write actions on the destination. Explain, sharded
+output, nonbinary collation, large-group reduction boundaries and exact
+JavaScript engine behavior remain open.
+
 The interpreter runs in the server process with a 100 MiB heap limit, a
 512 KiB script stack limit and a 60 second per-call deadline. It checks
 operation interrupts and `maxTimeMS`. It exposes no filesystem, network,

@@ -147,6 +147,10 @@ pub(crate) fn execute_with_raw(
         return crate::cluster_parameters::execute(command, raw, name, help, None)
             .unwrap_or_else(|error| error.response());
     }
+    if matches!(name, "mapReduce" | "mapreduce") {
+        return crate::document::map_reduce::execute(command, raw, has_document_sequences, None)
+            .unwrap_or_else(|e| e.response());
+    }
     if name == "applyOps" {
         return crate::document::apply_ops::execute(command, raw, has_document_sequences, None)
             .unwrap_or_else(|e| e.response());

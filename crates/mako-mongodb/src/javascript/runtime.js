@@ -6,7 +6,7 @@
     // Synchronous waits cannot observe the command's cancellation token.
     delete globalThis.Atomics;
     delete globalThis.SharedArrayBuffer;
-    const apply = Reflect.apply, define = Object.defineProperty, keys = Object.keys;
+    const root = globalThis, apply = Reflect.apply, define = Object.defineProperty, keys = Object.keys;
     const array = Array.isArray, detach = Object.setPrototypeOf;
     const NativeDate = Date, NativeRegExp = RegExp, NativeError = Error;
     const FunctionBody = Function, source = Function.prototype.toString;
@@ -101,8 +101,8 @@
     }
     assert.eq = (a, b, reason) => assert(a == b, reason);
     assert.neq = (a, b, reason) => assert(a != b, reason);
-    Array.sum = xs => xs.reduce((total, x) => total + x, 0);
-    Array.avg = xs => xs.length ? Array.sum(xs) / xs.length : NaN;
+    Array.sum = xs => xs.length ? xs.reduce((total, x) => total + x) : null;
+    Array.avg = xs => xs.length ? Array.sum(xs) / xs.length : null;
     Object.assign(globalThis, {NumberLong, NumberInt, NumberDecimal, ObjectId, Timestamp, BinData,
         HexData, UUID, ISODate, MinKey, MaxKey, assert,
         print() {}, printjson() {}, tojson: JSON.stringify, tojsononeline: JSON.stringify});
@@ -300,11 +300,41 @@
         return [139, reason];
     }
 
-    return function(mode, body, args, receiver) {
+    const invalidEmit = {};
+    function mapped(fn, receiver, body) {
+        const entries = detach(["array"], null);
+        let active = true;
+        nodes = 0;
+        property(root, "emit", function(key, value) {
+            if (!active || arguments.length !== 2) throw invalidEmit;
+            // Snapshot values here. Scripts can reuse and mutate their
+            // objects between emissions, even within a single source row.
+            entries[entries.length] = ["object", "k", encode(key), "v", encode(value)];
+        });
+        try {
+            apply(fn, decode(receiver), []);
+            return [0, entries];
+        } catch (error) {
+            if (error !== invalidEmit) throw error;
+            const lines = body.slice(0, body.indexOf("emit(") + 4).split("\n");
+            const column = lines[lines.length - 1].length + (lines.length === 1 ? 2 : 1);
+            return [31220, "emit takes 2 args :\n@:" + lines.length + ":" + column + "\n"];
+        } finally {
+            active = false;
+            remove(root, "emit");
+        }
+    }
+
+    return function(mode, body, args, receiver, globals) {
         let accumulatorArity;
         try {
+            if (globals) {
+                for (let i = 1; i < globals.length; i += 2)
+                    property(root, globals[i], decode(globals[i+1]));
+            }
             const fn = compile(body);
             if (mode === "compile") return [0, null];
+            if (mode === "emit") return mapped(fn, receiver, body);
             if (mode === "where") {
                 property(globalThis, "obj", decode(receiver));
                 property(globalThis, "fullObject", true);

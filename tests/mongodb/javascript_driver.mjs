@@ -52,7 +52,18 @@ for (const address of JSON.parse(process.argv[2])) {
             {$sort: {_id: 1}},
         ], {batchSize: 1}).toArray();
         assert.deepEqual(groups, [{_id: 0, avg: 6}, {_id: 1, avg: 3}]);
-        results.push([ids, BSON.EJSON.stringify(projected, {relaxed: false}), seen, groups]);
+        const reduce = {
+            map: new BSON.Code('function(){emit(1,this.x*scale)}'),
+            reduce: new BSON.Code('function(k,v){return Array.sum(v)}'),
+            scope: {scale: 2},
+        };
+        const inline = await db.command({mapReduce: 'rows', ...reduce, out: {inline: 1}});
+        assert.deepEqual(inline.results, [{_id: 1, value: 30}]);
+        await db.command({mapReduce: 'rows', ...reduce, out: 'totals'});
+        await db.command({mapreduce: 'rows', ...reduce, out: {reduce: 'totals'}, limit: 1, sort: {x: -1}});
+        const totals = await db.collection('totals').find().toArray();
+        assert.deepEqual(totals, [{_id: 1, value: 46}]);
+        results.push([ids, BSON.EJSON.stringify(projected, {relaxed: false}), seen, groups, inline, totals]);
     } finally {
         await db.dropDatabase();
         await client.close();

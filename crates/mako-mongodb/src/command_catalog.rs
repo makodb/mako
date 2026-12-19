@@ -8,6 +8,9 @@ pub(crate) fn contains(name: &[u8]) -> bool {
 }
 
 pub(crate) fn canonical(name: &[u8]) -> Option<&'static str> {
+    if name == b"mapreduce" {
+        return Some("mapReduce");
+    }
     NAMES
         .binary_search_by(|known| known.as_bytes().cmp(name))
         .ok()

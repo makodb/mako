@@ -1626,7 +1626,18 @@ impl Pipeline {
         collection: &str,
         generation: Option<[u8; 12]>,
     ) -> Result<(Vec<Value>, bool)> {
-        let (rows, more) = self.page_mode(tx, database, collection, generation, 1, true)?;
+        self.value_batch(tx, database, collection, generation, 1)
+    }
+
+    pub(crate) fn value_batch(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        generation: Option<[u8; 12]>,
+        limit: usize,
+    ) -> Result<(Vec<Value>, bool)> {
+        let (rows, more) = self.page_mode(tx, database, collection, generation, limit, true)?;
         Ok((rows.values(), more))
     }
 

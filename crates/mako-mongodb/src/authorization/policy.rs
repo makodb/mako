@@ -52,6 +52,27 @@ impl Access {
                             .any(|grant| grant.resource.matches_db(db)))
             }
             "find" | "distinct" | "count" => has("find"),
+            "mapReduce" | "mapreduce" => {
+                use crate::document::map_reduce::{Mode, Output};
+                has("find")
+                    && c.get("out")
+                        .is_some_and(|out| match Output::parse(out, db) {
+                            Ok(Output::Inline) => true,
+                            Ok(Output::Collection { db, coll, mode, .. }) => {
+                                self.write(db, coll, "insert", false, bypass)
+                                    && self.ns(
+                                        db,
+                                        coll,
+                                        if mode == Mode::Replace {
+                                            "remove"
+                                        } else {
+                                            "update"
+                                        },
+                                    )
+                            }
+                            Err(_) => false,
+                        })
+            }
             "applyOps" => self.cluster("applyOps") && self.apply_entries(c, bypass, 0),
             "insert" => self.write(db, coll, "insert", false, bypass),
             "update" => {

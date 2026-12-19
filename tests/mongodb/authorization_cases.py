@@ -212,6 +212,37 @@ def apply_ops(rows, addr, root):
     root[DB][name].drop()
 
 
+def map_reduce(rows, addr, root):
+    """Resolve all output modes under independent read and destination grants."""
+    source, target = "map_input", "map_output"
+    other = DB + "_other"
+    root[DB][source].insert_one({"n": 1})
+    spec = {"map": "function(){emit(1,this.n)}",
+            "reduce": "function(k,values){return Array.sum(values)}"}
+    for i, actions in enumerate([
+        [], ["insert"], ["update"], ["remove"], ["insert", "update"],
+        ["insert", "remove"], ["insert", "update", "remove"],
+        ["insert", "update", "remove", "bypassDocumentValidation"],
+    ]):
+        role = f"mapRole{i}"
+        privileges = [{"resource": {"db": DB, "collection": source}, "actions": ["find"]}]
+        if actions:
+            privileges.append({"resource": {"db": DB, "collection": target}, "actions": actions})
+        root[DB].command({"createRole": role, "roles": [], "privileges": privileges})
+        grant(root, role, [role])
+        with login(addr, role, DB) as conn:
+            for j, out in enumerate([{"inline": 1}, target, {"replace": target},
+                                     {"merge": target}, {"reduce": target}, {"merge": target, "db": other}]):
+                for bypass in [False, True]:
+                    name = "mapreduce" if j % 2 else "mapReduce"
+                    request = {name: source, **spec, "out": out, "bypassDocumentValidation": bypass}
+                    rows[f"map-{i}-{j}-{bypass}"] = command(conn[DB], request).get("code", 0)
+            expect_denied(conn[DB], {"mapReduce": "visible", **spec, "out": {"inline": 1}})
+    assert root[other][target].count_documents({}) == 0
+    root[DB][source].drop()
+    root[DB][target].drop()
+
+
 def isolation(rows, addr, root):
     with login(addr, "reader", DB) as reader, login(addr, "writer", DB) as writer:
         with reader.start_session() as session:
@@ -308,6 +339,7 @@ def observe(binary, reference, log):
                     user_admin(rows, addr, root)
                     privileges(rows, addr, root)
                     apply_ops(rows, addr, root)
+                    map_reduce(rows, addr, root)
                     isolation(rows, addr, root)
                     node(addr)
                     if not reference:

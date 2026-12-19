@@ -12,6 +12,7 @@ use bson::Bson;
 pub(crate) struct Function {
     pub body: String,
     pub args: Expression,
+    pub emit: bool,
 }
 
 impl Function {
@@ -68,11 +69,67 @@ impl Function {
                 "Currently the only supported language specifier is 'js'.",
             ));
         }
-        Ok(Self { body, args })
+        Ok(Self {
+            body,
+            args,
+            emit: false,
+        })
+    }
+
+    pub fn parse_emit(value: &Bson, context: &Context) -> Result<Self> {
+        let spec = value.as_document().ok_or_else(|| {
+            Error::new(
+                31221,
+                "Location31221",
+                format!(
+                    "$_internalJsEmit requires an object as an argument, found: {}",
+                    bson_type_name(value)
+                ),
+            )
+        })?;
+        let body = spec.get("eval").ok_or_else(|| {
+            Error::new(
+                31222,
+                "Location31222",
+                "The map function must be specified.",
+            )
+        })?;
+        let (Bson::String(body) | Bson::JavaScriptCode(body)) = body else {
+            return Err(Error::new(
+                31224,
+                "Location31224",
+                "The map function must be of type string or code",
+            ));
+        };
+        let this = spec.get("this").ok_or_else(|| {
+            Error::new(
+                31223,
+                "Location31223",
+                "$_internalJsEmit requires 'this' to be specified",
+            )
+        })?;
+        Ok(Self {
+            body: body.clone(),
+            args: Expression::parse(this, context)?,
+            emit: true,
+        })
     }
 
     pub(super) fn evaluate(&self, root: &Scope<'_>) -> Result<Value> {
         let args = self.args.eval(root, None)?;
+        if self.emit {
+            let Some(receiver) = args.filter(|v| v.fields().is_some()) else {
+                return Err(Error::new(
+                    31225,
+                    "Location31225",
+                    "'this' must be an object.",
+                ));
+            };
+            let Bson::Document(doc) = receiver.materialize(MAX_RESULT_BYTES)? else {
+                unreachable!()
+            };
+            return Value::from_bson(crate::javascript::emit(&self.body, &doc)?);
+        }
         let Some(args) = args.filter(|v| matches!(v.data(), Data::Array(_))) else {
             return Err(Error::new(
                 31266,

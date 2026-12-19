@@ -18,6 +18,8 @@ mod javascript;
 mod quantile;
 #[path = "aggregate_group_ranked.rs"]
 mod ranked;
+#[path = "aggregate_group_reduce.rs"]
+mod reduce;
 pub(super) use ranked::MovingRanked;
 #[path = "aggregate_group_selection.rs"]
 mod selection;
@@ -48,6 +50,7 @@ enum Kind {
     Set,
     MergeObjects,
     Javascript,
+    Reduce,
 }
 
 pub(super) struct Spec {
@@ -57,6 +60,7 @@ pub(super) struct Spec {
     pub sort: Option<Sorting>,
     kind: Kind,
     scripts: Option<std::sync::Arc<javascript::Scripts>>,
+    reduce: Option<std::sync::Arc<str>>,
     pub(super) probabilities: Option<Vec<f64>>,
     constant: Option<Bson>,
     pub classic: bool,
@@ -64,6 +68,7 @@ pub(super) struct Spec {
 
 pub(super) enum State {
     Javascript(Box<javascript::Group>),
+    Reduce(Box<reduce::Reducer>),
     Sum(Sum),
     Deviation {
         moments: StdDev,
@@ -164,6 +169,7 @@ impl Spec {
             Some("$median") => Kind::Median,
             Some("$percentile") => Kind::Percentile,
             Some("$accumulator") if !window => Kind::Javascript,
+            Some("$_internalJsReduce") if !window => Kind::Reduce,
             _ => {
                 return Err(Error::from_bytes(
                     15952,
@@ -185,6 +191,7 @@ impl Spec {
         }
         let mut initializer = None;
         let mut scripts = None;
+        let mut reduce = None;
         let mut sort = None;
         let mut probabilities = None;
         let expression = if matches!(kind, Kind::Top | Kind::Bottom | Kind::TopN | Kind::BottomN) {
@@ -204,6 +211,10 @@ impl Spec {
             let (input, ps) =
                 crate::quantile::parse(operand, context, matches!(kind, Kind::Median), false)?;
             probabilities = Some(ps);
+            input
+        } else if matches!(kind, Kind::Reduce) {
+            let (body, input) = reduce::parse(operand, context)?;
+            reduce = Some(body);
             input
         } else if matches!(kind, Kind::Javascript) {
             let (functions, init, args) = javascript::Scripts::parse(operand, context)?;
@@ -236,6 +247,7 @@ impl Spec {
             sort,
             kind,
             scripts,
+            reduce,
             probabilities,
             constant,
             classic: false,
@@ -243,7 +255,8 @@ impl Spec {
     }
 
     pub fn requires_classic(&self) -> bool {
-        self.scripts.is_some()
+        self.reduce.is_some()
+            || self.scripts.is_some()
             || self.probabilities.is_some()
             || self
                 .sort
@@ -268,6 +281,9 @@ impl Spec {
 impl State {
     pub fn new(spec: &Spec, key: &Value, named_key: bool) -> Result<Self> {
         Ok(match spec.kind {
+            Kind::Reduce => {
+                Self::Reduce(Box::new(reduce::Reducer::new(spec.reduce.clone().unwrap())))
+            }
             Kind::Javascript => Self::Javascript(Box::new(javascript::Group::new(
                 spec.scripts.as_ref().unwrap(),
                 spec.initializer.as_ref().unwrap(),
@@ -374,6 +390,7 @@ impl State {
             Self::Ranked(values) => values.memory(),
             Self::Quantiles(values) => values.memory(),
             Self::Javascript(group) => group.memory(),
+            Self::Reduce(reducer) => reducer.memory(),
             Self::Values { bytes, .. } => *bytes,
             Self::Object(object) => object.memory(),
             _ => 0,
@@ -409,6 +426,7 @@ impl State {
             }
             Self::Quantiles(values) => values.add(value.as_ref())?,
             Self::Javascript(group) => group.add(value)?,
+            Self::Reduce(reducer) => reducer.add(value.as_ref())?,
             Self::Bounded(values) => values.add(value)?,
             Self::Selection(values) => values.add(value)?,
             Self::Ranked(_) => unreachable!("ranked input needs a sort key"),
@@ -512,6 +530,7 @@ impl State {
             Self::Ranked(values) => values.value(),
             Self::Quantiles(values) => values.value(),
             Self::Javascript(group) => group.value(),
+            Self::Reduce(reducer) => reducer.value(),
             Self::Values { values, .. } => Ok(Value::array(values)),
             Self::Object(object) => Ok(object.value()),
         }
@@ -532,6 +551,7 @@ impl State {
             Self::Ranked(values) => Ok(values.partial()),
             Self::Quantiles(values) => values.partial(),
             Self::Javascript(group) => group.partial(),
+            Self::Reduce(reducer) => reducer.partial(),
             Self::Values { values, .. } => Ok(Value::array(values.clone())),
             Self::Object(object) => Ok(object.partial()),
         }
@@ -543,6 +563,7 @@ impl State {
             Self::Ranked(values) => values.merge(partial)?,
             Self::Quantiles(values) => values.merge(partial)?,
             Self::Javascript(group) => group.merge(partial)?,
+            Self::Reduce(reducer) => reducer.add((!partial.is_nullish()).then_some(partial))?,
             Self::Deviation { moments, .. } => moments.merge(&partial.materialize(1024)?)?,
             Self::Sum(sum) => sum.merge(&partial.materialize(1024)?),
             Self::Average { sum, count, .. } => {
