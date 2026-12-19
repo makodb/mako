@@ -50,8 +50,13 @@ Partition boundaries reset the observations. A value-only fill preserves
 the incoming order. Sorts can spill to disk, but rows awaiting an
 interpolation endpoint have a 100 MiB memory limit.
 
-`$setWindowFields` supports `$rank`, `$denseRank`, `$documentNumber`, `$locf`
-and `$linearFill`. For document windows use `$sum`, `$count`, `$avg`, `$min`,
+`$setWindowFields` supports `$rank`, `$denseRank`, `$documentNumber`, `$locf`,
+`$linearFill` and `$shift`. Use `$shift: {output: "$v", by: -1, default: 0}`
+with `sortBy` to read the previous row's value in each partition. Positive
+offsets look ahead. Missing values and offsets outside the partition use
+the default, while an explicit null stays null.
+
+For document windows use `$sum`, `$count`, `$avg`, `$min`,
 `$max`, `$first`, `$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. Omit
 `window` for a whole partition. With a sort key, use
 `window: {documents: ["unbounded", "current"]}` for running totals.

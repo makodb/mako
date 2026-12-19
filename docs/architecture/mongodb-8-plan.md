@@ -621,6 +621,26 @@ with the library already built. These are measurements from one checkout.
 Rust changes still require compilation. The ordinary and strict driver
 smoke tests, live window and fill comparisons, formatting and Clippy passed.
 
+## Relative offsets in sorted windows
+
+`$shift` reads from the original documents in each sorted partition.
+Negative offsets share a history bounded by the largest requested lag.
+Positive offsets defer a row until its source arrives or the partition
+ends. Zero uses the current row. The default applies to missing values
+and offsets outside the partition. An explicit null remains null. The
+100 MiB window limit includes retained history. Disk spill for these rows,
+tie ordering and the remaining window functions need more work.
+
+The first replay exposed nine requests whose generator had mutated a
+nested stage after execution. The recorder now copies nested requests
+before advancing the generator. Two MongoDB 8.0.38 captures of 120 cases
+matched (`shift.hex`, SHA-256
+`102a7e26f60189211687fd20c5b7fecf81517d88c5bf936bdcf649bed7fde70d`).
+All 13 aggregation traces matched the saved fixtures byte for byte and
+all 2,596 cases replayed in memory. Native storage replay, 2,576 live
+comparisons, ordinary and strict Node.js and PyMongo checks, durable
+reopen, 493 native tests and strict Clippy passed.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

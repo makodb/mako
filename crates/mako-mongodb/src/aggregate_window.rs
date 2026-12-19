@@ -12,6 +12,9 @@ use crate::{
 use bson::{Bson, Document, FieldName};
 use std::{cmp::Ordering, collections::VecDeque};
 
+#[path = "aggregate_window_shift.rs"]
+mod shift;
+
 pub(super) struct Column {
     path: Vec<FieldName>,
     input: Function,
@@ -28,6 +31,7 @@ struct Pending {
 }
 
 pub(super) struct Window {
+    history: shift::History,
     ranks: Option<Ranks>,
     partition: Option<Expression>,
     keys: Option<Sorting>,
@@ -83,6 +87,7 @@ impl Ranks {
 }
 
 enum Function {
+    Shift(Box<shift::Shift>),
     Accumulator(Box<super::grouping::frame::Frame>),
     Rank(Rank),
     Locf(Box<Expression>),
@@ -115,6 +120,7 @@ impl Column {
 
     fn expression(&mut self) -> Option<&mut Expression> {
         match &mut self.input {
+            Function::Shift(shift) => Some(&mut shift.output),
             Function::Accumulator(frame) => Some(frame.expression()),
             Function::Rank(_) => None,
             Function::Locf(expr) | Function::Linear(expr) => Some(expr),
@@ -145,6 +151,9 @@ impl Column {
                 Error::new(9, "FailedToParse", message)
             })?;
         let input = match key.as_str() {
+            Some("$shift") => {
+                Function::Shift(Box::new(shift::Shift::parse(spec, operand, sort, context)?))
+            }
             Some(op @ ("$rank" | "$denseRank" | "$documentNumber")) => {
                 if spec.len() != 1 {
                     return Err(Error::new(
@@ -196,7 +205,7 @@ impl Column {
             Some(
                 "$bottom" | "$bottomN" | "$covariancePop" | "$covarianceSamp" | "$derivative"
                 | "$expMovingAvg" | "$firstN" | "$integral" | "$lastN" | "$maxN" | "$median"
-                | "$minN" | "$percentile" | "$shift" | "$top" | "$topN" | "$addToSet",
+                | "$minN" | "$percentile" | "$top" | "$topN" | "$addToSet",
             ) => {
                 return Err(Error::unsupported(format!(
                     "window function {key} is not implemented"
@@ -293,7 +302,16 @@ pub(super) fn build(
     } else {
         None
     };
+    let lag = columns
+        .iter()
+        .filter_map(|column| match &column.input {
+            Function::Shift(shift) => Some(shift.lag()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
     Ok(Stage::Window(Box::new(Window {
+        history: shift::History::new(lag),
         ranks,
         partition,
         keys,
@@ -438,6 +456,7 @@ impl Window {
         }
         self.draining = false;
         self.pending.clear();
+        self.history.clear();
         self.bytes = 0;
         self.columns.clear();
         self.active = None;
@@ -446,6 +465,7 @@ impl Window {
     }
 
     fn end_partition(&mut self) -> Result<()> {
+        self.history.clear();
         // An open gap at the end of a partition retains the null placeholders.
         for waiting in &mut self.pending {
             waiting.waits = 0;
@@ -555,6 +575,21 @@ impl Window {
         let mut input_bytes = 0usize;
         for column in &mut self.columns {
             let value = match &mut column.input {
+                Function::Shift(shift) => {
+                    let result = shift.apply(
+                        &row,
+                        &self.history,
+                        &mut self.pending,
+                        &column.path,
+                        &mut self.bytes,
+                    )?;
+                    let value = result.unwrap_or_else(|| {
+                        waits += 1;
+                        shift.fallback()
+                    });
+                    output = lookup::write(&output, &column.path, value);
+                    continue;
+                }
                 Function::Accumulator(frame) => {
                     let (value, bytes) = frame.push(&row)?;
                     input_bytes = input_bytes.saturating_add(bytes);
@@ -596,7 +631,8 @@ impl Window {
             .saturating_add(input_bytes)
             .saturating_add(std::mem::size_of::<Pending>());
         self.bytes = self.bytes.saturating_add(bytes);
-        check_buffer(self.bytes)?;
+        self.history.push(row.clone());
+        check_buffer(self.bytes.saturating_add(self.history.bytes))?;
         self.pending.push_back(Pending {
             row: output.with_rand_val(row.rand_val()),
             position,

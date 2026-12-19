@@ -1,4 +1,6 @@
 """Capture ordered BSON, page boundaries and errors for aggregation replay."""
+from copy import deepcopy
+
 from bson import BSON
 from pymongo.errors import OperationFailure
 
@@ -36,9 +38,15 @@ def capture_pipeline(address, client, database, setup, cases):
             db.command(command)
         for name, command, between in cases:
             expected = run(db, command, between)
-            records.append({"case": name, "setup": [{**item, "$db": database} for item in setup] if not records else [],
-                            "command": {**command, "$db": database},
-                            "between": [{**item, "$db": database} for item in between], "expected": expected})
+            # A generator may reuse and modify nested stages for its next case.
+            # Keep the exact request that produced this reply.
+            request = {
+                "case": name,
+                "setup": [{**item, "$db": database} for item in setup] if not records else [],
+                "command": {**command, "$db": database},
+                "between": [{**item, "$db": database} for item in between],
+            }
+            records.append({**deepcopy(request), "expected": expected})
     return records
 
 

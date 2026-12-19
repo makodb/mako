@@ -8749,14 +8749,17 @@
         "crates/mako-mongodb/src/aggregate_window.rs",
         "crates/mako-mongodb/src/aggregate_window_frame.rs",
         "crates/mako-mongodb/src/aggregate_window_deviation.rs",
+        "crates/mako-mongodb/src/aggregate_window_shift.rs",
         "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/window.hex",
+        "crates/mako-mongodb/tests/fixtures/shift.hex",
         "tests/mongodb/window_cases.py",
+        "tests/mongodb/shift_cases.py",
         "tests/mongodb/smoke.mjs"
       ],
       "gaps": [
-        "Range and time windows, shift, covariance, derivatives, integration, exponential averages, set, percentile, median and N-selection functions remain unsupported.",
+        "Range and time windows, covariance, derivatives, integration, exponential averages, set, percentile, median and N-selection functions remain unsupported.",
         "Partitions awaiting results have a 100 MiB buffer. Wide sliding windows can require quadratic work. Disk spilling for the window buffer, exact removable numeric state, tie ordering, nested variables, metadata, raw BSON and distributed execution need coverage."
       ]
     },
