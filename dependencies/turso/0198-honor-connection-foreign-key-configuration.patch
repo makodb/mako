@@ -1,0 +1,184 @@
+From be49f56e8ce3dacb75c4e6363dbe3925eafa03ff Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 11:14:29 +0000
+Subject: [PATCH] sqlite: honor connection foreign key configuration
+
+---
+ bindings/c/src/lib.rs                | 18 +++++++++++++-----
+ core/connection.rs                   | 12 ++++++++++--
+ core/translate/pragma.rs             |  6 ++----
+ core/vdbe/execute.rs                 | 21 ++++-----------------
+ tests/integration/logical_storage.rs | 25 +++++++++++++++++++++++++
+ 5 files changed, 54 insertions(+), 28 deletions(-)
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 3b920f628..90c32b441 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2309,16 +2309,24 @@ pub unsafe extern "C" fn turso_db_config_int(
+         return SQLITE_MISUSE;
+     }
+     match op {
+-        SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => {
++        SQLITE_DBCONFIG_ENABLE_FKEY | SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => {
+             let inner = unsafe { &*db }.inner.lock().unwrap();
+             let Some(conn) = inner.connection() else {
+                 return SQLITE_MISUSE;
+             };
+-            if value >= 0 {
+-                conn.set_legacy_alter_table(value != 0);
+-            }
++            let enabled = if op == SQLITE_DBCONFIG_ENABLE_FKEY {
++                if value >= 0 {
++                    conn.set_foreign_keys_enabled(value != 0);
++                }
++                conn.foreign_keys_enabled()
++            } else {
++                if value >= 0 {
++                    conn.set_legacy_alter_table(value != 0);
++                }
++                conn.legacy_alter_table()
++            };
+             if !p_out.is_null() {
+-                unsafe { *p_out = ffi::c_int::from(conn.legacy_alter_table()) };
++                unsafe { *p_out = ffi::c_int::from(enabled) };
+             }
+             SQLITE_OK
+         }
+diff --git a/core/connection.rs b/core/connection.rs
+index c082cfde8..c84f4e1da 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -2333,9 +2333,17 @@ impl Connection {
+         !self.legacy_alter_table() || self.foreign_keys_enabled()
+     }
+ 
++    pub(crate) fn prepare_foreign_keys(&self, enable: bool) {
++        if self.get_auto_commit() {
++            self.fk_pragma.store(enable, Ordering::Release);
++        }
++    }
++
++    /// Unlike the PRAGMA, sqlite3_db_config can change enforcement in a transaction.
+     pub fn set_foreign_keys_enabled(&self, enable: bool) {
+-        self.fk_pragma.store(enable, Ordering::Release);
+-        self.bump_prepare_context_generation();
++        if self.fk_pragma.swap(enable, Ordering::AcqRel) != enable {
++            self.bump_prepare_context_generation();
++        }
+     }
+ 
+     pub fn foreign_keys_enabled(&self) -> bool {
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 8935cf413..d64be6737 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -885,10 +885,8 @@ fn update_pragma(
+             Ok(TransactionMode::None)
+         }
+         PragmaName::ForeignKeys => {
+-            if connection.get_auto_commit() {
+-                let enabled = parse_pragma_enabled(&value);
+-                connection.set_foreign_keys_enabled(enabled);
+-            }
++            connection.prepare_foreign_keys(parse_pragma_enabled(&value));
++            program.emit_insn(Insn::Expire { only_this: false });
+             Ok(TransactionMode::None)
+         }
+         PragmaName::IAmADummy | PragmaName::RequireWhere => {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 5a2257461..9cfc23ba7 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5887,7 +5887,6 @@ pub fn op_auto_commit(
+     // checking the main DB is sufficient to choose the MVCC vs WAL path.
+     let mv_store = connection.mv_store();
+     let conn = connection.clone();
+-    let fk_on = conn.foreign_keys_enabled();
+     let had_autocommit = conn.auto_commit.load(Ordering::SeqCst); // true, not in tx
+ 
+     // Drive any multi-step commit/rollback that's already in progress.
+@@ -5903,20 +5902,11 @@ pub fn op_auto_commit(
+             *rollback,
+         );
+         let res = state.done_or_suspend(res);
+-        // Only clear after a final, successful non-rollback COMMIT.
+-        if fk_on
+-            && !*rollback
+-            && matches!(
+-                res,
+-                Ok(InsnFunctionStepResult::Step | InsnFunctionStepResult::Done)
+-            )
+-        {
+-            conn.clear_deferred_foreign_key_violations();
+-        }
+         if matches!(
+             res,
+             Ok(InsnFunctionStepResult::Step | InsnFunctionStepResult::Done)
+         ) {
++            conn.clear_deferred_foreign_key_violations();
+             if !*rollback {
+                 conn.index_methods_on_transaction_committed();
+             }
+@@ -6137,9 +6127,7 @@ pub fn op_auto_commit(
+     }
+ 
+     // Clear deferred FK counters only after FINAL success of COMMIT/ROLLBACK.
+-    if fk_on {
+-        conn.clear_deferred_foreign_key_violations();
+-    }
++    conn.clear_deferred_foreign_key_violations();
+ 
+     // Reset CDC transaction ID after successful COMMIT or ROLLBACK.
+     conn.set_cdc_transaction_id(-1);
+@@ -6534,9 +6522,8 @@ fn release_commit_insn() -> Insn {
+ }
+ 
+ fn check_deferred_fk_on_commit(conn: &Connection) -> Result<()> {
+-    if !conn.foreign_keys_enabled() {
+-        return Ok(());
+-    }
++    // Disabling enforcement through sqlite3_db_config does not forgive
++    // deferred violations already recorded by this transaction.
+     if conn.get_deferred_foreign_key_violations() > 0 {
+         return Err(LimboError::ForeignKeyConstraint(
+             "FOREIGN KEY constraint failed".into(),
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 3b136bbd8..3377ef5c7 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7553,6 +7553,31 @@ fn logical_page_size_prepared_getter_checks_failed_completion() {
+     }
+ }
+ 
++#[test]
++fn logical_connection_fk_switch_preserves_pending_violations_until_undo_or_repair() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute(
++        "CREATE TABLE p(k INTEGER PRIMARY KEY);
++         CREATE TABLE c(k REFERENCES p(k) DEFERRABLE INITIALLY DEFERRED);
++         BEGIN",
++    )
++    .unwrap();
++    conn.set_foreign_keys_enabled(true);
++    conn.execute("INSERT INTO c VALUES(1)").unwrap();
++    conn.set_foreign_keys_enabled(false);
++    assert!(conn.execute("COMMIT").is_err());
++    assert!(!conn.get_auto_commit());
++    conn.set_foreign_keys_enabled(true);
++    conn.execute("INSERT INTO p VALUES(1); COMMIT").unwrap();
++    conn.execute("BEGIN; INSERT INTO c VALUES(2)").unwrap();
++    conn.set_foreign_keys_enabled(false);
++    conn.execute("ROLLBACK; BEGIN; COMMIT").unwrap();
++    conn.set_foreign_keys_enabled(true);
++    conn.execute("BEGIN; COMMIT").unwrap();
++    assert!(super::common::limbo_exec_rows(&conn, "PRAGMA foreign_key_check").is_empty());
++}
++
+ #[test]
+ fn logical_legacy_rename_keeps_dependent_sql_and_honors_foreign_keys() {
+     for fk in ["ON", "OFF"] {
+-- 
+2.43.0
+

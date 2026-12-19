@@ -294,6 +294,11 @@ and `SQLITE_DBCONFIG_LEGACY_ALTER_TABLE` control table renames on the current
 connection. Legacy mode leaves views and trigger bodies referring to the
 original name. Foreign key references follow the rename in legacy mode
 only when foreign key enforcement is enabled.
+[Foreign key enforcement](../docs/testing/turso-sql/foreign-config.md)
+is local to each connection. Set `PRAGMA foreign_keys=ON` before beginning
+a transaction. The C option `SQLITE_DBCONFIG_ENABLE_FKEY` can also change
+enforcement in a transaction. Disabling it preserves deferred violations
+already recorded by the transaction.
 
 Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
 SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite

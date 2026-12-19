@@ -68,7 +68,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA encoding	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_key_check	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_key_list	✅ Yes		unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_keys	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_keys	✅ Yes		partial	foreign-config.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA freelist_count	✅ Yes		partial	capacity.md; catalog-aliases.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA full_column_names	✅ Yes	deprecated in SQLite	unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA fullfsync	🚧 Partial	Apple platforms only; ignored elsewhere	unqualified	
@@ -316,7 +316,7 @@ Database Connection	sqlite3_open16	❌ No		unqualified
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
-Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md
 Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
 Database Connection	sqlite3_db_readonly	❌ No		unqualified	
 Database Connection	sqlite3_db_status	❌ No		unqualified	

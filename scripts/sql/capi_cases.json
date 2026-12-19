@@ -2863,5 +2863,21 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "foreign-config",
+    "source": "adapter",
+    "file": "c_foreign_config.c",
+    "modes": {
+      "expiry": 9,
+      "pragma": 6,
+      "undo": 12,
+      "transaction": 12,
+      "deferred": 9,
+      "rename": 8
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

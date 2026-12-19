@@ -547,10 +547,15 @@ preserves explicit references to other catalogs and rejects conflicting
 trigger targets. The expanded suite matches 581 observations in 40 cases
 on the mock, RocksDB and Masstree.
 
-Next, implement `SQLITE_DBCONFIG_ENABLE_FKEY` and qualify it alongside
-`PRAGMA foreign_keys`. Compare enforcement in open transactions, prepared
-statement expiration and reprepare, deferred violations, rollback, reopen
-and the legacy rename interaction against SQLite.
+[Foreign key configuration](../testing/turso-sql/foreign-config.md)
+now distinguishes `SQLITE_DBCONFIG_ENABLE_FKEY` from `PRAGMA foreign_keys`
+inside an open transaction. The mock and both native engines match 56
+observations across six cases, including deferred failure and repair.
+
+Next, compare `SQLITE_DBCONFIG_ENABLE_TRIGGER` and
+`SQLITE_DBCONFIG_ENABLE_VIEW` with SQLite. Cover TEMP objects, persistent
+triggers, view writes, foreign key actions and statement reprepare.
+Verify that other connections retain their own settings.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
