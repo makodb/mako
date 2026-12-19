@@ -179,6 +179,7 @@ impl Pipeline {
         metrics: &mut Metrics,
         residual: bool,
     ) -> Result<()> {
+        plan.source.prepare_point_seeks();
         plan.run(tx, ns, metrics, |row| groups[0].push(row))?;
         // The native index seek counts reads separately from keys. In
         // particular, the read that reached EOF did not examine a key.

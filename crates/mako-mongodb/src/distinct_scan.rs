@@ -402,7 +402,7 @@ impl Request<'_> {
         // and contributes every value from that record's distinct path.
         if let Some(field) = field {
             let fetch_prefix = self.empty_query && !crate::collation::simple();
-            let mut cursor = super::seek::Secondary::new(&plan, field);
+            let mut cursor = super::seek::Secondary::new(plan, field, false);
             while let Some((key, record)) = cursor.next(tx, index)? {
                 self.check_deadline()?;
                 let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {

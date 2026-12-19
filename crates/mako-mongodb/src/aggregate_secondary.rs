@@ -345,6 +345,12 @@ impl Pipeline {
         if let Some(prefix) = &self.source_prefix {
             return prefix.index_for_stats(identifier);
         }
+        if let Some(scan) = self.distinct.as_deref() {
+            return Some(match scan {
+                crate::distinct::seek::Cursor::Secondary { index, .. } => index.id,
+                crate::distinct::seek::Cursor::Identifier { .. } => identifier,
+            });
+        }
         if let Some(secondary) = &self.secondary {
             return Some(secondary.index.id);
         }
@@ -372,12 +378,39 @@ impl Pipeline {
         if let Some(prefix) = &mut self.source_prefix {
             return prefix.resolve_hint(tx, database, collection, hint, exists);
         }
+        let choice = self.choose_scan(tx, database, collection, hint, exists)?;
+        if exists
+            && !self.source_done
+            && matches!(self.stages.get(self.source_end), Some(Stage::Group(_)))
+        {
+            let query = match self.stages.first() {
+                Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
+                _ => Query::parse(&Document::new())?,
+            };
+            if let Some(scan) =
+                self.distinct_scan(tx, (database, collection), &query, &choice, hint)?
+            {
+                if matches!(scan, crate::distinct::seek::Cursor::Identifier { .. }) {
+                    self.source_identifier = tx
+                        .collection_scan_identity(database, collection)?
+                        .map(|(_, id)| id);
+                }
+                let Stage::Group(group) = &mut self.stages[self.source_end] else {
+                    unreachable!()
+                };
+                group.set_classic(true);
+                self.source_trial = None;
+                self.source_branches = None;
+                self.distinct = Some(Box::new(scan));
+                return Ok(());
+            }
+        }
         let Choice {
             index,
             competition,
             explicit,
             ..
-        } = self.choose_scan(tx, database, collection, hint, exists)?;
+        } = choice;
         if index.is_none() && competition.is_none() {
             return Ok(());
         }

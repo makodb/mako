@@ -398,6 +398,8 @@ from explain_aggregate_pairs_cases import explain_aggregate_pairs_cases
 from explain_point_collations_cases import explain_point_collations_cases
 from explain_group_stages_cases import explain_group_stages_cases
 from explain_groups_cases import explain_groups_cases
+from explain_group_distinct_cases import explain_group_distinct_cases
+from group_distinct_cases import group_distinct_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1798,6 +1800,8 @@ def main():
                     explain_point_collations_checks = explain_point_collations_cases(addresses, client)
                     explain_group_stages_checks = explain_group_stages_cases(addresses, client)
                     explain_groups_checks = explain_groups_cases(addresses, client)
+                    explain_group_distinct_checks = explain_group_distinct_cases(addresses, client)
+                    group_distinct_checks = group_distinct_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -1986,6 +1990,8 @@ def main():
                               "python_explain_point_collations_cases": explain_point_collations_checks,
                               "python_explain_group_stages_cases": explain_group_stages_checks,
                               "python_explain_groups_cases": explain_groups_checks,
+                              "python_explain_group_distinct_cases": explain_group_distinct_checks,
+                              "python_group_distinct_cases": group_distinct_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

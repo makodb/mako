@@ -152,6 +152,8 @@ from explain_aggregate_pairs_cases import explain_aggregate_pairs_cases
 from explain_point_collations_cases import explain_point_collations_cases
 from explain_group_stages_cases import explain_group_stages_cases
 from explain_groups_cases import explain_groups_cases
+from explain_group_distinct_cases import explain_group_distinct_cases
+from group_distinct_cases import group_distinct_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -387,6 +389,8 @@ SUITES = {suite.__name__: suite for suite in (
     explain_point_collations_cases,
     explain_group_stages_cases,
     explain_groups_cases,
+    explain_group_distinct_cases,
+    group_distinct_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

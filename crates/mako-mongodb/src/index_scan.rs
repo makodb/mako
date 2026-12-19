@@ -19,7 +19,7 @@ pub(crate) struct Scan {
     interval: usize,
     seek: bool,
     exhausted: bool,
-    clustered: bool,
+    check_end: bool,
 }
 
 impl Scan {
@@ -32,7 +32,7 @@ impl Scan {
             interval: 0,
             seek: true,
             exhausted: false,
-            clustered: false,
+            check_end: false,
         }
     }
 
@@ -44,8 +44,14 @@ impl Scan {
             bounds.intervals[0].upper = last.upper;
             bounds.intervals.truncate(1);
         }
+        Self::distinct(bounds)
+    }
+
+    // A DISTINCT_SCAN checks the first physical key past a requested
+    // interval too, but keeps disjoint intervals for the next seek.
+    pub fn distinct(bounds: Bounds) -> Self {
         Self {
-            clustered: true,
+            check_end: true,
             ..Self::new(bounds)
         }
     }
@@ -69,7 +75,7 @@ impl Scan {
         }
         // A single _id index lookup uses an end position. Otherwise inspect
         // the next physical key. A gap costs a step before seeking.
-        let check_end = self.clustered || self.bounds.intervals.len() > 1;
+        let check_end = self.check_end || self.bounds.intervals.len() > 1;
         let range = if check_end {
             let all = Bounds::all();
             Some(if self.seek {

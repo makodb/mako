@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 mod explain;
 #[path = "distinct_scan.rs"]
 mod scan;
-mod seek;
+pub(crate) mod seek;
 #[path = "distinct_values.rs"]
 mod values;
 

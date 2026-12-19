@@ -9,19 +9,22 @@ use crate::{
     storage::{DocumentTransaction, RecordRef},
 };
 
-pub(super) struct Secondary<'a> {
-    plan: &'a Plan,
+pub(crate) struct Secondary {
+    plan: Plan,
     field: usize,
+    reverse: bool,
     position: Option<Vec<u8>>,
     pub keys: u64,
 }
 
-impl<'a> Secondary<'a> {
-    pub fn new(plan: &'a Plan, field: usize) -> Self {
+impl Secondary {
+    pub fn new(plan: Plan, field: usize, reverse: bool) -> Self {
+        let position = plan.step_start(reverse);
         Self {
             plan,
             field,
-            position: plan.step_start(false),
+            position,
+            reverse,
             keys: 0,
         }
     }
@@ -33,15 +36,25 @@ impl<'a> Secondary<'a> {
     ) -> Result<Option<(Vec<u8>, RecordRef)>> {
         while let Some(start) = self.position.take() {
             crate::session_cache::check_interrupt()?;
-            let bounds = Bounds::range(Endpoint::new(start, true), Endpoint::new(vec![255], false));
-            let Some((key, record)) = tx.first_secondary_entry(index, &bounds, None, false)? else {
+            let bounds = if self.reverse {
+                Bounds::range(Endpoint::new(vec![0], true), Endpoint::new(start, false))
+            } else {
+                Bounds::range(Endpoint::new(start, true), Endpoint::new(vec![255], false))
+            };
+            let Some((key, record)) =
+                tx.first_secondary_entry(index, &bounds, None, self.reverse)?
+            else {
                 break;
             };
             self.keys += 1;
-            match self.plan.step_check(&key, false)? {
+            match self.plan.step_check(&key, self.reverse)? {
                 Check::Done => break,
                 Check::Seek(next) => {
-                    if next <= key {
+                    if if self.reverse {
+                        next > key
+                    } else {
+                        next <= key
+                    } {
                         return Err(Error::new(
                             1,
                             "InternalError",
@@ -56,7 +69,13 @@ impl<'a> Secondary<'a> {
                         end +=
                             crate::ordered_key::component_len(&key[end..], component.descending)?;
                     }
-                    self.position = Some(secondary_bounds::successor(&key[..end]));
+                    // Reverse bounds are exclusive. The component prefix
+                    // itself is strictly below every record in its class.
+                    self.position = Some(if self.reverse {
+                        key[..end].to_vec()
+                    } else {
+                        secondary_bounds::successor(&key[..end])
+                    });
                     return Ok(Some((key, record)));
                 }
             }
@@ -65,52 +84,172 @@ impl<'a> Secondary<'a> {
     }
 }
 
-/// Identifier keys are unique, so a strict lower bound on the previous
-/// key reaches the next class. Check the upper bound after reading the key.
-pub(super) fn identifiers(
-    tx: &mut DocumentTransaction<'_>,
-    (db, name): (&str, &str),
-    bounds: &Bounds,
-    stats: &mut crate::explain::read::Stats,
-    fetch: bool,
-) -> Result<()> {
-    let Some(first) = bounds.intervals.first() else {
-        return Ok(());
-    };
-    let mut current = first.lower.clone();
-    let mut pos = 0;
-    while pos < bounds.intervals.len() {
-        crate::session_cache::check_interrupt()?;
-        stats.works += 1;
-        let span = Bounds::range(current.clone(), Endpoint::new(vec![129], true));
-        let Some((key, record)) = tx.first_identifier_reference(db, name, &span, None, false)?
-        else {
-            break;
+pub(crate) enum Cursor {
+    Identifier {
+        scan: crate::index_scan::Scan,
+        reverse: bool,
+    },
+    Secondary {
+        scan: Secondary,
+        index: Box<Index>,
+    },
+}
+
+impl Cursor {
+    pub(crate) fn fields(&self, query: &crate::query::Query) -> Result<bson::Document> {
+        use crate::explain::read::index_fields;
+        let (mut fields, reverse) = match self {
+            Self::Identifier { reverse, .. } => {
+                let source =
+                    query.explain_identifier_plan(query.identifier_bounds()?.as_ref(), *reverse)?;
+                let intervals = source
+                    .get_document("inputStage")
+                    .unwrap()
+                    .get_document("indexBounds")
+                    .unwrap()
+                    .clone();
+                (
+                    index_fields(&crate::collation::identifier_spec(), None, false, intervals)?,
+                    *reverse,
+                )
+            }
+            Self::Secondary { scan, index } => {
+                let bounds = query.explain_secondary_bounds(&scan.plan, scan.reverse)?;
+                (
+                    index_fields(&index.spec, Some(index), false, bounds)?,
+                    scan.reverse,
+                )
+            }
         };
-        stats.keys += 1;
-        while let Some(interval) = bounds.intervals.get(pos) {
-            let upper = &interval.upper;
-            if key.as_slice() > upper.key.as_ref()
-                || (key.as_slice() == upper.key.as_ref() && !upper.inclusive)
-            {
-                pos += 1;
-                continue;
-            }
-            let lower = &interval.lower;
-            if key.as_slice() < lower.key.as_ref()
-                || (key.as_slice() == lower.key.as_ref() && !lower.inclusive)
-            {
-                current = lower.clone();
-            } else {
-                if fetch {
-                    tx.fetch_reference(&record)?;
-                    stats.docs += 1;
-                }
-                stats.matched += 1;
-                current = Endpoint::new(key, false);
-            }
-            break;
+        if reverse {
+            fields.insert("direction", "backward");
+        }
+        Ok(fields)
+    }
+
+    pub fn identifier(bounds: Bounds, reverse: bool) -> Self {
+        Self::Identifier {
+            scan: crate::index_scan::Scan::distinct(bounds),
+            reverse,
         }
     }
-    Ok(())
+
+    pub fn secondary(index: Box<Index>, plan: Plan, field: usize, reverse: bool) -> Self {
+        Self::Secondary {
+            scan: Secondary::new(plan, field, reverse),
+            index,
+        }
+    }
+
+    pub fn access(&self, tx: &mut DocumentTransaction<'_>, (db, name): (&str, &str)) -> Result<()> {
+        match self {
+            Self::Identifier { .. } => tx.identifier_access(db, name),
+            Self::Secondary { index, .. } => {
+                tx.index_access(db, index.id);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn next(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+    ) -> Result<Option<RecordRef>> {
+        use crate::index_scan::Step;
+        match self {
+            Self::Identifier { scan, reverse } => loop {
+                match scan.work(tx, ns.0, ns.1, *reverse)? {
+                    Step::Advanced((_, record)) => return Ok(Some(record)),
+                    Step::NeedTime => (),
+                    Step::Eof => return Ok(None),
+                }
+            },
+            Self::Secondary { index, scan } => Ok(scan.next(tx, index)?.map(|(_, record)| record)),
+        }
+    }
+
+    pub fn keys(&self) -> u64 {
+        match self {
+            Self::Identifier { scan, .. } => scan.keys_examined as u64,
+            Self::Secondary { scan, .. } => scan.keys,
+        }
+    }
+}
+
+pub(crate) struct Distinct {
+    pub transform: Option<bson::Document>,
+    pub fields: bson::Document,
+    pub scan: Cursor,
+    pub fetch: bool,
+}
+
+impl Distinct {
+    pub fn render(&self, stats: Option<&crate::explain::read::Stats>) -> bson::Document {
+        use crate::explain::read::{number, stage, Stats};
+        use bson::{doc, Document};
+        let empty = Stats::default();
+        let s = stats.unwrap_or(&empty);
+        let node = |kind| {
+            stage(
+                kind,
+                &Document::new(),
+                stats,
+                s.works,
+                s.matched,
+                !s.stopped,
+            )
+        };
+        let mut child = node("DISTINCT_SCAN");
+        child.extend(self.fields.clone());
+        if stats.is_some() {
+            child.insert("keysExamined", number(s.keys));
+        }
+        if self.fetch {
+            let mut fetch = node("FETCH");
+            if stats.is_some() {
+                fetch.extend(doc! {"docsExamined":number(s.docs),"alreadyHasObj":0});
+            }
+            fetch.insert("inputStage", child);
+            child = fetch;
+        }
+        if let Some(transform) = &self.transform {
+            let mut projection = node(if self.fetch {
+                "PROJECTION_SIMPLE"
+            } else {
+                "PROJECTION_COVERED"
+            });
+            projection.insert("transformBy", transform);
+            projection.insert("inputStage", child);
+            child = projection;
+        }
+        child
+    }
+
+    pub fn run(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        stats: &mut crate::explain::read::Stats,
+        mut output: Option<&mut dyn FnMut(bson::Document) -> Result<()>>,
+    ) -> Result<()> {
+        while let Some(record) = self.scan.next(tx, ns)? {
+            // Mako's ordered keys preserve comparison order but not the
+            // BSON representation. Materialize from the record when a
+            // downstream operation needs the original value.
+            if self.fetch || output.is_some() {
+                let Some(document) = tx.fetch_reference(&record)? else {
+                    continue;
+                };
+                if let Some(send) = &mut output {
+                    send(document)?;
+                }
+                stats.docs += u64::from(self.fetch);
+            }
+            stats.matched += 1;
+        }
+        stats.keys = self.scan.keys();
+        stats.works = stats.keys + 1;
+        Ok(())
+    }
 }

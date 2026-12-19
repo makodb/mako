@@ -50,17 +50,36 @@ impl Metrics {
 }
 
 impl Grouping {
-    pub(in super::super) fn describe(&mut self, execute: bool) -> Result<Document> {
-        let mut key = self
-            .key
-            .serialize_for_plan()?
-            .materialize(crate::expression::MAX_RESULT_BYTES)?;
+    pub(in super::super) fn distinct_description(&self) -> Result<Document> {
+        let mut root = self.describe_key(true)?;
+        for spec in &self.accumulators {
+            let value = spec
+                .expression
+                .serialize_for_plan()?
+                .materialize(crate::expression::MAX_RESULT_BYTES)?;
+            root.insert(&spec.name, value);
+        }
+        Ok(doc! {"$groupByDistinctScan":{"newRoot":root}})
+    }
+
+    fn describe_key(&self, distinct: bool) -> Result<Document> {
+        let key = match (&self.key, distinct) {
+            (super::Expression::Field(path), true) => {
+                super::Expression::field(path.parts.clone()).serialize_for_plan()?
+            }
+            _ => self.key.serialize_for_plan()?,
+        };
+        let mut key = key.materialize(crate::expression::MAX_RESULT_BYTES)?;
         if let Some(field) = &self.key_field {
             let mut named = Document::new();
             named.insert(field, key);
             key = Bson::Document(named);
         }
-        let mut fields = doc! {"_id":key};
+        Ok(doc! {"_id":key})
+    }
+
+    pub(in super::super) fn describe(&mut self, execute: bool) -> Result<Document> {
+        let mut fields = self.describe_key(false)?;
         for spec in &self.accumulators {
             fields.insert(&spec.name, spec.explain()?);
         }

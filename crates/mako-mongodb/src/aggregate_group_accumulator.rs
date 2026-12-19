@@ -98,6 +98,14 @@ pub(super) enum State {
 }
 
 impl Spec {
+    pub(super) fn distinct_last(&self) -> Option<bool> {
+        match self.kind {
+            Kind::First => Some(false),
+            Kind::Last => Some(true),
+            _ => None,
+        }
+    }
+
     pub fn parse(name: &bson::FieldName, value: &Bson, context: &Context) -> Result<Self> {
         Self::parse_spec(name, value, context, false)
     }

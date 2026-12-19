@@ -252,6 +252,50 @@ impl Grouping {
         }
     }
 
+    /// A distinct index seek can provide one input per group only when
+    /// every requested value comes from the same end of each interval.
+    pub fn distinct_key(&self) -> Option<(bson::FieldName, bool)> {
+        use bson::FieldPath;
+        let Expression::Field(path) = &self.key else {
+            return None;
+        };
+        if path.is_empty() || !matches!(path.name.as_str(), Some("ROOT" | "CURRENT")) {
+            return None;
+        }
+        let mut last = None;
+        for spec in &self.accumulators {
+            let end = spec.distinct_last()?;
+            if last.is_some_and(|other| other != end) {
+                return None;
+            }
+            last = Some(end);
+        }
+        Some((path.join_names("."), last.unwrap_or(false)))
+    }
+
+    pub fn distinct_row(&self, row: Value) -> Result<Value> {
+        row.enable_cursor_cache();
+        let mut fields = Vec::with_capacity(self.accumulators.len() + 1);
+        fields.push(("_id".into(), self.group_key(&row)?));
+        for spec in &self.accumulators {
+            fields.push((
+                spec.name.clone(),
+                spec.expression
+                    .evaluate(&row, None)?
+                    .unwrap_or_else(Value::null),
+            ));
+        }
+        Ok(Value::object(fields))
+    }
+
+    fn group_key(&self, row: &Value) -> Result<Value> {
+        let key = self.key.evaluate(row, None)?.unwrap_or_else(Value::null);
+        Ok(match &self.key_field {
+            Some(field) => Value::object(vec![(field.clone(), key)]),
+            None => key,
+        })
+    }
+
     pub fn push(&mut self, row: Value) -> Result<()> {
         crate::session_cache::check_interrupt()?;
         if self.classic {
@@ -259,11 +303,7 @@ impl Grouping {
             // input document, including aliases retained by earlier operands.
             row.enable_cursor_cache();
         }
-        let key = self.key.evaluate(&row, None)?.unwrap_or_else(Value::null);
-        let key = match &self.key_field {
-            Some(field) => Value::object(vec![(field.clone(), key)]),
-            None => key,
-        };
+        let key = self.group_key(&row)?;
         let hash = digest(&key)?;
         let mut found = None;
         if let Some(bucket) = self.buckets.get(&hash) {

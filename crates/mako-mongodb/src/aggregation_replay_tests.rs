@@ -130,6 +130,8 @@ const EXPLAIN_AGGREGATE_PAIRS: &str = "explain_aggregate_pairs.hex";
 const EXPLAIN_POINT_COLLATIONS: &str = "explain_point_collations.hex";
 const EXPLAIN_GROUP_STAGES: &str = "explain_group_stages.hex";
 const EXPLAIN_GROUPS: &str = "explain_groups.hex";
+const EXPLAIN_GROUP_DISTINCT: &str = "explain_group_distinct.hex";
+const GROUP_DISTINCT: &str = "group_distinct.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -984,6 +986,36 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn group_distinct_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GROUP_DISTINCT, 2647));
+}
+
+#[test]
+fn group_distinct_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), GROUP_DISTINCT, 2647);
+    });
+}
+
+#[test]
+fn explain_group_distinct_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_GROUP_DISTINCT, 2822));
+}
+
+#[test]
+fn explain_group_distinct_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_GROUP_DISTINCT,
+            2822,
+        );
     });
 }
 

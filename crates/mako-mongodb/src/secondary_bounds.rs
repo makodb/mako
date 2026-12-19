@@ -123,6 +123,31 @@ impl Plan {
         Ok(Self { components, scan })
     }
 
+    /// Native scans can open a bounded seek for each combination of
+    /// equality prefixes followed by a single range and open suffixes.
+    /// Disjoint non-point intervals still need the generic bounds checker.
+    pub fn point_seeks(&self) -> Option<Bounds> {
+        let mut ranged = false;
+        let mut points = 1usize;
+        for field in &self.components {
+            let bounds = &field.logical;
+            if ranged && *bounds != Bounds::all() {
+                return None;
+            }
+            if bounds.intervals.iter().all(|i| i.lower == i.upper) {
+                points = points.checked_mul(bounds.intervals.len())?;
+            } else if bounds.intervals.len() == 1 {
+                ranged = true;
+            } else {
+                return None;
+            }
+        }
+        if !(2..=1000).contains(&points) {
+            return None;
+        }
+        prefix_ranges(&self.components)
+    }
+
     pub fn point_variant(&self, field: usize, point: usize) -> Component {
         let mut component = self.components[field].clone();
         if component.logical.intervals.len() != 1 {

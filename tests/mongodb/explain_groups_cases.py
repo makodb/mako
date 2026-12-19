@@ -23,7 +23,9 @@ def execution(stage):
         assert isinstance(stage["stage"], str) and isinstance(stage["planNodeId"], int)
         assert stage["nReturned"] >= 0
         if stage["stage"] == "group":
-            assert isinstance(stage["expressions"], dict) and isinstance(stage["groupBySlots"], list)
+            # A group that only emits its key can omit the accumulator map.
+            assert isinstance(stage.get("expressions", {}), dict)
+            assert isinstance(stage["groupBySlots"], list)
             groups.append({k: stage[k] for k in ("planNodeId", "nReturned", "usedDisk", "spills", "spilledRecords")})
         stage = stage.get("inputStage")
     return {**output, "groups": groups}

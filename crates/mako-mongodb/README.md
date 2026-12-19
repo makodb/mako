@@ -793,10 +793,19 @@ and exact syntax and stack diagnostics remain open.
   An indexed count can use `COUNT_SCAN`. Classic plans show accumulator
   expressions and their memory estimates, the group output count and
   spill statistics. The local slot numbers, instructions and storage
-  sizes can differ from MongoDB's. Further work includes indexed first
-  and last plans, more optimizer rules and exact resource accounting.
+  sizes can differ from MongoDB's. Further work includes more optimizer
+  rules and exact resource accounting.
   Run `bash scripts/test_mongodb.sh compare explain_groups_cases explain_group_stages_cases node_explain_aggregate`
   in the test container to exercise this behavior.
+- For a scalar grouping key, a suitable index can return one entry per
+  group. This applies to key-only groups and groups that use only
+  `$first` or only `$last`. The index can have a fixed equality prefix.
+  Explain reports the scan direction and the resulting
+  `$groupByDistinctScan` projection. Several equality prefixes can
+  require a merge of sorted index streams followed by ordinary grouping.
+  Additional multikey, partial, sparse and collated plans need testing.
+  Run `bash scripts/test_mongodb.sh compare group_distinct_cases explain_group_distinct_cases node_explain_aggregate`
+  in the test container to check both execution and plans.
 - Plans for `find` and `aggregate` on a view show the expanded pipeline,
   source collection and effective collation. Two bounded indexes can
   compete with a record ID intersection, including a point scan on

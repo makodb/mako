@@ -112,6 +112,22 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal(current.usedDisk, false);
             assert.ok(current.maxAccumulatorMemoryUsageBytes.n > 0);
             assert.ok(current.totalOutputDataSizeBytes > 0);
+            for (const [operator, direction, ids] of [
+                ['$first', 'forward', [0, 6, 12, 18]],
+                ['$last', 'backward', [23, 17, 11, 5]],
+            ]) {
+                const byKey = [{$sort: {k: 1}}, {$group: {_id: '$k', id: {[operator]: '$_id'}}}];
+                const plan = await rows.aggregate(byKey).explain('executionStats');
+                const source = plan.stages[0].$cursor;
+                const distinct = source.queryPlanner.winningPlan.inputStage;
+                assert.equal(distinct.stage, 'DISTINCT_SCAN');
+                assert.equal(distinct.direction, direction);
+                assert.equal(source.executionStats.totalKeysExamined, 4);
+                assert.equal(source.executionStats.totalDocsExamined, 4);
+                assert.deepEqual(plan.stages[1].$groupByDistinctScan.newRoot, {_id: '$k', id: '$_id'});
+                const selected = await rows.aggregate(byKey, {batchSize: 1}).toArray();
+                assert.deepEqual(selected.map(row => row.id), ids);
+            }
         } finally {
             await db.dropDatabase();
             await client.close();

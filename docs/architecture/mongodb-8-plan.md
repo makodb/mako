@@ -2893,6 +2893,50 @@ passed 144,558 comparisons across 125 live suites, Python and
 Node restart checks and 655 security, scripting and TLS checks.
 The checkpoint took 21m26s.
 
+## Ordered groups and distinct index seeks
+
+The [MongoDB group reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/group/)
+describes using an index to find the first or last value of
+each group. Mako now selects a distinct index scan for eligible
+scalar field keys, including a single field inside an object,
+with no accumulators or a uniform choice of `$first` or `$last`.
+Ordinary identifier indexes and non-multikey secondary indexes
+can provide the grouping order. Compound scans preserve fixed
+equality prefixes and the sort direction. A common seek cursor
+moves to the next key, handles the last bound and checks index
+identity when a saved cursor resumes.
+
+The [optimizer](https://www.mongodb.com/docs/v8.0/core/aggregation-pipeline-optimization/)
+can merge several ordered scans when a predicate selects
+multiple equality prefixes. The explain tests cover the
+`SORT_MERGE` branches, projection placement, the distinct
+scan's key and document counts and the root replacement.
+Execution tests verify the BSON values, ordering and cursor
+boundaries. Mako can read the stored BSON to recover original
+types even when the equivalent logical projection is covered.
+The diagnostic stages describe MongoDB's plan and need not
+correspond one for one to local storage calls. Broader plans
+involving sparse, partial, multikey, collated and competing
+indexes, detailed slot instructions and statistics under
+concurrent catalog changes remain open.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_group_distinct | 2,822 | `c0a8a8148f95173a240f712fbe96c187231c37e2d98a278ea7b1bc484c4d2528` |
+| group_distinct | 2,647 | `1b2b248112d0a9c1a3300b0bba1b4cf3a91ec83b1c3ea092e4bcbf4e91d9623a` |
+
+Four replay workers passed 141,250 cases in 130 saved traces
+and 198 independent groups in 178.78s. A separate live run
+passed 50,787 comparisons in 30 suites, including Node driver
+checks in ordinary and strict API modes.
+
+Staged tree `080a5e3a65e0f7a35bd1ea06146e3aeca280b6e0` passed
+formatting, strict Clippy and 816 native tests. The binary with
+SHA-256 `30e422911070e5f2940c0f74ba34eeeaca15da99a42283a0df3a7308b70fd74c`
+passed 168,984 comparisons across 135 live suites, Python and
+Node restart checks and 655 security, scripting and TLS checks.
+The checkpoint took 28m20s.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

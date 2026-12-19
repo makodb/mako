@@ -16,6 +16,13 @@ fn scan_node(mut scan: Document, id: &mut i32) -> Document {
         };
         scan_node(child, id)
     });
+    if let Ok(branches) = scan.get_array_mut("inputStages") {
+        for entry in branches {
+            if let Bson::Document(child) = entry {
+                *child = scan_node(std::mem::take(child), id);
+            }
+        }
+    }
     *id += 1;
     scan.remove("isCached");
     let kind = scan.remove("stage").unwrap();
@@ -52,7 +59,15 @@ pub(super) fn logical(plan: &Plan, groups: &mut [Group], implicit: bool) -> Docu
     }
     // A group consumes the scan fields directly when no intervening
     // operation needs the dependency projection. Its id remains reserved.
-    if implicit && node.get_str("stage") == Ok("PROJECTION_SIMPLE") {
+    let merged = node
+        .get_document("inputStage")
+        .is_ok_and(|child| child.get_str("stage") == Ok("SORT_MERGE"));
+    if implicit
+        && (matches!(
+            node.get_str("stage"),
+            Ok("PROJECTION_SIMPLE" | "PROJECTION_DEFAULT")
+        ) || merged && node.get_str("stage") == Ok("PROJECTION_COVERED"))
+    {
         let Bson::Document(input) = node.remove("inputStage").unwrap() else {
             unreachable!()
         };
@@ -84,14 +99,13 @@ impl Slots {
         self.next
     }
 
-    fn scan(&mut self, node: &Document, m: &Metrics) -> Document {
+    fn scan(&mut self, node: &Document, m: &Metrics, s: &Stats) -> Document {
         let id = node.get_i32("planNodeId").unwrap();
         let kind = node.get_str("stage").unwrap();
-        let s = &m.read;
         let child = node
             .get_document("inputStage")
             .ok()
-            .map(|input| self.scan(input, m));
+            .map(|input| self.scan(input, m, s));
         let eof = !s.stopped;
         let mut result = match kind {
             "EOF" => {
@@ -127,10 +141,24 @@ impl Slots {
                 scan.extend(
                     doc! {"indexName":node.get_str("indexName").unwrap_or("_id_"),
                     "keysExamined":number(s.keys),"seeks":number(s.seeks),
-                    "numReads":number(s.keys+u64::from(eof)),"recordIdSlot":self.allocate(),
+                    "numReads":number(s.keys+s.seeks.saturating_sub(u64::from(!eof))),"recordIdSlot":self.allocate(),
                     "outputSlots":[]},
                 );
                 scan
+            }
+            "SORT_MERGE" => {
+                let mut result = stage("smerge", id, s.visited, eof);
+                let mut inputs = Vec::new();
+                let empty = Stats::default();
+                for (i, branch) in node.get_array("inputStages").unwrap().iter().enumerate() {
+                    inputs.push(self.scan(
+                        branch.as_document().unwrap(),
+                        m,
+                        s.branches.get(i).unwrap_or(&empty),
+                    ));
+                }
+                result.insert("inputStages", inputs);
+                result
             }
             "FETCH" => {
                 let mut fetch = stage("nlj", id, s.matched, eof);
@@ -265,7 +293,7 @@ pub(super) fn render(
         source = source.get_document("inputStage").unwrap();
     }
     let mut slots = Slots::default();
-    let mut execution = slots.scan(source, metrics);
+    let mut execution = slots.scan(source, metrics, &metrics.read);
     if source.get_str("stage") != Ok("EOF") {
         for group in groups {
             execution = slots.group(group, execution, residual);

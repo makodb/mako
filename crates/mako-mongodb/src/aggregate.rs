@@ -20,6 +20,8 @@ mod cardinality;
 mod densify;
 #[path = "aggregate_diagnostic.rs"]
 mod diagnostic;
+#[path = "aggregate_distinct.rs"]
+mod distinct;
 #[path = "aggregate_explain.rs"]
 mod explain;
 pub(crate) use explain::PointFind;
@@ -87,6 +89,7 @@ pub(crate) struct Pipeline {
     source_trial_works: usize,
     lookup_trial_rows: Option<(source::SourceBatch, bool)>,
     secondary: Option<secondary::Secondary>,
+    distinct: Option<Box<crate::distinct::seek::Cursor>>,
     secondary_hint: bool,
     api_strict: bool,
     secondary_sorted: bool,
@@ -1287,6 +1290,7 @@ impl Pipeline {
             source_trial_works: 0,
             lookup_trial_rows: None,
             secondary: None,
+            distinct: None,
             secondary_hint,
             api_strict: false,
             secondary_sorted: false,
@@ -1495,6 +1499,9 @@ impl Pipeline {
                         }
                         None => return Ok(None),
                     }
+                }
+                Stage::Group(group) if self.distinct.is_some() && index == self.source_end => {
+                    value = group.distinct_row(value)?;
                 }
                 Stage::Group(group) => {
                     group.push(value)?;

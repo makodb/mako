@@ -254,6 +254,52 @@ impl Pipeline {
         if tx.collection_generation(database, collection)? != generation {
             return Err(self.source_dropped(tx, database, collection)?);
         }
+        if let Some(scan) = self.distinct.as_deref() {
+            match scan {
+                crate::distinct::seek::Cursor::Secondary { index, .. } => {
+                    // Restoring a cursor nested in a classic aggregation
+                    // happens when the running stage asks for its next batch.
+                    index
+                        .restore(tx, database, collection)
+                        .map_err(Error::during_execution)?
+                }
+                crate::distinct::seek::Cursor::Identifier { .. } => {
+                    if tx
+                        .collection_scan_identity(database, collection)?
+                        .map(|(_, id)| id)
+                        != self.source_identifier
+                    {
+                        return Err(Error::index_dropped("_id_").during_execution());
+                    }
+                }
+            }
+            let mut bytes = self.source_batch.charge(self.source_materialized);
+            loop {
+                let Some(record) = self
+                    .distinct
+                    .as_mut()
+                    .unwrap()
+                    .next(tx, (database, collection))?
+                else {
+                    self.close_source(self.source_end);
+                    break;
+                };
+                let Some(doc) = tx.fetch_reference(&record)? else {
+                    continue;
+                };
+                bytes = bytes.saturating_add(self.push_source(Value::from_document(doc)?)?);
+                if self.source_batch_count != 0
+                    && self.source_batch.len() >= self.source_batch_count
+                {
+                    self.source_batch_count = self.source_batch_count.checked_mul(2).unwrap_or(0);
+                    break;
+                }
+                if bytes > SOURCE_BYTES {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(secondary) = &self.secondary {
             secondary.validate(tx, database, collection)?;
         }

@@ -15,12 +15,16 @@ use crate::{
 use bson::{doc, Bson, Document, FieldPath};
 use std::time::Instant;
 
+#[path = "read_merge.rs"]
+mod merge;
+
 pub(crate) fn number(n: u64) -> Bson {
     i32::try_from(n).map_or_else(|_| Bson::Int64(n as i64), Bson::Int32)
 }
 
 #[derive(Default)]
 pub(crate) struct Stats {
+    pub branches: Vec<Stats>,
     pub intersection: Option<Box<IntersectionStats>>,
     pub docs: u64,
     pub keys: u64,
@@ -103,6 +107,8 @@ struct Indexed {
     // A secondary plan carries both logical components and physical spans.
     secondary: Option<(Index, secondary_bounds::Plan)>,
     primary: Bounds,
+    point_seeks: Option<Bounds>,
+    merge: Option<Box<merge::MergeSource>>,
     fetch: bool,
     // Retain original BSON types for downstream stages. Ordered keys alone
     // cannot reconstruct a covered value's numeric type or representation.
@@ -201,6 +207,8 @@ impl Source {
                 reverse: false,
                 secondary: None,
                 primary: bounds,
+                point_seeks: None,
+                merge: None,
                 fetch,
                 materialize_key: false,
                 count,
@@ -285,6 +293,8 @@ impl Source {
                 reverse: false,
                 secondary: Some((index, plan)),
                 primary: Bounds::empty(),
+                point_seeks: None,
+                merge: None,
                 fetch,
                 materialize_key: false,
                 count,
@@ -368,6 +378,21 @@ impl Source {
         matches!(&self.path, Path::Index(index) if index.fetch) && self.filter.is_empty()
     }
 
+    pub(crate) fn prepare_point_seeks(&mut self) {
+        let Path::Index(index) = &mut self.path else {
+            return;
+        };
+        if let Some((key, plan)) = &index.secondary {
+            if !key.dedup() {
+                index.point_seeks = plan.point_seeks();
+            }
+        } else if (2..=1000).contains(&index.primary.intervals.len())
+            && index.primary.intervals.iter().all(|i| i.lower == i.upper)
+        {
+            index.point_seeks = Some(index.primary.clone());
+        }
+    }
+
     pub fn count_scan(&self) -> bool {
         matches!(&self.path, Path::Index(index) if index.count)
     }
@@ -439,6 +464,11 @@ impl Source {
                 }
                 doc
             }
+            Path::Index(index) if index.merge.is_some() => index
+                .merge
+                .as_ref()
+                .unwrap()
+                .render(index.fetch.then_some(&self.filter)),
             Path::Index(index) => index_stage(
                 &index.metadata,
                 index.count,
@@ -526,7 +556,58 @@ impl Source {
             Path::Index(index) => {
                 let fetch = index.fetch || index.materialize_key;
                 let reverse = index.reverse;
-                if let Some((index, plan)) = &index.secondary {
+                if let Some(merge) = &index.merge {
+                    merge.run(tx, index, stats, skip_keys, matched)?;
+                } else if let Some(spans) = &index.point_seeks {
+                    // Each native seek has a physical end position. The
+                    // next index key in the gap is never examined.
+                    'seeks: for n in 0..spans.intervals.len() {
+                        let i = if reverse {
+                            spans.intervals.len() - 1 - n
+                        } else {
+                            n
+                        };
+                        let bounds = Bounds {
+                            intervals: vec![spans.intervals[i].clone()],
+                        };
+                        let mut after = None;
+                        stats.seeks += 1;
+                        loop {
+                            crate::session_cache::check_interrupt()?;
+                            stats.works += 1;
+                            let entry = match &index.secondary {
+                                Some((key, _)) => tx.first_secondary_entry(
+                                    key,
+                                    &bounds,
+                                    after.as_deref(),
+                                    reverse,
+                                )?,
+                                None => tx.first_identifier_reference(
+                                    db,
+                                    name,
+                                    &bounds,
+                                    after.as_deref(),
+                                    reverse,
+                                )?,
+                            };
+                            let Some((key, record)) = entry else { break };
+                            after = Some(key);
+                            stats.keys += 1;
+                            stats.visited += 1;
+                            if stats.visited <= skip_keys {
+                                continue;
+                            }
+                            let row = if fetch {
+                                tx.fetch_reference(&record)?
+                            } else {
+                                None
+                            };
+                            if !matched(stats, row)? {
+                                break 'seeks;
+                            }
+                        }
+                    }
+                } else if let Some((index, plan)) = &index.secondary {
                     let mut scan =
                         crate::secondary_step::Scan::new(plan.clone(), reverse, index.dedup(), 0);
                     let mut slots = Slots::new(1);

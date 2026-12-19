@@ -1,9 +1,13 @@
 //! A covered distinct plan advances by key prefix. A fallback plan reports
 //! its stream of matching documents before the distinct set is assembled.
-use super::{scan::Selection, seek, *};
+use super::{
+    scan::Selection,
+    seek::{Cursor, Distinct},
+    *,
+};
 use crate::{
     explain::{
-        read::{index_fields, number, stage, Source, Stats},
+        read::{index_fields, number, Source, Stats},
         Request as Explain, Response, Verbosity,
     },
     index_bounds::Bounds,
@@ -26,22 +30,6 @@ enum Plan {
     Read(Source),
     Express { id: Bson, clustered: bool },
     Distinct(Box<Distinct>),
-}
-
-struct Distinct {
-    transform: Document,
-    fields: Document,
-    scan: Keys,
-    fetch: bool,
-}
-
-enum Keys {
-    Identifier(Bounds),
-    Secondary {
-        index: Box<Index>,
-        plan: secondary_bounds::Plan,
-        field: usize,
-    },
 }
 
 impl Request<'_> {
@@ -68,7 +56,7 @@ impl Request<'_> {
             self.prepare(tx, ns, &policy, &mut query, &parsed)
                 .map_err(|e| self.plan_error(tx, e, db, name))?
         };
-        let plan = match plan {
+        let mut plan = match plan {
             Prepared::Simple(plan) => plan,
             Prepared::Trials(mut executor, indexes) => {
                 let trials = executor.explain_candidates(tx, ns, &indexes, &query)?;
@@ -164,10 +152,10 @@ impl Request<'_> {
                 let bounds = query.explain_secondary_bounds(&plan, false)?;
                 let fields = index_fields(&index.spec, Some(&index), false, bounds)?;
                 return Ok(simple(Plan::Distinct(Box::new(Distinct {
-                    transform,
+                    transform: Some(transform),
                     fields,
                     fetch,
-                    scan: Keys::Secondary { index, plan, field },
+                    scan: Cursor::secondary(index, plan, field, false),
                 }))));
             }
             if let Some(plans) = query.secondary_trial_plans(&index)? {
@@ -227,10 +215,10 @@ impl Request<'_> {
                 let fields =
                     index_fields(&crate::collation::identifier_spec(), None, false, intervals)?;
                 return Ok(simple(Plan::Distinct(Box::new(Distinct {
-                    transform,
+                    transform: Some(transform),
                     fields,
                     fetch,
-                    scan: Keys::Identifier(bounds.unwrap_or_else(Bounds::all)),
+                    scan: Cursor::identifier(bounds.unwrap_or_else(Bounds::all), false),
                 }))));
             }
             if hint.index() || bounds.is_some() {
@@ -268,37 +256,13 @@ impl Plan {
                     root.extend(doc!{"keysExamined":number(s.keys),"docsExamined":number(s.docs),"nReturned":number(s.matched)});
                 }
             }
-            Self::Distinct(plan) => {
-                let empty = Stats::default();
-                let s = stats.unwrap_or(&empty);
-                let node = |kind| stage(kind, &Document::new(), stats, s.works, s.matched, true);
-                let mut child = node("DISTINCT_SCAN");
-                child.extend(plan.fields.clone());
-                if stats.is_some() {
-                    child.insert("keysExamined", number(s.keys));
-                }
-                if plan.fetch {
-                    let mut fetch = node("FETCH");
-                    if stats.is_some() {
-                        fetch.extend(doc! {"docsExamined":number(s.docs),"alreadyHasObj":0});
-                    }
-                    fetch.insert("inputStage", child);
-                    child = fetch;
-                }
-                root.extend(node(if plan.fetch {
-                    "PROJECTION_SIMPLE"
-                } else {
-                    "PROJECTION_COVERED"
-                }));
-                root.insert("transformBy", &plan.transform);
-                root.insert("inputStage", child);
-            }
+            Self::Distinct(plan) => root.extend(plan.render(stats)),
         }
         root
     }
 
     fn execute(
-        &self,
+        &mut self,
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
         query: &Query,
@@ -308,30 +272,13 @@ impl Plan {
             Self::Read(source) => source.visit(tx, ns, query, stats, |_| Ok(true)),
             Self::Express { id, clustered } => {
                 if tx.get(ns.0, ns.1, id)?.is_some() {
-                    stats.keys = u64::from(!clustered);
+                    stats.keys = u64::from(!*clustered);
                     stats.docs = 1;
                     stats.matched = 1;
                 }
                 Ok(())
             }
-            Self::Distinct(distinct) => match &distinct.scan {
-                Keys::Identifier(bounds) => {
-                    seek::identifiers(tx, ns, bounds, stats, distinct.fetch)
-                }
-                Keys::Secondary { index, plan, field } => {
-                    let mut cursor = seek::Secondary::new(plan, *field);
-                    while let Some((key, record)) = cursor.next(tx, index)? {
-                        if distinct.fetch {
-                            tx.fetch_secondary_reference(index, &key, &record)?;
-                            stats.docs += 1;
-                        }
-                        stats.matched += 1;
-                    }
-                    stats.keys = cursor.keys;
-                    stats.works = cursor.keys + 1;
-                    Ok(())
-                }
-            },
+            Self::Distinct(distinct) => distinct.run(tx, ns, stats, None),
         }
     }
 }

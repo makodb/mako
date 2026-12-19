@@ -41,6 +41,7 @@ struct Plan {
     skip_keys: u64,
     limit: Option<u64>,
     sort: Option<Box<Sorting>>,
+    sort_from_keys: bool,
 }
 
 #[derive(Default)]
@@ -89,6 +90,12 @@ impl Pipeline {
         let residual = self.source_end < self.stages.len() || terminal.is_some();
         let filtered = choice.filtered;
         let clustered = tx.record_layout(db, name)?.1;
+        if exists {
+            if let Some(scan) = self.distinct_scan(tx, ns, &query, &choice, hint)? {
+                let scan = self.describe_distinct_scan(scan, &query)?;
+                return self.explain_distinct_group(tx, ns, request, scan, query, terminal);
+            }
+        }
         if exists && !choice.explicit && !choice.filtered {
             if let Some(runs) = self.explain_candidates(tx, ns, &query, clustered, &mut choice)? {
                 return self.explain_trial(tx, ns, query, runs, request, terminal);
@@ -112,6 +119,70 @@ impl Pipeline {
         }
         reply.optimized_pipeline();
         Ok(plan.finish(tx, ns, request, reply))
+    }
+
+    fn explain_distinct_group(
+        mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+        mut plan: crate::distinct::seek::Distinct,
+        query: Query,
+        terminal: Option<Document>,
+    ) -> Result<Document> {
+        let start = Instant::now();
+        let mut root = doc! {"isCached":false};
+        root.extend(plan.render(None));
+        let mut reply = Response::plan(
+            request,
+            ns,
+            Some(query.explain_secondary_parsed()?),
+            false,
+            start,
+            root,
+        );
+        let Stage::Group(mut group) = self.stages.remove(self.source_end) else {
+            unreachable!()
+        };
+        self.finish = self.finish.saturating_sub(1);
+        group.set_classic(true);
+        let description = group.distinct_description()?;
+        let mut tail = self.prepare_explain_stages(request, terminal)?;
+        plan.scan.access(tx, ns)?;
+        if request.verbosity != Verbosity::QueryPlanner {
+            let mut stats = Stats::default();
+            if self.source_done {
+                stats.stopped = true;
+            } else {
+                plan.run(
+                    tx,
+                    ns,
+                    &mut stats,
+                    Some(&mut |document| {
+                        if self.needs_input() {
+                            let value = group.distinct_row(Value::from_document(document)?)?;
+                            self.feed_explain(Some(value))?;
+                        }
+                        Ok(())
+                    }),
+                )?;
+            }
+            self.feed_explain(None)?;
+            stats.ms = start.elapsed().as_millis() as u64;
+            let mut root = doc! {"isCached":false};
+            root.extend(plan.render(Some(&stats)));
+            reply.execution(&stats, stats.matched, root, None);
+        }
+        self.finish_descriptions(&mut tail);
+        // Distinct is a one-to-one projection of the cursor output. A
+        // downstream limit may consume less than the query's first batch.
+        tail.insert(0, description);
+        let rows = self.explain_rows.take().map(|r| {
+            let mut rows = Vec::from(r);
+            rows.insert(0, rows[0]);
+            rows
+        });
+        Ok(reply.pipeline(tail, rows.as_deref(), start.elapsed().as_millis() as i64))
     }
 
     fn explain_prefix(
@@ -217,8 +288,14 @@ impl Pipeline {
                 )?
             }
         };
+        let mut sort_from_keys = false;
         if let Some(pattern) = sort.as_ref().and_then(|s| s.index_pattern()) {
             ordered = ordered || source.count_scan() || source.order_index(&query, pattern)?;
+            if !ordered && self.native_group_count != 0 && !matches!(access, Access::Express { .. })
+            {
+                ordered = source.merge_order(&query, pattern)?;
+                sort_from_keys = !ordered && source.sort_from_keys(pattern);
+            }
         }
         if ordered || empty {
             sort = None;
@@ -226,7 +303,7 @@ impl Pipeline {
         let projection = if let Some(projection) = projection {
             let mut spec = projection.explain_pipeline()?;
             let simple = projection.explain_simple();
-            let kind = if sort.is_none()
+            let kind = if (sort.is_none() || sort_from_keys)
                 && simple
                 && projection.inclusion()
                 && source.cover(&spec, self.source_end < self.stages.len())
@@ -280,6 +357,7 @@ impl Pipeline {
             skip_keys,
             limit,
             sort,
+            sort_from_keys,
         })
     }
 }
@@ -372,6 +450,7 @@ impl PointFind<'_> {
             skip_keys,
             limit,
             sort,
+            sort_from_keys: false,
         };
         let reply = Response::plan(request, ns, Some(parsed), false, started, plan.render(None));
         Ok(plan.finish(tx, ns, request, reply))
@@ -532,15 +611,28 @@ impl Plan {
             if let Some(top) = sort.top {
                 sorted.insert("limitAmount", number(top));
             }
-            sorted.insert("type", "simple");
+            sorted.insert(
+                "type",
+                if self.sort_from_keys {
+                    "default"
+                } else {
+                    "simple"
+                },
+            );
             if metrics.is_some() {
                 sorted.extend(
                     doc! {"totalDataSizeSorted":number(m.bytes),"usedDisk":m.spills>0,
                     "spills":number(m.spills as u64),"spilledDataStorageSize":m.spilled_bytes},
                 );
             }
-            sorted.insert("inputStage", input);
-            input = sorted;
+            if self.sort_from_keys && input.get_str("stage") == Ok("FETCH") {
+                let child = input.remove("inputStage").unwrap();
+                sorted.insert("inputStage", child);
+                input.insert("inputStage", sorted);
+            } else {
+                sorted.insert("inputStage", input);
+                input = sorted;
+            }
         }
         if self.skip > 0 {
             let mut skip = node("SKIP", m.returned);
