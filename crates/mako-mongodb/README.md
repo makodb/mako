@@ -492,6 +492,11 @@ not claim full API support.
   The newest document can exceed the limit. Updates and changes through
   `collMod` (`cappedSize` or `cappedMax`) defer trimming until insertion.
   `collStats` reports the limits. `$out` rejects capped destinations.
+  `cloneCollectionAsCapped` and `convertToCapped` copy documents into a
+  staged collection with an identifier index. Publication is atomic.
+  Clones with `temp: true` expire on reopen. Copying holds the catalog
+  gate and can delay unrelated writes. Older rows without generation
+  metadata may lose their original insertion order.
   Tailable cursors and some specialized collection behavior remain open.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
   and `_id` uniqueness. Int32, Int64, Double, and Decimal128 identifiers use

@@ -84,6 +84,16 @@ for (const address of JSON.parse(process.argv[2])) {
         await capped.insertOne(input[0]);
         assert.deepEqual(await capped.find().hint('code_1').toArray(), [input[0]]);
         assert.equal((await db.command({validate: 'log', full: true})).valid, true);
+        const sample = db.collection('source');
+        await sample.insertMany(input);
+        await sample.createIndex({code: 1}, {unique: true});
+        await db.command({cloneCollectionAsCapped: 'source', toCollection: 'copy', size: 68});
+        assert.deepEqual(await db.collection('copy').find().toArray(), input.slice(-2));
+        assert.deepEqual(await sample.find().sort({code: 1}).toArray(), input);
+        await db.command({convertToCapped: 'source', size: 68});
+        assert.deepEqual(await sample.find().toArray(), input.slice(-2));
+        assert.deepEqual((await sample.listIndexes().toArray()).map(spec => spec.name), ['_id_']);
+        assert.equal((await db.command({validate: 'source', full: true})).valid, true);
     } finally {
         await db.dropDatabase();
         await client.close();

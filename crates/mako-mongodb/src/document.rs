@@ -829,6 +829,22 @@ impl Context {
                 .auto_compact(command, raw)
                 .unwrap_or_else(|error| error.response());
         }
+        if let Some(&entry) = crate::storage::capped_conversion::COMMANDS
+            .iter()
+            .find(|(n, _)| *n == name)
+        {
+            return self
+                .engine
+                .store
+                .capped_command(
+                    &mut self.worker,
+                    command,
+                    raw,
+                    has_document_sequences,
+                    entry,
+                )
+                .unwrap_or_else(|error| error.response());
+        }
         if name == "reIndex" {
             return self
                 .engine

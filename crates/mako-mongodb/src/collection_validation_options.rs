@@ -105,6 +105,7 @@ impl Options {
             "size",
             "max",
             "autoIndexId",
+            "temp",
             "validator",
             "validationLevel",
             "validationAction",

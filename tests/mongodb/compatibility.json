@@ -893,8 +893,23 @@
       ]
     },
     "cloneCollectionAsCapped": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/clonecollectionascapped/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/cloneCollectionAsCapped/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/capped_conversion.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_conversion.hex",
+        "tests/mongodb/capped_conversion_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Concurrent copy, interruption and cleanup timing, special namespaces, privileges, replication and distributed DDL need coverage.",
+        "Missing historical insertion generations can affect order. Copying currently holds the catalog gate across all chunks."
+      ]
     },
     "collMod": {
       "status": "partial",
@@ -1178,8 +1193,23 @@
       ]
     },
     "convertToCapped": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/converttocapped/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/convertToCapped/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/capped_conversion.rs",
+        "crates/mako-mongodb/src/storage/capped.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/capped_conversion.hex",
+        "tests/mongodb/capped_conversion_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Concurrent replacement, legacy insertion order, special namespaces, UUIDs, authorization and distributed DDL need coverage.",
+        "Staged copying can block unrelated writes. Oversized copies and recovery across arbitrary process interruption need more testing."
+      ]
     },
     "count": {
       "status": "partial",

@@ -327,6 +327,12 @@ impl Collection {
             let information = document.get_document("options").map_err(|_| invalid())?;
             let mut parsed = crate::collection_validation_options::Options::default();
             for (field, value) in information {
+                if field == "temp"
+                    && value.as_bool() == Some(true)
+                    && information.get_bool("capped") == Ok(true)
+                {
+                    continue;
+                }
                 if !parsed
                     .field(field, value, "create")
                     .map_err(|_| invalid())?
@@ -335,7 +341,11 @@ impl Collection {
                 }
             }
             parsed.capped.validate().map_err(|_| invalid())?;
-            if parsed.capped.auto_index == Some(false) || parsed.information(None) != *information {
+            let mut expected = parsed.information(None);
+            if information.get_bool("temp") == Ok(true) {
+                expected.insert("temp", true);
+            }
+            if parsed.capped.auto_index == Some(false) || expected != *information {
                 return Err(invalid());
             }
             information.clone()

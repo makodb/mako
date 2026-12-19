@@ -60,6 +60,7 @@ const SERVER_STATUS: &str = include_str!("../tests/fixtures/server_status.hex");
 const CLUSTER_PARAMETERS: &str = include_str!("../tests/fixtures/cluster_parameters.hex");
 const FEATURE_COMMANDS: &str = include_str!("../tests/fixtures/feature_commands.hex");
 const CAPPED_COLLECTIONS: &str = include_str!("../tests/fixtures/capped_collections.hex");
+const CAPPED_CONVERSION: &str = include_str!("../tests/fixtures/capped_conversion.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -461,6 +462,23 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn capped_conversion_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CAPPED_CONVERSION, 1117));
+}
+
+#[test]
+fn capped_conversion_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CAPPED_CONVERSION,
+            1117,
+        );
     });
 }
 

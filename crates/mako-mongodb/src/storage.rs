@@ -26,6 +26,7 @@ use backend::{Database, Transaction};
 
 pub(crate) mod backup;
 mod capped;
+pub(crate) mod capped_conversion;
 pub(crate) mod catalog_stage;
 mod cleanup;
 mod collection_stats;
@@ -133,6 +134,13 @@ impl Store {
                 let database = std::str::from_utf8(&key[1..database_end])
                     .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
                 let active = metadata.database_epoch == tx.database_epoch(database)?;
+                if active && metadata.options.get_bool("temp") == Ok(true) {
+                    // Only cloneCollectionAsCapped can create a temporary
+                    // collection. Startup retires it before registering indexes.
+                    tx.queue_collection_cleanup(&metadata)?;
+                    tx.inner.delete(tx.table, &key)?;
+                    return Ok(Some((key, None)));
+                }
                 if active {
                     tx.register_indexes(database, &metadata);
                 }
@@ -980,6 +988,7 @@ impl DocumentTransaction<'_> {
             self.queue_collection_cleanup(&Collection::decode(&value)?)?;
         }
         metadata.database_epoch = self.database_epoch(target.0)?;
+        metadata.options.remove("temp");
         if let Some(existing) = &target_metadata {
             self.forget_indexes(target.0, existing);
         }

@@ -64,6 +64,11 @@ def main():
                 books.update_one({"_id": 3}, {"$set": {"title": "blue blue"}})
                 events = connection.storage_smoke.create_collection("events", capped=True, size=1024, max=2)
                 events.insert_many([{"_id": n} for n in [3, 8, 1]])
+                for name in ["scratch", "converted"]:
+                    events.database.command({"cloneCollectionAsCapped": "events",
+                                             "toCollection": name, "size": 512, "temp": True})
+                    assert events.database[name].options()["temp"]
+                events.database.command({"convertToCapped": "converted", "size": 1024})
                 connection.admin.command({"setClusterParameter": {"defaultMaxTimeMS": {
                     "readOperations": Decimal128("2800.5")}}})
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
@@ -82,6 +87,10 @@ def main():
                 assert isinstance(normalized, Int64) and normalized == 2800
                 events = connection.storage_smoke.events
                 assert events.options() == {"capped": True, "size": 1024, "max": 2}
+                assert "scratch" not in events.database.list_collection_names()
+                converted = events.database.converted
+                assert converted.options() == events.options()
+                assert [row["_id"] for row in converted.find()] == [8, 1]
                 assert [row["_id"] for row in events.find()] == [8, 1]
                 events.insert_one({"_id": 0})
                 assert [row["_id"] for row in events.find()] == [1, 0]

@@ -67,6 +67,7 @@ from server_status_cases import server_status_cases
 from cluster_parameters_cases import cluster_parameters_cases
 from feature_commands_cases import feature_commands_cases
 from capped_collections_cases import capped_collections_cases
+from capped_conversion_cases import capped_conversion_cases
 from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
@@ -168,6 +169,7 @@ SUITES = {suite.__name__: suite for suite in (
     cluster_parameters_cases,
     feature_commands_cases,
     capped_collections_cases,
+    capped_conversion_cases,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,

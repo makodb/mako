@@ -625,6 +625,8 @@ impl<'a> Input<'a> {
                         | b"updateSearchIndex"
                         | b"setIndexCommitQuorum"
                         | b"reIndex"
+                        | b"convertToCapped"
+                        | b"cloneCollectionAsCapped"
                         | b"compact"
                         | b"autoCompact"
                         | b"fsync"

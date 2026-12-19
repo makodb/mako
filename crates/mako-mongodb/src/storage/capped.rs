@@ -121,7 +121,8 @@ impl DocumentTransaction<'_> {
         metadata: &Collection,
         document: &Document,
         previous: Option<&Document>,
-    ) -> Result<()> {
+    ) -> Result<Option<[u8; 12]>> {
+        let mut evicted = None;
         let mut usage = self.capped_usage(&metadata.id)?;
         if let Some(old) = previous {
             usage.remove(crate::codec::encode(old)?.len() as u64)?;
@@ -151,11 +152,13 @@ impl DocumentTransaction<'_> {
                     .pop()
                     .ok_or_else(invalid)?;
                 usage.remove(value.len() as u64)?;
+                evicted = Some(key[13..].try_into().map_err(|_| invalid())?);
                 self.erase_record_data(metadata, &decode_document(value)?, &key)?;
                 start = exclusive_after(&key);
             }
         }
-        usage.save(self, &metadata.id)
+        usage.save(self, &metadata.id)?;
+        Ok(evicted)
     }
 }
 
