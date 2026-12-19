@@ -767,6 +767,13 @@ and exact syntax and stack diagnostics remain open.
   rows before projection; query limits apply after sorting and skipping.
   Large sorts use anonymous temporary runs. `allowDiskUse: false` enforces a
   memory budget, while small limits retain only the best candidates.
+  In-memory find and aggregation sorts share the same tie handling for
+  bounded heaps and full runs. Specify a unique final key for stable ordering.
+- `find` with `returnKey` returns the selected index entry, or an empty
+  document for a collection scan. Hinted identifier, ordinary, sparse,
+  partial, hashed and wildcard scans have comparison coverage, including
+  multikey selection, reverse traversal, pagination and blocking sorts.
+  Other plan choices and metadata combinations still need coverage.
 - `$natural` sorts and hints scan forward or backward through Mako's physical
   document keys. Pagination uses an exclusive continuation in the requested
   direction. Natural hints force a scan, and an additional field sort still

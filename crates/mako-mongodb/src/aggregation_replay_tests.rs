@@ -72,6 +72,8 @@ const MAP_REDUCE: &str = "map_reduce.hex";
 const TAILABLE: &str = "tailable.hex";
 const WILDCARD_INDEXES: &str = "wildcard_indexes.hex";
 const WILDCARD_READS: &str = "wildcard_reads.hex";
+const RETURN_KEYS: &str = "return_keys.hex";
+const FIND_SORT_TIES: &str = "find_sort_ties.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -628,6 +630,32 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn find_sort_ties_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), FIND_SORT_TIES, 756));
+}
+
+#[test]
+fn find_sort_ties_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), FIND_SORT_TIES, 756);
+    });
+}
+
+#[test]
+fn return_keys_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), RETURN_KEYS, 1359));
+}
+
+#[test]
+fn return_keys_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), RETURN_KEYS, 1359);
     });
 }
 

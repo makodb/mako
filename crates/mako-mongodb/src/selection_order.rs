@@ -4,6 +4,44 @@ use std::cmp::Ordering;
 
 type Compare<'a, T> = &'a dyn Fn(&T, &T) -> Result<Ordering>;
 
+/// Keep the first K competitive records. The returned record, if any,
+/// was rejected or displaced and no longer counts toward the memory limit.
+pub(crate) fn retain_top<T>(
+    rows: &mut Vec<T>,
+    incoming: T,
+    limit: Option<usize>,
+    compare: Compare<'_, T>,
+) -> Result<Option<T>> {
+    if limit == Some(rows.len()) {
+        if rows.is_empty() || compare(&incoming, &rows[0])? != Ordering::Less {
+            return Ok(Some(incoming));
+        }
+        pop_heap(rows, compare)?;
+        let last = rows.len() - 1;
+        let removed = std::mem::replace(&mut rows[last], incoming);
+        push_heap(rows, last, compare)?;
+        Ok(Some(removed))
+    } else {
+        rows.push(incoming);
+        if limit == Some(rows.len()) {
+            make_heap(rows, compare)?;
+        }
+        Ok(None)
+    }
+}
+
+pub(crate) fn order_top<T>(
+    rows: &mut [T],
+    limit: Option<usize>,
+    compare: Compare<'_, T>,
+) -> Result<()> {
+    if limit == Some(rows.len()) {
+        sort_heap(rows, compare)
+    } else {
+        compatibility_sort(rows, compare)
+    }
+}
+
 pub(crate) fn push_heap<T>(
     values: &mut [T],
     mut position: usize,

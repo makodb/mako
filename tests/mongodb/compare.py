@@ -79,6 +79,8 @@ from map_reduce_cases import map_reduce_cases
 from tailable_cases import tailable_cases
 from wildcard_indexes_cases import wildcard_indexes_cases
 from wildcard_reads_cases import wildcard_reads_cases
+from return_keys_cases import return_keys_cases
+from find_sort_ties_cases import find_sort_ties_cases
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
 from view_find_options_cases import view_find_options
@@ -205,6 +207,8 @@ SUITES = {suite.__name__: suite for suite in (
     tailable_cases,
     wildcard_indexes_cases,
     wildcard_reads_cases,
+    return_keys_cases,
+    find_sort_ties_cases,
     tailable_runtime,
     node_tailable,
     natural_cases, view_find_options, read_deadline_validation, read_deadline_continuations,

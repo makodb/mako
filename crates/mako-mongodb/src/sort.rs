@@ -598,7 +598,15 @@ impl Sorter {
 
     fn push_record(&mut self, record: Record) -> Result<()> {
         self.bytes += record.bytes;
-        self.records.push(record);
+        if self.distance {
+            self.records.push(record);
+        } else if let Some(removed) =
+            crate::selection_order::retain_top(&mut self.records, record, self.top, &|a, b| {
+                self.sort.compare(a, b)
+            })?
+        {
+            self.bytes -= removed.bytes;
+        }
         if self.bytes > self.memory_limit {
             self.order()?;
             if self.bytes > self.memory_limit {
@@ -636,18 +644,9 @@ impl Sorter {
                 row.release(&mut self.records);
             }
         } else {
-            let mut error = None;
-            self.records
-                .sort_unstable_by(|left, right| match self.sort.compare(left, right) {
-                    Ok(order) => order,
-                    Err(problem) => {
-                        error = Some(problem);
-                        Ordering::Equal
-                    }
-                });
-            if let Some(error) = error {
-                return Err(error);
-            }
+            crate::selection_order::order_top(&mut self.records, self.top, &|a, b| {
+                self.sort.compare(a, b)
+            })?;
         }
         if let Some(top) = self.top {
             if self.records.len() > top {

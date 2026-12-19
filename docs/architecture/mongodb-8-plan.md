@@ -2106,6 +2106,27 @@ Staged tree `76b3210bb` passed 682 native tests, formatting, strict Clippy,
 durable restart and 625 security and scripting checks with TLS and X.509.
 The inventory still reports incomplete coverage.
 
+## Key-only results and equal-key sorts
+
+The [returnKey interface](https://www.mongodb.com/docs/v8.0/reference/method/cursor.returnKey/) now returns selected
+identifier, regular, sparse, partial, hashed and wildcard keys across the
+tested scans. The reference returns an empty document for a collection scan.
+The actual matched index key is recovered using the stored multikey value
+and the original key pattern. Results cover forward and reverse reads,
+pagination, sort, projection and option interactions. The `return_keys`
+fixture contains 1,359 cases.
+
+The `find_sort_ties` fixture adds 756 observations for equal keys, group and
+modulo ties, short runs, reverse index scans and bounded heaps with skip and
+limit. Find and aggregation now share the selection and ordering routines.
+Use a unique final sort key when application order matters. Remaining work
+includes metadata in key-only results, broader trials, spill tie ordering
+and exact memory accounting. The 75 replay suites contain 58,746 cases.
+
+The incremental runs against the pre-upgrade store passed both new suites.
+The next storage checkpoint reran them on new catalogs as part of a combined
+native and live comparison pass.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

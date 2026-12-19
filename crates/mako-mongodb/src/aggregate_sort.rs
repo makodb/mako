@@ -4,7 +4,7 @@ use crate::{
     error::{Error, Result},
     expression::{compare_values, field_path, Dependencies, Expression, MAX_RESULT_BYTES},
     expression_value::{Data, Value},
-    selection_order::{compatibility_sort, make_heap, pop_heap, push_heap, sort_heap},
+    selection_order::{order_top, retain_top},
     sort::Sort,
 };
 use bson::{Bson, Document};
@@ -365,30 +365,13 @@ impl Sorting {
             bytes.saturating_add(value.memory())
         });
         let incoming = Record { key, row, bytes };
-        // Build a heap once the first K records arrive. On a boundary
-        // tie, retain the record already in the heap. This preserves the
-        // reference's tie order and bounds each run before the spill check.
-        if self.top == Some(self.rows.len() as u64) {
-            if self.compare(&incoming, &self.rows[0])? != Ordering::Less {
-                return Ok(());
-            }
-            let mut heap = std::mem::take(&mut self.rows);
-            self.bytes -= heap[0].bytes;
-            let last = heap.len() - 1;
-            let compare = |a: &Record, b: &Record| self.compare(a, b);
-            pop_heap(&mut heap, &compare)?;
-            heap[last] = incoming;
-            push_heap(&mut heap, last, &compare)?;
-            self.rows = heap;
-        } else {
-            self.rows.push(incoming);
-            if self.top == Some(self.rows.len() as u64) {
-                let mut rows = std::mem::take(&mut self.rows);
-                make_heap(&mut rows, &|left, right| self.compare(left, right))?;
-                self.rows = rows;
-            }
-        }
-        self.bytes = self.bytes.saturating_add(bytes);
+        let mut rows = std::mem::take(&mut self.rows);
+        let limit = self.top.and_then(|n| usize::try_from(n).ok());
+        let displaced = retain_top(&mut rows, incoming, limit, &|left, right| {
+            self.compare(left, right)
+        })?;
+        self.rows = rows;
+        self.bytes = self.bytes.saturating_add(bytes) - displaced.map_or(0, |record| record.bytes);
         let threshold = if self.allow_disk {
             SPILL_BYTES.min(self.memory_limit)
         } else {
@@ -413,11 +396,11 @@ impl Sorting {
         // Equal sort keys can still have distinct outputs, especially
         // when a window's inner ordering uses a different set of fields.
         let compare = |a: &Record, b: &Record| self.compare(a, b);
-        if self.top == Some(rows.len() as u64) {
-            sort_heap(&mut rows, &compare)?;
-        } else {
-            compatibility_sort(&mut rows, &compare)?;
-        }
+        order_top(
+            &mut rows,
+            self.top.and_then(|n| usize::try_from(n).ok()),
+            &compare,
+        )?;
         self.rows = rows;
         Ok(())
     }

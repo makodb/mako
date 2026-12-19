@@ -2566,7 +2566,8 @@
         "Single sorted partial-index selection now passes the captured eligibility, compound, trial, cursor, cache, pagination and resource matrices. Single bounded unsorted find/aggregate plans and captured ordinary, sparse and partial-index multikey alternatives now have coverage, including cache reuse and replanning. Automatic partial-index use for count, distinct, writes, lookup and competition with identifier or other indexes remains pending; broader logical and compound/merge alternatives still need coverage.",
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending.",
         "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits.",
-        "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits."
+        "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits.",
+        "returnKey and equal-key find sort ordering have captured coverage. Exact key selection on all plans, metadata combinations, spill ordering and resource accounting remain open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3053,7 +3054,15 @@
         "tests/mongodb/tailable_driver.mjs",
         "crates/mako-mongodb/src/query_wildcard.rs",
         "crates/mako-mongodb/tests/fixtures/wildcard_reads.hex",
-        "tests/mongodb/wildcard_reads_cases.py"
+        "tests/mongodb/wildcard_reads_cases.py",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/src/selection_order.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/tests/fixtures/return_keys.hex",
+        "tests/mongodb/return_keys_cases.py",
+        "crates/mako-mongodb/tests/fixtures/find_sort_ties.hex",
+        "tests/mongodb/find_sort_ties_cases.py"
       ]
     },
     "findAndModify": {

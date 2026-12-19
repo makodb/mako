@@ -2519,7 +2519,11 @@ impl Context {
         let return_key = command.get_bool("returnKey") == Ok(true);
         for (key, _) in command {
             if views::is_find_field(key) {
-                if !tailable && key != "returnKey" && !views::handled_find_option(command, key) {
+                if !tailable
+                    && key != "returnKey"
+                    && !(return_key && key == "showRecordId")
+                    && !views::handled_find_option(command, key)
+                {
                     view_option.get_or_insert(key);
                 }
             } else if key == "writeConcern" && explain.is_some() {
@@ -2791,14 +2795,14 @@ impl Context {
                 } else {
                     None
                 };
-                let wildcard_sort = if !text
+                let bounded_sort = if !text
                     && !proximity
                     && !hint.explicit()
                     && !plan_eof
                     && direction.is_none()
                     && geographic.is_none()
                     && sort.as_ref().is_some_and(Sort::sorts_identifier)
-                    && tx.has_wildcard_index(database, collection)?
+                    && (return_key || tx.has_wildcard_index(database, collection)?)
                 {
                     tx.automatic_read_index(
                         database,
@@ -2807,7 +2811,7 @@ impl Context {
                         command.get_bool("apiStrict").unwrap_or(false),
                         &policy,
                     )?
-                    .filter(|index| index.wildcard.is_some())
+                    .filter(|index| return_key || index.wildcard.is_some())
                 } else {
                     None
                 };
@@ -2815,7 +2819,7 @@ impl Context {
                     || proximity
                     || hint.secondary()
                     || geographic.is_some()
-                    || wildcard_sort.is_some();
+                    || bounded_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
                 let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
@@ -3039,7 +3043,7 @@ impl Context {
                             }
                         } else if let Some(index) = geographic {
                             source.resolve_geographic(index)?;
-                        } else if let Some(index) = wildcard_sort {
+                        } else if let Some(index) = bounded_sort {
                             source.resolve_index(index)?;
                         } else if secondary {
                             source.resolve(
