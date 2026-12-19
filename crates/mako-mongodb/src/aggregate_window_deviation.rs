@@ -60,12 +60,26 @@ impl MovingDeviation {
         start: usize,
         end: usize,
         sample: bool,
+        range: bool,
     ) -> Bson {
-        for input in &inputs[self.start..start.min(self.end)] {
-            self.observe(input, -1);
+        // Calendar offsets can map consecutive dates to the same day of a
+        // shorter month while retaining different times of day.
+        if start < self.start || end < self.end {
+            *self = Self::new();
         }
-        for input in &inputs[self.end.max(start)..end] {
-            self.observe(input, 1);
+        let removed = &inputs[self.start..start.min(self.end)];
+        let added = &inputs[self.end.max(start)..end];
+        // Range frames add new values before removing old ones. Document
+        // frames do the reverse. Rounding exposes the order of updates.
+        let changes = if range {
+            [(added, 1), (removed, -1)]
+        } else {
+            [(removed, -1), (added, 1)]
+        };
+        for (values, change) in changes {
+            for value in values {
+                self.observe(value, change);
+            }
         }
         (self.start, self.end) = (start, end);
         let degrees = self.count - i64::from(sample);

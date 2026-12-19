@@ -8748,6 +8748,8 @@
       "evidence": [
         "crates/mako-mongodb/src/aggregate_window.rs",
         "crates/mako-mongodb/src/aggregate_window_frame.rs",
+        "crates/mako-mongodb/src/aggregate_window_range.rs",
+        "crates/mako-mongodb/src/expression_date_arithmetic.rs",
         "crates/mako-mongodb/src/aggregate_window_deviation.rs",
         "crates/mako-mongodb/src/aggregate_window_shift.rs",
         "crates/mako-mongodb/src/aggregate_window_average.rs",
@@ -8760,14 +8762,17 @@
         "crates/mako-mongodb/tests/fixtures/shift.hex",
         "crates/mako-mongodb/tests/fixtures/moving_average.hex",
         "crates/mako-mongodb/tests/fixtures/window_selection.hex",
+        "crates/mako-mongodb/tests/fixtures/range_window.hex",
         "tests/mongodb/window_cases.py",
         "tests/mongodb/shift_cases.py",
         "tests/mongodb/moving_average_cases.py",
         "tests/mongodb/window_selection_cases.py",
+        "tests/mongodb/range_window_cases.py",
         "tests/mongodb/smoke.mjs"
       ],
       "gaps": [
-        "Range and time windows, covariance, derivatives, integration, $addToSet, percentile, median, $top, $topN, $bottom and $bottomN remain unsupported.",
+        "Covariance, derivatives, integration, $addToSet, percentile, median, $top, $topN, $bottom and $bottomN remain unsupported.",
+        "Range frames buffer each partition. Mixed-error timing, extreme date arithmetic, nonfinite offsets, sort metadata and nested sort paths need broader comparisons.",
         "Partitions awaiting results have a 100 MiB buffer. Wide sliding windows can require quadratic work. Disk spilling for the window buffer, exact removable numeric state, tie ordering, nested variables, metadata, raw BSON and distributed execution need coverage."
       ]
     },

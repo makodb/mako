@@ -32,6 +32,7 @@ mod control;
 mod conversion;
 #[path = "expression_date_arithmetic.rs"]
 mod date_arithmetic;
+pub(crate) use date_arithmetic::{add_millis, time_unit};
 #[path = "expression_date_diff.rs"]
 mod date_diff;
 #[path = "expression_date_from_parts.rs"]

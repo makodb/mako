@@ -54,6 +54,20 @@ for (const stable of [false, true]) {
         next: null, previous: 'b', lead: 'last', average: 1.5, weighted: 1.75,
         first: ['b'], last: ['a'], low: [1, 2], high: [2, 1] },
     ]);
+    const ranges = await collection.aggregate([
+      { $set: { day: { $cond: [{ $eq: ['$_id', 1] }, new Date('2024-01-31'), new Date('2024-02-29')] } } },
+      { $setWindowFields: { sortBy: { _id: 1 }, output: {
+        total: { $sum: '$n', window: { range: [-1, 0] } },
+      } } },
+      { $setWindowFields: { sortBy: { day: 1 }, output: {
+        nextMonth: { $push: '$_id', window: { range: [0, 1], unit: 'month' } },
+      } } },
+      { $project: { _id: 1, total: 1, nextMonth: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(ranges, [
+      { _id: 1, total: 3, nextMonth: [1, 2] },
+      { _id: 2, total: 6, nextMonth: [2] },
+    ]);
     const fill = collection.aggregate([
       { $fill: { sortBy: { _id: 1 }, output: { wide: { method: 'locf' }, filled: { value: '$k' } } } },
       { $project: { _id: 0, wide: 1, filled: 1 } },

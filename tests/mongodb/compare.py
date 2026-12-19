@@ -15,11 +15,13 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          gridfs_cases, index_merge_explain, kill_all_sessions, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
                          mako_server, merge_cases, metadata_cases, moving_average_cases, out_cases,
-                         process, redact_cases, sample_cases,
+                         process, range_window_cases, redact_cases, sample_cases,
                          server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases,
                          window_selection_cases)
 from expression_n_cases import expression_n_bounds, expression_n_parser, expression_n_values
 from group_n_cases import group_n_initializers, group_n_parser, group_n_values
+from date_arithmetic_value_cases import date_arithmetic_values
+from date_arithmetic_calendar_cases import date_arithmetic_calendars
 from session_interrupt_cases import session_interrupt_operations, session_interrupt_cursors
 from session_kill_cases import session_kill_commands, session_kill_cursors
 from session_listing_cases import session_listing_cases
@@ -45,6 +47,7 @@ SUITES = {suite.__name__: suite for suite in (
     session_kill_commands, session_kill_cursors, session_listing_cases, shift_cases, window_cases,
     window_selection_cases, expression_n_bounds, expression_n_parser, expression_n_values,
     group_n_initializers, group_n_parser, group_n_values,
+    range_window_cases, date_arithmetic_values, date_arithmetic_calendars,
 )}
 
 

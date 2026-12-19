@@ -1,4 +1,4 @@
-//! Document frames share $group's BSON arithmetic and selection rules.
+//! Document and range frames share $group's BSON arithmetic and selection rules.
 //! Running totals and whole partitions use one accumulator. Other frames
 //! retain evaluated inputs so an expression only runs once per document.
 use super::accumulator::{Spec, State};
@@ -14,8 +14,11 @@ use bson::{Bson, Document, FieldName};
 mod deviation;
 use deviation::MovingDeviation;
 
-#[derive(Clone, Copy)]
+#[path = "aggregate_window_range.rs"]
+mod range;
+
 enum Bounds {
+    Range(Box<range::Range>),
     All,
     Running,
     Current,
@@ -42,7 +45,7 @@ fn offset(value: &Bson) -> Result<Option<i64>> {
 }
 
 impl Bounds {
-    fn parse(spec: &Document, sort: Option<&Document>) -> Result<Self> {
+    fn parse(spec: &Document, sort: Option<&Document>, context: &Context) -> Result<Self> {
         let Some(window) = spec.get("window") else {
             return Ok(Self::All);
         };
@@ -58,14 +61,9 @@ impl Bounds {
                     "Window bounds can specify either 'documents' or 'unit', not both.",
                 ));
             }
-            if sort.is_none_or(|by| by.len() != 1) {
-                return Err(Error::new(
-                    5339902,
-                    "Location5339902",
-                    "Range-based bounds require sortBy a single field",
-                ));
-            }
-            return Err(Error::unsupported("range windows are not implemented"));
+            return Ok(Self::Range(Box::new(range::Range::parse(
+                window, sort, context,
+            )?)));
         }
         if window.contains_key("unit") && window.contains_key("documents") {
             return Err(invalid(
@@ -142,7 +140,7 @@ impl Frame {
         if key == "$count" && !operand.as_document().is_some_and(Document::is_empty) {
             return Err(invalid("$count only accepts an empty object as input"));
         }
-        let bounds = Bounds::parse(spec, sort)?;
+        let bounds = Bounds::parse(spec, sort, context)?;
         let mut operation = Document::new();
         operation.insert(key.clone(), operand.clone());
         let spec = Spec::window(&Bson::Document(operation), context)?;
@@ -179,14 +177,25 @@ impl Frame {
         Ok(())
     }
 
+    pub fn has_range(&self) -> bool {
+        matches!(self.bounds, Bounds::Range(_))
+    }
+
+    pub fn range_key(&self, row: &Value) -> Result<Bson> {
+        let Bounds::Range(range) = &self.bounds else {
+            unreachable!()
+        };
+        range.read_key(row)
+    }
+
     pub fn push(&mut self, row: &Value) -> Result<(Option<Value>, usize)> {
         self.initialize()?;
-        if let (Bounds::Current, Some(sample)) = (self.bounds, self.deviation) {
+        if let (Bounds::Current, Some(sample)) = (&self.bounds, self.deviation) {
             let input = self.spec.expression.evaluate(row, None)?;
-            let result = MovingDeviation::new().advance(&[input], 0, 1, sample);
+            let result = MovingDeviation::new().advance(&[input], 0, 1, sample, false);
             return Ok((Some(Value::from_bson(result)?), 0));
         }
-        if matches!(self.bounds, Bounds::Slice(..)) {
+        if matches!(self.bounds, Bounds::Slice(..) | Bounds::Range(_)) {
             let input = self.spec.expression.evaluate(row, None)?;
             let bytes = std::mem::size_of::<Option<Value>>()
                 .saturating_add(input.as_ref().map_or(0, Value::memory));
@@ -202,7 +211,7 @@ impl Frame {
             Bounds::Running => running_value(state)?,
             Bounds::Current => self.state.take().unwrap().value()?,
             Bounds::All => return Ok((None, 0)),
-            Bounds::Slice(..) => unreachable!(),
+            Bounds::Slice(..) | Bounds::Range(_) => unreachable!(),
         };
         Ok((Some(result), 0))
     }
@@ -210,6 +219,7 @@ impl Frame {
     pub fn finish(
         &mut self,
         len: usize,
+        keys: &[Bson],
         mut emit: impl FnMut(usize, Value, usize) -> Result<()>,
     ) -> Result<()> {
         self.initialize()?;
@@ -227,7 +237,7 @@ impl Frame {
                     }
                 }
             }
-            Bounds::Slice(lo, hi) => {
+            Bounds::Slice(..) | Bounds::Range(_) => {
                 let inputs = std::mem::take(&mut self.inputs);
                 debug_assert_eq!(inputs.len(), len);
                 let mut deviation = MovingDeviation::new();
@@ -241,14 +251,35 @@ impl Frame {
                             .saturating_add(i64::from(inclusive))
                             .clamp(0, len as i64) as usize
                     };
-                    let start = lo.map_or(0, |x| clamp(x, false));
-                    let end = hi.map_or(len, |x| clamp(x, true));
-                    let result = if lo.is_none() {
+                    let (start, end, from_start) = match &self.bounds {
+                        Bounds::Slice(lo, hi) => (
+                            lo.map_or(0, |x| clamp(x, false)),
+                            hi.map_or(len, |x| clamp(x, true)),
+                            lo.is_none(),
+                        ),
+                        Bounds::Range(range) => {
+                            let (start, end) = range.span(keys, i)?;
+                            (start, end, range.prefix())
+                        }
+                        _ => unreachable!(),
+                    };
+                    let result = if from_start {
+                        // Month-end clamping can move a time edge backwards.
+                        if end < through {
+                            prefix = State::new(&self.spec, &Value::null(), false)?;
+                            through = 0;
+                        }
                         add_inputs(&mut prefix, &self.spec, &inputs[through..end])?;
                         through = end;
                         running_value(&prefix)?
                     } else if let Some(sample) = self.deviation {
-                        Value::from_bson(deviation.advance(&inputs, start, end, sample))?
+                        Value::from_bson(deviation.advance(
+                            &inputs,
+                            start,
+                            end,
+                            sample,
+                            self.has_range(),
+                        ))?
                     } else {
                         let mut state = State::new(&self.spec, &Value::null(), false)?;
                         if let State::Selection(values) = &mut state {

@@ -34,6 +34,9 @@ struct Pending {
 }
 
 pub(super) struct Window {
+    range_columns: Vec<usize>,
+    range_keys: Vec<Bson>,
+    range_error: Option<Error>,
     history: shift::History,
     ranks: Option<Ranks>,
     partition: Option<Expression>,
@@ -318,6 +321,16 @@ pub(super) fn build(
         .max()
         .unwrap_or(0);
     Ok(Stage::Window(Box::new(Window {
+        range_columns: columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, column)| match &column.input {
+                Function::Accumulator(frame) if frame.has_range() => Some(i),
+                _ => None,
+            })
+            .collect(),
+        range_keys: Vec::new(),
+        range_error: None,
         history: shift::History::new(lag),
         ranks,
         partition,
@@ -332,7 +345,7 @@ pub(super) fn build(
         draining: false,
     })))
 }
-fn kind(value: &Value) -> &'static str {
+pub(super) fn kind(value: &Value) -> &'static str {
     if let Some(scalar) = value.scalar() {
         bson_type_name(scalar)
     } else if value.fields().is_some() {
@@ -344,7 +357,7 @@ fn kind(value: &Value) -> &'static str {
     }
 }
 
-fn numeric(value: &Bson) -> bool {
+pub(super) fn numeric(value: &Bson) -> bool {
     matches!(
         value,
         Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
@@ -463,6 +476,9 @@ impl Window {
         }
         self.draining = false;
         self.pending.clear();
+        self.range_keys = Vec::new();
+        self.range_error = None;
+        self.range_columns.clear();
         self.history.clear();
         self.bytes = 0;
         self.columns.clear();
@@ -482,20 +498,25 @@ impl Window {
                 average.state.reset();
             }
             if let Function::Accumulator(frame) = &mut column.input {
-                frame.finish(self.pending.len(), |index, result, extra| {
-                    let waiting = &mut self.pending[index];
-                    self.bytes = self.bytes.saturating_add(extra);
-                    waiting.bytes = waiting.bytes.saturating_add(extra);
-                    check_buffer(self.bytes)?;
-                    let output = lookup::write(&waiting.row, &column.path, result);
-                    waiting.row = output.with_rand_val(waiting.row.rand_val());
-                    Ok(())
-                })?;
+                frame.finish(
+                    self.pending.len(),
+                    &self.range_keys,
+                    |index, result, extra| {
+                        let waiting = &mut self.pending[index];
+                        self.bytes = self.bytes.saturating_add(extra);
+                        waiting.bytes = waiting.bytes.saturating_add(extra);
+                        check_buffer(self.bytes)?;
+                        let output = lookup::write(&waiting.row, &column.path, result);
+                        waiting.row = output.with_rand_val(waiting.row.rand_val());
+                        Ok(())
+                    },
+                )?;
             }
             column.last = None;
             column.position = None;
             column.gap = 0;
         }
+        self.range_keys = Vec::new();
         self.previous = None;
         self.active = None;
         if let Some(ranks) = &mut self.ranks {
@@ -518,6 +539,9 @@ impl Window {
             check_interrupt()?;
             if let Some(row) = self.pop_ready() {
                 return Ok(Some(row));
+            }
+            if let Some(error) = self.range_error.take() {
+                return Err(error);
             }
             if !self.draining {
                 return Ok(None);
@@ -583,6 +607,31 @@ impl Window {
         let mut output = row.clone();
         let mut waits = 0;
         let mut input_bytes = 0usize;
+        // All range outputs use the same sort key. Validate before mutating
+        // any accumulator so a bad key can end the preceding valid prefix.
+        if !self.range_columns.is_empty() {
+            let mut key = Bson::Null;
+            for &index in &self.range_columns {
+                let Function::Accumulator(frame) = &self.columns[index].input else {
+                    unreachable!()
+                };
+                match frame.range_key(&row) {
+                    Ok(value) => key = value,
+                    Err(error) => {
+                        if !self.range_keys.is_empty() {
+                            self.end_partition()?;
+                        }
+                        // Batches filled by earlier rows must be delivered
+                        // before a later getMore reports the bad sort value.
+                        self.range_error = Some(error);
+                        self.draining = false;
+                        return Ok(());
+                    }
+                }
+            }
+            self.range_keys.push(key);
+            input_bytes = std::mem::size_of::<Bson>();
+        }
         for column in &mut self.columns {
             let value = match &mut column.input {
                 Function::MovingAverage(average) => {

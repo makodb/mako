@@ -691,6 +691,40 @@ Wide sliding frames can require quadratic work and the 100 MiB window
 buffer cannot spill. The inventory also tracks the remaining operators,
 raw BSON, ties, nested bindings, metadata and distributed execution.
 
+## Numeric and UTC calendar ranges
+
+The frame executor uses inclusive ranges on one ascending sort key. It
+searches the partition's keys for each edge. A zero offset includes ties
+on that side, while `"current"` identifies a row position. Date ranges use
+integer offsets and the same calendar arithmetic as `$dateAdd`, from
+milliseconds through years. The cases include leap days, month ends,
+partitions, facets, empty frames and mixed numeric BSON tags.
+
+Four differences remained after the first implementation. Two involved
+an invalid sort key reached after valid numeric rows. The executor now
+delivers completed batches before reporting the error. Two involved the
+order of removable standard deviation updates. Range frames add incoming
+values first, while document frames remove outgoing values first.
+
+Two MongoDB 8.0.38 captures of 366 cases matched (`range_window.hex`,
+SHA-256 `f8fdfd31770d475540a48699dead9f7d4580cdbc27942170caafc7cf2fb5c310`).
+Both storage backends passed the range replay. All 16 regenerated traces
+matched the saved fixtures byte for byte. A warm replay of 3,601 cases
+took 7.99 seconds including Cargo and 7.29 seconds inside the Rust test.
+Live comparisons passed 33,821 cases, including 30,240 date arithmetic
+checks. After formatting the range error handling, the final binary
+passed the 366 live range cases again. The repeated cases are excluded
+from the total. Ordinary and strict Node.js and PyMongo checks, durable reopen,
+499 native tests and strict Clippy passed.
+
+Range frames currently retain a partition before returning results.
+The buffer cannot spill. Error timing with mixed functions, very large
+dates and offsets, nonfinite numbers, nested paths, metadata and distributed
+execution require more work. The remaining functions include covariance,
+derivatives, integration, set accumulation, medians, percentiles and ranked
+selection. The full integration run pinned to `5133b2329` predates these
+window changes.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

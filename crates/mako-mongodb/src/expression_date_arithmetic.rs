@@ -124,17 +124,9 @@ impl Function {
                 )
             });
         };
-        match bytes {
-            b"year" => Ok(Unit::Year),
-            b"quarter" => Ok(Unit::Quarter),
-            b"month" => Ok(Unit::Month),
-            b"week" => Ok(Unit::Week),
-            b"day" => Ok(Unit::Day),
-            b"hour" => Ok(Unit::Hour),
-            b"minute" => Ok(Unit::Minute),
-            b"second" => Ok(Unit::Second),
-            b"millisecond" => Ok(Unit::Millisecond),
-            _ if classic => {
+        match time_unit(bytes) {
+            Some(unit) => Ok(unit),
+            None if classic => {
                 let mut message = format!("{name} parameter 'unit' value parsing failed :: caused by :: unknown time unit value: ").into_bytes();
                 message.extend_from_slice(bytes);
                 Err(bytes_error(9, message))
@@ -357,30 +349,52 @@ impl Function {
     }
 
     fn add(&self, milliseconds: i64, unit: Unit, amount: i64, zone: &TimeZone) -> Result<Value> {
-        let result = mako_mongodb_calendar::add_date(milliseconds, unit, amount, zone).map_err(
-            |failure| match failure {
-                AddError::AmountOutOfRange => error(
-                    5976500,
-                    format!(
-                        "invalid dateAdd 'amount' parameter value: {amount} {}",
-                        unit_name(unit)
-                    ),
-                ),
-                AddError::DateOverflow => error(5166406, "dateAdd overflowed"),
-                AddError::MillisecondOverflow {
-                    amount,
-                    wrapped_total,
-                } => error(
-                    159,
-                    format!("Overflow while adding {amount}ms to {wrapped_total}ms"),
-                ),
-                AddError::Calendar => {
-                    Error::new(1, "InternalError", "calendar date arithmetic failed")
-                }
-            },
-        )?;
+        let result = add_millis(milliseconds, unit, amount, zone)?;
         Value::from_bson(Bson::DateTime(DateTime::from_millis(result)))
     }
+}
+
+pub(crate) fn time_unit(bytes: &[u8]) -> Option<Unit> {
+    Some(match bytes {
+        b"year" => Unit::Year,
+        b"quarter" => Unit::Quarter,
+        b"month" => Unit::Month,
+        b"week" => Unit::Week,
+        b"day" => Unit::Day,
+        b"hour" => Unit::Hour,
+        b"minute" => Unit::Minute,
+        b"second" => Unit::Second,
+        b"millisecond" => Unit::Millisecond,
+        _ => return None,
+    })
+}
+
+pub(crate) fn add_millis(
+    milliseconds: i64,
+    unit: Unit,
+    amount: i64,
+    zone: &TimeZone,
+) -> Result<i64> {
+    mako_mongodb_calendar::add_date(milliseconds, unit, amount, zone).map_err(|failure| {
+        match failure {
+            AddError::AmountOutOfRange => error(
+                5976500,
+                format!(
+                    "invalid dateAdd 'amount' parameter value: {amount} {}",
+                    unit_name(unit)
+                ),
+            ),
+            AddError::DateOverflow => error(5166406, "dateAdd overflowed"),
+            AddError::MillisecondOverflow {
+                amount,
+                wrapped_total,
+            } => error(
+                159,
+                format!("Overflow while adding {amount}ms to {wrapped_total}ms"),
+            ),
+            AddError::Calendar => Error::new(1, "InternalError", "calendar date arithmetic failed"),
+        }
+    })
 }
 
 // Native comparison and boolean nodes expose their result types to the

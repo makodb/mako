@@ -61,14 +61,20 @@ For an exponential moving average, specify `sortBy` and use
 one instead of `N`. Each partition starts with its first numeric value.
 Missing and nonnumeric values leave the average unchanged.
 
-For document windows use `$sum`, `$count`, `$avg`, `$min`, `$max`, `$first`,
+For document or range windows use `$sum`, `$count`, `$avg`, `$min`, `$max`, `$first`,
 `$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. To select several values,
 use `$firstN`, `$lastN`, `$minN` or `$maxN` with `{input: "$v", n: 3}`. Omit
 `window` for a whole partition. With a sort key, use
 `window: {documents: ["unbounded", "current"]}` for running totals.
-Other document offsets can buffer the whole partition and rescan inputs
-for each output. The window buffer is limited to 100 MiB. Range and time
-windows are pending.
+
+For a range, sort by a single ascending numeric or date field. For example,
+`window: {range: [-2, 0]}` includes numeric keys from two below the current
+key through the current key. A zero offset includes ties. The string
+`"current"` stops at the current row. For dates, use integer offsets and
+specify a unit, as in `window: {range: [-1, 0], unit: "month"}`. Calendar
+arithmetic uses UTC. Range frames and some document frames buffer the
+partition and can rescan inputs for each output. The window buffer is
+limited to 100 MiB and cannot spill to disk.
 
 A terminal `$out` replaces an ordinary collection in the same or another
 database. The source is read into an anonymous BSON file. The destination's
