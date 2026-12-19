@@ -304,10 +304,17 @@ pub struct Process {
     commands: std::fs::File,
 }
 impl Process {
-    fn spawn(root: &Path, name: &str, role: &str, config: Value) -> Self {
+    fn spawn(root: &Path, name: &str, role: &str, config: Value, pause: Option<&str>) -> Self {
         let file = root.join(format!("{name}.json"));
         std::fs::write(&file, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        if let Some(point) = pause {
+            command
+                .env("MAKO_TEST_SKIP_PRECOPY", "1")
+                .env("MAKO_TEST_MIGRATION_PAUSE", point)
+                .env("MAKO_TEST_MIGRATION_MARKER", root.join("migration-pause"));
+        }
+        let mut child = command
             .args(["distributed_sql_child", "--exact", "--nocapture"])
             .env("MAKO_SQL_DISTRIBUTED_CONFIG", file)
             .env("MAKO_SQL_DISTRIBUTED_ROLE", role)
@@ -439,6 +446,16 @@ pub struct Cluster {
 }
 impl Cluster {
     pub fn new() -> Self {
+        Self::with_migration_pause(None)
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn wait_for_migration_pause(&self, point: &str) {
+        let marker = self._directory.0.join("migration-pause");
+        wait(|| std::fs::read_to_string(&marker).is_ok_and(|value| value == point));
+    }
+
+    pub fn with_migration_pause(pause: Option<&str>) -> Self {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -466,7 +483,7 @@ impl Cluster {
         let manager_config = json!({"cluster":manager.cluster,"listen":addresses[2],"directory":root.join("manager"),"create":true,
             "manifest":{"workers":4,"nodes":2,"tables":tables,"warehouses_per_shard":0,"peers":peers,"durable_shards":true}});
         drop(sockets);
-        let mut manager_process = Process::spawn(&root, "manager", "manager", manager_config);
+        let mut manager_process = Process::spawn(&root, "manager", "manager", manager_config, None);
         manager_process.ready();
         let masstree = match std::env::var("MAKO_KV_HISTORY_ENGINE").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("rocksdb") => false,
@@ -479,7 +496,7 @@ impl Cluster {
             "persistence":{"directory":root.join(format!("node-{owner}")),"create":true,"sync_writes":true},
             "manager":manager,"peers":peers,"migration":true})
         };
-        let mut peer = Process::spawn(&root, "node-1", "node", config(1));
+        let mut peer = Process::spawn(&root, "node-1", "node", config(1), pause);
         let node: node::Config = serde_json::from_value(config(0)).unwrap();
         let backend = Arc::new(RuntimeBackend::open_config(node).unwrap());
         backend.wait_ready(TIMEOUT).unwrap();
@@ -509,18 +526,24 @@ impl Cluster {
             &format!("node-1-restart-{}", self.peer_generation),
             "node",
             config,
+            None,
         );
         peer.ready();
         self.peer = peer;
     }
     #[cfg(feature = "test-hooks")]
     pub fn observed_database(&self) -> (Database, impl Fn() -> mako_kv::TransactionId) {
+        let (db, captures) = self.observed_history();
+        (db, move || *captures().last().unwrap())
+    }
+    #[cfg(feature = "test-hooks")]
+    pub fn observed_history(&self) -> (Database, impl Fn() -> Vec<mako_kv::TransactionId>) {
         let observed = Arc::new(Observed {
             runtime: self.backend.clone(),
             ids: std::sync::Mutex::new(Vec::new()),
         });
         let db = Database::new(observed.clone(), 1, NAMESPACE);
-        (db, move || *observed.ids.lock().unwrap().last().unwrap())
+        (db, move || observed.ids.lock().unwrap().clone())
     }
 
     pub fn database(&self) -> Database {

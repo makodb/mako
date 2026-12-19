@@ -100,3 +100,49 @@ locked dependencies. The rejected invocation is retained separately.
 The [artifact manifest](local-request-diagnostics-logs.sha256) binds these
 records and logs. This checkpoint adds diagnostics. The original timeout and
 the remaining distributed recovery gates stay open.
+
+## Destination restart during index migration
+
+The SQL test moves the lower half of the unique index's node keys from
+owner 0 to owner 1. The table, catalog and upper index keys stay on owner 0.
+The destination skips advisory precopy and pauses during final copy after
+journaling a prepared row. The test checks that the source is frozen and
+the move is pending, kills only the destination, then restarts it from the
+same data directory. The manager and source remain live.
+
+The first Masstree attempt aborted with `NotFound` before the migration
+decision. The RPC server starts listening before the migration worker
+registers. A separate receiver test reproduced that response for an enabled
+owner without a worker. An enqueue failure in this window now returns
+`Retry`, so the manager can continue the same generation. The receiver
+still rejects the wrong owner. Disabled owners keep their previous response.
+Replies from the worker, including errors after enqueue, are unchanged.
+
+The next attempt completed the move but the old WAL handle refused the
+first integrity query with `Busy`. A further run established that the
+fence identifies the original membership, which can differ from the most
+recent transaction. The test now records the history of transaction IDs.
+The first schema read after opening exports membership. Two attempted
+reads through the old handle fail before any rows with that ID and no
+new capture.
+
+The original admin nonce must report success. The key set must match the
+pre-crash snapshot and every key must route to the expected side of the
+split. Both processors agree on table and index routing and admission.
+Fresh connections read all 128 original rows, including a reverse scan
+on the restarted processor. Integrity checks and covering index scans
+agree with the table. Updating the first key and reusing it for a new
+row leaves the expected two entries visible on both processors.
+
+The runtime's seven migration cases passed in fresh processes. Two durable
+migration cases each exercised five crash boundaries, covering preparation,
+freeze, final copy, durable decision and cleanup. Strict Clippy passed on
+the distributed target and runtime library. The source uses the verified
+frontend from Mako commit `1396beebe`. Mainline remains at `a265ba514`.
+
+All 12 distributed target cases per engine passed in fresh processes,
+including the child entry point. The [manifest](split-index-restart-logs.sha256)
+records the commands, source hashes, failed attempts and fixture inventory.
+The inventory checks the restart marker, routes, all 128 reverse scan rows
+and the two entries after the follow-up write. The seven runtime cases ran
+before the SQL test began recording the full membership history.

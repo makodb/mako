@@ -686,7 +686,7 @@ impl RunningShard {
                                 "wrong migration owner",
                             )));
                         } else {
-                            crate::migration::dispatch(owner, operation, payload, respond);
+                            crate::migration::dispatch(&store, operation, payload, respond);
                         }
                     }
                     message @ (Message::ShardRegistry {..} | Message::ShardReplication {..}) => {

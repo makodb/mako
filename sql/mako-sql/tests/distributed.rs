@@ -44,6 +44,94 @@ fn compare_scans(conn: &Connection) {
     );
 }
 
+fn index_split(prefix: &[u8], keys: &[Vec<u8>]) -> Vec<u8> {
+    let kind_offset = prefix.len() + 32;
+    let nodes: Vec<_> = keys.iter().filter(|k| k[kind_offset] == 0).collect();
+    assert!(nodes.len() >= 3, "seed must split the logical B-tree");
+    nodes[nodes.len() / 2].to_vec()
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_index_migration_recovers_after_destination_dies_with_a_prepared_row() {
+    let mut cluster = Cluster::with_migration_pause(Some("row-prepared"));
+    let (db, conn, index) = seed(&cluster);
+    let table = root(&conn, "t");
+    drop(conn);
+    let (observed, captures) = cluster.observed_history();
+    let original = observed.connect().unwrap();
+    let opening = captures();
+    let before = query(&original, "SELECT id,k,v FROM t NOT INDEXED ORDER BY k");
+    let captured = captures();
+    assert!(captured.starts_with(&opening));
+    // The first schema read after the format probe exports WAL membership.
+    let membership = captured[opening.len()];
+    assert_eq!(before.len(), 128);
+    let lo = tree_prefix(index);
+    let hi = tree_prefix(index + 1);
+    let keys = cluster.keys(lo.clone(), hi.clone());
+    let split = index_split(&lo, &keys);
+    assert!(keys.iter().all(|k| owner(k) == 0));
+
+    // Copy only the lower index nodes. The destination pauses with a
+    // journaled row in the final copy, before ownership can be published.
+    let nonce = cluster.begin_move(lo.clone(), split.clone(), 0, 1);
+    cluster.wait_for_migration_pause("row-prepared");
+    assert_eq!(cluster.outcome(nonce), 0);
+    assert!(support::frozen(&lo, 0));
+    cluster.peer.crash();
+    cluster.restart_peer();
+    cluster.finish_move(nonce);
+    assert_recovered_routes(&mut cluster, table, index);
+    assert_eq!(owner(&tree_prefix(table)), 0);
+    for key in &keys {
+        assert_eq!(owner(key), u32::from(key < &split));
+    }
+    assert_eq!(cluster.keys(lo, hi), keys);
+
+    // The old WAL handle lost its remote connection membership at restart.
+    for _ in 0..2 {
+        let error = original
+            .prepare("SELECT id FROM t INDEXED BY t_k ORDER BY k")
+            .and_then(|mut statement| statement.step())
+            .unwrap_err();
+        let storage = original.last_storage_error().unwrap();
+        assert_eq!(error.sqlite_result_code(), 5, "{error:?} {storage:?}");
+        assert_eq!(storage.transaction_id(), Some(membership), "{storage:?}");
+        assert_eq!(captures(), captured);
+    }
+    drop(original);
+    let conn = db.connect().unwrap();
+    compare_scans(&conn);
+    assert_eq!(
+        query(&conn, "SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k"),
+        before
+    );
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT id,k,v FROM t INDEXED BY t_k ORDER BY k DESC"})
+        )["rows"],
+        json!(before.into_iter().rev().collect::<Vec<_>>())
+    );
+
+    // A fresh key on the opposite end of the index must be visible to
+    // both processors and the old key must no longer conflict.
+    conn.execute(
+        "BEGIN; UPDATE t SET k='z',v=v+1 WHERE id=1; INSERT INTO t VALUES(129,'k001',1290); COMMIT",
+    )
+    .unwrap();
+    let check = "SELECT id,v FROM t INDEXED BY t_k WHERE k IN ('k001','z') ORDER BY k";
+    assert_eq!(
+        cluster.peer.ok(json!({"command":"query","sql":check}))["rows"],
+        json!([[129, 1290], [1, 11]])
+    );
+    drop(conn);
+    let fresh = db.connect().unwrap();
+    compare_scans(&fresh);
+    assert_eq!(json!(query(&fresh, check)), json!([[129, 1290], [1, 11]]));
+}
+
 #[test]
 fn sql_rows_indexes_and_catalog_commit_across_owners_and_split_index_scans() {
     let mut cluster = Cluster::new();
@@ -96,12 +184,9 @@ fn sql_rows_indexes_and_catalog_commit_across_owners_and_split_index_scans() {
     // Split existing index nodes, so forward/reverse index traversal itself
     // reads both owners. The key layout is pinned by the logical storage crate.
     let keys = cluster.keys(tree_prefix(index), tree_prefix(index + 1));
-    let kind_offset = tree_prefix(index).len() + 32;
-    let nodes: Vec<_> = keys.iter().filter(|k| k[kind_offset] == 0).collect();
-    assert!(nodes.len() >= 3, "seed must split the logical B-tree");
-    let split = nodes[nodes.len() / 2].to_vec();
+    let split = index_split(&tree_prefix(index), &keys);
     cluster.move_range(tree_prefix(index), split.clone(), 1, 0);
-    assert!(nodes.iter().any(|k| owner(k) == 0) && nodes.iter().any(|k| owner(k) == 1));
+    assert!(keys.iter().all(|k| owner(k) == u32::from(k >= &split)));
     compare_scans(&conn);
     assert_eq!(
         cluster.peer.ok(

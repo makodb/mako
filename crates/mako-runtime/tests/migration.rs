@@ -33,6 +33,34 @@ fn admin(network:&Network, endpoint:&mako_runtime::manager::Connection, operatio
 }
 
 #[test]
+fn migration_rpc_retries_only_while_configured_owner_is_starting() {
+    let network = Arc::new(Network::default());
+    for (owner, enabled, expected) in [(0, false, Status::NotFound), (1, true, Status::Retry)] {
+        let store = Store::new(owner, enabled, Arc::new(MemoryLog::new(owner))).unwrap();
+        // The receiver is already listening but RunningMigration has not
+        // registered its worker. No operation can have been enqueued.
+        let server = RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 2, 1, 8)
+            .unwrap();
+        let reply = network
+            .call(
+                server.address(),
+                Message::Migration {
+                    owner,
+                    operation: control::HELLO,
+                    payload: Vec::new(),
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let Reply::Migration { status, payload } = reply else {
+            panic!("expected a migration response");
+        };
+        assert_eq!(control::status(status), expected);
+        assert!(payload.is_empty());
+    }
+}
+
+#[test]
 fn native_migration_drains_old_admission_and_copies_latest_raw_and_warehouse_rows() {
     migration_case(false, false);
 }
