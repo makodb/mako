@@ -140,7 +140,7 @@ unsafe extern "C" fn drop_vacuum_interrupt(context: usize) {
 }
 
 #[test]
-fn vacuum_interrupt_during_rebuild_preserves_rows_schema_and_cached_format() {
+fn vacuum_interrupt_during_validation_preserves_rows_schema_and_cached_format() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (_, db) = database();
     let conn = db.connect().unwrap();
@@ -159,15 +159,14 @@ fn vacuum_interrupt_during_rebuild_preserves_rows_schema_and_cached_format() {
     let schema = integers(&conn, "PRAGMA schema_version");
     let mut statement = conn.prepare("VACUUM").unwrap();
     control.calls.store(0, Ordering::SeqCst);
-    // Two complete validation passes make 19 comparisons each. Interrupt in
-    // the index rebuild's validation, after its table has been rebuilt privately.
-    control.at.store(45, Ordering::SeqCst);
+    // Interrupt at the last adjacent key comparison in the single validation pass.
+    control.at.store(19, Ordering::SeqCst);
     let error = statement.run_with_row_callback(|_| Ok(())).unwrap_err();
     assert!(
         matches!(error, mako_sql::LimboError::Interrupt),
         "{error:?}"
     );
-    assert_eq!(control.calls.load(Ordering::SeqCst), 45);
+    assert_eq!(control.calls.load(Ordering::SeqCst), 19);
     drop(statement);
     control.at.store(0, Ordering::SeqCst);
     assert!(conn.get_auto_commit());
@@ -183,6 +182,62 @@ fn vacuum_interrupt_during_rebuild_preserves_rows_schema_and_cached_format() {
         integers(&conn, "SELECT count(*) FROM t INDEXED BY i"),
         [vec![20]]
     );
+}
+
+#[test]
+fn vacuum_interrupt_before_commit_discards_private_replacements() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let populated = || {
+        let (_, db) = database();
+        let conn = db.connect().unwrap();
+        conn.execute(
+            "CREATE TABLE t(id INTEGER PRIMARY KEY,v); CREATE INDEX i ON t(v);
+             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<20)
+             INSERT INTO t SELECT x,x FROM n; PRAGMA auto_vacuum=1",
+        )
+        .unwrap();
+        conn
+    };
+    let run = |conn: &Connection, stop| {
+        let mut statement = conn.prepare("VACUUM").unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let frontend = Arc::downgrade(conn.frontend());
+        conn.set_progress_handler(
+            1,
+            Some(Box::new(move || {
+                !frontend.upgrade().unwrap().get_auto_commit()
+                    && counter.fetch_add(1, Ordering::SeqCst) + 1 == stop
+            })),
+        );
+        let result = statement.run_with_row_callback(|_| Ok(()));
+        conn.set_progress_handler(0, None);
+        (result, calls.load(Ordering::SeqCst))
+    };
+
+    // Locate the final in-transaction poll on an identical database so that
+    // changing the number of validation reads cannot move this into validation.
+    let (result, last) = run(&populated(), usize::MAX);
+    result.unwrap();
+    assert!(last > 0);
+    let conn = populated();
+    let schema = integers(&conn, "PRAGMA schema_version");
+    let (result, calls) = run(&conn, last);
+    assert!(
+        matches!(result, Err(mako_sql::LimboError::Interrupt)),
+        "{result:?}"
+    );
+    assert_eq!(calls, last);
+    assert!(conn.get_auto_commit());
+    assert_eq!(integers(&conn, "PRAGMA schema_version"), schema);
+    assert_eq!(integers(&conn, "PRAGMA auto_vacuum"), [vec![0]]);
+    assert_eq!(
+        integers(&conn, "SELECT count(*),sum(v) FROM t INDEXED BY i"),
+        [vec![20, 210]]
+    );
+    conn.execute("PRAGMA integrity_check; VACUUM").unwrap();
+    assert_eq!(integers(&conn, "PRAGMA auto_vacuum"), [vec![1]]);
 }
 
 #[test]

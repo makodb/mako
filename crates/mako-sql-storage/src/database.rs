@@ -296,16 +296,41 @@ impl Database {
         trees: &[(i64, Kind)],
         page_size: u32,
         auto_vacuum: AutoVacuum,
-        mut compare: impl FnMut(i64, &[u8], &[u8]) -> Result<std::cmp::Ordering, S::Error>,
+        compare: impl FnMut(i64, &[u8], &[u8]) -> Result<std::cmp::Ordering, S::Error>,
+    ) -> Result<crate::PageUsage, S::Error> {
+        self.vacuum_with_validation(store, trees, page_size, auto_vacuum, compare, |_, _| Ok(()))
+    }
+
+    /// Rebuild as in [Self::vacuum], checking each source record against
+    /// the frontend's schema during the complete database integrity pass.
+    /// No generation is replaced until all checks have succeeded.
+    pub fn vacuum_with_validation<S: Write>(
+        &self,
+        store: &mut S,
+        trees: &[(i64, Kind)],
+        page_size: u32,
+        auto_vacuum: AutoVacuum,
+        compare: impl FnMut(i64, &[u8], &[u8]) -> Result<std::cmp::Ordering, S::Error>,
+        mut validate: impl FnMut(i64, &crate::Record) -> Result<(), S::Error>,
     ) -> Result<crate::PageUsage, S::Error> {
         if !valid_page_size(page_size) {
             return Err(Error::Invalid("SQLite format page size"));
         }
         atomic(store, |store| {
-            self.integrity_check(store, trees, &mut compare, |_, _| Ok(()))?;
+            let mut counts = std::collections::BTreeMap::<i64, u64>::new();
+            self.integrity_check(store, trees, compare, |id, record| {
+                validate(id, record)?;
+                let count = counts.entry(id).or_default();
+                *count = count.checked_add(1).ok_or(Error::Limit("row count"))?;
+                Ok(())
+            })?;
+            // Integrity established disjoint generations and checked every
+            // live object in this view. Earlier replacements only write new
+            // generations and their own metadata, leaving later sources intact.
             for &(id, _) in trees {
-                self.tree(id)
-                    .rebuild_unaccounted(store, |a, b| compare(id, a, b))?;
+                let tree = self.tree(id);
+                let old = tree.load(store)?;
+                tree.rebuild_validated(store, &old, counts.remove(&id).unwrap_or(0))?;
             }
             let mut header = self.header(store)?;
             header.page_size = Some(page_size);

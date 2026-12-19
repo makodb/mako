@@ -989,37 +989,51 @@ fn scan(
     if !(1..=4096).contains(&limit) {
         return Err(Error::invalid("scan limit is outside 1..=4096"));
     }
-    let mut rows = snapshot.rows.as_ref().clone();
-    for ((target, table, key), value) in changes {
-        if *target != serial {
+    // The staged adapter requests one base row per page. Borrow the immutable
+    // image and seek directly to the bounds instead of copying every table
+    // and scanning from the beginning on each continuation.
+    use std::ops::Bound as RangeBound;
+    let lower = match lower {
+        Bound::Unbounded => RangeBound::Included((table, Vec::new())),
+        Bound::Included(key) => RangeBound::Included((table, key)),
+        Bound::Excluded(key) => RangeBound::Excluded((table, key)),
+    };
+    let upper = match upper {
+        Bound::Unbounded => table.checked_add(1).map_or(RangeBound::Unbounded, |next| {
+            RangeBound::Excluded((next, Vec::new()))
+        }),
+        Bound::Included(key) => RangeBound::Included((table, key)),
+        Bound::Excluded(key) => RangeBound::Excluded((table, key)),
+    };
+    // Inverted and doubly excluded equal bounds were empty in the model.
+    // BTreeMap::range would panic on those inputs.
+    match (&lower, &upper) {
+        (RangeBound::Excluded(lo), RangeBound::Excluded(hi)) if lo == hi => return Ok(Vec::new()),
+        (
+            RangeBound::Included(lo) | RangeBound::Excluded(lo),
+            RangeBound::Included(hi) | RangeBound::Excluded(hi),
+        ) if lo > hi => return Ok(Vec::new()),
+        _ => {}
+    }
+    let mut rows = std::borrow::Cow::Borrowed(snapshot.rows.as_ref());
+    for ((target, changed_table, key), value) in changes {
+        if *target != serial || *changed_table != table {
             continue;
         }
         match value {
             Some(value) => {
-                rows.insert((*table, key.clone()), value.clone());
+                rows.to_mut().insert((table, key.clone()), value.clone());
             }
             None => {
-                rows.remove(&(*table, key.clone()));
+                rows.to_mut().remove(&(table, key.clone()));
             }
         }
     }
-    let matches = |((t, key), _): &(&(u64, Vec<u8>), &Vec<u8>)| {
-        *t == table
-            && match &lower {
-                Bound::Unbounded => true,
-                Bound::Included(k) => key >= k,
-                Bound::Excluded(k) => key > k,
-            }
-            && match &upper {
-                Bound::Unbounded => true,
-                Bound::Included(k) => key <= k,
-                Bound::Excluded(k) => key < k,
-            }
-    };
+    let range = rows.range((lower, upper));
     let iter: Box<dyn Iterator<Item = _>> = if reverse {
-        Box::new(rows.iter().rev().filter(matches))
+        Box::new(range.rev())
     } else {
-        Box::new(rows.iter().filter(matches))
+        Box::new(range)
     };
     let mut bytes = 0;
     Ok(iter

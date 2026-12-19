@@ -55,13 +55,15 @@ production abstraction is needed to substitute a test provider.
 
 The reusable provider in `crates/mako-kv/tests/support/memory_backend.rs` now
 exercises the production SQL adapter through `bash ci/sql.sh adapter-model`.
-It is test-only and builds without native engine features. Seven KV contract
+It is test-only and builds without native engine features. The initial seven KV contract
 cases and five SQL cases cover scoped snapshots, catalog aliases, retained
 handles, tables, indexes, schema changes, statement/savepoint rollback,
 attached-catalog atomicity, conflicts and lost commit replies. Keep the older
 staging model's fault-injection tests intact. The new provider uses whole-image
 snapshots and conservative store-wide write validation; exclusion and checkpoint
 operations explicitly return unsupported errors.
+[Bounded model scans](../testing/turso-sql/rebuild-cost.md) reduced a
+50-case development run from 227.72 to 25.14 seconds with the same SQL.
 
 The same provider now supports `adapter-model-capi` and `adapter-model-corpus`.
 Four public C API cases and five corpus adapter checks pass. The corpus's
@@ -342,9 +344,10 @@ brought both left joins under the original query limit on both engines and
 rowid configurations. The unmatched right join still times out on both.
 The [automatic checkpoint threshold and VACUUM planner refresh](../testing/turso-sql/threshold-and-stats.md)
 now pass the 50-case model suite. Both engines passed 47 focused cases
-and the three reduced planner cases. The original large rebuilds exceed
-the native deadline. Next, avoid repeated validation of the same tree
-during a rebuild and repeat these checks.
+and the three reduced planner cases. [One validation pass per rebuild](../testing/turso-sql/rebuild-cost.md)
+brought the 50-case model run to 17.57 seconds. RocksDB passed all three
+original large cases. Next, measure prefix scan cost during the remaining
+integrity pass and address the Masstree timeouts.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

@@ -399,3 +399,70 @@ fn shared_writer_conflict_aborts_atomically_and_scan_respects_bounds() {
     );
     reader.commit().unwrap();
 }
+
+#[test]
+fn snapshot_ranges_preserve_empty_bounds_table_edges_and_private_changes() {
+    use Bound::{Excluded, Included, Unbounded};
+    let backend = MemoryBackend::new([]);
+    let begin = || {
+        let mut txn = backend.begin().unwrap();
+        txn.capture_read_view().unwrap();
+        txn
+    };
+    let mut writer = begin();
+    for table in [1, 2, u64::MAX] {
+        for key in [b"".as_slice(), b"a", b"b", b"c", &[255]] {
+            writer.put(table, key, key).unwrap();
+        }
+    }
+    writer.commit().unwrap();
+    let mut reader = begin();
+    for table in [1, 2, u64::MAX] {
+        for reverse in [true, false] {
+            for (lower, upper) in [
+                (Excluded(vec![]), Excluded(vec![])),
+                (Included(b"b".to_vec()), Included(b"a".to_vec())),
+                (Unbounded, Excluded(vec![])),
+                (Excluded(b"b".to_vec()), Included(b"b".to_vec())),
+            ] {
+                assert!(reader
+                    .scan(table, lower, upper, reverse, 5)
+                    .unwrap()
+                    .is_empty());
+            }
+            let rows = reader
+                .scan(table, Unbounded, Unbounded, reverse, 10)
+                .unwrap();
+            assert_eq!(rows.len(), 5);
+            let keys: Vec<_> = rows.into_iter().map(|r| r.key).collect();
+            let mut expected = vec![vec![], vec![97], vec![98], vec![99], vec![255]];
+            if reverse {
+                expected.reverse();
+            }
+            assert_eq!(keys, expected);
+        }
+    }
+    reader.delete(2, b"b").unwrap();
+    reader.put(2, b"c", b"changed").unwrap();
+    reader.put(2, b"bb", b"added").unwrap();
+    let rows = reader
+        .scan(
+            2,
+            Excluded(b"a".to_vec()),
+            Included(b"c".to_vec()),
+            false,
+            2,
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].value, b"added");
+    assert_eq!(rows[1].value, b"changed");
+    assert_eq!(
+        reader
+            .scan(1, Included(b"b".to_vec()), Unbounded, false, 1)
+            .unwrap()[0]
+            .value,
+        b"b"
+    );
+    reader.rollback().unwrap();
+}

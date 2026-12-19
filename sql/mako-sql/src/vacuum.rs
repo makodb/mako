@@ -36,7 +36,7 @@ impl Session {
                 writer,
                 check_interrupt,
             };
-            let mut compare = |id: i64, a: &[u8], b: &[u8]| {
+            let compare = |id: i64, a: &[u8], b: &[u8]| {
                 record::compare(
                     a,
                     b,
@@ -46,10 +46,6 @@ impl Session {
                     },
                 )
             };
-            database.integrity_check(&mut store, &kinds, &mut compare, |id, record| {
-                integrity::validate(record, descriptors[&id])
-                    .map_err(|error| mako_sql_storage::Error::Backend(Failure::Sql(error)))
-            })?;
             let current_size = database.page_size(&mut store)?.unwrap_or(4096);
             let size = if wal {
                 current_size
@@ -64,7 +60,17 @@ impl Session {
                 }
                 None => database.auto_vacuum(&mut store)?,
             };
-            let usage = database.vacuum(&mut store, &kinds, size, mode, compare)?;
+            let usage = database.vacuum_with_validation(
+                &mut store,
+                &kinds,
+                size,
+                mode,
+                compare,
+                |id, record| {
+                    integrity::validate(record, descriptors[&id])
+                        .map_err(|error| mako_sql_storage::Error::Backend(Failure::Sql(error)))
+                },
+            )?;
             Ok((usage, size, mode))
         })?;
         let mut state = self.lock_state()?;

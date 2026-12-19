@@ -48,7 +48,17 @@ impl Tree {
     ) -> Result<u64, S::Error> {
         atomic(store, |store| {
             let old = self.load(store)?;
-            let count = self.rebuild_unaccounted(store, &mut compare)?;
+            let mut count = 0u64;
+            self.database.integrity_check_selected(
+                store,
+                &[(self.id, old.kind)],
+                |_, a, b| compare(a, b),
+                |_, _| {
+                    count = count.checked_add(1).ok_or(Error::Limit("row count"))?;
+                    Ok(())
+                },
+            )?;
+            self.rebuild_validated(store, &old, count)?;
             let size = self.database.page_size(store)?.unwrap_or(4096);
             let current = self.load(store)?;
             self.database.resize_allocation(
@@ -60,24 +70,15 @@ impl Tree {
         })
     }
 
-    // The caller owns an undo mark and must rebase allocation before releasing it.
-    pub(crate) fn rebuild_unaccounted<S: Write>(
+    /// The caller has validated the generation and counted its records in
+    /// this transaction. It owns the undo mark and allocation accounting.
+    pub(crate) fn rebuild_validated<S: Write>(
         &self,
         store: &mut S,
-        mut compare: impl FnMut(&[u8], &[u8]) -> Result<Ordering, S::Error>,
-    ) -> Result<u64, S::Error> {
-        let old = self.load(store)?;
-        let mut count = 0u64;
-        self.database.integrity_check_selected(
-            store,
-            &[(self.id, old.kind)],
-            |_, a, b| compare(a, b),
-            |_, _| {
-                count = count.checked_add(1).ok_or(Error::Limit("row count"))?;
-                Ok(())
-            },
-        )?;
-        let mut source = Source::new(&old);
+        old: &Root,
+        count: u64,
+    ) -> Result<(), S::Error> {
+        let mut source = Source::new(old);
         source.push(store, ROOT)?;
         let replacement = Root {
             format: 3,
@@ -97,8 +98,7 @@ impl Tree {
         if (builder.source)(store)?.is_some() {
             return Err(Error::Corrupt("rebuild source grew"));
         }
-        self.retire(store, &old)?;
-        Ok(count)
+        self.retire(store, old)
     }
 }
 

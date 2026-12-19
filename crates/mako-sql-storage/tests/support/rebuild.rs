@@ -368,3 +368,52 @@ fn database_vacuum_failure_at_every_write_undoes_all_trees_and_format() {
         check(&mut s, db, tree);
     }
 }
+
+#[test]
+fn database_vacuum_validates_each_key_pair_once_before_copying() {
+    let (mut s, db, tree, expected) = populated(256);
+    let roots = [(1, Kind::Table), (tree.id(), Kind::Index)];
+    let mut comparisons = 0;
+    db.vacuum(
+        &mut s,
+        &roots,
+        4096,
+        mako_sql_storage::AutoVacuum::None,
+        |_, a, b| {
+            comparisons += 1;
+            compare(a, b)
+        },
+    )
+    .unwrap();
+    assert_eq!(comparisons, expected.len() - 1);
+    validate(&s, tree, &expected);
+    check(&mut s, db, tree);
+}
+
+#[test]
+fn database_vacuum_schema_validation_failure_precedes_all_replacements() {
+    let (mut s, db, tree, _) = populated(32);
+    let original = s.rows.clone();
+    s.clear_trace();
+    let mut visited = 0;
+    let result = db.vacuum_with_validation(
+        &mut s,
+        &[(1, Kind::Table), (tree.id(), Kind::Index)],
+        4096,
+        mako_sql_storage::AutoVacuum::None,
+        |_, a, b| compare(a, b),
+        |id, _| {
+            assert_eq!(id, tree.id());
+            visited += 1;
+            if visited == 32 {
+                return Err(Error::Corrupt("invalid SQL record"));
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(result, Err(Error::Corrupt("invalid SQL record")));
+    assert_eq!(visited, 32);
+    assert!(s.writes.is_empty());
+    assert!(s.marks.is_empty());
+    assert_eq!(s.rows, original);
+}
