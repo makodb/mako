@@ -3,6 +3,7 @@
 use crate::error::{Error, Result};
 use crate::geo::index as geo;
 use crate::text_search::catalog as text;
+use crate::wildcard;
 use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
 
@@ -58,7 +59,7 @@ fn flag(value: &Bson, field: &(impl AsRef<[u8]> + std::fmt::Display + ?Sized)) -
     }
 }
 
-fn expiration(value: &Bson) -> Result<i32> {
+pub(crate) fn expiration(value: &Bson) -> Result<i32> {
     if !numeric(value) {
         return Err(cannot_create(format!(
             "TTL index 'expireAfterSeconds' option must be numeric, but received a type of '{}",
@@ -88,10 +89,19 @@ fn key_pattern(pattern: &Document) -> Result<()> {
             "index key pattern is empty or exceeds 2048 bytes",
         ));
     }
+    let wildcard = pattern
+        .iter()
+        .any(|(name, value)| wildcard::field(name) && value.as_str().is_none());
+    if wildcard && pattern.values().any(|value| value.as_str().is_some()) {
+        return Err(cannot_create(
+            "Can't use more than one index plugin for a single index.",
+        ));
+    }
     let plugin = pattern
         .values()
         .filter_map(Bson::as_str)
-        .find(|kind| matches!(*kind, "hashed" | "2dsphere" | "2d" | "text"));
+        .find(|kind| matches!(*kind, "hashed" | "2dsphere" | "2d" | "text"))
+        .or(wildcard.then_some("wildcard"));
     if plugin == Some("text") {
         if let Some(unknown) = pattern
             .values()
@@ -114,6 +124,9 @@ fn key_pattern(pattern: &Document) -> Result<()> {
     for (name, direction) in pattern {
         if let Bson::String(plugin) = direction {
             if !matches!(plugin.as_str(), "hashed" | "2d" | "2dsphere" | "text") {
+                if wildcard::field(name) && plugin != "columnstore" {
+                    return Err(cannot_create(format!("Unknown index plugin '{plugin}'")));
+                }
                 return Err(
                     if matches!(plugin.as_str(), "columnstore" | "2dsphere_bucket") {
                         Error::unsupported(format!("{plugin} indexes are not implemented"))
@@ -142,9 +155,6 @@ fn key_pattern(pattern: &Document) -> Result<()> {
                 }));
             }
         }
-        if plugin.is_none() && (name == "$**" || name.ends_with(".$**")) {
-            return Err(Error::unsupported("wildcard indexes are not implemented"));
-        }
         if name == "_fts" && direction.as_str() != Some("text") {
             return Err(cannot_create(
                 "Index key contains an illegal field name: '_fts'",
@@ -156,9 +166,13 @@ fn key_pattern(pattern: &Document) -> Result<()> {
         if name.contains('\0') {
             return Err(cannot_create("invalid index field name"));
         }
-        for (offset, part) in name.split('.').enumerate() {
+        let mut parts = name.split('.').enumerate().peekable();
+        while let Some((offset, part)) = parts.next() {
+            if wildcard && part == "$**" && parts.peek().is_none() {
+                continue;
+            }
             if part.is_empty() {
-                if plugin == Some("text") {
+                if plugin == Some("text") || wildcard {
                     return Err(cannot_create("Index keys cannot contain an empty field."));
                 }
                 return Err(cannot_create("Index keys cannot be an empty field."));
@@ -223,11 +237,13 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
+    let normalized = normalize_base(input)?;
+    wildcard::options(input, &normalized)?;
     finish_plugin(text::catalog(
         input,
         geo::catalog(
             input,
-            finish_partial(input, finish_ttl(input, normalize_base(input)?, true)?)?,
+            finish_partial(input, finish_ttl(input, normalized, true)?)?,
         )?,
     )?)
 }
@@ -255,6 +271,9 @@ impl CommandSpec {
     }
 
     pub fn finish_catalog(&self, collection_exists: bool) -> Result<Document> {
+        if collection_exists {
+            wildcard::options(&self.original, &self.normalized)?;
+        }
         let output = if collection_exists {
             finish_ttl(
                 &self.original,
@@ -267,6 +286,9 @@ impl CommandSpec {
                 finish_ttl(&self.original, self.normalized.clone(), false)?,
             )
         }?;
+        if !collection_exists {
+            wildcard::options(&self.original, &output)?;
+        }
         text::catalog(&self.original, geo::catalog(&self.original, output)?)
     }
 
@@ -456,6 +478,19 @@ fn normalize_base(input: &Document) -> Result<Document> {
                 }
             }
             Some("hidden") => {
+                if wildcard::is_wildcard(input) && !matches!(value, Bson::Boolean(_)) {
+                    return Err(specification_context(
+                        input,
+                        Error::new(
+                            14,
+                            "TypeMismatch",
+                            format!(
+                                "The field 'name' must be a bool, but got {}",
+                                crate::command::bson_type_name(value)
+                            ),
+                        ),
+                    ));
+                }
                 let value = value
                     .as_bool()
                     .ok_or_else(|| wrong_type(field, "a boolean"))?;
@@ -464,6 +499,11 @@ fn normalize_base(input: &Document) -> Result<Document> {
                 }
             }
             Some("ns") | Some("_id") => (),
+            Some("wildcardProjection") => {
+                wildcard::check_option(input, value)
+                    .map_err(|error| specification_context(input, error))?;
+                options.insert(field, value.clone());
+            }
             // TTL validation follows ordinary index and _id-index validation.
             Some("expireAfterSeconds") => (),
             Some(name) if text::OPTIONS.contains(&name) && text::is_text(input) => {
@@ -539,6 +579,13 @@ fn normalize_base(input: &Document) -> Result<Document> {
         }
     };
     let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
+    wildcard::validate(input, pattern, version).map_err(|error| {
+        if error.code == 67 {
+            error
+        } else {
+            specification_context(input, error)
+        }
+    })?;
     if pattern.len() == 1
         && pattern.contains_key("_id")
         && !hashed(input)
@@ -586,6 +633,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
         "unique",
         "hidden",
         "partialFilterExpression",
+        "wildcardProjection",
         "sparse",
         "prepareUnique",
     ] {

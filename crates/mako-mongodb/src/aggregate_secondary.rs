@@ -58,10 +58,7 @@ impl Secondary {
             }
         }
         let bounds = crate::secondary_bounds::Plan::new(&index, query)?;
-        let dedup = index
-            .paths
-            .as_ref()
-            .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()));
+        let dedup = index.dedup();
         if allow_trials {
             let plans = query.secondary_read_trial_plans(&index)?;
             if let Some(plans) = plans {
@@ -416,7 +413,7 @@ impl Pipeline {
             let Hint::Index(value) = hint else {
                 unreachable!()
             };
-            tx.resolve_secondary_hint(database, collection, value, self.api_strict)?
+            tx.resolve_query_hint(database, collection, value, self.api_strict, &query)?
         } else if exists
             && !hint.explicit()
             && !self.point_sort_elided()

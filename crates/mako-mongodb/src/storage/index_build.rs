@@ -41,6 +41,7 @@ fn same_signature(left: &Document, right: &Document) -> Result<bool> {
         left.get("key").expect("normalized index"),
         right.get("key").expect("normalized index"),
     )? == std::cmp::Ordering::Equal
+        && crate::wildcard::same_projection(left, right)?
         && match (
             left.get_document("partialFilterExpression").ok(),
             right.get_document("partialFilterExpression").ok(),

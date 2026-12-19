@@ -256,7 +256,7 @@ impl<'a> Request<'a> {
             let Hint::Index(value) = hint else {
                 unreachable!()
             };
-            tx.resolve_secondary_hint(database, collection, value, self.api_strict)
+            tx.resolve_query_hint(database, collection, value, self.api_strict, &self.query)
                 .map_err(|error| {
                     error.with_plan_context(|| {
                         crate::query::PlanContext {
@@ -289,10 +289,7 @@ impl<'a> Request<'a> {
                     self.limit,
                 );
             }
-            let dedup = index
-                .paths
-                .as_ref()
-                .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()));
+            let dedup = index.dedup();
             if let Some(plans) = query.count_secondary_trials(&index)? {
                 let plans = plans
                     .into_iter()

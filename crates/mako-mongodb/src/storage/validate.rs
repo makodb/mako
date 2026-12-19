@@ -12,6 +12,7 @@ struct Expected<'a> {
     index: &'a crate::catalog::Index,
     pattern: Pattern,
     paths: MultikeyPaths,
+    wildcard_paths: crate::wildcard::Paths,
     count: usize,
 }
 
@@ -98,6 +99,7 @@ impl Records {
             check_deadline(request.deadline)?;
             let keys = expected.pattern.keys_with_paths(&document)?;
             expected.count += keys.values.len();
+            expected.wildcard_paths.extend(keys.wildcard_paths);
             for (path, seen) in expected.paths.iter_mut().zip(keys.multikey) {
                 path.extend(seen);
             }
@@ -315,6 +317,7 @@ impl DocumentTransaction<'_> {
                 indexes.push(Expected {
                     index,
                     paths: pattern.empty_paths(),
+                    wildcard_paths: Default::default(),
                     pattern,
                     count: 0,
                 });
@@ -388,7 +391,7 @@ impl DocumentTransaction<'_> {
             let unique = spec.get_bool("unique").unwrap_or(false);
             let mut tree =
                 Tree::secondary(&mut self.inner, self.table, expected.index.id, spec, true)?;
-            let paths_valid = match tree.multikey_paths() {
+            let mut paths_valid = match tree.multikey_paths() {
                 Ok(Some(paths)) => {
                     if expected.paths.iter().all(BTreeSet::is_empty)
                         && paths.iter().any(|path| !path.is_empty())
@@ -405,10 +408,28 @@ impl DocumentTransaction<'_> {
                 Err(error) if identifier_index::is_invalid(&error) => false,
                 Err(error) => return Err(error),
             };
+            // Wildcard multikey metadata contributes to keysPerIndex even
+            // when the last document containing an array has been removed.
+            let metadata = if crate::wildcard::is_wildcard(spec) {
+                match tree.wildcard_paths() {
+                    Ok(saved) => {
+                        paths_valid &= expected.wildcard_paths.is_subset(&saved);
+                        saved.len()
+                    }
+                    Err(error) if identifier_index::is_invalid(&error) => {
+                        paths_valid = false;
+                        0
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                0
+            };
             report.index(
                 name,
-                expected.count,
-                tree.validate_index(&prefix, unique, request),
+                expected.count + metadata,
+                tree.validate_index(&prefix, unique, request)
+                    .map(|count| count + metadata),
                 paths_valid,
             )?;
         }

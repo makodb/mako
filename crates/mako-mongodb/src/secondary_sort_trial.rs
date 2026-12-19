@@ -13,7 +13,7 @@ use crate::{
 use bson::Document;
 
 pub(crate) fn fallback(index: &Index, query: &Query, sort: &Sort) -> Result<Option<(Plan, bool)>> {
-    if index.spec.get_bool("sparse").unwrap_or(false) {
+    if index.wildcard.is_some() || index.spec.get_bool("sparse").unwrap_or(false) {
         return Ok(None);
     }
     // Aggregating incompatible multikey assignments produces unbounded
@@ -123,9 +123,14 @@ impl Blocking {
         self.sorter.is_some()
     }
 
-    pub fn load(&mut self, step: Step<Document>) -> Result<()> {
+    pub fn load(&mut self, step: Step<(Document, Option<Document>)>) -> Result<()> {
         match step {
-            Step::Advanced(document) => self
+            Step::Advanced((document, Some(output))) => self
+                .sorter
+                .as_mut()
+                .unwrap()
+                .push_output(&document, output)?,
+            Step::Advanced((document, None)) => self
                 .sorter
                 .as_mut()
                 .unwrap()

@@ -89,7 +89,7 @@ impl Request<'_> {
             let Hint::Index(value) = hint else {
                 unreachable!()
             };
-            tx.resolve_secondary_hint(database, collection, value, false)
+            tx.resolve_query_hint(database, collection, value, false, &self.query)
                 .map_err(|error| self.plan_error(error, database, collection))?
         } else if !hint.explicit() {
             let mut indexes = tx.filtered_read_indexes(database, collection, &policy)?;
@@ -323,7 +323,7 @@ impl Request<'_> {
         let mut query = self.query.clone();
         query.prepare_secondary_expression_constants(index)?;
         let plan = crate::secondary_bounds::Plan::new(index, &query)?;
-        let pattern = crate::index_key::Pattern::new(&index.spec)?;
+        let pattern = crate::index_key::Pattern::new(index.catalog_spec())?;
         let field = index
             .spec
             .get_document("key")
@@ -334,6 +334,7 @@ impl Request<'_> {
         let covered = field.is_some_and(|field| {
             if plan.components[field].hashed
                 || crate::geo::index::geographic(&index.spec)
+                || index.wildcard.is_some()
                 || crate::text_search::catalog::is_text(&index.spec)
             {
                 return false;

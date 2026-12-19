@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Command variables, JavaScript functions, accumulators and mapReduce, query validators, JSON Schema parser precedence, capped storage, resizing, clone, conversion and tailable reads have differential tests. Time series remains open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
@@ -2068,6 +2068,43 @@ single build goes through `checkpoint SUITE...`. The first such checkpoint
 passed all 676 native tests, formatting, strict Clippy, 4,903 comparisons
 in 10 live suites, both driver smoke suites with restart and all 625 security
 and settings checks. The long live matrix remains a separate milestone.
+
+## Wildcard indexes and key-only reads
+
+[Wildcard indexes](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-wildcard/) and their
+[restrictions](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-wildcard/reference/restrictions/) are covered in two standalone
+MongoDB 8.0.38 captures. `wildcard_indexes` has 1,713 comparisons for index
+definitions, projection conflicts, builds, writes, and catalog operations.
+`wildcard_reads` adds 2,115 for selected and hinted path scans, sorting,
+pagination, numeric array positions and key-only results. Together the 73
+registered replay suites now contain 56,631 cases.
+
+The catalog retains the physical key pattern. Scan planning expands a single
+wildcard field into ascending `$_path` and a value in the requested direction.
+The index applies projections before walking nested objects and arrays.
+Compound prefixes and suffixes, hidden and partial indexes, array restrictions
+and long keys have tests. Distinct multikey paths persist in a separate
+namespace under the index ID. Each SHA-256 key is checked against the full path.
+Deletion preserves the multikey history. Rebuilds recompute it and the existing
+cleanup queue reclaims retired paths. Native tests cover 258 distinct arrays,
+long field names, rollback, reopening the database, rebuilding and cleanup.
+
+A disposable 8.0.38 process aborted while changing incompatible wildcard
+options. Mako rejects TTL and unique conversions before publication. A Mako
+test verifies the catalog and data after failure and restart. That reference
+operation is excluded from automated probes. The geospatial index suite now
+removes its own database after driver checks, keeping unrelated sparse indexes
+out of server-wide `validateDBMetadata` comparisons.
+
+Exact explain and plan cache representations, broader predicate and sort
+selection, numeric path ambiguity, write and aggregation planning, nonbinary
+collation, and memory limits remain open. This checkpoint does not establish
+full wildcard index compatibility.
+
+Staged tree `76b3210bb` passed 682 native tests, formatting, strict Clippy,
+20,552 live comparisons in 26 suites, four PyMongo and Node smoke scenarios,
+durable restart and 625 security and scripting checks with TLS and X.509.
+The inventory still reports incomplete coverage.
 
 ## References
 

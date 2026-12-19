@@ -124,6 +124,19 @@ fn select(
     if change.non_unique == Some(false) {
         return Err(Error::bad_value("'forceNonUnique: false' is not supported"));
     }
+    // A catalog edit must never publish a definition that cannot be
+    // decoded and used again after restart. Apply the creation rules here.
+    if crate::wildcard::is_wildcard(spec) {
+        let mut candidate = spec.clone();
+        if let Some(seconds) = change.expiration {
+            candidate.insert("expireAfterSeconds", seconds);
+        }
+        if change.unique == Some(true) {
+            candidate.remove("prepareUnique");
+            candidate.insert("unique", true);
+        }
+        crate::wildcard::options(&candidate, &candidate)?;
+    }
     Ok(position)
 }
 
@@ -445,6 +458,42 @@ mod tests {
         let mut index = doc! {"name":"candidate"};
         index.extend(options);
         Request::parse(&doc! {"collMod":"rows","index":index,"dryRun":dry,"$db":"unique"}).unwrap()
+    }
+
+    #[test]
+    fn wildcard_options_cannot_invalidate_the_persisted_catalog() {
+        let directory = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(directory.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            let spec = crate::index_spec::normalize(
+                &doc! {"key":{"$**":1},"name":"candidate","prepareUnique":true},
+            )
+            .unwrap();
+            store
+                .create_indexes(&mut worker, "unique", "rows", &[spec])
+                .unwrap();
+            for option in [doc! {"unique":true}, doc! {"expireAfterSeconds":60}] {
+                let change = unique_request(option, false);
+                let error = store
+                    .transaction(&mut worker, |tx| {
+                        tx.modify_collection("unique", "rows", &change)
+                    })
+                    .unwrap_err();
+                assert_eq!(error.code, 67);
+            }
+        }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                let spec = &tx.metadata("unique", "rows", false)?.unwrap().indexes[0].spec;
+                assert!(!spec.contains_key("expireAfterSeconds"));
+                assert!(!spec.contains_key("unique"));
+                assert_eq!(spec.get_bool("prepareUnique"), Ok(true));
+                tx.insert("unique", "rows", &doc! {"_id":1,"a":3})
+            })
+            .unwrap();
     }
 
     #[test]

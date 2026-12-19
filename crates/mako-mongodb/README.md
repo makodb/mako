@@ -4097,6 +4097,29 @@ automatic partial-index consumers remain pending. Specialized indexes, nonbinary
 collation and complete MongoDB 8.0 API support are still open.
 
 
+## Wildcard indexes with binary collation
+
+[Wildcard indexes](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-wildcard/)
+support `$**`, a path such as `attributes.$**`, ascending or descending
+directions, compound terms and inclusion or exclusion projections.
+The storage layer adds an ascending path column before the value.
+It omits `_id` by default, de-duplicates repeated values within a document
+and preserves array path history independently of live document keys.
+The history is transactional, survives deletion and resets on rebuild.
+
+The planner expands eligible predicates into path and value bounds.
+An existence check can scan the path and its descendants. Unsupported
+whole-index hints return a planning error. The read tests cover explicit
+and automatic plans, counts, sorted results, `returnKey` and cursor batches.
+Index definitions, projected writes and counts have 1,713 replay cases.
+Queries have 2,115 more. Both suites run on the in-memory and durable stores.
+Incompatible catalog modifications are rejected before publication.
+
+Additional explain plans, cache behavior, high-cardinality and deeply
+nested paths, prepared uniqueness, other index combinations and nonbinary
+collation still require testing. See the
+[documented restrictions](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-wildcard/reference/restrictions/).
+
 ## Hashed indexes with binary collation
 
 Single and compound hashed indexes store MongoDB-compatible signed 64-bit hash

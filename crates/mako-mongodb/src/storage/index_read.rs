@@ -79,6 +79,7 @@ impl DocumentTransaction<'_> {
             return Err(killed());
         }
         let index = crate::secondary_scan::Index {
+            wildcard: None,
             id: entry.id,
             spec: entry.spec,
             paths: tree.multikey_paths()?,
@@ -153,6 +154,7 @@ impl DocumentTransaction<'_> {
                 Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
             if tree.root()?.is_some_and(|root| root.ready) {
                 return Ok(Some(crate::secondary_scan::Index {
+                    wildcard: None,
                     id: entry.id,
                     spec: entry.spec,
                     paths: tree.multikey_paths()?,
@@ -250,6 +252,17 @@ impl DocumentTransaction<'_> {
         .planning())
     }
 
+    pub(crate) fn has_wildcard_index(&mut self, database: &str, collection: &str) -> Result<bool> {
+        Ok(self
+            .lookup_collection(database, collection)?
+            .is_some_and(|metadata| {
+                metadata
+                    .indexes
+                    .iter()
+                    .any(|entry| crate::wildcard::is_wildcard(&entry.spec))
+            }))
+    }
+
     pub(crate) fn ordered_read_indexes(
         &mut self,
         database: &str,
@@ -272,6 +285,7 @@ impl DocumentTransaction<'_> {
             if entry.build.is_some()
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
+                || crate::wildcard::is_wildcard(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || entry.spec.contains_key("partialFilterExpression")
                 || !policy.secondary(&entry.spec)?
@@ -282,6 +296,7 @@ impl DocumentTransaction<'_> {
                 Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
             if tree.root()?.is_some_and(|root| root.ready) {
                 indexes.push(crate::secondary_scan::Index {
+                    wildcard: None,
                     id: entry.id,
                     spec: entry.spec,
                     paths: tree.multikey_paths()?,
@@ -328,9 +343,13 @@ impl DocumentTransaction<'_> {
                 continue;
             }
             let index = crate::secondary_scan::Index {
+                wildcard: None,
                 id: entry.id,
                 spec: entry.spec,
                 paths: tree.multikey_paths()?,
+            };
+            let Some(index) = query.expand_wildcard(index, &mut tree, false)? else {
+                continue;
             };
             if query.secondary_index_bounds(&index, 0)?.bounds.is_none() {
                 continue;
@@ -381,9 +400,13 @@ impl DocumentTransaction<'_> {
                 continue;
             }
             let index = crate::secondary_scan::Index {
+                wildcard: None,
                 id: entry.id,
                 spec: entry.spec,
                 paths: tree.multikey_paths()?,
+            };
+            let Some(index) = query.expand_wildcard(index, &mut tree, false)? else {
+                continue;
             };
             let bounded = query.secondary_index_bounds(&index, 0)?.bounds.is_some();
             // Sparse indexes enter planning through a compatible leading
@@ -418,8 +441,14 @@ impl DocumentTransaction<'_> {
         // A buffered IXSCAN head is valid only while its original key remains
         // in the index. Unindexed updates are visible at FETCH; a moved key is
         // discarded even when the record's incarnation has not changed.
-        if !Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            .contains(key)?
+        if !Tree::secondary(
+            &mut self.inner,
+            self.table,
+            index.id,
+            index.catalog_spec(),
+            true,
+        )?
+        .contains(key)?
         {
             return Ok(None);
         }
@@ -433,11 +462,36 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         reverse: bool,
     ) -> Result<Option<(Vec<u8>, RecordRef)>> {
-        let candidate = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            .first_reference(bounds, after, reverse)?;
+        let candidate = Tree::secondary(
+            &mut self.inner,
+            self.table,
+            index.id,
+            index.catalog_spec(),
+            true,
+        )?
+        .first_reference(bounds, after, reverse)?;
         candidate
             .map(|(key, record)| self.record_reference(record).map(|record| (key, record)))
             .transpose()
+    }
+
+    pub(crate) fn resolve_query_hint(
+        &mut self,
+        database: &str,
+        collection: &str,
+        value: &Bson,
+        api_strict: bool,
+        query: &crate::query::Query,
+    ) -> Result<Option<crate::secondary_scan::Index>> {
+        let Some(index) = self.resolve_secondary_hint(database, collection, value, api_strict)?
+        else {
+            return Ok(None);
+        };
+        if !crate::wildcard::is_wildcard(&index.spec) {
+            return Ok(Some(index));
+        }
+        let mut tree = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?;
+        query.expand_wildcard(index, &mut tree, true)
     }
 
     pub(crate) fn resolve_secondary_hint(
@@ -490,6 +544,7 @@ impl DocumentTransaction<'_> {
                 }
                 let paths = tree.multikey_paths()?;
                 Ok(Some(crate::secondary_scan::Index {
+                    wildcard: None,
                     id: index.id,
                     spec: index.spec,
                     paths,
@@ -581,9 +636,13 @@ impl DocumentTransaction<'_> {
         limit: Option<u64>,
     ) -> Result<u64> {
         let mut tree = match index {
-            Some(index) => {
-                Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            }
+            Some(index) => Tree::secondary(
+                &mut self.inner,
+                self.table,
+                index.id,
+                index.catalog_spec(),
+                true,
+            )?,
             None => {
                 let Some(metadata) = self.metadata(database, collection, false)? else {
                     return Ok(0);
@@ -591,12 +650,7 @@ impl DocumentTransaction<'_> {
                 Tree::new(&mut self.inner, self.table, metadata.identifier, true)
             }
         };
-        let deduplicate = index.is_some_and(|index| {
-            index
-                .paths
-                .as_ref()
-                .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()))
-        });
+        let deduplicate = index.is_some_and(crate::secondary_scan::Index::dedup);
         tree.count_bounds(bounds, skip, limit, deduplicate)
     }
 }

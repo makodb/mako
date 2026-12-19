@@ -41,7 +41,12 @@ impl Projection {
             })
             .transpose()?;
         if self.root.children.is_empty() {
-            return Value::from_document(document);
+            // An empty inclusion is the key projection of a collection scan.
+            return Value::from_document(if self.include {
+                Document::new()
+            } else {
+                document
+            });
         }
         let root = if query.text().is_some() {
             Value::from_document(document)?.with_text_score(score)

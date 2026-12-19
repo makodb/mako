@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 
 mod unique;
 mod validate;
+mod wildcard;
 
 type Id = [u8; 12];
 const NIL: Id = [0; 12];
@@ -474,6 +475,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             .as_ref()
             .ok_or_else(invalid)?
             .keys_with_paths(document)?;
+        self.remember_arrays(&keys.wildcard_paths)?;
         if let Some(mut paths) = self.multikey_paths()? {
             let mut changed = false;
             for (previous, generated) in paths.iter_mut().zip(keys.multikey) {

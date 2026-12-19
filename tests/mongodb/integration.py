@@ -340,6 +340,8 @@ from javascript_cases import javascript_cases
 from js_accumulator_cases import js_accumulator_cases
 from map_reduce_cases import map_reduce_cases
 from tailable_cases import tailable_cases
+from wildcard_indexes_cases import wildcard_indexes_cases
+from wildcard_reads_cases import wildcard_reads_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1204,6 +1206,8 @@ def main():
                     js_accumulator_checks = js_accumulator_cases(addresses, client)
                     map_reduce_checks = map_reduce_cases(addresses, client)
                     tailable_checks = tailable_cases(addresses, client)
+                    wildcard_indexes_checks = wildcard_indexes_cases(addresses, client)
+                    wildcard_reads_checks = wildcard_reads_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2236,6 +2240,8 @@ def main():
                               "python_js_accumulator_cases": js_accumulator_checks,
                               "python_map_reduce_cases": map_reduce_checks,
                               "python_tailable_cases": tailable_checks,
+                              "python_wildcard_indexes_cases": wildcard_indexes_checks,
+                              "python_wildcard_reads_cases": wildcard_reads_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "python_server_lifecycle": lifecycle_checks,

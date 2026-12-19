@@ -130,6 +130,7 @@ mod update_value;
 mod validate;
 mod value_view;
 mod view;
+mod wildcard;
 pub mod wire;
 mod wire_bson;
 mod write_concern;

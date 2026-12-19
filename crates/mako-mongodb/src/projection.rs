@@ -65,6 +65,18 @@ struct Selection<'a> {
 }
 
 impl Projection {
+    pub(crate) fn return_keys(identifier: bool) -> Result<Self> {
+        if identifier {
+            Self::parse(&bson::doc! {"_id":1})
+        } else {
+            Ok(Self {
+                root: Node::default(),
+                include: true,
+                positional: None,
+            })
+        }
+    }
+
     pub fn parse(document: &Document) -> Result<Self> {
         Self::parse_with_context(document, &Context::default().for_query())
     }

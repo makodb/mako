@@ -355,11 +355,17 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
             {
                 text.push(b' ');
             }
+            let mut values = BTreeMap::new();
             for child in children {
                 if let Condition::Compare(_, value) = child {
-                    text.push(b' ');
-                    bson_text::value(&mut text, value)?;
+                    values
+                        .entry(crate::ordered_key::encode(value)?)
+                        .or_insert(value);
                 }
+            }
+            for value in values.into_values() {
+                text.push(b' ');
+                bson_text::value(&mut text, value)?;
             }
             for child in children {
                 if let Condition::Regex(regex) = child {

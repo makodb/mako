@@ -113,6 +113,9 @@ impl Query {
         index: &crate::secondary_scan::Index,
         count: bool,
     ) -> Result<bool> {
+        if index.wildcard.as_ref().is_some_and(|access| access.broad) {
+            return Ok(false);
+        }
         fn condition_exact(value: &Condition, multikey: bool, count: bool) -> bool {
             match value {
                 Condition::And(children) | Condition::In(children) => children
@@ -239,6 +242,17 @@ impl Query {
         index: &crate::secondary_scan::Index,
         position: usize,
     ) -> Result<FieldBounds> {
+        if let Some(scan) = &index.wildcard {
+            if position == scan.position {
+                return Ok(FieldBounds {
+                    bounds: Some(scan.paths.clone()),
+                    scope: None,
+                });
+            }
+            if position == scan.position + 1 && scan.broad {
+                return Ok(FieldBounds::default());
+            }
+        }
         // A hint on a text index visits its members. Its term and score
         // columns have no correspondence to user fields named _fts/_ftsx.
         if crate::text_search::catalog::is_text(&index.spec) {

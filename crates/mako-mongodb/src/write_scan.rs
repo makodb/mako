@@ -53,10 +53,7 @@ pub(crate) struct Secondary {
 }
 
 pub(crate) fn multikey(index: &Index) -> bool {
-    index
-        .paths
-        .as_ref()
-        .is_none_or(|paths| paths.iter().any(|field| !field.is_empty()))
+    index.dedup()
 }
 
 impl Cursor {
@@ -137,7 +134,7 @@ impl Cursor {
             if let Hint::Index(value) = hint {
                 if hint.secondary() {
                     if let Some(index) =
-                        tx.resolve_secondary_hint(database, collection, value, strict)?
+                        tx.resolve_query_hint(database, collection, value, strict, &query)?
                     {
                         indexes.push(index);
                     }

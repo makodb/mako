@@ -272,4 +272,8 @@ def geo_indexes_cases(addresses, client):
                 assert [d["_id"] for d in places.find({}).hint(grid).sort("_id")] == [0, 2, 4]
                 assert places.count_documents({"loc": {WITHIN: BOX}}, hint=grid) == 1
                 places.drop_index(grid)
+        # Only this suite owns the probe database. Leave no sparse indexes
+        # behind for later server-wide validateDBMetadata commands.
+        with client(address) as connection:
+            connection.drop_database(DB)
     return checks + 16

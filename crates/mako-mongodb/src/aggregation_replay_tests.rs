@@ -70,6 +70,8 @@ const JAVASCRIPT: &str = "javascript.hex";
 const JS_ACCUMULATOR: &str = "js_accumulator.hex";
 const MAP_REDUCE: &str = "map_reduce.hex";
 const TAILABLE: &str = "tailable.hex";
+const WILDCARD_INDEXES: &str = "wildcard_indexes.hex";
+const WILDCARD_READS: &str = "wildcard_reads.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -626,6 +628,36 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn wildcard_reads_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), WILDCARD_READS, 2115));
+}
+
+#[test]
+fn wildcard_reads_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), WILDCARD_READS, 2115);
+    });
+}
+
+#[test]
+fn wildcard_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), WILDCARD_INDEXES, 1713));
+}
+
+#[test]
+fn wildcard_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            WILDCARD_INDEXES,
+            1713,
+        );
     });
 }
 

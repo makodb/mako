@@ -539,6 +539,10 @@ impl Sorter {
         }
     }
 
+    pub(crate) fn push_output(&mut self, document: &Document, output: Document) -> Result<()> {
+        self.push_record(Record::keyed(self.sort.key(document)?, output)?)
+    }
+
     pub(crate) fn push_text(&mut self, document: Document, score: Option<f64>) -> Result<()> {
         let mut key = self.sort.key(&document)?;
         for ((path, _), item) in self.sort.fields.iter().zip(&mut key) {

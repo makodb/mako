@@ -25,6 +25,7 @@ const MIN_WORKS: usize = 10_000;
 const MAX_RESULTS: usize = 101;
 
 struct Candidate {
+    return_key: bool,
     index_position: usize,
     scan: Scan,
     filter: Query,
@@ -75,7 +76,7 @@ impl Candidate {
             document
         } else {
             match self.fetch(tx, index, slots)? {
-                Step::Advanced(document) => document,
+                Step::Advanced((document, key)) => key.unwrap_or(document),
                 Step::NeedTime => return Ok(Step::NeedTime),
                 Step::Eof => return Ok(Step::Eof),
             }
@@ -105,7 +106,7 @@ impl Candidate {
         tx: &mut DocumentTransaction<'_>,
         index: &Index,
         slots: &mut Slots,
-    ) -> Result<Step<Document>> {
+    ) -> Result<Step<(Document, Option<Document>)>> {
         let (key, record) = match self.scan.work(tx, index, slots)? {
             Step::Advanced(entry) => entry,
             Step::NeedTime => return Ok(Step::NeedTime),
@@ -120,7 +121,11 @@ impl Candidate {
         if !self.filter.matches(&document)? {
             return Ok(Step::NeedTime);
         }
-        Ok(Step::Advanced(document))
+        let projected = self
+            .return_key
+            .then(|| index.key_document(&document, &key, &self.scan.plan))
+            .transpose()?;
+        Ok(Step::Advanced((document, projected)))
     }
 
     fn score(&self) -> f64 {
@@ -182,6 +187,7 @@ impl Executor {
                 .into_iter()
                 .enumerate()
                 .map(|(slot, (plan, prefix, reverse, filter))| Candidate {
+                    return_key: false,
                     index_position: 0,
                     scan: Scan::new(plan, reverse, dedup, slot),
                     filter,
@@ -205,6 +211,12 @@ impl Executor {
             replay: None,
             cache_key: None,
             cache_cardinality: cardinality,
+        }
+    }
+
+    pub(crate) fn return_keys(&mut self) {
+        for candidate in &mut self.candidates {
+            candidate.return_key = true;
         }
     }
 

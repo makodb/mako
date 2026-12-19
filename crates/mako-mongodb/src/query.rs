@@ -47,6 +47,9 @@ mod secondary_trials;
 mod tests;
 #[path = "query_text.rs"]
 mod text;
+#[path = "query_wildcard.rs"]
+mod wildcard;
+pub(crate) use wildcard::Access as WildcardAccess;
 
 #[derive(Clone)]
 pub(crate) struct Query {

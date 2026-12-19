@@ -1200,6 +1200,7 @@ impl DocumentTransaction<'_> {
             }
             let spec = if crate::geo::index::geographic(&index.spec)
                 || crate::text_search::catalog::is_text(&index.spec)
+                || crate::wildcard::is_wildcard(&index.spec)
             {
                 index.information()
             } else {

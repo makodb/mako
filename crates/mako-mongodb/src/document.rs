@@ -1665,6 +1665,9 @@ impl Context {
             };
             crate::geo::index::first_batch(spec)?;
             crate::text_search::catalog::first_batch(spec);
+            if crate::wildcard::is_wildcard(spec) {
+                *spec = crate::index_spec::normalize(spec)?;
+            }
         }
         self.first_batch(cursor, batch, more)
     }
@@ -2513,9 +2516,10 @@ impl Context {
         let mut unsupported = None;
         let mut view_option = None;
         let tailable = command.get_bool("tailable") == Ok(true);
+        let return_key = command.get_bool("returnKey") == Ok(true);
         for (key, _) in command {
             if views::is_find_field(key) {
-                if !tailable && !views::handled_find_option(command, key) {
+                if !tailable && key != "returnKey" && !views::handled_find_option(command, key) {
                     view_option.get_or_insert(key);
                 }
             } else if key == "writeConcern" && explain.is_some() {
@@ -2787,7 +2791,31 @@ impl Context {
                 } else {
                     None
                 };
-                let secondary = text || proximity || hint.secondary() || geographic.is_some();
+                let wildcard_sort = if !text
+                    && !proximity
+                    && !hint.explicit()
+                    && !plan_eof
+                    && direction.is_none()
+                    && geographic.is_none()
+                    && sort.as_ref().is_some_and(Sort::sorts_identifier)
+                    && tx.has_wildcard_index(database, collection)?
+                {
+                    tx.automatic_read_index(
+                        database,
+                        collection,
+                        &query,
+                        command.get_bool("apiStrict").unwrap_or(false),
+                        &policy,
+                    )?
+                    .filter(|index| index.wildcard.is_some())
+                } else {
+                    None
+                };
+                let secondary = text
+                    || proximity
+                    || hint.secondary()
+                    || geographic.is_some()
+                    || wildcard_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
                 let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
@@ -2876,7 +2904,11 @@ impl Context {
                                 plans,
                                 trial_reverse,
                                 query,
-                                projection,
+                                if return_key {
+                                    Projection::return_keys(true)?
+                                } else {
+                                    projection
+                                },
                                 skip,
                                 limit,
                             )
@@ -2963,6 +2995,9 @@ impl Context {
                                     *allow_disk,
                                     false,
                                 );
+                                if return_key {
+                                    source.return_keys()?;
+                                }
                                 source.resolve_automatic_index(
                                     index,
                                     command.get_bool("apiStrict").unwrap_or(false),
@@ -2972,6 +3007,9 @@ impl Context {
                         }
                     }
                     if let CursorSource::Secondary(source) = &mut cursor.source {
+                        if return_key && !text {
+                            source.return_keys()?;
+                        }
                         if text {
                             source.resolve_text(
                                 tx,
@@ -3001,6 +3039,8 @@ impl Context {
                             }
                         } else if let Some(index) = geographic {
                             source.resolve_geographic(index)?;
+                        } else if let Some(index) = wildcard_sort {
+                            source.resolve_index(index)?;
                         } else if secondary {
                             source.resolve(
                                 tx,
@@ -3011,6 +3051,17 @@ impl Context {
                             )?;
                         }
                     } else {
+                        if return_key && !tailable {
+                            if let CursorSource::Data {
+                                projection, order, ..
+                            } = &mut cursor.source
+                            {
+                                **projection = Projection::return_keys(matches!(
+                                    order,
+                                    ScanOrder::Identifier(_)
+                                ))?;
+                            }
+                        }
                         hint.validate_collection(cursor.generation.is_some())?;
                     }
                     if cursor.generation.is_some() {

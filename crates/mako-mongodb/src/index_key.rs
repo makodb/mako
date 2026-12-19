@@ -15,6 +15,7 @@ pub(crate) type MultikeyPaths = Vec<BTreeSet<usize>>;
 pub(crate) struct Keys {
     pub values: BTreeSet<Vec<u8>>,
     pub multikey: MultikeyPaths,
+    pub wildcard_paths: crate::wildcard::Paths,
 }
 
 pub(crate) struct Pattern {
@@ -22,6 +23,7 @@ pub(crate) struct Pattern {
     hashed: Option<usize>,
     geographic: Option<crate::geo::keys::Pattern>,
     text: Option<Box<crate::text_search::index::Pattern>>,
+    wildcard: Option<Box<crate::wildcard::Pattern>>,
     sparse: bool,
     partial: Option<Box<crate::query::Query>>,
 }
@@ -41,7 +43,7 @@ impl Pattern {
         if key.len() > 32 {
             return Err(Error::new(13103, "Location13103", "too many compound keys"));
         }
-        let fields = key
+        let mut fields: Vec<_> = key
             .iter()
             .map(|(path, direction)| {
                 Ok((
@@ -51,8 +53,13 @@ impl Pattern {
                 ))
             })
             .collect::<Result<_>>()?;
+        let wildcard = crate::wildcard::Pattern::new(spec)?.map(Box::new);
+        if let Some(pattern) = &wildcard {
+            fields.insert(pattern.position, (vec!["$_path".into()], false));
+        }
         Ok(Self {
             fields,
+            wildcard,
             geographic: crate::geo::keys::Pattern::new(spec)?,
             text: crate::text_search::index::Pattern::new(spec)?.map(Box::new),
             hashed: key
@@ -105,16 +112,29 @@ impl Pattern {
         let mut keys = Keys {
             values: BTreeSet::new(),
             multikey: self.empty_paths(),
+            wildcard_paths: Default::default(),
         };
         if let Some(filter) = &self.partial {
             if !filter.matches(document)? {
                 return Ok(keys);
             }
         }
-        self.visit(document, &mut keys.multikey, &mut |key, _| {
-            keys.values.insert(key);
-            Ok(true)
-        })?;
+        self.visit(
+            document,
+            &mut keys.multikey,
+            &mut keys.wildcard_paths,
+            &mut |key, _| {
+                keys.values.insert(key);
+                Ok(true)
+            },
+        )?;
+        // validate can clear the index-level flag without discarding the
+        // per-path history retained for wildcard planning.
+        if let Some(pattern) = &self.wildcard {
+            if !keys.wildcard_paths.is_empty() {
+                keys.multikey[pattern.position + 1].insert(0);
+            }
+        }
         if let Some(text) = &self.text {
             // An index scan must de-duplicate the record if one string
             // produces multiple distinct terms, even without BSON arrays.
@@ -137,6 +157,7 @@ impl Pattern {
         self.visit(
             document,
             &mut self.empty_paths(),
+            &mut Default::default(),
             &mut |candidate, cursors| {
                 if candidate == key[..end] {
                     let Cursor::Value(value) = cursors[field] else {
@@ -157,6 +178,7 @@ impl Pattern {
         self.visit(
             document,
             &mut self.empty_paths(),
+            &mut Default::default(),
             &mut |candidate, cursors| {
                 if candidate != key {
                     return Ok(true);
@@ -207,8 +229,15 @@ impl Pattern {
         &self,
         document: &Document,
         paths: &mut MultikeyPaths,
+        wildcard_paths: &mut crate::wildcard::Paths,
         visitor: &mut impl FnMut(Vec<u8>, &[Cursor<'_>]) -> Result<bool>,
     ) -> Result<()> {
+        if let Some(wildcard) = &self.wildcard {
+            return wildcard.keys(document, &self.fields, wildcard_paths, |components| {
+                let cursors = components.iter().map(|v| Cursor::Value(Some(v))).collect();
+                self.expand(cursors, paths, visitor)
+            });
+        }
         if let Some(text) = &self.text {
             return text.keys(document, &self.fields, |components| {
                 let cursors = components.iter().map(|v| Cursor::Value(Some(v))).collect();

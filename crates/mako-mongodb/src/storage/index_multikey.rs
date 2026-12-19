@@ -1,6 +1,64 @@
 use super::*;
 use crate::index_key::MultikeyPaths;
 
+#[test]
+fn wildcard_array_paths_survive_reopen_and_reset_on_rebuild() {
+    fn validate_keys(store: &Store, worker: &mut Worker, expected: i32) {
+        let response = store
+            .validate(
+                worker,
+                &doc! {"validate":"rows","$db":"wild","full":true},
+                None,
+            )
+            .unwrap();
+        assert_eq!(response.get_bool("valid"), Ok(true), "{response:?}");
+        assert_eq!(
+            response
+                .get_document("keysPerIndex")
+                .unwrap()
+                .get_i32("all"),
+            Ok(expected)
+        );
+    }
+    let directory = tempfile::tempdir().unwrap();
+    {
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let spec = crate::index_spec::normalize(&doc! {"key":{"$**":1},"name":"all"}).unwrap();
+        store
+            .create_indexes(&mut worker, "wild", "rows", &[spec])
+            .unwrap();
+        let mut large = doc! {"_id":1};
+        for i in 0..257 {
+            large.insert(format!("field{i}"), vec![1, 1, 2]);
+        }
+        large.insert("long".repeat(1024), vec![3, 3, 4]);
+        store
+            .transaction(&mut worker, |tx| tx.insert("wild", "rows", &large))
+            .unwrap();
+        validate_keys(&store, &mut worker, 258 * 3);
+        let failed: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.insert("wild", "rows", &doc! {"_id":2,"rolledBack":[1]})?;
+            Err(Error::bad_value("rollback"))
+        });
+        assert_eq!(failed.unwrap_err().code, 2);
+        validate_keys(&store, &mut worker, 258 * 3);
+        store
+            .transaction(&mut worker, |tx| {
+                tx.delete("wild", "rows", &Bson::Int32(1))?;
+                tx.insert("wild", "rows", &doc! {"_id":3,"field15":[5]})
+            })
+            .unwrap();
+    }
+    let store = Store::open(directory.path()).unwrap();
+    let mut worker = store.attach_worker().unwrap();
+    validate_keys(&store, &mut worker, 259);
+    store.rebuild_indexes(&mut worker, "wild", "rows").unwrap();
+    validate_keys(&store, &mut worker, 2);
+    while store.reclaim_batch(&mut worker).unwrap() {}
+    validate_keys(&store, &mut worker, 2);
+}
+
 fn paths(tx: &mut DocumentTransaction<'_>, name: &str) -> Result<Option<MultikeyPaths>> {
     let metadata = tx.metadata("multikey", "rows", false)?.unwrap();
     let index = metadata

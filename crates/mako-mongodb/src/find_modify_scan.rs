@@ -379,7 +379,13 @@ impl Prepared<'_> {
                 unreachable!()
             };
             if let Some(index) = tx
-                .resolve_secondary_hint(database, collection, value, self.request.strict)
+                .resolve_query_hint(
+                    database,
+                    collection,
+                    value,
+                    self.request.strict,
+                    &self.query,
+                )
                 .map_err(|error| self.plan_error(error))?
             {
                 indexes.push(index);

@@ -26,9 +26,61 @@ pub(crate) struct Index {
     pub id: [u8; 12],
     pub spec: Document,
     pub paths: Option<MultikeyPaths>,
+    pub wildcard: Option<Box<crate::query::WildcardAccess>>,
 }
 
 impl Index {
+    /// The planner exposes dynamic field names, but long tree keys must
+    /// always be regenerated using the original catalog definition.
+    pub(crate) fn catalog_spec(&self) -> &Document {
+        self.wildcard
+            .as_ref()
+            .map_or(&self.spec, |access| &access.catalog)
+    }
+
+    pub(crate) fn dedup(&self) -> bool {
+        self.wildcard
+            .as_ref()
+            .is_some_and(|access| access.broad || !access.alternatives.is_empty())
+            || self
+                .paths
+                .as_ref()
+                .is_none_or(|paths| paths.iter().any(|path| !path.is_empty()))
+    }
+
+    pub(crate) fn key_document(
+        &self,
+        document: &Document,
+        key: &[u8],
+        plan: &crate::secondary_bounds::Plan,
+    ) -> Result<Document> {
+        let end = key
+            .len()
+            .checked_sub(12)
+            .ok_or_else(|| Error::new(1, "InternalError", "missing secondary locator"))?;
+        let pattern = crate::index_key::Pattern::new(self.catalog_spec())?;
+        let actual = pattern.document_for_key(document, &key[..end])?;
+        let mut output = Document::new();
+        for (field, (_, value)) in plan.components.iter().zip(actual) {
+            // A prefix-only wildcard expansion exposes the value under
+            // $_path. It has no additional dynamic field in the result.
+            let name = if field.name == "$_value" {
+                bson::FieldName::from("$_path")
+            } else {
+                field.name.clone()
+            };
+            output.insert(
+                name,
+                if matches!(value, bson::Bson::Undefined) {
+                    bson::Bson::Null
+                } else {
+                    value
+                },
+            );
+        }
+        Ok(output)
+    }
+
     pub(crate) fn restore(
         &self,
         tx: &mut DocumentTransaction<'_>,
@@ -121,7 +173,8 @@ impl Cursor {
         let Hint::Index(value) = hint else {
             unreachable!("secondary hint required")
         };
-        let Some(index) = tx.resolve_secondary_hint(database, collection, value, api_strict)?
+        let Some(index) =
+            tx.resolve_query_hint(database, collection, value, api_strict, &self.query)?
         else {
             return Ok(());
         };
@@ -129,6 +182,9 @@ impl Cursor {
     }
 
     pub fn resolve_automatic_index(&mut self, index: Index, api_strict: bool) -> Result<()> {
+        if index.wildcard.is_some() || self.return_key {
+            return self.resolve_index(index);
+        }
         self.query.prepare_secondary_expression_constants(&index)?;
         let key = if self.sort.is_some() && index.spec.contains_key("partialFilterExpression")
             || self.query.secondary_read_trial_plans(&index)?.is_some()
@@ -222,18 +278,32 @@ impl Cursor {
         self.resolve_index(index)
     }
 
-    pub fn resolve_index(&mut self, index: Index) -> Result<()> {
-        if index
-            .paths
-            .as_ref()
-            .is_none_or(|paths| paths.iter().any(|field| !field.is_empty()))
-        {
+    pub(crate) fn return_keys(&mut self) -> Result<()> {
+        self.return_key = true;
+        self.projection = Projection::parse(&Document::new())?;
+        Ok(())
+    }
+
+    pub fn resolve_index(&mut self, mut index: Index) -> Result<()> {
+        if index.dedup() {
             self.dedup = true;
         }
         self.query.prepare_secondary_expression_constants(&index)?;
         self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
         if !self.plan_eof {
-            let plans = self.query.secondary_read_trial_plans(&index)?;
+            let plans = if let Some(access) = index.wildcard.as_mut() {
+                if access.alternatives.is_empty() {
+                    None
+                } else {
+                    let mut candidates = vec![(self.bounds.clone(), 0, self.query.clone())];
+                    for plan in access.alternatives.drain(..) {
+                        candidates.push((plan, 0, self.query.clone()));
+                    }
+                    Some(candidates)
+                }
+            } else {
+                self.query.secondary_read_trial_plans(&index)?
+            };
             if let Some(plans) = plans {
                 let mut candidates = Vec::with_capacity(plans.len());
                 let mut blocking = Vec::new();
@@ -258,6 +328,9 @@ impl Cursor {
                         self.query.clone(),
                         self.projection.clone(),
                     );
+                    if self.return_key {
+                        trial.return_keys();
+                    }
                     for position in blocking {
                         trial = trial.with_blocking_sort(
                             position,
@@ -278,6 +351,7 @@ impl Cursor {
                 self.sort = None;
             } else if let Some(merge) =
                 crate::secondary_merge::Merge::plan(&index, &self.bounds, sort)
+                    .filter(|_| !self.return_key)
             {
                 self.merge_query = Some(self.query.secondary_residual(&self.bounds)?);
                 self.merge = Some(merge);
@@ -368,15 +442,26 @@ impl Cursor {
         if let Some(scan) = &self.text {
             scan.validate(tx, database, collection)?;
         }
-        let mut next = |tx: &mut DocumentTransaction<'_>| -> Result<Option<Document>> {
-            if let Some(scan) = &mut self.text {
-                return Ok(scan
-                    .next(tx, database, collection, index)?
-                    .map(|(_, doc)| doc));
-            }
-            let scan = self.scan.as_mut().expect("resolved secondary scan");
-            next_document(scan, &mut self.positions, tx, index)
-        };
+        let return_index_key = self.return_key && self.text.is_none();
+        let exact =
+            index.wildcard.is_some() && self.query.count_secondary_exact(&self.bounds, index)?;
+        let mut next =
+            |tx: &mut DocumentTransaction<'_>| -> Result<Option<(Document, Option<Document>)>> {
+                if let Some(scan) = &mut self.text {
+                    return Ok(scan
+                        .next(tx, database, collection, index)?
+                        .map(|(_, doc)| (doc, None)));
+                }
+                let scan = self.scan.as_mut().expect("resolved secondary scan");
+                let Some((document, key)) = next_entry(scan, &mut self.positions, tx, index)?
+                else {
+                    return Ok(None);
+                };
+                let projected = return_index_key
+                    .then(|| index.key_document(&document, &key, &scan.plan))
+                    .transpose()?;
+                Ok(Some((document, projected)))
+            };
         let proximity = self.query.near().is_some();
         if proximity && self.sorted.is_none() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
@@ -399,9 +484,11 @@ impl Cursor {
         } else if let Some(sort) = self.sort.take() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
             let mut sorter = Sorter::new(sort, self.allow_disk, top);
-            while let Some(document) = next(tx)? {
-                if self.query.matches(&document)? {
-                    if self.query.text().is_some() {
+            while let Some((document, key)) = next(tx)? {
+                if exact || self.query.matches(&document)? {
+                    if let Some(key) = key {
+                        sorter.push_output(&document, key)?;
+                    } else if self.query.text().is_some() {
                         let score = self.query.text_score(&document)?;
                         sorter.push_text(document, score)?;
                     } else {
@@ -420,7 +507,7 @@ impl Cursor {
                 false,
                 Budget::find(first),
             )?;
-            if self.return_key {
+            if self.return_key && !return_index_key {
                 batch.fill(Document::new());
             }
             if let Some(remaining) = remaining {
@@ -439,11 +526,11 @@ impl Cursor {
         }
         let mut exhausted = false;
         while batch.len() < size {
-            let Some(document) = next(tx)? else {
+            let Some((document, key)) = next(tx)? else {
                 exhausted = true;
                 break;
             };
-            if !self.query.matches(&document)? {
+            if !exact && !self.query.matches(&document)? {
                 continue;
             }
             if *skip != 0 {
@@ -451,7 +538,7 @@ impl Cursor {
                 continue;
             }
             let document = if self.return_key {
-                Document::new()
+                key.unwrap_or_default()
             } else {
                 self.projection.apply(document, &self.query)?
             };
@@ -477,13 +564,22 @@ pub(crate) fn next_document(
     tx: &mut DocumentTransaction<'_>,
     index: &Index,
 ) -> Result<Option<Document>> {
+    Ok(next_entry(scan, positions, tx, index)?.map(|(doc, _)| doc))
+}
+
+fn next_entry(
+    scan: &mut Scan,
+    positions: &mut Slots,
+    tx: &mut DocumentTransaction<'_>,
+    index: &Index,
+) -> Result<Option<(Document, Vec<u8>)>> {
     loop {
         match scan.work(tx, index, positions)? {
             Step::Eof => return Ok(None),
             Step::NeedTime => (),
             Step::Advanced((key, record)) => {
                 if let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? {
-                    return Ok(Some(document));
+                    return Ok(Some((document, key)));
                 }
             }
         }
