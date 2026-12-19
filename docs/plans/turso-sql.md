@@ -594,7 +594,8 @@ with same-named tables in main, TEMP and attached catalogs.
 
 [Defensive mode](../testing/turso-sql/defensive.md) now suppresses schema
 version assignments while preserving write checks. Journal mode OFF
-returns the current policy. Eight C cases match SQLite across 167
+returns the current policy. Both TEMP catalog aliases follow the same
+write checks as the main catalog. Ten C cases match SQLite across 207
 observations each on the mock, RocksDB and Masstree.
 
 Next, implement writable schema controls. Four mock comparisons expose

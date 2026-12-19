@@ -81,3 +81,32 @@ rejects that C setting, returns no row for `PRAGMA writable_schema` and
 blocks writes even after defensive mode is disabled. Direct catalog
 editing, schema reload after RESET and SQLite shadow-table behavior
 remain unqualified.
+
+## TEMP catalog aliases
+
+Patch 0208 closes a gap in the first eight cases. The resolver mapped
+`sqlite_temp_schema` and `sqlite_temp_master` to the schema table, but
+write validation recognized only `sqlite_schema` and `sqlite_master`.
+A DELETE through a TEMP alias removed a live catalog row inside the test
+transaction, even in defensive mode. Qualifying either TEMP alias with
+`main` also exposed rows from the wrong catalog.
+
+Lookup and DML validation now share the list of aliases. Query resolution
+rejects TEMP aliases outside TEMP. Two additional cases check each alias
+with defensive mode on and off, including mixed case, quoting, INSERT,
+UPDATE, DELETE and inspection before rollback. Both failed on patch 0207.
+
+All ten defensive cases now match SQLite across 207 observations on the
+mock and on each native engine. The mock also passed the attached metadata
+and both ALTER TABLE suites, for 103 cases and 1,798 observations. Turso passed all 282
+logical storage tests and 1,906 core tests with nine ignored. The earlier
+recovery results cover patch 0207. This follow-up changes name resolution
+and write checks during statement preparation.
+
+The [follow-up evidence](catalog-alias-logs.sha256) covers tree
+`df5ddc915426143757454433096a9570faadf749`. Run the mock selection with
+the command below and use `--suite defensive` for the native comparisons.
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh dev-c-fixtures defensive legacy-alter alter-dqs attached-metadata
+```

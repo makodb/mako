@@ -115,6 +115,30 @@ static void protected_objects(sqlite3 *db) {
     run(db, "PRAGMA integrity_check");
 }
 
+static void aliases(sqlite3 *db, int defensive) {
+    run(db, "CREATE TABLE t(x)");
+    run(db, "CREATE TEMP TABLE u(x)");
+    config(db, SQLITE_DBCONFIG_DEFENSIVE, defensive, 1);
+    if (defensive) run(db, "PRAGMA writable_schema=ON");
+    else run(db, "PRAGMA writable_schema=OFF");
+    run(db, "SELECT name FROM sqlite_temp_schema");
+    run(db, "SELECT name FROM temp.sqlite_temp_master");
+    run(db, "SELECT name FROM main.sqlite_temp_schema");
+    run(db, "SELECT name FROM main.sqlite_temp_master");
+    run(db, "BEGIN");
+    run(db, "UPDATE sqlite_temp_schema SET sql=sql WHERE name='u'");
+    run(db, "UPDATE temp.sqlite_temp_master SET sql=sql WHERE name='u'");
+    run(db, "UPDATE main.sqlite_temp_master SET sql=sql WHERE name='t'");
+    run(db, "DELETE FROM \"SQLite_Temp_Schema\" WHERE name='u'");
+    run(db, "DELETE FROM temp.sqlite_temp_master WHERE 0");
+    run(db, "INSERT INTO sqlite_temp_schema SELECT * FROM sqlite_schema WHERE 0");
+    run(db, "INSERT INTO [SQLITE_TEMP_MASTER] SELECT * FROM sqlite_schema WHERE 0");
+    run(db, "SELECT name FROM temp.sqlite_schema");
+    run(db, "SELECT name FROM main.sqlite_master");
+    run(db, "ROLLBACK");
+    run(db, "PRAGMA temp.integrity_check");
+}
+
 static void attached(sqlite3 *db, const char *path) {
     sqlite3_stmt *s = NULL;
     assert(sqlite3_prepare_v2(db, "ATTACH ? AS aux", -1, &s, NULL) == SQLITE_OK);
@@ -162,6 +186,8 @@ int main(int argc, char **argv) {
     sqlite3 *db = open_db(argv[2]);
     if (!strcmp(argv[1], "prepared")) prepared(db);
     else if (!strcmp(argv[1], "protected")) protected_objects(db);
+    else if (!strcmp(argv[1], "aliases")) aliases(db, 0);
+    else if (!strcmp(argv[1], "aliases-defensive")) aliases(db, 1);
     else if (!strcmp(argv[1], "attached")) attached(db, argv[3]);
     else if (!strcmp(argv[1], "isolation")) isolation(db, argv[2]);
     else matrix(db, argv[1]);

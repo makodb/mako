@@ -3000,6 +3000,8 @@
       "1d": 26,
       "prepared": 13,
       "protected": 21,
+      "aliases": 20,
+      "aliases-defensive": 20,
       "attached": 18,
       "isolation": 11
     },

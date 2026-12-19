@@ -1,0 +1,121 @@
+From 86e8f79e08921e316eb960ba7445afaad9db5130 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 12:59:33 +0000
+Subject: [PATCH] sqlite: protect temporary catalog aliases
+
+Use the same alias set for schema lookup and write permission checks. Reject TEMP names when qualified by another database.
+---
+ core/schema.rs                       | 19 +++++++++++++------
+ core/translate/catalog.rs            | 17 +++++++++++++----
+ tests/integration/logical_storage.rs | 22 ++++++++++++++++++++++
+ 3 files changed, 48 insertions(+), 10 deletions(-)
+
+diff --git a/core/schema.rs b/core/schema.rs
+index dcae1fcb0..c4cef2f71 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -1175,9 +1175,19 @@ pub fn is_materialized_view_state_table(table_name: &str) -> bool {
+     .any(|prefix| table_name.starts_with(prefix))
+ }
+ 
++pub(crate) fn is_temp_schema_name(name: &str) -> bool {
++    name.eq_ignore_ascii_case(TEMP_SCHEMA_TABLE_NAME)
++        || name.eq_ignore_ascii_case(TEMP_SCHEMA_TABLE_NAME_ALT)
++}
++
++pub(crate) fn is_schema_name(name: &str) -> bool {
++    name.eq_ignore_ascii_case(SCHEMA_TABLE_NAME)
++        || name.eq_ignore_ascii_case(SCHEMA_TABLE_NAME_ALT)
++        || is_temp_schema_name(name)
++}
++
+ pub fn allow_user_dml(table_name: &str) -> bool {
+-    const NAMES: [&str; 2] = [SCHEMA_TABLE_NAME, SCHEMA_TABLE_NAME_ALT];
+-    !(NAMES.iter().any(|n| n.eq_ignore_ascii_case(table_name))
++    !(is_schema_name(table_name)
+         || table_name
+             .get(..TURSO_INTERNAL_PREFIX.len())
+             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(TURSO_INTERNAL_PREFIX)))
+@@ -1605,10 +1615,7 @@ impl RangeOffsets {
+ impl Schema {
+     fn normalize_table_lookup_name(&self, name: &str) -> String {
+         let name = normalize_ident(name);
+-        if name.eq(SCHEMA_TABLE_NAME_ALT)
+-            || name.eq(TEMP_SCHEMA_TABLE_NAME)
+-            || name.eq(TEMP_SCHEMA_TABLE_NAME_ALT)
+-        {
++        if is_schema_name(&name) {
+             SCHEMA_TABLE_NAME.to_string()
+         } else {
+             name
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index 5d2b8f711..57d501d04 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -588,7 +588,18 @@ impl<'a> CatalogContext<'a> {
+                 )));
+             }
+         }
+-        self.resolve_existing_table(qualified_name)
++        let namespace = self.resolve_existing_table(qualified_name)?;
++        // Schema lookup canonicalizes TEMP aliases to sqlite_schema. Never
++        // resolve those aliases against the catalog of another database.
++        if namespace.database_id != crate::TEMP_DB_ID
++            && crate::schema::is_temp_schema_name(qualified_name.name.as_str())
++        {
++            return Err(LimboError::ParseError(format!(
++                "no such table: {}",
++                crate::util::table_name_for_error(qualified_name)
++            )));
++        }
++        Ok(namespace)
+     }
+ 
+     pub(crate) fn resolve_existing_table_named(&self, table_name: &str) -> Result<NamespaceRef> {
+@@ -665,9 +676,7 @@ impl<'a> CatalogContext<'a> {
+     }
+ 
+     fn namespace_of_schema_table(table_name: &str) -> Option<NamespaceRef> {
+-        if table_name.eq_ignore_ascii_case(crate::schema::TEMP_SCHEMA_TABLE_NAME)
+-            || table_name.eq_ignore_ascii_case(crate::schema::TEMP_SCHEMA_TABLE_NAME_ALT)
+-        {
++        if crate::schema::is_temp_schema_name(table_name) {
+             return Some(NamespaceRef::root_of(crate::TEMP_DB_ID));
+         }
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 2c9ecdeca..52cc3b25e 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -3710,6 +3710,28 @@ fn logical_readonly_reserved_begin_captures_read_view_and_remains_read() {
+     );
+ }
+ 
++#[test]
++fn logical_schema_aliases_obey_catalog_and_write_restrictions() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(x); CREATE TEMP TABLE u(y)")
++        .unwrap();
++    for defensive in [false, true] {
++        conn.set_defensive(defensive);
++        for alias in ["sqlite_temp_master", "SQLITE_TEMP_SCHEMA"] {
++            assert!(conn.prepare(format!("SELECT * FROM main.{alias}")).is_err());
++            assert!(conn.prepare(format!("SELECT * FROM temp.{alias}")).is_ok());
++            for sql in [
++                format!("UPDATE {alias} SET sql=sql"),
++                format!("DELETE FROM temp.{alias}"),
++                format!("INSERT INTO {alias} DEFAULT VALUES"),
++            ] {
++                assert!(conn.prepare(&sql).is_err(), "{sql}");
++            }
++        }
++    }
++}
++
+ #[test]
+ fn logical_defensive_mode_reprepares_pragma_writes_and_keeps_ddl() {
+     let model = Model::new();
+-- 
+2.43.0
+

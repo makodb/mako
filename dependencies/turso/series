@@ -206,3 +206,4 @@
 0205-preserve-view-and-trigger-literals-on-column-changes.patch
 0206-resolve-temp-views-and-restore-their-schema-on-rollback.patch
 0207-enforce-defensive-mode-on-logical-connections.patch
+0208-protect-temporary-catalog-aliases.patch
