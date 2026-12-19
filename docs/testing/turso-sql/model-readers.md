@@ -32,8 +32,8 @@ private writes. The final decision releases the gate even if the caller
 loses the reply. Short metadata reads keep their separate KV contract.
 
 The model still uses whole-image snapshots and a store-wide write version.
-It reports unsupported operations for generic reader exclusion, idle
-connection exclusion, historical reads, independent completed-reader
+It reports unsupported operations for generic reader exclusion,
+historical reads, independent completed-reader
 upgrades and checkpoints. It does not simulate routing, persistence or
 network failures. Native restart and recovery tests remain required.
 
@@ -67,3 +67,44 @@ model corpus runner and native SQL test target. The C harness still rejects
 a missing checkpoint contract, even when the SQL output matches SQLite.
 The [manifest](model-readers-logs.sha256) records commands, source hashes,
 timings, test logs and fixture outputs under the `sql-memreader-` prefix.
+
+## Idle WAL connections
+
+In the prepared container, run
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh dev journal_transition_idle_membership_and_retry
+```
+
+The warm run took 0.8 seconds, including 0.37 seconds in Cargo and
+0.21 seconds in the test. A simultaneous corpus build held the build
+directory lock during the first run, which took 27.7 seconds.
+
+The mock now uses a second registry for connection membership. An alias
+can release its snapshot while a connection still holds its membership.
+A Reserved writer must obtain reader exclusion first. It can exempt only
+the confirmed membership bound to its alias. A pending request cannot
+publish writes. Rollback and commit release the gate even on lost replies.
+
+The model and both native engines exercised six peer states in each
+direction between WAL and DELETE. A newly opened peer permits either
+change. Reading a pragma, evaluating a literal, reading a table or
+preparing a query blocks leaving WAL until the peer closes. A transaction
+that has read the table blocks both changes. After refusal a third
+connection can read the original data. Closing the peer permits retry.
+
+| Check | Result |
+| --- | --- |
+| Shared KV model | 20 passed |
+| SQL and C API components | 160 passed |
+| Corpus runner with model features | 9 passed |
+| SQL corpus including TEMP journals | 434 passed, 0 skipped |
+| Model C comparisons | 39 cases, 344 observations matched |
+| Native SQL histories | 3 passed per engine |
+
+The old corpus control expected a journal change to be unavailable and
+failed in `sql-memconn-import-01`. Its replacement requires successful
+DELETE and WAL changes, then verifies that a checkpoint still fails as
+an unavailable model contract. Strict owned Clippy passed. The
+[connection manifest](model-connections-logs.sha256) records both runs,
+the native checks and the model comparisons.

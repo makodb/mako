@@ -434,3 +434,64 @@ fn rollback_catalog_reader_exclusion() {
     assert!(backend.active_writers().is_empty());
     assert!(backend.unavailable_contracts().is_empty());
 }
+
+#[test]
+fn journal_transition_idle_membership_and_retry() {
+    use mako_sql::JournalPolicy;
+    for (policy, target) in [
+        (JournalPolicy::Wal, "delete"),
+        (JournalPolicy::Rollback, "wal"),
+    ] {
+        for access in [
+            "open",
+            "pragma",
+            "literal",
+            "table",
+            "prepare",
+            "transaction",
+        ] {
+            let backend = Arc::new(MemoryBackend::new([1]));
+            let db = Database::new(backend.clone(), 1, [7; 16]);
+            db.initialize_with_policy(policy).unwrap();
+            let a = db.connect().unwrap();
+            a.execute("CREATE TABLE t(v); INSERT INTO t VALUES(1),(10)")
+                .unwrap();
+            let b = db.connect().unwrap();
+            let prepared = (access == "prepare").then(|| b.prepare("SELECT * FROM t").unwrap());
+            match access {
+                "pragma" => b.execute("PRAGMA journal_mode").unwrap(),
+                "literal" => b.execute("SELECT 1").unwrap(),
+                "table" => b.execute("SELECT * FROM t").unwrap(),
+                "transaction" => b.execute("BEGIN; SELECT * FROM t").unwrap(),
+                _ => (),
+            }
+            let change = format!("PRAGMA journal_mode={target}");
+            if (policy == JournalPolicy::Wal && access != "open") || access == "transaction" {
+                assert_eq!(
+                    a.execute(&change).unwrap_err().sqlite_result_code(),
+                    5,
+                    "{policy:?} {access}"
+                );
+            } else {
+                a.execute(&change).unwrap();
+            }
+            assert!(a.get_auto_commit());
+            assert!(backend.active_writers().is_empty());
+            assert_eq!(
+                integers(&db.connect().unwrap(), "SELECT sum(v) FROM t"),
+                [vec![11]]
+            );
+            drop(prepared);
+            if !b.get_auto_commit() {
+                b.execute("ROLLBACK").unwrap();
+            }
+            drop(b);
+            a.execute(&change).unwrap();
+            let fresh = db.connect().unwrap();
+            let mut check = fresh.prepare("PRAGMA journal_mode").unwrap();
+            assert!(matches!(check.step().unwrap(), mako_sql::StepResult::Row));
+            assert_eq!(check.row().unwrap().get::<String>(0).unwrap(), target);
+            assert!(backend.unavailable_contracts().is_empty());
+        }
+    }
+}

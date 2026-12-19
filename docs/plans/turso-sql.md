@@ -61,8 +61,8 @@ handles, tables, indexes, schema changes, statement/savepoint rollback,
 attached-catalog atomicity, conflicts and lost commit replies. Keep the older
 staging model's fault-injection tests intact. The new provider uses whole-image
 snapshots and conservative store-wide write validation. Catalog alias
-reader exclusion now uses the Mako registry. Idle connection exclusion
-and checkpoints still return unsupported errors.
+reader and idle connection exclusion use separate Mako registries.
+Checkpoints still return unsupported errors.
 [Bounded model scans](../testing/turso-sql/rebuild-cost.md) reduced a
 50-case development run from 227.72 to 25.14 seconds with the same SQL.
 
@@ -80,7 +80,7 @@ the 32 MiB Mako transaction budget and full SQLite size compatibility remain ope
 Compare shared contract histories with native Mako at an integration checkpoint.
 The [reader exclusion checks](../testing/turso-sql/model-readers.md)
 cover pending writers and retained readers under rollback journals.
-Use native Mako for idle connection exclusion and recovery. `adapter-model-c-fixtures` now runs external C fixtures
+Use native Mako for lease maintenance and recovery. `adapter-model-c-fixtures` now runs external C fixtures
 through the production registry and KV model. Unavailable model contracts fail
 the runner even when a fixture accepts their SQL error. Do not replace unsupported
 operations with unconditional success or try to simulate networking, replication
@@ -493,11 +493,14 @@ runner tests pass. The same three-connection SQL history passes on the
 mock and both native engines. DELETE-mode fixture import now works
 without a journal mode change.
 
-Next, compare journal mode changes with a second idle connection on
-Mako and MemoryBackend. Track the exact alias membership that an
-exclusion request may exempt. Preserve unsupported results for operations
-the model cannot represent. Full SQLite compatibility and recovery
-qualification remain open.
+[Idle connection checks](../testing/turso-sql/model-readers.md#idle-wal-connections)
+now cover twelve journal changes on MemoryBackend and both engines.
+Only the exact bound membership is exempt. The mock passes 20 KV tests,
+160 component tests, nine corpus runner tests and 434 SQL cases.
+
+Next, compare journal transitions through the public C API with pinned
+SQLite, including failure, retry and the lifetime of prepared statements.
+Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

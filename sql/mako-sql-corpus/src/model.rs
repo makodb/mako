@@ -264,11 +264,19 @@ mod tests {
             .create_database(&config())
             .await
             .unwrap();
-        let result = instance.execute("PRAGMA journal_mode=delete").await;
+        for mode in ["delete", "wal"] {
+            let result = instance
+                .execute(&format!("PRAGMA journal_mode={mode}"))
+                .await
+                .unwrap();
+            assert_eq!(result.rows, [vec![mode]]);
+        }
+        // Journal transitions are modeled. Recovery checkpoints still require
+        // a native provider and must never satisfy an expected SQL error.
+        let result = instance.execute("PRAGMA wal_checkpoint").await;
         assert!(
             matches!(result, Err(BackendError::Execute(message)) if message.contains("KV model contract unavailable"))
         );
-        // The attempted transition may have left a transaction requiring cleanup.
         instance.close().await.unwrap();
     }
 }

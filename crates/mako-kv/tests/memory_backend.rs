@@ -324,6 +324,95 @@ fn alias_exclusion_exempts_only_the_confirmed_source() {
 }
 
 #[test]
+fn alias_connection_exclusion_exempts_only_the_bound_membership() {
+    use mako_kv::ReaderExclusion::{Granted, Pending};
+    for commit in [false, true] {
+        let backend = MemoryBackend::new([1]);
+        let mut connection = attempt(&backend);
+        let source = alias(connection.as_mut());
+        let own = connection.export_alias_connection(&source).unwrap();
+        connection.commit().unwrap();
+        let mut peer = attempt(&backend);
+        let idle = peer.export_connection().unwrap();
+        peer.commit().unwrap();
+        let mut writer = attempt(&backend);
+        let target = alias(writer.as_mut());
+        writer.bind_alias_connection(&target, own.clone()).unwrap();
+        assert!(writer.bind_alias_connection(&target, idle.clone()).is_err());
+        assert_eq!(
+            writer
+                .admit_alias_write(&target, WriteMode::Reserved)
+                .unwrap(),
+            WriteAdmission::Admitted
+        );
+        // Idempotent retry keeps the original source even after admission.
+        writer.bind_alias_connection(&target, own.clone()).unwrap();
+        assert_eq!(
+            writer
+                .exclude_alias_connections(&target)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidArgument
+        );
+        assert_eq!(writer.exclude_alias_readers(&target).unwrap(), Granted);
+        assert_eq!(writer.exclude_alias_connections(&target).unwrap(), Pending);
+        let mut late = backend.begin_sql_scoped(scope()).unwrap();
+        assert!(late.capture_read_view().is_err());
+        let clone = idle.clone();
+        drop(idle);
+        assert_eq!(writer.exclude_alias_connections(&target).unwrap(), Pending);
+        drop(clone);
+        assert_eq!(writer.exclude_alias_connections(&target).unwrap(), Granted);
+        assert_eq!(writer.exclude_alias_connections(&target).unwrap(), Granted);
+        assert!(late.capture_read_view().is_err());
+        if commit {
+            writer.commit().unwrap();
+        } else {
+            writer.rollback().unwrap();
+        }
+        late.capture_read_view().unwrap();
+        own.check().unwrap();
+        assert!(backend.unavailable_contracts().is_empty());
+    }
+}
+
+#[test]
+fn connection_exclusion_cannot_skip_pending_readers_or_release_foreign_members() {
+    use mako_kv::ReaderExclusion::{Granted, Pending};
+    let backend = MemoryBackend::new([1]);
+    let mut peer = attempt(&backend);
+    let sibling = alias(peer.as_mut());
+    let membership = peer.export_alias_connection(&sibling).unwrap();
+    let mut writer = attempt(&backend);
+    let target = alias(writer.as_mut());
+    assert!(writer
+        .bind_alias_connection(&target, membership.clone())
+        .is_err());
+    writer
+        .admit_alias_write(&target, WriteMode::Reserved)
+        .unwrap();
+    assert_eq!(writer.exclude_alias_readers(&target).unwrap(), Pending);
+    assert_eq!(
+        writer
+            .exclude_alias_connections(&target)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Busy
+    );
+    peer.commit().unwrap();
+    assert!(writer
+        .bind_alias_connection(&target, membership.clone())
+        .is_err());
+    assert_eq!(writer.exclude_alias_readers(&target).unwrap(), Granted);
+    assert_eq!(writer.exclude_alias_connections(&target).unwrap(), Pending);
+    writer.put_alias(&target, b"db/key", b"private").unwrap();
+    assert_eq!(writer.commit().unwrap_err().kind(), ErrorKind::Busy);
+    membership.check().unwrap();
+    let mut fresh = attempt(&backend);
+    assert_eq!(fresh.get(1, b"db/key").unwrap(), None);
+}
+
+#[test]
 fn unavailable_contracts_remain_visible_after_errors_are_consumed() {
     let backend = MemoryBackend::new([1]);
     let mut transaction = attempt(&backend);
@@ -338,10 +427,7 @@ fn unavailable_contracts_remain_visible_after_errors_are_consumed() {
         ErrorKind::NotSupported
     );
     assert_eq!(
-        transaction
-            .exclude_alias_connections(&catalog)
-            .unwrap_err()
-            .kind(),
+        transaction.exclude_connections().unwrap_err().kind(),
         ErrorKind::NotSupported
     );
     transaction.commit().unwrap();

@@ -3,7 +3,7 @@
 //! Snapshots copy a whole image and write validation uses a store-wide version.
 //! This deliberately permits more conflicts than native Mako. It models no
 //! network, persistence, authority changes or recovery. Only catalog aliases
-//! support reader exclusion. Connection exclusion and checkpoints are unsupported.
+//! support reader and idle connection exclusion. Checkpoints remain unsupported.
 use mako_kv::{
     AliasCapture, Backend, Bound, CatalogAdmission, CatalogAlias, Checkpoint, ConnectionLease,
     Error, ErrorKind, MetadataRead, Outcome, ReadView, ReaderExclusion, Result, Row, Session,
@@ -39,6 +39,7 @@ struct State {
     decisions: BTreeMap<TransactionId, Outcome>,
     claims: BTreeMap<(TransactionId, u64), Claim>,
     readers: reader_exclusion::Registry,
+    connections: reader_exclusion::Registry,
     lose_commit_reply: bool,
     fail_reader_exclusion: bool,
     alias_validation: Result<bool>,
@@ -55,6 +56,7 @@ struct Claim {
     scope: SqlScope,
     mode: WriteMode,
     gate: Option<GateId>,
+    connection_gate: Option<GateId>,
 }
 
 // One model participant, with the same admission registry and lock ordering
@@ -110,18 +112,22 @@ impl MemoryBackend {
     }
     pub fn new(sql_tables: impl IntoIterator<Item = u64>) -> Self {
         let incarnation = INCARNATION.fetch_add(1, Ordering::Relaxed);
-        let mut readers = reader_exclusion::Registry::new(
-            0,
-            incarnation,
-            reader_exclusion::MAX_READERS,
-            reader_exclusion::MAX_GATES,
-        )
-        .unwrap();
-        readers.finish_recovery().unwrap();
+        let registry = || {
+            let mut readers = reader_exclusion::Registry::new(
+                0,
+                incarnation,
+                reader_exclusion::MAX_READERS,
+                reader_exclusion::MAX_GATES,
+            )
+            .unwrap();
+            readers.finish_recovery().unwrap();
+            readers
+        };
         Self(Arc::new(Mutex::new(State {
             sql_tables: sql_tables.into_iter().collect(),
             incarnation,
-            readers,
+            readers: registry(),
+            connections: registry(),
             sequence: 0,
             image: Snapshot::default(),
             decisions: BTreeMap::new(),
@@ -256,7 +262,7 @@ struct Alias {
     snapshot: Snapshot,
     successor: Option<Snapshot>,
     view: Option<Arc<View>>,
-    connection: Option<Arc<Membership>>,
+    connection: Arc<Membership>,
     bound_connection: Option<Arc<dyn ConnectionLease>>,
 }
 struct Attempt {
@@ -324,6 +330,23 @@ impl Attempt {
             AliasReadAdmission::Capacity => return Ok(AliasCapture::Capacity),
             AliasReadAdmission::Granted(reader) => reader.id,
         };
+        // Idle membership can outlive the data snapshot. Refusal in the
+        // second registry must leave neither a partial pin nor an alias.
+        let membership = match state
+            .connections
+            .acquire_alias_reader(owner, handle.serial(), native_scope(handle.scope()), true)
+            .expect("valid model alias membership")
+        {
+            AliasReadAdmission::Granted(member) => member.id,
+            refusal => {
+                assert!(state.readers.release_reader(id, owner, true).unwrap());
+                return Ok(if refusal == AliasReadAdmission::Blocked {
+                    AliasCapture::Blocked
+                } else {
+                    AliasCapture::Capacity
+                });
+            }
+        };
         let snapshot = inherited.map_or_else(|| state.image.clone(), |v| v.snapshot.clone());
         let successor = inherited.and_then(|v| v.successor.lock().unwrap().clone());
         drop(state);
@@ -340,7 +363,13 @@ impl Attempt {
                 snapshot,
                 successor,
                 view: None,
-                connection: None,
+                connection: Arc::new(Membership {
+                    backend: self.backend.clone(),
+                    owner,
+                    id: membership,
+                    scope: handle.scope().clone(),
+                    completion: self.completion.clone(),
+                }),
                 bound_connection: None,
             },
         );
@@ -383,6 +412,7 @@ impl Attempt {
                 scope,
                 mode,
                 gate: None,
+                connection_gate: None,
             },
         );
         if serial != 0 {
@@ -415,9 +445,15 @@ impl Attempt {
         let pending = commit
             && state.claims.iter().any(|((id, _), claim)| {
                 *id == self.id
-                    && claim.gate.is_some_and(|gate| {
+                    && (claim.gate.is_some_and(|gate| {
                         !state.readers.state(gate, origin(self.id)).unwrap().granted
-                    })
+                    }) || claim.connection_gate.is_some_and(|gate| {
+                        !state
+                            .connections
+                            .state(gate, origin(self.id))
+                            .unwrap()
+                            .granted
+                    }))
             });
         let conflict = commit
             && !self.writes.is_empty()
@@ -451,11 +487,17 @@ impl Attempt {
         // Release gates only after the decision and effects are installed.
         // A lost reply must not leave an otherwise completed writer pending.
         let State {
-            claims, readers, ..
+            claims,
+            readers,
+            connections,
+            ..
         } = &mut *state;
         claims.retain(|(id, _), claim| {
             if *id != self.id {
                 return true;
+            }
+            if let Some(gate) = claim.connection_gate {
+                assert!(connections.finish(gate, origin(*id), true).unwrap());
             }
             if let Some(gate) = claim.gate {
                 assert!(readers.finish(gate, origin(*id), true).unwrap());
@@ -561,6 +603,37 @@ fn capture_scopes(
     }
 }
 
+fn request_exclusion(
+    registry: &mut reader_exclusion::Registry,
+    held: &mut Option<GateId>,
+    handle: &CatalogAlias,
+    source: Option<reader_exclusion::Source>,
+) -> Result<ReaderExclusion> {
+    match registry
+        .request_alias(
+            origin(handle.transaction_id()),
+            handle.serial(),
+            native_scope(handle.scope()),
+            source,
+            true,
+            true,
+        )
+        .map_err(|err| Error::invalid(err.to_string()).with_transaction(handle.transaction_id()))?
+    {
+        Exclusion::Granted(gate) => {
+            *held = Some(gate);
+            Ok(ReaderExclusion::Granted)
+        }
+        Exclusion::Pending(gate) => {
+            *held = Some(gate);
+            Ok(ReaderExclusion::Pending)
+        }
+        Exclusion::Blocked => Err(Error::new(ErrorKind::Busy, "competing exclusion")
+            .with_transaction(handle.transaction_id())),
+        Exclusion::Capacity => Ok(ReaderExclusion::Capacity),
+    }
+}
+
 impl Session for Attempt {
     fn track_catalog_publication(
         &mut self,
@@ -631,21 +704,7 @@ impl Session for Attempt {
                 .completed_source(pin.id, pin.owner, &scope, true, true)
                 .expect("retained completed model reader")
         });
-        match readers
-            .request_alias(origin(self.id), handle.serial(), scope, source, true, true)
-            .expect("validated model reservation")
-        {
-            Exclusion::Granted(gate) => {
-                claim.gate = Some(gate);
-                Ok(ReaderExclusion::Granted)
-            }
-            Exclusion::Pending(gate) => {
-                claim.gate = Some(gate);
-                Ok(ReaderExclusion::Pending)
-            }
-            Exclusion::Blocked => Ok(ReaderExclusion::Pending),
-            Exclusion::Capacity => Ok(ReaderExclusion::Capacity),
-        }
+        request_exclusion(readers, &mut claim.gate, handle, source)
     }
     fn exclude_connections(&mut self) -> Result<ReaderExclusion> {
         Err(self
@@ -655,10 +714,39 @@ impl Session for Attempt {
     fn exclude_catalog_connections(&mut self, _: SqlScope) -> Result<ReaderExclusion> {
         self.exclude_connections()
     }
-    fn exclude_alias_connections(&mut self, _: &CatalogAlias) -> Result<ReaderExclusion> {
-        Err(self
-            .backend
-            .unsupported("catalog alias connection exclusion is unsupported"))
+    fn exclude_alias_connections(&mut self, handle: &CatalogAlias) -> Result<ReaderExclusion> {
+        let alias = self.alias(handle)?;
+        let mut state = self.backend.0.lock().unwrap();
+        let State {
+            claims,
+            readers,
+            connections,
+            ..
+        } = &mut *state;
+        let claim = claims
+            .get_mut(&(self.id, handle.serial()))
+            .filter(|claim| claim.mode == WriteMode::Reserved)
+            .ok_or_else(|| {
+                Error::invalid("alias connection exclusion requires its Reserved writer")
+                    .with_transaction(self.id)
+            })?;
+        let gate = claim
+            .gate
+            .ok_or_else(|| Error::invalid("reader exclusion required").with_transaction(self.id))?;
+        if !readers.state(gate, origin(self.id)).unwrap().granted {
+            return Err(Error::new(ErrorKind::Busy, "reader exclusion is pending")
+                .with_transaction(self.id));
+        }
+        let scope = native_scope(handle.scope());
+        let source = alias.bound_connection.as_ref().map(|source| {
+            let member = (source.as_ref() as &dyn std::any::Any)
+                .downcast_ref::<Membership>()
+                .expect("validated model membership");
+            connections
+                .completed_source(member.id, member.owner, &scope, true, true)
+                .expect("retained completed model membership")
+        });
+        request_exclusion(connections, &mut claim.connection_gate, handle, source)
     }
     fn id(&self) -> TransactionId {
         self.id
@@ -886,17 +974,7 @@ impl Session for Attempt {
                 "membership export must precede native writes",
             ));
         }
-        let alias = self.aliases.get_mut(&handle.serial()).unwrap();
-        Ok(alias
-            .connection
-            .get_or_insert_with(|| {
-                Arc::new(Membership {
-                    backend: self.backend.clone(),
-                    scope: handle.scope().clone(),
-                    completion: self.completion.clone(),
-                })
-            })
-            .clone())
+        Ok(self.aliases[&handle.serial()].connection.clone())
     }
     fn export_connection(&mut self) -> Result<Arc<dyn ConnectionLease>> {
         self.snapshot()?;
@@ -908,23 +986,49 @@ impl Session for Attempt {
         let scope = self
             .sql_scope()
             .ok_or_else(|| self.backend.unsupported("membership requires one scope"))?;
-        Ok(self
-            .base_connection
-            .get_or_insert_with(|| {
-                Arc::new(Membership {
-                    backend: self.backend.clone(),
-                    scope,
-                    completion: self.completion.clone(),
-                })
-            })
-            .clone())
+        if let Some(member) = &self.base_connection {
+            return Ok(member.clone());
+        }
+        let owner = origin(self.id);
+        let id = match self
+            .backend
+            .0
+            .lock()
+            .unwrap()
+            .connections
+            .acquire_reader(owner, native_scope(&scope), true)
+            .expect("valid model base membership")
+        {
+            reader_exclusion::ReadAdmission::Granted(id) => id,
+            _ => {
+                return Err(
+                    Error::new(ErrorKind::TryAgain, "SQL membership unavailable")
+                        .with_transaction(self.id),
+                )
+            }
+        };
+        let member = Arc::new(Membership {
+            backend: self.backend.clone(),
+            owner,
+            id,
+            scope,
+            completion: self.completion.clone(),
+        });
+        self.base_connection = Some(member.clone());
+        Ok(member)
     }
     fn bind_alias_connection(
         &mut self,
         handle: &CatalogAlias,
         source: Arc<dyn ConnectionLease>,
     ) -> Result<()> {
-        self.alias(handle)?;
+        if let Some(prior) = &self.alias(handle)?.bound_connection {
+            return if Arc::ptr_eq(prior, &source) {
+                Ok(())
+            } else {
+                Err(Error::invalid("alias connection source changed").with_transaction(self.id))
+            };
+        }
         source.check()?;
         let membership = (source.as_ref() as &dyn std::any::Any)
             .downcast_ref::<Membership>()
@@ -1095,8 +1199,19 @@ impl ReadView for View {
 }
 struct Membership {
     backend: MemoryBackend,
+    owner: Origin,
+    id: ReaderId,
     scope: SqlScope,
     completion: Completion,
+}
+impl Drop for Membership {
+    fn drop(&mut self) {
+        let mut state = self.backend.0.lock().unwrap();
+        assert!(state
+            .connections
+            .release_reader(self.id, self.owner, true)
+            .unwrap());
+    }
 }
 impl ConnectionLease for Membership {
     fn check(&self) -> Result<()> {
