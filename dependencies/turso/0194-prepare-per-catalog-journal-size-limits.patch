@@ -1,0 +1,311 @@
+From 0d22e4670aea322a222f3c0cbe6d59b2ff2b9988 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 10:26:43 +0000
+Subject: [PATCH] sqlite: prepare per-catalog journal size limits
+
+---
+ ast/lib.rs                           |  2 ++
+ core/connection.rs                   | 37 ++++++++++++++++++++++++++++
+ core/database.rs                     |  3 +++
+ core/pragma.rs                       |  9 ++++---
+ core/translate/main_loop/init.rs     | 18 ++++++++++----
+ core/translate/pragma.rs             | 32 ++++++++++++++++++++++++
+ tests/integration/logical_storage.rs | 35 ++++++++++++++++++++++++++
+ 7 files changed, 128 insertions(+), 8 deletions(-)
+
+diff --git a/ast/lib.rs b/ast/lib.rs
+index 96d46893f..f32206971 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -2482,6 +2482,8 @@ pub enum PragmaName {
+     IncrementalVacuum,
+     /// `journal_mode` pragma
+     JournalMode,
++    /// `journal_size_limit` pragma
++    JournalSizeLimit,
+     /// `locking_mode` pragma
+     LockingMode,
+     /// Run a quick integrity check (skips expensive index consistency validation)
+diff --git a/core/connection.rs b/core/connection.rs
+index d42734556..2479ad6e6 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -137,6 +137,7 @@ impl TransactionState {
+ 
+ pub(crate) struct TempDatabase {
+     journal_mode: RwLock<&'static str>,
++    journal_size_limit: AtomicI64,
+     pub(crate) db: Arc<Database>,
+     pub(crate) pager: Arc<Pager>,
+     #[cfg(not(target_family = "wasm"))]
+@@ -609,6 +610,7 @@ pub struct Connection {
+     /// SQLite's connection-local safety level. Values above NORMAL use FULL
+     /// for native I/O; logical providers retain their own durability policy.
+     pub(super) synchronous_level: AtomicU8,
++    pub(super) journal_size_limit: AtomicI64,
+     pub(super) temp_store: AtomicTempStore,
+     pub(super) data_sync_retry: AtomicBool,
+     /// Busy handler for lock contention
+@@ -880,6 +882,7 @@ impl Connection {
+             let pager = Arc::new(db._init(None, None)?);
+             pager.set_initial_page_size(page_size)?;
+             return Ok(TempDatabase {
++                journal_size_limit: AtomicI64::new(-1),
+                 journal_mode: RwLock::new(if db.is_in_memory_db() {
+                     "memory"
+                 } else {
+@@ -916,6 +919,7 @@ impl Connection {
+             let pager = Arc::new(db._init(None, None)?);
+             pager.set_initial_page_size(page_size)?;
+             Ok(TempDatabase {
++                journal_size_limit: AtomicI64::new(-1),
+                 journal_mode: RwLock::new(if db.is_in_memory_db() {
+                     "memory"
+                 } else {
+@@ -941,6 +945,7 @@ impl Connection {
+             let pager = Arc::new(db._init(None, None)?);
+             pager.set_initial_page_size(page_size)?;
+             Ok(TempDatabase {
++                journal_size_limit: AtomicI64::new(-1),
+                 journal_mode: RwLock::new("memory"),
+                 db,
+                 pager,
+@@ -962,6 +967,7 @@ impl Connection {
+         let pager = Arc::new(db._init(None, None)?);
+         pager.set_initial_page_size(self.initial_temp_page_size()?)?;
+         Ok(TempDatabase {
++            journal_size_limit: AtomicI64::new(-1),
+             journal_mode: RwLock::new(if db.is_in_memory_db() {
+                 "memory"
+             } else {
+@@ -1003,6 +1009,37 @@ impl Connection {
+         Ok(())
+     }
+ 
++    /// SQLite applies this per-open-database setting at prepare time.
++    /// TEMP teardown and DETACH discard it. A logical provider controls
++    /// retention of its own recovery log independently of SQLite journals.
++    pub(crate) fn journal_size_limit(&self, id: usize, request: Option<i64>) -> Result<i64> {
++        let access = |slot: &AtomicI64| match request {
++            Some(limit) => {
++                slot.store(limit, Ordering::SeqCst);
++                limit
++            }
++            None => slot.load(Ordering::SeqCst),
++        };
++        match id {
++            MAIN_DB_ID => Ok(access(&self.journal_size_limit)),
++            TEMP_DB_ID => {
++                self.ensure_temp_database()?;
++                let guard = self.temp.database.read();
++                let temp = guard.as_ref().expect("TEMP was initialized");
++                Ok(access(&temp.journal_size_limit))
++            }
++            _ => self
++                .attached_databases
++                .read()
++                .index_to_data
++                .get(&id)
++                .map(|entry| access(&entry.journal_size_limit))
++                .ok_or_else(|| {
++                    LimboError::InternalError(format!("missing attached database {id}"))
++                }),
++        }
++    }
++
+     pub(crate) fn temp_journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
+         self.ensure_temp_database()?;
+         let guard = self.temp.database.read();
+diff --git a/core/database.rs b/core/database.rs
+index 24890c25c..d5327f4af 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3197,6 +3197,7 @@ impl Database {
+             executing_triggers: RwLock::new(Vec::new()),
+             encryption_key,
+             synchronous_level: AtomicU8::new(SyncMode::Full as u8),
++            journal_size_limit: AtomicI64::new(-1),
+             temp_store: AtomicTempStore::new(TempStore::Default),
+             data_sync_retry: AtomicBool::new(false),
+             busy_handler: RwLock::new(BusyHandler::None),
+@@ -4308,6 +4309,7 @@ pub(crate) struct AttachedDatabase {
+     pub(crate) rolled_back_schema: Mutex<Option<Arc<Schema>>>,
+     pub(crate) pager: Arc<Pager>,
+     pub(crate) synchronous_level: u8,
++    pub(crate) journal_size_limit: AtomicI64,
+     pub(crate) logical: Option<LogicalCatalog>,
+     pub(crate) private: Option<PrivateCatalog>,
+ }
+@@ -4373,6 +4375,7 @@ impl DatabaseCatalog {
+                 rolled_back_schema: Mutex::new(None),
+                 pager,
+                 synchronous_level: SyncMode::Full as u8,
++                journal_size_limit: AtomicI64::new(-1),
+                 logical,
+                 private: None,
+             },
+diff --git a/core/pragma.rs b/core/pragma.rs
+index 685d5903a..3d73ef8e9 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -66,6 +66,10 @@ pub fn pragma_for(pragma: &PragmaName) -> Pragma {
+             PragmaFlags::NeedSchema | PragmaFlags::Result0 | PragmaFlags::SchemaReq,
+             &["journal_mode"],
+         ),
++        JournalSizeLimit => Pragma::new(
++            PragmaFlags::Result0 | PragmaFlags::SchemaReq,
++            &["journal_size_limit"],
++        ),
+         LockingMode => Pragma::new(PragmaFlags::Result0, &["locking_mode"]),
+         FullColumnNames | ShortColumnNames => {
+             unreachable!("pragma_for() called with FullColumnNames/ShortColumnNames, which are deprecated no-ops")
+@@ -565,12 +569,11 @@ impl PragmaVirtualTableCursor {
+         // return the same rowids, as SQLite does.
+         self.pos = 0;
+ 
+-        // TODO: only synchronous supports a schema arg so far. Unblock the
+-        // rest one by one, then delete this check.
++        // Allow schema arguments only for helpers that implement them.
+         if schema.is_some()
+             && !matches!(
+                 self.pragma_name.as_str(),
+-                "synchronous" | "quick_check" | "integrity_check"
++                "synchronous" | "journal_size_limit" | "quick_check" | "integrity_check"
+             )
+         {
+             return Err(LimboError::ParseError(format!(
+diff --git a/core/translate/main_loop/init.rs b/core/translate/main_loop/init.rs
+index d730a261a..abf87d27b 100644
+--- a/core/translate/main_loop/init.rs
++++ b/core/translate/main_loop/init.rs
+@@ -128,11 +128,19 @@ impl InitLoop {
+             if !required_tables.get(table_index) {
+                 continue;
+             }
+-            // Ensure non-main databases have a Transaction instruction for read access.
+-            let schema_cookie = t_ctx
+-                .resolver
+-                .with_schema(table.namespace.database_id, |s| s.schema_version);
+-            program.begin_read_on_database(table.namespace.database_id, schema_cookie)?;
++            // SQLite registers the built-in PRAGMA virtual tables on main.
++            // A qualifier can resolve one through TEMP or an attachment. The
++            // schema argument selects the inner PRAGMA, not the outer scan.
++            let read_db = match &table.table {
++                Table::Virtual(tbl)
++                    if matches!(&tbl.vtab_type, crate::vtab::VirtualTableType::Pragma(_)) =>
++                {
++                    crate::MAIN_DB_ID
++                }
++                _ => table.namespace.database_id,
++            };
++            let schema_cookie = t_ctx.resolver.with_schema(read_db, |s| s.schema_version);
++            program.begin_read_on_database(read_db, schema_cookie)?;
+             // Initialize bookkeeping for OUTER JOIN
+             if let Some(join_info) = table.join_info.as_ref() {
+                 if join_info.keeps_left_rows() {
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 20cc8a885..890b4d535 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -590,6 +590,16 @@ fn update_pragma(
+         PragmaName::LegacyFileFormat | PragmaName::EmptyResultCallbacks => {
+             Ok(TransactionMode::None)
+         }
++        PragmaName::JournalSizeLimit => query_pragma(
++            pragma,
++            resolver,
++            Some(value),
++            pager,
++            connection,
++            namespace,
++            schema_was_explicit,
++            program,
++        ),
+         PragmaName::WalAutocheckpoint => {
+             // SQLite records this threshold even without a SQLite WAL.
+             // Logical providers have no public frames to trigger the hook.
+@@ -1118,6 +1128,14 @@ fn query_pragma(
+         PragmaName::LegacyFileFormat | PragmaName::EmptyResultCallbacks => {
+             Ok(TransactionMode::None)
+         }
++        PragmaName::JournalSizeLimit => {
++            let request = value.as_ref().map(journal_size_limit_value).transpose()?;
++            let limit = connection.journal_size_limit(database_id, request)?;
++            program.emit_int(limit, register);
++            program.emit_result_row(register, 1);
++            program.add_pragma_result_column(pragma.to_string());
++            Ok(TransactionMode::None)
++        }
+         PragmaName::WalAutocheckpoint => {
+             program.emit_int(i64::from(connection.get_wal_autocheckpoint()), register);
+             program.emit_result_row(register, 1);
+@@ -2434,6 +2452,20 @@ fn schema_pragma_integer(expr: &ast::Expr) -> crate::Result<i32> {
+     Ok(header_integer(&pragma_token(expr, "schema_version")?))
+ }
+ 
++// SQLite consumes the integer prefix even on a conversion error. Decimal
++// overflow saturates, while a hexadecimal token retains the low 64 bits.
++fn journal_size_limit_value(expr: &ast::Expr) -> crate::Result<i64> {
++    let token = pragma_token(expr, "journal_size_limit")?;
++    let limit = if let Some(hex) = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")) {
++        hex.chars()
++            .map_while(|ch| ch.to_digit(16))
++            .fold(0i64, |n, digit| (n << 4) | i64::from(digit))
++    } else {
++        crate::numeric::str_to_i64(token.as_bytes()).unwrap_or(0)
++    };
++    Ok(limit.max(-1))
++}
++
+ // SQLite preserves the masked safety level for SQL readback, including EXTRA.
+ // Its numeric path uses sqlite3Atoi only when the first token byte is a digit.
+ fn synchronous_pragma_level(expr: &ast::Expr) -> crate::Result<u8> {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 246ecc1d2..ab06d31ee 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9053,6 +9053,41 @@ fn compare_synchronous_levels(connection: &Arc<Connection>) {
+     }
+ }
+ 
++#[test]
++fn logical_journal_size_limit_follows_each_open_database() {
++    let model = Model::new();
++    let connection = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    for sql in [
++        "ATTACH ':memory:' AS aux",
++        "PRAGMA journal_size_limit",
++        "PRAGMA journal_size_limit=4294967297",
++        "PRAGMA temp.journal_size_limit=512",
++        "PRAGMA aux.journal_size_limit=0x7fffffffffffffff",
++        "BEGIN",
++        "PRAGMA aux.journal_size_limit='42 bytes'",
++        "ROLLBACK",
++        "PRAGMA aux.journal_size_limit",
++        "SELECT * FROM pragma_journal_size_limit",
++        "SELECT * FROM pragma_journal_size_limit('aux')",
++        "SELECT schema IS NULL FROM pragma_journal_size_limit('aux')",
++        "SELECT * FROM pragma_journal_size_limit('temp')",
++        "DETACH aux",
++        "ATTACH ':memory:' AS aux",
++        "PRAGMA aux.journal_size_limit",
++        "PRAGMA main.journal_size_limit",
++        "PRAGMA journal_size_limit=0x8000000000000001",
++        "PRAGMA journal_size_limit=9223372036854775808",
++        "PRAGMA journal_size_limit=0x10000000000000003",
++    ] {
++        assert_eq!(
++            super::common::limbo_exec_rows(&connection, sql),
++            super::common::sqlite_exec_rows(&sqlite, sql),
++            "{sql}"
++        );
++    }
++}
++
+ #[test]
+ fn logical_synchronous_schema_controls_match_sqlite() {
+     let model = Model::new();
+-- 
+2.43.0
+

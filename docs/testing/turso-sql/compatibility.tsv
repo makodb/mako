@@ -81,7 +81,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_xinfo	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA integrity_check	✅ Yes		partial	integrity.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		partial	journal-options.md; journal-busy.md
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_size_limit	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_size_limit	❌ No		partial	journal-size-limit.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_alter_table	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_file_format	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA locking_mode	🚧 Partial	`EXCLUSIVE` only	unqualified	
@@ -104,7 +104,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA shrink_memory	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA soft_heap_limit	❌ No		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA stats	❌ No	Used for testing in SQLite	unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA synchronous	🚧 Partial	`OFF`, `NORMAL`, `FULL` supported; no `EXTRA`	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA synchronous	🚧 Partial	`OFF`, `NORMAL`, `FULL` supported; no `EXTRA`	partial	synchronous.md; journal-size-limit.md
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_info	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_list	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_xinfo	✅ Yes		unqualified	

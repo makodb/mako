@@ -2797,5 +2797,21 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "journal-size-limit",
+    "source": "adapter",
+    "file": "c_journal_size_limit.c",
+    "modes": {
+      "tokens": 23,
+      "prepare": 9,
+      "aliases": 10,
+      "table": 12,
+      "exclusive": 4,
+      "lifetime": 7
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

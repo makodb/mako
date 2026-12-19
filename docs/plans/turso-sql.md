@@ -525,10 +525,16 @@ reprepare. All 57 journal C cases and 410 observations match SQLite
 on the mock and both engines. Lost rollback tests resolve the original
 attempt and check that an uncertain outcome prevents replay.
 
-Next, qualify `PRAGMA journal_size_limit` against pinned SQLite. Check
-per-connection and per-catalog state, preparation, rollback, TEMP,
-detach and numeric arguments. Mako continues to control the size and
-retention of its own recovery logs.
+[Journal size limits](../testing/turso-sql/journal-size-limit.md) are
+connection-local per open database. Patch 0194 also fixes which database
+owns the outer read for table-valued PRAGMAs. The six new C histories
+match all 65 observations on the mock, RocksDB and Masstree. Mako retains
+control of its own recovery log.
+
+Next, qualify `PRAGMA legacy_alter_table` and the corresponding C database
+configuration against SQLite. Exercise table renames with dependent views,
+triggers, indexes and foreign keys. Compare both stored schema text and
+execution before rollback, after completion and on a new connection.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

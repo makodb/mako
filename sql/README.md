@@ -281,6 +281,10 @@ records these lifetimes and original connection-lease ownership. The
 adds OFF, abbreviated names and numeric arguments. OFF retains Mako's durable
 atomic commit, rollback and recovery guarantees. Mako's configured transaction
 log owns durability; no SQLite WAL or Turso pager stores authoritative user data.
+[`PRAGMA journal_size_limit`](../docs/testing/turso-sql/journal-size-limit.md)
+keeps a separate signed 64-bit setting for main, TEMP and each attachment.
+Assignments take effect during preparation. Closing the database discards
+its value. The setting does not change Mako recovery log retention.
 `PRAGMA synchronous` keeps a connection-local setting for each catalog and
 matches SQLite's level reads, aliases and transaction restrictions. Mako's
 configured commit durability remains in force at every setting. TEMP stays OFF.
