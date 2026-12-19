@@ -70,13 +70,18 @@ impl Execution {
                 .page_values(tx, &self.database, &self.collection, self.generation)
         };
         result.map_err(|mut error| {
-            if error.code == 175 && error.message == b"the index used by this cursor was dropped" {
+            if error.code != 175 {
+                return error;
+            }
+            if error.message == b"the index used by this cursor was dropped" {
                 if let Some(name) = &self.selected_index {
                     error.message =
                         format!("query plan killed :: index '{name}' dropped").into_bytes();
                 }
             }
-            error
+            // A buffered foreign query restores its scan while the running
+            // outer executor is pulling a row, after top-level restoration.
+            error.during_execution()
         })
     }
 

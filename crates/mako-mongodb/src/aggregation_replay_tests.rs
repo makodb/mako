@@ -966,6 +966,52 @@ fn apply_ops_uuid_and_unique_index_survive_reopen() {
 }
 
 #[test]
+fn lookup_restores_the_foreign_index_when_the_buffer_drains() {
+    on_worker(|| {
+        let mut context = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+        let mut run = |mut command: Document| {
+            command.insert("$db", "pinned");
+            context.execute(&command, 1)
+        };
+        let docs: Vec<_> = (0..32).map(|id| doc! {"_id":id,"key":1}).collect();
+        for command in [
+            doc! {"insert":"rows","documents":[{"_id":1,"key":1}]},
+            doc! {"insert":"foreign","documents":docs},
+            doc! {"createIndexes":"foreign","indexes":[{"key":{"key":1},"name":"join_key"}]},
+        ] {
+            assert_eq!(run(command).get_f64("ok"), Ok(1.0));
+        }
+        let reply = run(doc! {"aggregate":"rows","pipeline":[
+            {"$lookup":{"from":"foreign","localField":"key","foreignField":"key","as":"items"}},
+            {"$unwind":"$items"}
+        ], "cursor":{"batchSize":1}});
+        let cursor = reply.get_document("cursor").unwrap();
+        let id = cursor.get_i64("id").unwrap();
+        assert_ne!(id, 0);
+        assert_eq!(cursor.get_array("firstBatch").unwrap().len(), 1);
+        assert_eq!(
+            run(doc! {"dropIndexes":"foreign","index":"join_key"}).get_f64("ok"),
+            Ok(1.0)
+        );
+        // $unwind holds one row of lookahead for the 32-row source batch.
+        let more = doc! {"getMore":id,"collection":"rows","batchSize":30};
+        let buffered = run(more.clone());
+        assert_eq!(
+            buffered
+                .get_document("cursor")
+                .unwrap()
+                .get_array("nextBatch")
+                .unwrap()
+                .len(),
+            30
+        );
+        let failed = run(more);
+        assert_eq!(failed.get_i32("code"), Ok(175));
+        assert_eq!(failed.get_str("errmsg"),Ok("Executor error during getMore :: caused by :: query plan killed :: index 'join_key' dropped"));
+    });
+}
+
+#[test]
 fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
     on_worker(|| {
         let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();

@@ -3090,6 +3090,27 @@ run passed 685 authorization checks, 15 authentication settings,
 32 scripting checks and 31 TLS comparisons. The staged checkpoint
 took 31m15s.
 
+## Restoring a buffered foreign lookup
+
+In the optimized full run of tree `55caed0a85abb614b566e1a51e56cbca8ac87c25`,
+913 suites passed 1,996,371 comparisons in the parallel phase. The
+remaining failing suite exposed seven differences at a buffered
+lookup/unwind boundary. The run stopped before the sequential phase.
+Both servers delivered the same rows and code 175, but Mako omitted
+the outer getMore context on index restoration. A nested scan restores
+the index after the outer executor has started. Marking that phase at
+the foreign cursor boundary keeps the standalone cursor diagnostic
+unchanged.
+
+The new in-memory regression opens a one-row batch, drops the foreign
+index, consumes 30 more buffered rows and checks the complete error
+on the next getMore. It passed in 0.05s. A development binary with
+the fix, SHA-256
+`5f8ad6a4155401278ee704025731ddbc2d8373e9ecfb5e3308e339b64df37401`,
+passed 846 live comparisons across seven cursor suites including all
+120 lookup/unwind pin cases. The wider run uses a new executable
+and its own receipts.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
