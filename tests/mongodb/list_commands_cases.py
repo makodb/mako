@@ -17,6 +17,7 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'listCollections', 'listCommands', 'listDatabases', 'fsync', 'fsyncUnlock', 'lockInfo',
     'connPoolStats', 'dropConnections', 'getLog', 'logRotate', 'rotateCertificates', 'shutdown',
     'serverStatus', 'top', 'hostInfo',
+    'getClusterParameter', 'setClusterParameter',
     'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
     'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection', 'autoCompact', 'compact',
     'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',

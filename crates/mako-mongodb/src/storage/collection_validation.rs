@@ -11,10 +11,15 @@ impl DocumentTransaction<'_> {
     pub(crate) fn validate_document(
         &self,
         database: &str,
+        collection: &str,
         metadata: &Collection,
         old: Option<&Document>,
         new: &Document,
     ) -> Result<()> {
+        // Inserts run the parameter check after rejecting duplicate IDs.
+        if old.is_some() {
+            crate::cluster_parameters::validate_record(database, collection, new)?;
+        }
         if self.bypass_validation || metadata.options.get_str("validationLevel") == Ok("off") {
             return Ok(());
         }

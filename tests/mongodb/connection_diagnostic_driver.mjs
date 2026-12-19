@@ -45,10 +45,31 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         if (index===0) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 100 : 99);
+                listing.commands.refreshLogicalSessionCacheNow ? 102 : 101);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
+        result.push(['getClusterParameter','setClusterParameter'].map(name=>listing.commands[name]));
+        const readName='defaultMaxTimeMS';
+        const config=client.db('config');
+        const parametersCollection=config.collection('clusterParameters');
+        const existed=await config.listCollections({name:'clusterParameters'},{nameOnly:true}).hasNext();
+        const previous=await parametersCollection.findOne({_id:readName},{session});
+        try {
+            const options={readOperations:BSON.Decimal128.fromString('728.8')};
+            assert.deepEqual(await admin.command({setClusterParameter:{[readName]:options}},{session}),{ok:1});
+            const storedParameter=await parametersCollection.findOne({_id:readName},{session});
+            assert.ok(storedParameter.clusterParameterTime instanceof BSON.Timestamp);
+            assert.equal(storedParameter.readOperations.toString(),'728.8');
+            const normalized=await admin.command({getClusterParameter:[readName,readName]},{session});
+            const record={_id:readName,readOperations:729};
+            assert.deepEqual(normalized,{clusterParameters:[record,record],ok:1});
+            result.push(normalized);
+        } finally {
+            if (!existed) await parametersCollection.drop({session});
+            else if (previous) await parametersCollection.replaceOne({_id:readName},previous,{session});
+            else await parametersCollection.deleteOne({_id:readName},{session});
+        }
         result.push(['hostInfo','serverStatus','top'].map(name=>listing.commands[name]));
         const initialStatus=await admin.command({serverStatus:1,none:true,connections:1,opcounters:1},{session});
         assert.deepEqual(Object.keys(initialStatus),['host','version','process','service','pid','uptime',

@@ -2933,8 +2933,22 @@
       ]
     },
     "getClusterParameter": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getclusterparameter/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getClusterParameter/",
+      "evidence": [
+        "crates/mako-mongodb/src/cluster_parameters.rs",
+        "crates/mako-mongodb/src/cluster_parameters/value.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/cluster_parameters.hex",
+        "tests/mongodb/cluster_parameters_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "The ten Community standalone parameters use a single local snapshot. Replica topology, FCV-dependent visibility, redaction and tenant-specific behavior remain open.",
+        "Missing timestamps, invalid direct edits, rename/drop events and resource limits need additional coverage."
+      ]
     },
     "getCmdLineOpts": {
       "status": "partial",
@@ -4188,8 +4202,22 @@
       ]
     },
     "setClusterParameter": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setclusterparameter/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setClusterParameter/",
+      "evidence": [
+        "crates/mako-mongodb/src/cluster_parameters.rs",
+        "crates/mako-mongodb/src/cluster_parameters/value.rs",
+        "crates/mako-mongodb/src/storage/collection_validation.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/cluster_parameters.hex",
+        "tests/mongodb/cluster_parameters_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Writes validate and persist standalone configuration. Effects on authenticated read deadlines, change streams, encrypted collections, sampling, sharding and cluster coordination need implementation.",
+        "Concurrent DDL, direct config modifications, authorization and replication semantics remain partial."
+      ]
     },
     "setDefaultRWConcern": {
       "status": "partial",

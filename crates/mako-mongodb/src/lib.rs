@@ -11,6 +11,7 @@ mod bson_diagnostic;
 mod catalog;
 #[cfg(test)]
 mod checksum_tests;
+mod cluster_parameters;
 mod codec;
 mod collation;
 mod collection_source;

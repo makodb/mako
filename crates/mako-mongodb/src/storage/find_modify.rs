@@ -141,7 +141,7 @@ impl DocumentTransaction<'_> {
             .expect("selected collection");
         let mut indexes_affected = false;
         if new.modified {
-            self.validate_document(database, &metadata, Some(&old), &new.document)?;
+            self.validate_document(database, collection, &metadata, Some(&old), &new.document)?;
             for index in &metadata.indexes {
                 let pattern = crate::index_key::Pattern::new(&index.spec)?;
                 if pattern.keys(&old)? != pattern.keys(&new.document)? {
@@ -198,7 +198,13 @@ impl DocumentTransaction<'_> {
             let mut modified = false;
             let image = if let Some(new) = change {
                 if new.modified {
-                    self.validate_document(database, &metadata, Some(&old), &new.document)?;
+                    self.validate_document(
+                        database,
+                        collection,
+                        &metadata,
+                        Some(&old),
+                        &new.document,
+                    )?;
                     modified = true;
                     let encoded = crate::codec::encode(&new.document)?;
                     self.remove_secondary_indexes(&metadata, &old, &key)?;

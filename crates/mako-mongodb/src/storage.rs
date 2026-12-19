@@ -157,6 +157,10 @@ impl Store {
         crate::expression::Context::with_cluster_time(self.clock.current())
     }
 
+    pub(crate) fn cluster_time(&self) -> Option<bson::Timestamp> {
+        self.clock.current()
+    }
+
     pub(crate) fn prepare_insert(
         &self,
         document: &Document,
@@ -1367,7 +1371,7 @@ impl DocumentTransaction<'_> {
         let metadata = self
             .metadata(database, collection, true)?
             .expect("created collection");
-        self.validate_document(database, &metadata, None, &ordered)?;
+        self.validate_document(database, collection, &metadata, None, &ordered)?;
         let namespace = metadata.id;
         let (key, existing) = self.locate(&namespace, &encoded_id)?;
         if existing.is_some() {
@@ -1377,6 +1381,7 @@ impl DocumentTransaction<'_> {
                 &doc! {"name": "_id_", "key": {"_id": 1}},
             ));
         }
+        crate::cluster_parameters::validate_record(database, collection, &ordered)?;
         if Tree::new(&mut self.inner, self.table, metadata.identifier, false)
             .root()?
             .is_none()
@@ -1977,7 +1982,7 @@ impl DocumentTransaction<'_> {
             let modified = new.modified;
             if modified {
                 let metadata = metadata.as_ref().expect("matched collection");
-                self.validate_document(database, metadata, Some(&old), &new.document)?;
+                self.validate_document(database, collection, metadata, Some(&old), &new.document)?;
                 self.remove_secondary_indexes(metadata, &old, &key)?;
                 self.inner.put(self.table, &key, &encoded)?;
                 self.insert_secondary_indexes(

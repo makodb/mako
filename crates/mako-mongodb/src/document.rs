@@ -856,6 +856,19 @@ impl Context {
             .and_then(|reply| self.engine.store.describe_backup(reply))
             .unwrap_or_else(|error| error.response());
         }
+        if let Some((_, help)) = crate::cluster_parameters::COMMANDS
+            .iter()
+            .find(|(n, _)| *n == name)
+        {
+            return crate::cluster_parameters::execute(
+                command,
+                raw,
+                name,
+                help,
+                Some((&self.engine.store, &mut self.worker)),
+            )
+            .unwrap_or_else(|error| error.response());
+        }
         if let Some(entry) = crate::server_admin::lookup(name) {
             return entry
                 .execute(

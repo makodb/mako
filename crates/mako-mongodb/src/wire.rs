@@ -639,6 +639,8 @@ impl<'a> Input<'a> {
                         | b"serverStatus"
                         | b"hostInfo"
                         | b"top"
+                        | b"getClusterParameter"
+                        | b"setClusterParameter"
                         | b"setQuerySettings"
                         | b"removeQuerySettings"
                         | b"planCacheListFilters"

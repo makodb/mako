@@ -384,6 +384,11 @@ not claim full API support.
   `logRotate` flushes the inherited stream and records the rotation request.
   `rotateCertificates` accepts the no-TLS case. File rotation and live TLS
   certificate replacement require additional configuration and implementation.
+- `getClusterParameter` and `setClusterParameter` support the ten parameters
+  advertised by a MongoDB 8.0.38 Community standalone. Settings survive
+  restart in `config.clusterParameters`. Reads normalize values to their
+  declared BSON types. Effects on authenticated read timeouts, sampling,
+  sharding, change streams and encrypted collections remain incomplete.
 - The local server reports sharding disabled and validates standalone requests
   for replica-set configuration, oplog management, cluster defaults and shard
   operations. It returns MongoDB's standalone errors where these require a

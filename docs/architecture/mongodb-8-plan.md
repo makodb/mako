@@ -1585,6 +1585,27 @@ retains up to 8,192 namespace entries. Attribution during errors, bulk writes
 and concurrent renames, rejected frames, full platform data, nested exclusions,
 per-engine fields and deployment metrics remain partial.
 
+## Standalone cluster settings
+
+A disposable MongoDB 8.0.38 Community standalone accepted
+`setClusterParameter` and persisted settings in `config.clusterParameters`.
+Mako validates the same ten names, writes an ordinary indexed record in
+one transaction and normalizes request values on read. Queries retain name
+order and repetitions. Direct writes pass through the parameter validator,
+including when user validation is bypassed. Explicit `maxTimeMS` remains
+effective. The unauthenticated reference did not enforce a 1 ms cluster
+default on the same scans that timed out with an explicit 1 ms limit.
+
+The 1,059-case `cluster_parameters` suite compares ordered command and raw
+wire replies, direct config changes, error ordering and failed writes.
+It passed in memory and on Mako. The pinned fast build
+`ac66d7d71704c9a2552c0c9a402a8c0efadbd7a38ffeaceb78ea6d72fc4edf17`
+passed 2,845 comparisons across seven suites and driver smoke with durable
+reopen. Node checked original Decimal128 storage and rounded values. PyMongo
+verified BSON types after restart. Strict Clippy passed on the three affected
+crates. Authorization, timing and effects in dependent features, tenant
+visibility, replication and unusual catalog edits still need coverage.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -62,6 +62,8 @@ def main():
                                    {"_id": 2, "tag": 2, "title": "blue"},
                                    {"_id": 3, "tag": 1, "title": "red"}])
                 books.update_one({"_id": 3}, {"$set": {"title": "blue blue"}})
+                connection.admin.command({"setClusterParameter": {"defaultMaxTimeMS": {
+                    "readOperations": Decimal128("2800.5")}}})
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
             shutil.copyfile(Path(__file__).with_suffix(".mjs"), node_script)
             node = subprocess.run([paths["node"], str(node_script), address], check=True,
@@ -71,6 +73,11 @@ def main():
         with (results / "restart.log").open("w") as log, mako_server(binary, data, log) as (address, reopened):
             assert reopened == digest, "server build changed between runs"
             with client(address) as connection:
+                stored = connection.config.clusterParameters.find_one({"_id": "defaultMaxTimeMS"})
+                assert stored["readOperations"] == Decimal128("2800.5")
+                read = connection.admin.command({"getClusterParameter": "defaultMaxTimeMS"})
+                normalized = read["clusterParameters"][0]["readOperations"]
+                assert isinstance(normalized, Int64) and normalized == 2800
                 for stable in (False, True):
                     collection = connection.storage_smoke[f"python_{stable}"]
                     assert collection.count_documents({}) == 2
