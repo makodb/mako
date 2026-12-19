@@ -142,15 +142,32 @@ impl Session {
                 .into(),
             ));
         }
-        if !matches!(state.source, Source::Empty) {
-            return Err(LimboError::InternalError(
-                "journal transition retained an unaccounted transaction".into(),
-            ));
-        }
-        let mut writer = self.database.begin_alias_storage().map_err(|error| {
-            state.error(&error);
-            kv_error(error)
-        })?;
+        let mut writer = if context.continuing {
+            // Extend the existing attempt before changing any more headers.
+            // Do not refresh the cached mode or acquire a new WAL membership
+            // on this alias until the transition has actually succeeded.
+            if !matches!(state.source, Source::Active(_)) || alias.is_some() {
+                return Err(LimboError::InternalError(
+                    "journal transition requires a new alias on the original attempt".into(),
+                ));
+            }
+            self.capture_added_catalog(&mut state)?;
+            self.select_catalog(&mut state)?;
+            let Source::Active(writer) = std::mem::take(&mut state.source) else {
+                unreachable!("selected journal alias retains its writer");
+            };
+            writer
+        } else {
+            if !matches!(state.source, Source::Empty) {
+                return Err(LimboError::InternalError(
+                    "journal transition retained an unaccounted transaction".into(),
+                ));
+            }
+            self.database.begin_alias_storage().map_err(|error| {
+                state.error(&error);
+                kv_error(error)
+            })?
+        };
         if let Some(member) = &state.catalog(self.catalog_id).journal.membership {
             if let Err(error) = writer.bind_connection(member.lease.clone()) {
                 return Err(self.cancel_candidate(
@@ -174,7 +191,13 @@ impl Session {
             state.begun = true;
             return Ok(JournalMode {
                 mode: state.catalog(self.catalog_id).journal_name(),
-                transaction: JournalTransaction::Read,
+                // Correcting this catalog's cache cannot downgrade a
+                // writer already staged on an earlier catalog.
+                transaction: if state.catalogs.values().any(|catalog| catalog.sql_write) {
+                    JournalTransaction::Write
+                } else {
+                    JournalTransaction::Read
+                },
             });
         }
         if self.readonly {

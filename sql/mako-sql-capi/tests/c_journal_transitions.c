@@ -44,9 +44,9 @@ static int on_busy(void *arg, int count) {
 static void attempt(sqlite3 *db, sqlite3_stmt *stmt, const char *phase) {
     calls = 0;
     int rc = sqlite3_step(stmt);
-    printf("{\"phase\":\"%s\",\"step\":%d,\"busy\":%d,\"txn\":%d,"
+    printf("{\"phase\":\"%s\",\"step\":%d,\"aux_txn\":%d,\"busy\":%d,\"txn\":%d,"
            "\"calls\":%d,\"autocommit\":%d,\"mode\":\"%s\"}\n",
-           phase, rc, sqlite3_stmt_busy(stmt), sqlite3_txn_state(db, "main"),
+           phase, rc, sqlite3_txn_state(db, "aux"), sqlite3_stmt_busy(stmt), sqlite3_txn_state(db, "main"),
            calls, sqlite3_get_autocommit(db),
            rc == SQLITE_ROW ? (const char *)sqlite3_column_text(stmt, 0) : "");
     int end = rc == SQLITE_ROW ? sqlite3_step(stmt) : rc;
@@ -56,7 +56,56 @@ static void attempt(sqlite3 *db, sqlite3_stmt *stmt, const char *phase) {
            end, reset, sqlite3_stmt_busy(stmt), sqlite3_txn_state(db, "main"));
 }
 
+static void report(sqlite3 *db, const char *sql) {
+    sqlite3_stmt *s = prepare(db, sql);
+    assert(sqlite3_step(s) == SQLITE_ROW);
+    printf("{\"sql\":\"%s\",\"mode\":\"%s\"}\n", sql, sqlite3_column_text(s, 0));
+    assert(sqlite3_finalize(s) == SQLITE_OK);
+}
+
+static int attached(const char *mode, const char *main_path, const char *aux_path) {
+    int wal = !strncmp(mode, "wal-", 4);
+    sqlite3 *db = connect_db(main_path);
+    sqlite3_stmt *attach = prepare(db, "ATTACH ?1 AS aux");
+    assert(sqlite3_bind_text(attach, 1, aux_path, -1, SQLITE_TRANSIENT) == SQLITE_OK);
+    assert(sqlite3_step(attach) == SQLITE_DONE);
+    assert(sqlite3_finalize(attach) == SQLITE_OK);
+    execute(db, wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE");
+    execute(db, "CREATE TABLE main.t(v); INSERT INTO main.t VALUES(11);"
+                "CREATE TABLE aux.t(v); INSERT INTO aux.t VALUES(22)");
+    /* SQLite visits aux first. A refusal on main can leave a cached
+     * aux mode that differs from the header seen through a fresh handle. */
+    sqlite3 *peer = connect_db(strstr(mode, "-aux-") ? aux_path : main_path);
+    execute(peer, "BEGIN; SELECT v FROM t");
+    if (strstr(mode, "-release")) blocker = peer;
+    if (strstr(mode, "-free")) {
+        execute(peer, "ROLLBACK");
+        assert(sqlite3_close(peer) == SQLITE_OK);
+        peer = NULL;
+    }
+    assert(sqlite3_busy_handler(db, on_busy, NULL) == SQLITE_OK);
+    sqlite3_stmt *stmt = prepare(db, wal ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL");
+    attempt(db, stmt, "peer");
+    report(db, "PRAGMA main.journal_mode");
+    report(db, "PRAGMA aux.journal_mode");
+    if (peer && !sqlite3_get_autocommit(peer)) execute(peer, "ROLLBACK");
+    if (peer) assert(sqlite3_close(peer) == SQLITE_OK);
+    attempt(db, stmt, "closed");
+    assert(sqlite3_finalize(stmt) == SQLITE_OK);
+    assert(sqlite3_close(db) == SQLITE_OK);
+    for (int i = 0; i < 2; ++i) {
+        sqlite3 *fresh = connect_db(i ? aux_path : main_path);
+        report(fresh, "PRAGMA journal_mode");
+        sqlite3_stmt *read = prepare(fresh, "SELECT v FROM t");
+        assert(sqlite3_step(read) == SQLITE_ROW && sqlite3_column_int(read, 0) == (i ? 22 : 11));
+        assert(sqlite3_finalize(read) == SQLITE_OK);
+        assert(sqlite3_close(fresh) == SQLITE_OK);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4) return attached(argv[1], argv[2], argv[3]);
     assert(argc == 3);
     const char *access = strchr(argv[1], '-');
     assert(access);

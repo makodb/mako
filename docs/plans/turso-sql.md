@@ -508,13 +508,14 @@ the mock and both engines. The shared history covers reset, drop and
 interruption. The mock resolves a lost rollback reply by original ID.
 
 [Attached journal changes](../testing/turso-sql/journal-busy.md#attached-catalogs)
-expose premature publication. Next, stage persistent journal changes
-under a single Mako attempt until the statement finishes. Keep per-catalog
-reported modes separate from stored headers. Recheck cancellation, retry,
-interrupt, commit uncertainty and mode visibility through fresh connections
-on the mock and both engines. Replace the assumption of independent
-intermediate commits in the recovery test only with equivalent fault
-coverage for the actual shared decision.
+now share a Mako transaction through statement completion. Patch 0192
+passes all 32 journal C cases and 205 observations on the mock and both
+engines. The native fault test resolves a lost final commit reply through
+both catalogs. Fresh connections verify the durable modes separately.
+
+Next, place the two persistent catalogs on different owners. Kill the
+participant before prepare and after durable commit, then verify both
+headers, unchanged rows and the original decision after restart.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

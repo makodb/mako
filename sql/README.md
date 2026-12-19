@@ -46,7 +46,7 @@ name during development. Omit the names for bindings, owners and raw callbacks.
 
 ```sh
 bash ci/sql.sh dev-c-fixtures client-data string-utilities
-bash ci/sql.sh dev-c-fixtures journal-transitions
+bash ci/sql.sh dev-c-fixtures journal-transitions journal-attached
 ```
 
 The [journal tests](../docs/testing/turso-sql/journal-busy.md) cover
@@ -271,8 +271,9 @@ The [journal-query qualification](../docs/testing/turso-sql/journal-query.md)
 records these histories and their SQLite comparisons.
 Connections can switch between WAL and rollback outside an active transaction
 or storage statement. Leaving WAL also requires idle WAL peers to close. The
-first result row owns a private header transaction until statement completion;
-joined writes share that transaction. Rollback can leave a cached mode that
+first result row owns a private header transaction until statement completion.
+An unqualified change stages all persistent catalog headers and joined writes
+in that same Mako transaction. Rollback can leave a cached mode that
 differs from the durable header until actual storage access refreshes it.
 The [transition qualification](../docs/testing/turso-sql/journal-transitions.md)
 records these lifetimes and original connection-lease ownership. The

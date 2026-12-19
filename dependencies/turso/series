@@ -190,3 +190,4 @@
 0189-admit-writers-after-buffered-returning.patch
 0190-halt-refused-journal-changes.patch
 0191-hold-pending-journal-reservation.patch
+0192-stage-attached-journal-headers-together.patch

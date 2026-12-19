@@ -194,20 +194,33 @@ fn sql_private_cursors_and_catalogs_stay_fenced_after_unknown_shared_commit() {
 }
 
 #[test]
-fn sql_unknown_intermediate_journal_commit_stops_before_main_and_never_replays() {
+fn sql_unknown_shared_journal_commit_resolves_both_headers_without_replay() {
     let (db, aux, _) = catalog_handles::fixture(JournalPolicy::Rollback);
     let conn = db.connect().unwrap();
     conn.execute("ATTACH 'aux' AS aux; ATTACH ':memory:' AS mem; CREATE TABLE mem.t(v)")
         .unwrap();
-    // Finish preparation's separate schema probe before targeting the first
-    // journal transition's completion.
     let mut journal = conn.prepare("PRAGMA journal_mode=WAL").unwrap();
+    // The result row retains both headers. A lost reply must belong to the
+    // single final decision, after all preparation and admission work.
+    assert!(matches!(journal.step().unwrap(), StepResult::Row));
+    for catalog in [&db, &aux] {
+        assert_eq!(
+            catalog
+                .connect()
+                .unwrap()
+                .execute("PRAGMA journal_mode")
+                .unwrap_err()
+                .sqlite_result_code(),
+            5
+        );
+    }
     mako_kv::runtime::drop_next_commit_reply();
     assert!(journal.step().is_err());
     let failure = conn.last_storage_error().unwrap();
     assert_eq!(failure.kind(), mako_kv::ErrorKind::UnknownCommit);
     let id = failure.transaction_id().unwrap();
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+    assert_eq!(aux.resolve(id).unwrap(), Outcome::Commit);
     for sql in [
         "PRAGMA journal_mode=WAL",
         "SELECT * FROM mem.t",
@@ -222,7 +235,7 @@ fn sql_unknown_intermediate_journal_commit_stops_before_main_and_never_replays()
     }
     assert_eq!(
         query(&db.connect().unwrap(), "PRAGMA journal_mode"),
-        vec![vec![json!("delete")]]
+        vec![vec![json!("wal")]]
     );
     assert_eq!(
         query(&aux.connect().unwrap(), "PRAGMA journal_mode"),

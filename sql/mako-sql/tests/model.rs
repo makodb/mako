@@ -542,3 +542,91 @@ fn journal_wait_retains_reservation_and_resolves_original_cleanup() {
     );
     assert!(backend.unavailable_contracts().is_empty());
 }
+
+#[test]
+fn attached_journal_headers_share_one_decision() {
+    use mako_kv::{ErrorKind, Outcome};
+    use mako_sql::{JournalPolicy, StepResult};
+    for action in ["commit", "interrupt", "decline", "lost", "reset", "drop"] {
+        let backend = Arc::new(MemoryBackend::new([1, 2]));
+        let main = Database::new(backend.clone(), 1, [7; 16]);
+        let aux = Database::new(backend.clone(), 2, [8; 16]);
+        for db in [&main, &aux] {
+            db.initialize_with_policy(JournalPolicy::Rollback).unwrap();
+            db.connect()
+                .unwrap()
+                .execute("CREATE TABLE t(v); INSERT INTO t VALUES(11)")
+                .unwrap();
+        }
+        let main = main.with_catalog("aux", &aux).unwrap();
+        let a = main.connect().unwrap();
+        a.execute("ATTACH 'aux' AS aux").unwrap();
+        let b = main.connect().unwrap();
+        let waiting = matches!(action, "decline" | "reset" | "drop");
+        if waiting {
+            b.execute("BEGIN; SELECT * FROM t").unwrap();
+            a.set_busy_handler(Some(Box::new(|n| i32::from(n == 0))));
+        }
+        let mut stmt = a.prepare("PRAGMA journal_mode=WAL").unwrap();
+        let first = stmt.step().unwrap();
+        let delay = match first {
+            StepResult::Row if !waiting => None,
+            StepResult::Sleep { duration } if waiting => Some(duration),
+            other => panic!("{action}: unexpected {other:?}"),
+        };
+        let claims = backend.active_writers();
+        assert_eq!(claims.len(), 2);
+        assert_eq!(claims[0].0, claims[1].0);
+        assert_ne!(claims[0].1, claims[1].1);
+        let id = claims[0].0;
+        match action {
+            "lost" => {
+                backend.lose_next_commit_reply();
+                stmt.step().unwrap_err();
+                let error = a.last_storage_error().unwrap();
+                assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+                assert_eq!(error.transaction_id(), Some(id));
+                a.execute("SELECT 1").unwrap_err();
+            }
+            "commit" => assert!(matches!(stmt.step().unwrap(), StepResult::Done)),
+            "interrupt" => {
+                a.interrupt();
+                assert!(matches!(stmt.step().unwrap(), StepResult::Interrupt));
+            }
+            "decline" => {
+                std::thread::sleep(delay.unwrap());
+                assert!(matches!(stmt.step().unwrap(), StepResult::Busy));
+            }
+            "reset" => stmt.reset().unwrap(),
+            "drop" => (),
+            _ => unreachable!(),
+        }
+        drop(stmt);
+        if waiting {
+            b.execute("ROLLBACK").unwrap();
+        }
+        let publish = matches!(action, "commit" | "lost");
+        assert!(backend.active_writers().is_empty());
+        for db in [&main, &aux] {
+            assert_eq!(
+                db.resolve(id).unwrap(),
+                if publish {
+                    Outcome::Commit
+                } else {
+                    Outcome::Abort
+                }
+            );
+            let fresh = db.connect().unwrap();
+            let mut mode = fresh.prepare("PRAGMA journal_mode").unwrap();
+            assert!(matches!(mode.step().unwrap(), StepResult::Row));
+            assert_eq!(
+                mode.row().unwrap().get::<String>(0).unwrap(),
+                if publish { "wal" } else { "delete" },
+                "{action}"
+            );
+            drop(mode);
+            assert_eq!(integers(&fresh, "SELECT v FROM t"), [vec![11]]);
+        }
+        assert!(backend.unavailable_contracts().is_empty());
+    }
+}

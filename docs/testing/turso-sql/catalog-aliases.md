@@ -532,8 +532,9 @@ Private-only SQL and TEMP-only SQL leave an unread main catalog lazy.
 Unqualified journal setters visit attached catalogs before main. At this
 checkpoint Mako completed each implicit transition independently. The
 [later C probes](journal-busy.md#attached-catalogs) found that SQLite
-keeps the earlier reported mode but can roll back its stored header. A lost intermediate commit
-reply retains its original transaction identity and stops before changing main.
+keeps the earlier reported mode but can roll back its stored header.
+Patch 0192 stages the headers together and tests reply loss on their
+shared final decision.
 Memory attachments accept MEMORY/OFF; empty-name private catalogs retain their
 rollback-mode settings. Active modifications prevent private mode changes.
 

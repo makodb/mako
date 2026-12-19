@@ -108,7 +108,7 @@ These groups have different coverage.
 
 The separate probes `sql-journal-attach-probe-01` and
 `sql-journal-attach-probe-02` are recorded in the reservation manifest.
-They do not pass yet. The first observed three differences in eight
+Both exposed premature publication before patch 0192. The first observed three differences in eight
 histories. The second included per-catalog transaction state and
 uncontended controls. All 12 histories showed differences.
 
@@ -120,8 +120,48 @@ In the uncontended case SQLite reported a write transaction on both
 catalogs at the first result row. Mako had already committed aux.
 
 This distinguishes the earlier cached-mode test from durable publication.
-The current frontend explicitly finishes each logical transition before
-the next opcode. Remove this intermediate commit only when the adapter
-can retain the same writer, independently admit all catalog aliases,
-abandon all staged headers on refusal and resolve an uncertain final
-decision without replay.
+Patch 0192 removes the intermediate commit. Turso identifies an earlier
+transition owned by the same statement. Mako extends that transaction's
+catalog scopes and admits the next alias. If admission waits for readers,
+the pending change holds the original writer and all earlier headers.
+A later refusal can leave a cached mode visible on the connection while
+the stored headers roll back together. Correcting a stale cached mode
+on a later catalog cannot downgrade an earlier writer to a reader.
+
+Run both sets of checks in the prepared build container.
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh dev attached_journal
+SQL_BUILD_DIR=/build bash ci/sql.sh dev-c-fixtures journal-transitions journal-attached
+```
+
+The [model history](../../../sql/mako-sql/tests/model.rs) checks that two
+different catalog scopes hold the same transaction ID at the result row
+or while admission waits. It checks the original decision through each
+database after commit, interrupt, refusal, reset, drop and a lost commit
+reply. Fresh connections check both stored modes and table contents.
+
+The [native fault test](../../../sql/mako-sql/tests/support/private_attachments.rs)
+previously injected reply loss at the first intermediate commit. It now
+checks that peers on both catalogs get SQLITE_BUSY at the result row,
+then drops the reply at the shared decision. The original ID resolves
+to Commit through each catalog, the owner remains fenced against replay
+and fresh connections see WAL on both. This covers lost replies. A crash
+across separate storage owners still needs its own recovery history.
+
+| Check at patch 0192 | Result |
+| --- | --- |
+| Turso core | 1,906 passed, nine ignored |
+| Logical storage | 266 passed |
+| Adapter and C components | 163 passed |
+| Model C comparisons including rollback publication | 47 cases, 405 observations matched |
+| Journal C comparisons on each engine | 32 cases, 205 observations matched |
+| Native SQL histories on each engine | Ten passed |
+
+The [manifest](journal-attached-logs.sha256) records the probes, draft
+diffs, checks and prepared tree `523987f8a879ac87d36bd1fab0eb11486d2dfca4`.
+The initial native draft builds could not find the SQLite pin referenced
+by the integration tests. Exposing the same workspace dependency directory
+to the isolated build fixed the path. Both runs used the original pin.
+The native Rust tests used the draft with the same Rust sources verified
+during installation. The C tests ran on the installed adapter.
