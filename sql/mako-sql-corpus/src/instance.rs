@@ -24,14 +24,17 @@ pub(crate) struct Instance {
 
 impl Instance {
     fn query(&self, sql: &str) -> Result<Vec<Vec<String>>, mako_sql::LimboError> {
-        let mut remaining = sql;
+        // Match the upstream Rust runner's statement boundaries. Indentation
+        // between statements would otherwise appear in the JSON plan's SQL.
+        // Let Turso parse the body, including comments and trigger blocks.
+        let mut remaining = sql.trim_ascii_start();
         let mut rows = Vec::new();
         while let Some((mut statement, consumed)) = self.connection.consume_stmt(remaining)? {
             assert!(consumed > 0 && consumed <= remaining.len());
             while let Some(row) = statement.run_one_step_blocking(|| Ok(()), || Ok(()))? {
                 rows.push(row.get_values().map(value).collect::<Result<_, _>>()?);
             }
-            remaining = &remaining[consumed..];
+            remaining = remaining[consumed..].trim_ascii_start();
         }
         Ok(rows)
     }

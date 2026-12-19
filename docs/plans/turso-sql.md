@@ -768,11 +768,17 @@ unchanged. The audit is `sql-full-mako-remainder-audit-10.json`.
 Attempt09 stopped at disk preflight before executing SQL and contributes no
 observations. Verified inactive binaries reside on the larger artifact
 filesystem, with their original paths preserved by symlinks. All failures,
-source captures, runners and histories remain retained. The next corpus task
-is to reduce the 253 failing/error occurrences to fixes, distinguishing SQLite
-behavior, logical-storage invariants, fixture import and Turso extensions.
+source captures, runners and histories remain retained.
 The [first grouped follow-up](../testing/turso-sql/corpus-filters.md)
 reports partial results independently of the original discovery audit.
+
+A [replay of all 253 occurrences](../testing/turso-sql/corpus-replay.md)
+passed 68 on the shared KV model. RocksDB passed one further case among
+26 that require native checkpoint support. Correcting inter-statement
+indentation in the corpus runner fixed two JSON plan cases on the model
+and both engines. The 182 remaining cases cover Turso MVCC and date/time
+extensions, corrupt fixtures, WAL frame counts and page allocation.
+The model passes still require native qualification.
 
 The final segment's journals identify six lateral-query timeouts at the
 unchanged 90-second limit and three legacy-view fixture import errors.
