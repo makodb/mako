@@ -34,6 +34,10 @@ pub(crate) struct Connection {
 type Backend<'a> = Option<(&'a Store, &'a mut Worker)>;
 
 impl Connection {
+    pub(crate) fn owner(&self) -> Option<access::Owner> {
+        self.login.as_ref().map(access::Owner::new)
+    }
+
     pub(crate) fn socket(&mut self, peer: SocketAddr, local: SocketAddr) {
         self.endpoints = Endpoints::from_socket(peer, local);
     }
@@ -47,6 +51,43 @@ impl Connection {
                 ..Self::default()
             };
         }
+    }
+
+    pub(crate) fn authorize(
+        &mut self,
+        config: Config,
+        command: &Document,
+        raw: Option<&[u8]>,
+        store: &Store,
+        worker: &mut Worker,
+    ) -> Result<Option<access::Scope>> {
+        if !config.enabled {
+            return Ok(None);
+        }
+        let name = crate::command::command_name(command)?;
+        let mut permissions = access::Access::default();
+        if let Some(login) = &self.login {
+            let grants = store.read_transaction(worker, |tx| {
+                let Some(user) = login.current(tx)? else {
+                    return Ok(None);
+                };
+                self.endpoints.authorize(tx, &user)
+            })?;
+            if let Some(grants) = grants {
+                permissions.owner = Some(access::Owner::new(login));
+                permissions.inherited = grants;
+            } else {
+                self.login = None;
+            }
+        }
+        if self.login.is_none()
+            && config.localhost
+            && self.endpoints.client.is_some_and(|ip| ip.is_loopback())
+        {
+            permissions.localhost =
+                !store.read_transaction(worker, |tx| tx.has_authorization_records())?;
+        }
+        permissions.enter(command, name, raw).map(Some)
     }
 
     pub(crate) fn execute(

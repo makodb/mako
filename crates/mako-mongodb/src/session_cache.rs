@@ -18,9 +18,15 @@ use std::{
     },
 };
 
+#[derive(Clone)]
+struct Recent {
+    used: DateTime,
+    user: Option<String>,
+}
+
 #[derive(Default)]
 struct State {
-    recent: BTreeMap<Id, DateTime>,
+    recent: BTreeMap<Id, Recent>,
     ending: BTreeSet<Id>,
     running: BTreeMap<Id, Vec<Arc<AtomicI32>>>,
 }
@@ -53,7 +59,10 @@ impl Cache {
         if !state.recent.contains_key(&id) && state.recent.len() >= self.maximum {
             return Err(Error::new(261, "TooManyLogicalSessions", format!("Unable to add session ID {id} into the cache because the number of active sessions is too high")));
         }
-        state.recent.insert(id, now);
+        let user = crate::authorization::access::owner()
+            .filter(|u| &u.uid == id.uid())
+            .map(|u| u.name.to_string());
+        state.recent.insert(id, Recent { used: now, user });
         Ok(())
     }
 
@@ -80,9 +89,9 @@ impl Cache {
         Ok(ids)
     }
 
-    pub fn last_use(&self, id: &Id) -> Result<Option<DateTime>> {
+    pub fn activity(&self, id: &Id) -> Result<Option<(DateTime, Option<String>)>> {
         let state = self.state.lock().map_err(|_| poisoned())?;
-        Ok(state.recent.get(id).copied())
+        Ok(state.recent.get(id).map(|v| (v.used, v.user.clone())))
     }
 
     pub fn end(&self, ids: impl IntoIterator<Item = Id>) -> Result<()> {
@@ -168,7 +177,8 @@ impl Cache {
                 refresh_error = Some(error);
                 break;
             }
-            if let Err(error) = store.transaction(worker, |tx| tx.refresh_session(id, now)) {
+            let user = recent.get(id).and_then(|entry| entry.user.as_deref());
+            if let Err(error) = store.transaction(worker, |tx| tx.refresh_session(id, now, user)) {
                 refresh_error.get_or_insert(error);
             }
         }
@@ -176,7 +186,10 @@ impl Cache {
             let mut state = self.state.lock().map_err(|_| poisoned())?;
             for (id, used) in &recent {
                 if !ending.contains(id) {
-                    state.recent.entry(id.clone()).or_insert(*used);
+                    state
+                        .recent
+                        .entry(id.clone())
+                        .or_insert_with(|| used.clone());
                 }
             }
         }
@@ -753,8 +766,8 @@ mod tests {
         store.ensure_sessions_index(&mut worker, 30).unwrap();
         store
             .transaction(&mut worker, |tx| {
-                tx.refresh_session(&a, now(1))?;
-                tx.refresh_session(&b, now(2))?;
+                tx.refresh_session(&a, now(1), None)?;
+                tx.refresh_session(&b, now(2), None)?;
                 Ok(())
             })
             .unwrap();

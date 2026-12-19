@@ -128,6 +128,12 @@ pub(super) struct Grant {
 }
 
 impl Grant {
+    pub(super) fn allows(&self, action: &str) -> bool {
+        self.actions
+            .iter()
+            .any(|rank| ACTIONS.get(*rank) == Some(&action))
+    }
+
     fn new(resource: Resource, actions: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Self> {
         let mut set = BTreeSet::new();
         let mut invalid = Vec::new();
@@ -271,18 +277,23 @@ pub(super) fn builtin_names(db: &str) -> impl Iterator<Item = Name> + '_ {
         .map(|(_, n)| Name::new(db, n))
 }
 
-pub(super) fn builtin(name: &Name) -> Option<Vec<Grant>> {
+fn definition(name: &Name) -> Option<&Vec<Grant>> {
     let key = name.name.as_str();
-    let mut permissions = BUILTINS
-        .get(&("database", key))
-        .or_else(|| {
-            if name.db == "admin" {
-                BUILTINS.get(&("admin", key))
-            } else {
-                None
-            }
-        })?
-        .clone();
+    BUILTINS.get(&("database", key)).or_else(|| {
+        if name.db == "admin" {
+            BUILTINS.get(&("admin", key))
+        } else {
+            None
+        }
+    })
+}
+
+pub(super) fn is_builtin(name: &Name) -> bool {
+    definition(name).is_some()
+}
+
+pub(super) fn builtin(name: &Name) -> Option<Vec<Grant>> {
+    let mut permissions = definition(name)?.clone();
     for grant in &mut permissions {
         if let Resource::Namespace { db, .. } = &mut grant.resource {
             if db == "$db" {

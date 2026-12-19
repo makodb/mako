@@ -25,6 +25,13 @@ fn key(kind: u8, name: &Name) -> Result<Vec<u8>> {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn has_authorization_records(&mut self) -> Result<bool> {
+        Ok(!self
+            .inner
+            .scan(self.table, &[ROLE], Some(&[USER + 1]), 1)?
+            .is_empty())
+    }
+
     fn visit_authorization(
         &mut self,
         kind: u8,
@@ -52,6 +59,9 @@ impl DocumentTransaction<'_> {
         name: &Name,
         value: Option<&Document>,
     ) -> Result<()> {
+        // Recheck the bootstrap exception in the serializing transaction.
+        // Two local clients racing to create the first account cannot both win.
+        crate::authorization::access::ensure_bootstrap(self)?;
         let key = key(kind, name)?;
         if let Some(value) = value {
             let bytes = crate::codec::encode(value)?;

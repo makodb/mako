@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(crate) struct Diagnostic {
+    pub owner: Option<crate::authorization::access::Owner>,
+    catalog: crate::authorization::access::Catalog,
     created: DateTime,
     accessed: DateTime,
     documents: i64,
@@ -21,6 +23,8 @@ impl Diagnostic {
     pub fn new(command: &Document) -> Self {
         let now = DateTime::now();
         Self {
+            owner: crate::authorization::access::owner(),
+            catalog: crate::authorization::access::Catalog::capture(),
             created: now,
             accessed: now,
             documents: 0,
@@ -28,6 +32,14 @@ impl Diagnostic {
             command: crate::operation::current_command()
                 .unwrap_or_else(|| Arc::new(command.clone())),
         }
+    }
+
+    pub(crate) fn authorize(&self) -> crate::error::Result<()> {
+        crate::authorization::access::continuation(
+            self.owner.as_ref(),
+            &self.command,
+            &self.catalog,
+        )
     }
 
     pub fn returned(&mut self, documents: usize) {

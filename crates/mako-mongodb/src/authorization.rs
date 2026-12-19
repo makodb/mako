@@ -1,4 +1,4 @@
-//! Role administration over a transactional, private authorization catalog.
+//! Authentication and access checks over a transactional private catalog.
 use crate::{
     administrative::Request,
     ddl_request::{missing, unknown, wrong_type},
@@ -9,11 +9,15 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::collections::{BTreeMap, HashSet};
 
+pub(crate) mod access;
 mod credentials;
 mod exchange;
 mod graph;
 mod identity;
+mod management;
 mod name;
+pub(crate) mod pipeline;
+mod policy;
 mod privilege;
 mod sasl;
 mod scram;
@@ -26,6 +30,12 @@ use name::role_array;
 pub(crate) use name::Name;
 use privilege::Grant;
 pub(crate) use sasl::Connection;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Config {
+    pub enabled: bool,
+    pub localhost: bool,
+}
 
 pub(crate) const COMMANDS: &[&str] = &[
     "createRole",

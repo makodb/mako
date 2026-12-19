@@ -138,6 +138,14 @@ impl<'a> Request<'a> {
                 "Write batch sizes must be between 1 and {MAX_WRITE_BATCH_SIZE}. Got {count} operations."
             )));
         }
+        crate::authorization::access::check_write(
+            kind,
+            request.database,
+            request.collection,
+            kind,
+            request.statements.iter().any(|s| s.upsert),
+            request.bypass_validation,
+        )?;
         request.acknowledged = crate::write_concern::parse(command)?.acknowledged;
         Ok(request)
     }

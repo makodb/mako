@@ -192,8 +192,16 @@ impl Event<'_> {
         row.insert("millis", count(millis));
         row.insert("ts", bson::DateTime::now());
         operation::profile_client(&mut row);
-        row.insert("allUsers", Bson::Array(Vec::new()));
-        row.insert("user", "");
+        if let Some(owner) = crate::authorization::access::owner() {
+            row.insert("user", owner.name.to_string());
+            row.insert(
+                "allUsers",
+                vec![bson::doc! {"user":owner.name.name,"db":owner.name.db}],
+            );
+        } else {
+            row.insert("allUsers", Bson::Array(Vec::new()));
+            row.insert("user", "");
+        }
         if let Some(filter) = self.filter {
             if !filter.query.matches(&row).unwrap_or(false) {
                 return;

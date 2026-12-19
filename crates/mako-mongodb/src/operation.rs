@@ -22,6 +22,7 @@ struct State {
 
 #[derive(Clone)]
 struct Client {
+    owner: Option<crate::authorization::access::Owner>,
     address: Option<String>,
     metadata: Option<Arc<Document>>,
     operation: Option<Arc<Active>>,
@@ -155,6 +156,7 @@ impl Registry {
         state.connections.insert(
             id,
             Client {
+                owner: None,
                 address,
                 metadata: None,
                 operation: None,
@@ -186,6 +188,10 @@ impl Registry {
     }
 
     pub fn snapshot(&self, include_idle: bool) -> Result<Vec<Document>> {
+        self.visible(include_idle, true)
+    }
+
+    pub(crate) fn visible(&self, include_idle: bool, all_users: bool) -> Result<Vec<Document>> {
         let clients: Vec<_> = self
             .state
             .lock()
@@ -193,6 +199,9 @@ impl Registry {
             .connections
             .iter()
             .filter(|(_, client)| include_idle || client.operation.is_some())
+            .filter(|(_, client)| {
+                crate::authorization::access::may_observe(client.owner.as_ref(), all_users)
+            })
             .map(|(id, client)| (*id, client.clone()))
             .collect();
         let timestamp =
@@ -217,6 +226,12 @@ impl Registry {
                         }
                     }
                     row.insert("clientMetadata", (*metadata).clone());
+                }
+                if let Some(owner) = client.owner {
+                    row.insert(
+                        "effectiveUsers",
+                        vec![doc! {"user":owner.name.name,"db":owner.name.db}],
+                    );
                 }
                 row.insert("active", client.operation.is_some());
                 row.insert("currentOpTime", &timestamp);
@@ -415,7 +430,11 @@ impl Connection {
             deadline: OnceLock::new(),
             phase: Mutex::new(None),
         });
-        state.connections.get_mut(&self.id).unwrap().operation = Some(Arc::clone(&active));
+        let client = state.connections.get_mut(&self.id).unwrap();
+        // Until the per-operation account refresh completes, the new
+        // request must not appear under an earlier authenticated owner.
+        client.owner = None;
+        client.operation = Some(Arc::clone(&active));
         let current = Current {
             registry: Arc::clone(&self.registry),
             connection: self.id,
@@ -504,6 +523,18 @@ pub(crate) fn registry() -> Result<Arc<Registry>> {
                 .map(|current| Arc::clone(&current.registry))
         })
         .ok_or_else(|| Error::new(1, "InternalError", "missing operation scope"))
+}
+
+pub(crate) fn set_owner(owner: Option<crate::authorization::access::Owner>) {
+    CURRENT.with_borrow(|current| {
+        if let Some(current) = current {
+            if let Ok(mut state) = current.registry.state.lock() {
+                if let Some(client) = state.connections.get_mut(&current.connection) {
+                    client.owner = owner;
+                }
+            }
+        }
+    });
 }
 
 pub(crate) fn profile_client(row: &mut Document) {

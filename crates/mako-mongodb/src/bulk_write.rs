@@ -101,6 +101,19 @@ impl Context {
                 doc! {"help": "help for: bulkWrite command to apply inserts, updates and deletes in bulk", "ok": 1.0},
             );
         }
+        // Authorize all operations before the first mutation, including
+        // insert permission for upserts in another database.
+        for op in &request.operations {
+            let (db, coll) = request.namespaces[op.namespace];
+            crate::authorization::access::check_write(
+                "bulkWrite",
+                db,
+                coll,
+                op.kind,
+                op.upsert,
+                request.bypass_validation,
+            )?;
+        }
         crate::operation::set_deadline(request.deadline);
         self.engine.store.await_write_access()?;
         let context = self.engine.store.expression_context();

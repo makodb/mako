@@ -5,7 +5,6 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use bson::{spec::BinarySubtype, Bson, Document, Uuid};
-use sha2::{Digest, Sha256};
 
 pub(crate) const FIELDS: &[&str] = &[
     "lsid",
@@ -161,7 +160,7 @@ impl Id {
         }
         Ok(Self {
             uuid: id.ok_or_else(|| missing(&format!("{prefix}.id")))?,
-            uid: uid.unwrap_or_else(|| Sha256::digest([]).into()),
+            uid: uid.unwrap_or_else(crate::authorization::access::uid),
             txn_number,
             txn_uuid,
         })
@@ -170,7 +169,7 @@ impl Id {
     pub(crate) fn new() -> Self {
         Self {
             uuid: Uuid::new().bytes(),
-            uid: Sha256::digest([]).into(),
+            uid: crate::authorization::access::uid(),
             txn_number: None,
             txn_uuid: None,
         }
@@ -350,6 +349,9 @@ impl Metadata {
     }
 
     pub fn validate(&self, name: &str) -> Result<()> {
+        if let Some(id) = &self.id {
+            crate::authorization::access::check_session(id.uid())?;
+        }
         if matches!(
             name,
             "hello"

@@ -51,7 +51,7 @@ or advertised wire version does not establish complete compatibility.
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. Aggregation command variables, ordinary query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
-| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, role and user administration, SCRAM login and speculative handshake. Enforcement, TLS, configuration and full operational and protocol audits remain open. |
+| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM and role management, opt-in authorization. TLS and broader operational and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database profiling, checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
@@ -1788,6 +1788,37 @@ The [driver authentication specification](https://github.com/mongodb/specificati
 also identifies `saslStart` and `saslContinue`, previously omitted from the
 command inventory. The revised inventory has 122 partial and 40 pending
 commands, including 38 absent from the standalone reference.
+
+## Authorization and isolation on authenticated deployments
+
+`--auth` activates privilege checks. `--noauth` remains the standalone default.
+The localhost exception can create the first administrator or role in admin.
+The server checks the peer address and rechecks that the catalog is empty
+in the transaction that creates the initial entry. Setting
+`--setParameter enableLocalhostAuthBypass=false` disables the exception.
+Authentication restrictions use both socket endpoints.
+
+The authorization layer resolves the identity, account UUID and current grants
+for each request. It checks the complete batch before a write, follows nested
+aggregation sources and views, restricts metadata visibility, and checks cursor
+ownership and the original command again on getMore. Operation diagnostics
+track the caller. Logical session records retain the user in the cache and
+durable store so listing, refresh, end and kill can distinguish owners.
+The resource matching rules use the [MongoDB 8.0 resource
+document](https://www.mongodb.com/docs/v8.0/reference/resource-document/).
+
+The focused access tests cover 11 policy scenarios. `bash scripts/test_mongodb.sh
+security` exercises both servers with authorization enabled, including a
+seven-role by 48-operation matrix, PyMongo and Node, and durable restart.
+All 415 access-control checks passed. The same build passed 650 native checks,
+strict Clippy, 25,379 live comparisons across 44 additional suites, and the
+ordinary and strict driver smoke runs including durable restart.
+
+The policy rejects commands without a mapping and ambiguous ordered fields.
+UUID targets, access to system collections, view delegation, built-in and
+custom role combinations, check ordering, race conditions and distributed
+privileges still need wider comparisons. Error messages can be more compact
+or more heavily redacted than the reference. Keep authorization partial.
 
 ## References
 

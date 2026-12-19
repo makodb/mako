@@ -109,7 +109,12 @@ pub(crate) fn execute(
             .map(|field| truthy(&field.value))
             .transpose()?
             .unwrap_or(true);
-    for mut row in registry.snapshot(all)? {
+    let own = command
+        .get("$ownOps")
+        .map(truthy)
+        .transpose()?
+        .unwrap_or(false);
+    for mut row in registry.visible(all, !own)? {
         if truncate {
             crate::operation::truncate(&mut row)?;
         }

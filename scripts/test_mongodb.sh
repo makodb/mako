@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
@@ -17,6 +17,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
   native          Run formatting, native tests, Clippy, and the server build.
   smoke           Build and run small PyMongo/Node and durable-reopen checks.
                   Requires drivers already provisioned by the full suite.
+  security        Compare access controls on disposable servers with --auth.
+                  Requires the reference server and both drivers.
   full            Also run the live differential and driver suites (default).
 
 Run through scripts/mongodb_container.sh. Use focused mode while editing;
@@ -41,7 +43,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  native|smoke|full)
+  native|smoke|security|full)
     if [ "$#" -gt 1 ]; then
       usage >&2
       exit 2
@@ -98,8 +100,16 @@ if [ "$mode" = focused ] || [ "$mode" = replay ]; then
   exit 0
 fi
 
-if [ "$mode" = smoke ] || [ "$mode" = compare ]; then
+security_tests() {
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/authorization_cases.py
+}
+
+if [ "$mode" = smoke ] || [ "$mode" = compare ] || [ "$mode" = security ]; then
   cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
+  if [ "$mode" = security ]; then
+    security_tests
+    exit 0
+  fi
   if [ "$mode" = compare ]; then
     shift
     exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/compare.py "$@"
@@ -116,5 +126,6 @@ if [ "$mode" = native ]; then
   exit 0
 fi
 python3 tests/mongodb/provision.py
+security_tests
 "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/integration.py
 python3 tests/mongodb/report.py

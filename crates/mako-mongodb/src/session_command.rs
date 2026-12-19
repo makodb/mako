@@ -22,7 +22,8 @@ impl Request {
     pub fn kills(&self, id: &Id) -> bool {
         match &self.targets {
             Some(targets) => targets.matches(id),
-            None => self.ids.is_empty() || self.ids.contains(id),
+            None if self.ids.is_empty() => crate::authorization::access::own_session(id.uid()),
+            None => self.ids.contains(id),
         }
     }
 
@@ -85,7 +86,9 @@ impl Request {
                                 "object",
                             ));
                         }
-                        ids.insert(Id::parse_at(value, &prefix)?);
+                        let id = Id::parse_at(value, &prefix)?;
+                        crate::authorization::access::check_session(id.uid())?;
+                        ids.insert(id);
                     }
                 }
             }
@@ -123,7 +126,9 @@ impl Request {
                     if !matches!(value, Bson::Document(_)) {
                         return Err(wrong_type(&format!("{prefix}.{position}"), value, "object"));
                     }
-                    ids.insert(Id::parse_at(value, prefix)?);
+                    let id = Id::parse_at(value, prefix)?;
+                    crate::authorization::access::check_session(id.uid())?;
+                    ids.insert(id);
                 }
             }
             for id in &ids {

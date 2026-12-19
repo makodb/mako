@@ -31,6 +31,7 @@ pub(crate) fn raw_options(raw: &bson::RawDocument) -> Result<Vec<(usize, &bson::
 
 #[derive(Default)]
 pub(crate) struct Options {
+    all_users: bool,
     idle_connections: bool,
     idle_cursors: bool,
     pub truncate: bool,
@@ -127,6 +128,7 @@ impl Options {
             ));
         }
         Ok(Self {
+            all_users: spec.get_bool("allUsers").unwrap_or(false),
             idle_connections: spec.get_bool("idleConnections").unwrap_or(false),
             idle_cursors: spec.get_bool("idleCursors").unwrap_or(false),
             truncate: spec.get_bool("truncateOps").unwrap_or(false),
@@ -153,10 +155,12 @@ impl Source {
 
     pub fn next(&mut self) -> Result<Option<Document>> {
         if self.rows.is_none() {
-            let mut rows = self.registry.snapshot(self.options.idle_connections)?;
+            let mut rows = self
+                .registry
+                .visible(self.options.idle_connections, self.options.all_users)?;
             if self.options.idle_cursors {
                 if let Some(engine) = self.engine.upgrade() {
-                    rows.extend(engine.idle_cursors(self.registry.host())?);
+                    rows.extend(engine.idle_cursors(self.registry.host(), self.options.all_users)?);
                 }
             }
             // Truncation is applied to the diagnostic copy, never the command

@@ -3,7 +3,8 @@
 This crate implements a growing subset of the MongoDB 8.0 client API over Mako's
 native Rust STO/RocksDB storage. Full support is an active goal. The current
 server is a local development deployment. Clients can authenticate with SCRAM.
-Authorization is still open to every client. Replication remains unsupported.
+Use `--auth` to enable access checks. The default permits anonymous access.
+Replication remains unsupported.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
@@ -178,6 +179,9 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
 # With drivers provisioned: small PyMongo/Node and durable-reopen checks.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh smoke
 
+# Exercise role checks, user isolation and durable restart with both drivers.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh security
+
 # At a compatibility milestone: include live differential and driver suites.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh full
 ```
@@ -201,7 +205,7 @@ The first run builds a separate incremental library test cache. Subsequent
 `focused`, `replay` and `capture` invocations using this setting can reuse it.
 These builds omit debug symbols and retain debug assertions. The primary
 target still holds captured traces, drivers and the reference server.
-`native`, `compare`, `smoke` and `full` use the regular Cargo settings.
+`native`, `compare`, `smoke`, `security` and `full` use the regular Cargo settings.
 
 For pipeline, command and wire suites, `capture NAME...` calls `capture` from each
 `tests/mongodb/NAME_cases.py` twice on a disposable reference server.
@@ -291,6 +295,33 @@ listener. It advertises MongoDB 8.0 wire version 25, standalone topology, and
 the configured logical session timeout, which defaults to 30 minutes. PyMongo
 and Node drivers can use implicit and explicit sessions. This negotiation does
 not claim full API support.
+
+### Test with access control
+
+Add `--auth` to the server command. On a fresh database, connect over
+loopback and create the first administrator in `admin` with a disposable
+password. For example, use this command in a local `mongosh` session.
+
+```javascript
+db.getSiblingDB("admin").createUser({
+  user: "localAdmin", pwd: passwordPrompt(), roles: ["root"]
+})
+```
+
+Reconnect with `--username localAdmin --authenticationDatabase admin`
+and enter the password at the prompt. The localhost exception ends when
+the first user or role commits. To disable it, start with
+`--setParameter enableLocalhostAuthBypass=false` after creating an account.
+Keep `--auth` on subsequent starts. Authorization is a startup option.
+
+Each operation reloads the account and grants. Checks cover ordinary
+reads and writes, nested pipeline sources and outputs, role management,
+metadata visibility, cursor and logical session ownership and selected
+administrative actions. The listener denies unmapped commands and
+ambiguous ordered fields when access control is enabled. Some checks
+are stricter than MongoDB. The complete authorization audit, TLS and
+deployment hardening are unfinished. Keep development servers on a
+trusted network.
 
 ## Implemented subset
 
@@ -426,8 +457,8 @@ not claim full API support.
 - `getCmdLineOpts` on the `admin` database reports the standalone server's
   arguments and explicit network, storage and server settings. A requested
   port of zero stays zero in this reply. Embedded engines report empty
-  settings. Authentication is still unavailable, so any connected client
-  can read these settings, including the data directory.
+  settings. With `--auth`, the caller needs the cluster `getCmdLineOpts`
+  action to inspect these settings, including the data directory.
 - `getParameter` on `admin` exposes `allowDiskUseByDefault`, the read-only
   `featureCompatibilityVersion` and the five
   startup settings `enableTestCommands`, `disableLogicalSessionCacheRefresh`,
@@ -443,13 +474,13 @@ not claim full API support.
   the same engine. It returns the previous value in `was`. Explicit
   `allowDiskUse` on `find` or `aggregate` takes precedence. To start with
   spilling disabled, pass `--setParameter allowDiskUseByDefault=false`.
-  Runtime changes are lost on restart. Until authorization is implemented
-  any connected client can change this setting.
+  Runtime changes are lost on restart. With `--auth`, changing this setting
+  requires the cluster `setParameter` action.
 - `killAllSessions` can select users by name and authentication database.
   `killAllSessionsByPattern` accepts a user digest or full session ID.
   An empty list targets all sessions. Matching operations are interrupted
-  and their cursors close. Session IDs remain reusable. The development
-  server still lacks access control, so any client can interrupt sessions.
+  and their cursors close. Session IDs remain reusable. With `--auth`,
+  these commands require the cluster `killAnySession` action.
 - `db.aggregate([{$listClusterCatalog: {}}])` returns active collections and
   views with their namespace, database, type, options, catalog information and
   applicable identifier index. Run it on `admin` to include all Mako databases.
@@ -491,21 +522,20 @@ not claim full API support.
   `rolesInfo`. Built-in privileges are derived from the 8.0.38 reference.
   The private role catalog supports transactional inheritance checks and
   reference cleanup. It is separate from ordinary collection documents.
-  Access checks on client commands remain open. Do not rely on stored role
-  definitions to restrict this development listener.
+  The listener uses these grants for access checks when `--auth` is enabled.
 - User administration supports create, update, drop, role grants and
   revocations, mechanism selection and `usersInfo`. A private catalog stores
   UUIDs and salted SCRAM verifiers. Dropping a role removes its references
-  from users in the same transaction. The development listener currently
-  lets any client change users or request verifiers via `showCredentials`.
+  from users in the same transaction. Without `--auth`, any client can
+  change users or request verifiers via `showCredentials`.
   Use disposable credentials and keep this endpoint on a trusted network.
 - `hello` and its aliases negotiate `saslSupportedMechs` and speculative
   SCRAM. Clients can authenticate over `saslStart` and `saslContinue` with
   SCRAM-SHA-256 or SCRAM-SHA-1. The server bounds individual SCRAM
   payloads at 64 KiB. It supports the optional final empty exchange,
   client and server address restrictions, and database-scoped `logout`.
-  Authentication identifies the connection. Anonymous clients still have
-  full access. X.509, other mechanisms and TLS remain open.
+  Authentication identifies the connection. X.509, other mechanisms
+  and TLS remain open.
 - `connectionStatus` reports the authenticated user, inherited roles and
   requested privileges. It checks the current user UUID and origin restrictions
   to catch deleted or replaced accounts. Both diagnostic commands support
@@ -1126,8 +1156,9 @@ continuation records. Database generation records remain as small tombstones;
 removing them would risk making legacy catalog entries visible again.
 
 `listDatabases` runs against `admin` and supports `nameOnly`, metadata filters
-including `$expr`, local read concern, `authorizedDatabases` in the current
-unauthenticated mode, help and deadlines. It streams active catalog generations;
+including `$expr`, local read concern, `authorizedDatabases`, help and deadlines.
+With access control enabled it filters names before calculating totals.
+It streams active catalog generations and
 a database disappears when its last collection is dropped. Empty collections
 still make a database visible. Name-only requests skip disk measurements.
 
@@ -1576,7 +1607,8 @@ other commands still need an audit.
 
 Session start/end/refresh/kill commands, persisted session records, ordinary TTL
 expiration and cooperative operation cancellation are implemented in the local
-unauthenticated endpoint. Ending a session queues removal; a successful cache
+endpoint. With `--auth`, session IDs include the authenticated user digest.
+Ending a session queues removal. A successful cache
 flush removes its persisted record and interrupts an executing cursor with
 `CursorKilled`. It leaves ordinary running commands alone. Killing a session
 interrupts its current operations with `Interrupted` and closes its cursors.

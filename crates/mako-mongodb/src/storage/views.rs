@@ -51,6 +51,7 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn create_view(&mut self, database: &str, definition: &Definition) -> Result<()> {
+        crate::authorization::pipeline::check_view(database, definition)?;
         if let Some(existing) = self.view_definition(database, &definition.name)? {
             return existing.equivalent(database, &definition.source, &definition.pipeline);
         }
@@ -65,6 +66,7 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn modify_view(&mut self, database: &str, definition: &Definition) -> Result<()> {
+        crate::authorization::pipeline::check_view(database, definition)?;
         let mut views = self.view_definitions(database)?;
         views.insert(definition.name.clone(), definition.clone());
         crate::view::validate_graph(database, &definition.name, &views)?;

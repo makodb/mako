@@ -10,7 +10,6 @@ use crate::{
     session_targets::{documents, user_uid},
 };
 use bson::{doc, spec::BinarySubtype, Binary, Bson};
-use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 const LOCAL: &str = "$listLocalSessions";
@@ -61,7 +60,18 @@ impl Users {
             ));
         }
         if !users.all && users.uids.is_empty() {
-            users.uids.insert(Sha256::digest([]).into());
+            users.uids.insert(crate::authorization::access::uid());
+        }
+        if (users.all
+            || users
+                .uids
+                .iter()
+                .any(|uid| !crate::authorization::access::own_session(uid)))
+            && !crate::authorization::access::can_list_sessions()
+        {
+            return Err(crate::authorization::access::denied(
+                "Not authorized to list other users' sessions",
+            ));
         }
         Ok(users)
     }
@@ -75,6 +85,23 @@ impl Users {
     }
 }
 
+pub(crate) fn authorized(original: &bson::Document) -> bool {
+    let Some(first) = original
+        .get_array("pipeline")
+        .ok()
+        .and_then(|p| p.first())
+        .and_then(Bson::as_document)
+    else {
+        return true;
+    };
+    for name in [LOCAL, STORED] {
+        if let Some(value) = first.get(name) {
+            return Users::parse(name, value).is_ok();
+        }
+    }
+    true
+}
+
 pub(crate) struct Local {
     cache: Arc<Cache>,
     ids: std::vec::IntoIter<Id>,
@@ -84,9 +111,12 @@ impl Local {
     pub fn next(&mut self) -> Result<Option<Value>> {
         for id in self.ids.by_ref() {
             check_interrupt()?;
-            if let Some(last_use) = self.cache.last_use(&id)? {
-                return Value::from_document(doc! {"_id": id.to_document(), "lastUse": last_use})
-                    .map(Some);
+            if let Some((last_use, user)) = self.cache.activity(&id)? {
+                let mut doc = doc! {"_id": id.to_document(), "lastUse": last_use};
+                if let Some(user) = user {
+                    doc.insert("user", user);
+                }
+                return Value::from_document(doc).map(Some);
             }
         }
         Ok(None)

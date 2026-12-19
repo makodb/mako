@@ -36,6 +36,7 @@ mod write_statement;
 
 pub struct Engine {
     store: Arc<Store>,
+    authorization: crate::authorization::Config,
     profiler: crate::profiler::Profiler,
     cursors: Mutex<Cursors>,
     sessions: Arc<crate::session_cache::Cache>,
@@ -52,6 +53,7 @@ struct Cursors {
 }
 
 struct Pinned {
+    owner: Option<crate::authorization::access::Owner>,
     database: String,
     collection: String,
     session: Option<crate::session::Id>,
@@ -509,7 +511,7 @@ impl Cursor {
 }
 
 impl Engine {
-    pub(crate) fn idle_cursors(&self, host: &str) -> Result<Vec<Document>> {
+    pub(crate) fn idle_cursors(&self, host: &str, all_users: bool) -> Result<Vec<Document>> {
         let snapshots: Vec<_> = self
             .cursors
             .lock()
@@ -517,6 +519,12 @@ impl Engine {
             .active
             .iter()
             .filter(|(_, cursor)| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL)
+            .filter(|(_, cursor)| {
+                crate::authorization::access::may_observe(
+                    cursor.diagnostic.owner.as_ref(),
+                    all_users,
+                )
+            })
             .map(|(id, cursor)| {
                 let plan = match &cursor.source {
                     CursorSource::Aggregate { .. } | CursorSource::Documents { .. } => {
@@ -565,6 +573,7 @@ impl Engine {
         Self::configured(
             store,
             crate::parameters::Parameters::new(options, None, true),
+            crate::authorization::Config::default(),
         )
     }
 
@@ -576,12 +585,18 @@ impl Engine {
                 Some(startup.response),
                 startup.allow_disk,
             ),
+            startup.authorization,
         )
     }
 
-    fn configured(store: Arc<Store>, parameters: crate::parameters::Parameters) -> Arc<Self> {
+    fn configured(
+        store: Arc<Store>,
+        parameters: crate::parameters::Parameters,
+        authorization: crate::authorization::Config,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
+            authorization,
             profiler: crate::profiler::Profiler::default(),
             sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
             parameters,
@@ -773,8 +788,27 @@ impl Context {
             Err(error) => return error.response(),
         };
         self.authentication.begin(connection_id);
+        let _authorization = match self.authentication.authorize(
+            self.engine.authorization,
+            command,
+            raw,
+            &self.engine.store,
+            &mut self.worker,
+        ) {
+            Ok(scope) => scope,
+            Err(error) => return error.response(),
+        };
+        if self.engine.authorization.enabled {
+            crate::operation::set_owner(crate::authorization::access::owner());
+        }
         let sample = self.engine.profiler.command(command);
         let reply = self.run_command(command, raw, has_document_sequences, connection_id);
+        if self.engine.authorization.enabled
+            && command::command_name(command)
+                .is_ok_and(|name| crate::authorization::AUTH_COMMANDS.contains(&name))
+        {
+            crate::operation::set_owner(self.authentication.owner());
+        }
         if let Some(event) = sample {
             event.complete(&self.engine.store, &mut self.worker, command, &reply);
         }
@@ -3135,6 +3169,7 @@ impl Context {
             .active
             .get_mut(&id)
             .ok_or_else(|| Error::new(43, "CursorNotFound", format!("cursor id {id} not found")))?;
+        cursor.diagnostic.authorize()?;
         crate::session::Id::validate_continuation(
             cursor.session.as_ref(),
             crate::session::Metadata::parse(command)?.id.as_ref(),
@@ -3159,6 +3194,7 @@ impl Context {
         cursors.pinned.insert(
             id,
             Pinned {
+                owner: cursor.diagnostic.owner.clone(),
                 database: cursor.database.clone(),
                 collection: cursor.collection.clone(),
                 session: cursor.session.clone(),
@@ -3214,6 +3250,21 @@ impl Context {
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
         let mut killed = Vec::new();
         let mut missing = Vec::new();
+        for id in &ids {
+            let owner = cursors
+                .active
+                .get(id)
+                .map(|c| c.diagnostic.owner.as_ref())
+                .or_else(|| cursors.pinned.get(id).map(|c| c.owner.as_ref()));
+            if owner
+                .is_some_and(|o| !crate::authorization::access::may_kill(o, database, collection))
+            {
+                return Err(crate::authorization::access::denied_command(
+                    database,
+                    "killCursors",
+                ));
+            }
+        }
         for id in ids {
             if cursors.active.get(&id).is_some_and(|cursor| {
                 cursor.database == database && cursor.collection == collection

@@ -10,6 +10,7 @@ pub struct Startup {
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
     pub(crate) allow_disk: bool,
+    pub(crate) authorization: crate::authorization::Config,
     pub(crate) response: Document,
 }
 
@@ -22,10 +23,21 @@ impl Startup {
         let mut max_connections = None;
         let mut sessions = session_options::Options::default();
         let mut allow_disk = true;
+        let mut authorization = None;
+        let mut localhost = true;
         let mut parameters = std::collections::BTreeMap::new();
         let mut args = argv.iter().skip(1);
         while let Some(argument) = args.next() {
             match argument.as_str() {
+                "--auth" | "--noauth" => {
+                    let enabled = argument == "--auth";
+                    if authorization
+                        .replace(enabled)
+                        .is_some_and(|old| old != enabled)
+                    {
+                        return Err("--auth and --noauth cannot be combined".into());
+                    }
+                }
                 "--bind" => bind = Some(args.next().ok_or("--bind requires an address")?.clone()),
                 "--dbpath" => {
                     dbpath = Some(args.next().ok_or("--dbpath requires a directory")?.clone())
@@ -43,7 +55,13 @@ impl Startup {
                     let (name, value) = parameter
                         .split_once('=')
                         .ok_or("--setParameter requires name=value")?;
-                    if name == "allowDiskUseByDefault" {
+                    if name == "enableLocalhostAuthBypass" {
+                        localhost = match value {
+                            "true" | "1" => true,
+                            "false" | "0" => false,
+                            _ => return Err("enableLocalhostAuthBypass must be boolean".into()),
+                        };
+                    } else if name == "allowDiskUseByDefault" {
                         allow_disk = match value {
                             "true" | "1" => true,
                             "false" | "0" => false,
@@ -90,6 +108,12 @@ impl Startup {
         if !net.is_empty() {
             parsed.insert("net", net);
         }
+        if let Some(enabled) = authorization {
+            parsed.insert(
+                "security",
+                doc! {"authorization":if enabled{"enabled"}else{"disabled"}},
+            );
+        }
         if !parameters.is_empty() {
             let mut settings = Document::new();
             for (key, value) in parameters {
@@ -104,6 +128,10 @@ impl Startup {
             max_connections,
             sessions,
             allow_disk,
+            authorization: crate::authorization::Config {
+                enabled: authorization.unwrap_or(false),
+                localhost,
+            },
             response: doc! {"argv":argv,"parsed":parsed,"ok":1.0},
         }))
     }
@@ -156,6 +184,8 @@ mod tests {
     #[test]
     fn startup_rejects_invalid_or_unknown_arguments() {
         for tail in [
+            ["--auth", "--noauth"],
+            ["--setParameter", "enableLocalhostAuthBypass=bad"],
             ["--maxConns", "0"],
             ["--bind", "x:99999"],
             ["--setParameter", "privateKey=value"],

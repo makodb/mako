@@ -42,7 +42,12 @@ impl Store {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn refresh_session(&mut self, id: &Id, now: bson::DateTime) -> Result<()> {
+    pub(crate) fn refresh_session(
+        &mut self,
+        id: &Id,
+        now: bson::DateTime,
+        user: Option<&str>,
+    ) -> Result<()> {
         let identifier = Bson::Document(id.to_document());
         let metadata = self.metadata("config", "system.sessions", true)?.unwrap();
         if let Some((key, previous)) = self.lookup_record(&metadata, &identifier)? {
@@ -69,11 +74,11 @@ impl DocumentTransaction<'_> {
             )?;
             self.touch_collection(&metadata.id)?;
         } else {
-            self.insert(
-                "config",
-                "system.sessions",
-                &doc! {"_id": identifier, "lastUse": now},
-            )?;
+            let mut entry = doc! {"_id":identifier,"lastUse":now};
+            if let Some(user) = user {
+                entry.insert("user", user);
+            }
+            self.insert("config", "system.sessions", &entry)?;
         }
         Ok(())
     }
@@ -156,7 +161,7 @@ mod tests {
         let now = bson::DateTime::from_millis;
         store
             .transaction(&mut worker, |tx| {
-                tx.refresh_session(&id, now(1))?;
+                tx.refresh_session(&id, now(1), None)?;
                 tx.insert("target", "rows", &doc! {"_id":1})?;
                 Ok(())
             })
@@ -170,14 +175,14 @@ mod tests {
             })
             .unwrap();
         let aborted: Result<()> = store.transaction(&mut worker, |tx| {
-            tx.refresh_session(&id, now(2))?;
+            tx.refresh_session(&id, now(2), None)?;
             Err(Error::bad_value("abort session refresh"))
         });
         assert!(aborted.is_err());
         store
             .transaction(&mut worker, |tx| {
                 assert!(tx.matches_write_guard("config", "system.sessions", &session)?);
-                tx.refresh_session(&id, now(3))
+                tx.refresh_session(&id, now(3), None)
             })
             .unwrap();
         store

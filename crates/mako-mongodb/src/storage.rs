@@ -1057,6 +1057,9 @@ impl DocumentTransaction<'_> {
         )?;
         let mut snapshot = SnapshotWriter::new()?;
         self.visit_collections(database, |_, name, metadata| {
+            if !crate::authorization::access::may_see_collection(database, name) {
+                return Ok(());
+            }
             let mut information = metadata.information(name);
             if !query.matches(&information)? {
                 return Ok(());
@@ -1067,6 +1070,9 @@ impl DocumentTransaction<'_> {
             snapshot.push(&information)
         })?;
         for view in self.view_definitions(database)?.values() {
+            if !crate::authorization::access::may_see_collection(database, &view.name) {
+                continue;
+            }
             let information = view.information(false);
             if query.matches(&information)? {
                 snapshot.push(&view.information(name_only))?;

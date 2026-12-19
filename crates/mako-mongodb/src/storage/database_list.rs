@@ -57,6 +57,10 @@ impl DocumentTransaction<'_> {
             let name = database.as_str();
             let prefix = catalog_prefix(name)?;
             let upper = prefix_successor(&prefix);
+            if !crate::authorization::access::may_see_database(name) {
+                start = upper;
+                continue;
+            }
             let generation_key = database_key(name)?;
             let epoch: [u8; 12] = match self.inner.get_read_only(self.table, &generation_key)? {
                 None => [0; 12],

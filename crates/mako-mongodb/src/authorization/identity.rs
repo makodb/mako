@@ -84,7 +84,14 @@ impl Endpoints {
                 return Ok(None);
             }
         }
-        let resolved = Graph::load(tx)?.resolve(&direct)?;
+        // Built-in roles have no references to stored roles. Avoid a
+        // catalog scan on every authenticated operation in the common case.
+        let graph = if direct.iter().all(privilege::is_builtin) {
+            Graph::default()
+        } else {
+            Graph::load(tx)?
+        };
+        let resolved = graph.resolve(&direct)?;
         // Alternatives from one definition are ORed. Every role in the
         // inheritance chain can further restrict the allowed endpoints.
         if resolved

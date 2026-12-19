@@ -636,7 +636,9 @@
         "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
         "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
         "tests/mongodb/array_access_diagnostic_provenance.json",
-        "tests/mongodb/text_aggregate_cases.py"
+        "tests/mongodb/text_aggregate_cases.py",
+        "crates/mako-mongodb/src/authorization/pipeline.rs",
+        "tests/mongodb/authorization_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -687,7 +689,11 @@
         "crates/mako-mongodb/tests/fixtures/authentication.hex",
         "tests/mongodb/authentication_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Validation and failure responses only. Successful X.509 authentication, speculation and certificate policy require TLS client identity support."
@@ -866,7 +872,11 @@
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ]
     },
     "checkMetadataConsistency": {
@@ -1197,10 +1207,14 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/authentication.hex",
         "tests/mongodb/authentication_cases.py",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "authorization enforcement, multiple identities and ordering of role and privilege sets",
+        "additional privilege checks, multiple identities and ordering of role and privilege sets",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
         "TLS, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
       ]
@@ -1643,7 +1657,11 @@
         "tests/mongodb/smoke.py",
         "tests/mongodb/builtin_roles.py",
         "crates/mako-mongodb/src/authorization/actions.txt",
-        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
@@ -1680,7 +1698,13 @@
         "crates/mako-mongodb/tests/fixtures/user_commands.hex",
         "tests/mongodb/user_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/authorization/management.rs",
+        "crates/mako-mongodb/src/authorization/access_tests.rs"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -1690,7 +1714,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/currentop/",
       "gaps": [
-        "authentication, authorization and multi-user visibility",
+        "broader authorization and multi-user visibility checks",
         "distributed operation IDs and cancellation, replicated transactions and background/idle-transaction reporting",
         "remaining execution phases, lock/admission/yield diagnostics and complete wire/option/error-order audit",
         "operation snapshot memory bounds, cancellation latency and full concurrency/lifecycle audit"
@@ -1710,7 +1734,11 @@
         "tests/mongodb/operation_driver.mjs",
         "tests/mongodb/operation_observations_provenance.json",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ]
     },
     "dataSize": {
@@ -2351,10 +2379,14 @@
         "crates/mako-mongodb/src/session_maintenance_tests.rs",
         "tests/mongodb/session_negotiation_cases.py",
         "tests/mongodb/session_driver.mjs",
-        "tests/mongodb/session_negotiation_observations_provenance.json"
+        "tests/mongodb/session_negotiation_observations_provenance.json",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "authenticated user binding, distributed session handling and complete command/option/validation audit",
+        "complete authenticated user binding, distributed session handling and complete command/option/validation audit",
         "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
         "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
@@ -3162,11 +3194,15 @@
         "crates/mako-mongodb/src/connection_diagnostic.rs",
         "crates/mako-mongodb/tests/fixtures/get_cmd_line_opts.tsv",
         "tests/mongodb/startup_options_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "The server reports its actual Mako command line, including --bind, and parsed values for the supported flags. Embedded engines report empty settings.",
-        "Configuration files, additional server switches, authentication and privilege checks remain unsupported. Future sensitive flags require redaction.",
+        "Configuration files, additional server switches, and complete access-control checks remain open. Future sensitive flags require redaction.",
         "Generic option validation, raw protocol errors, session effects and the full resource audit remain incomplete."
       ]
     },
@@ -3534,10 +3570,14 @@
         "crates/mako-mongodb/src/document.rs",
         "crates/mako-mongodb/tests/fixtures/kill_all_sessions.tsv",
         "tests/mongodb/kill_all_sessions_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "User matching uses the session identity stored by the local server. Authentication, user binding, tenancy and privilege checks remain pending.",
+        "User matching uses the session identity stored by the local server. Tenancy and a complete audit of user binding and privilege checks remain pending.",
         "Distributed interruption, transaction cleanup, races with storage waits, full raw BSON error ordering, cancellation and resource limits need more work."
       ]
     },
@@ -3551,7 +3591,11 @@
         "crates/mako-mongodb/src/document.rs",
         "crates/mako-mongodb/tests/fixtures/kill_all_sessions.tsv",
         "tests/mongodb/kill_all_sessions_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Local matching supports uid and lsid selectors. Impersonation metadata, authenticated sessions, tenancy and privilege enforcement remain pending.",
@@ -3576,7 +3620,11 @@
         "tests/mongodb/session_option_cases.py",
         "tests/mongodb/session_metadata_observations_provenance.json",
         "tests/mongodb/session_interrupt_cases.py",
-        "tests/mongodb/session_kill_observations_provenance.json"
+        "tests/mongodb/session_kill_observations_provenance.json",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ]
     },
     "killOp": {
@@ -3625,10 +3673,14 @@
         "crates/mako-mongodb/src/session_maintenance_tests.rs",
         "tests/mongodb/session_negotiation_cases.py",
         "tests/mongodb/session_driver.mjs",
-        "tests/mongodb/session_negotiation_observations_provenance.json"
+        "tests/mongodb/session_negotiation_observations_provenance.json",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "authenticated identity binding, distributed kills and complete validation audit",
+        "complete authenticated identity binding and distributed kills and complete validation audit",
         "complete cancellation coverage, blocking I/O and resource/concurrency audit"
       ]
     },
@@ -3638,7 +3690,7 @@
       "gaps": [
         "remaining query operators and filter validation",
         "remaining view options and time series metadata",
-        "privilege filtering when authentication is enabled",
+        "full coverage of metadata filters and catalog changes during authenticated cursor continuation",
         "remaining command options"
       ],
       "evidence": [
@@ -3688,7 +3740,11 @@
         "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
         "crates/mako-mongodb/src/storage/capped.rs",
         "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
-        "tests/mongodb/capped_collections_cases.py"
+        "tests/mongodb/capped_collections_cases.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ]
     },
     "listCommands": {
@@ -3713,7 +3769,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/listdatabases/",
       "gaps": [
-        "authentication and privilege-filtered authorizedDatabases, sessions, replica-set and sharded database discovery",
+        "privilege filtering across system catalogs, sessions, replica-set and sharded database discovery",
         "remaining generic and internal read-concern/read-preference fields, raw BSON string diagnostics and complete validation-order audit",
         "exact oversized-reply diagnostics, interruptible locking and complete resource/concurrency audit",
         "server-owned admin/config/local metadata databases and specialized collection visibility",
@@ -3746,7 +3802,11 @@
         "tests/mongodb/schema_duplicate_context_provenance.json",
         "crates/mako-mongodb/src/wire_schema.rs",
         "crates/mako-mongodb/src/collection_schema.rs",
-        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex"
+        "crates/mako-mongodb/tests/fixtures/schema_duplicate_context_frames.hex",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ]
     },
     "listIndexes": {
@@ -3907,7 +3967,11 @@
         "crates/mako-mongodb/tests/fixtures/authentication.hex",
         "tests/mongodb/authentication_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Session and cursor cleanup, multi-database transitions, privilege enforcement and transaction interactions need further coverage."
@@ -4200,10 +4264,14 @@
         "tests/mongodb/session_driver.mjs",
         "tests/mongodb/session_negotiation_observations_provenance.json",
         "tests/mongodb/index_information_repair_provenance.json",
-        "crates/mako-mongodb/src/catalog.rs"
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "authenticated user binding, distributed session handling and complete command/option/validation audit",
+        "complete authenticated user binding, distributed session handling and complete command/option/validation audit",
         "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
         "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
@@ -4540,7 +4608,11 @@
         "tests/mongodb/smoke.py",
         "tests/mongodb/builtin_roles.py",
         "crates/mako-mongodb/src/authorization/actions.txt",
-        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Multi-role ordering, resource and restriction inheritance, fragments, action sets, authorization and option/error precedence are partial."
@@ -4580,11 +4652,15 @@
         "crates/mako-mongodb/tests/fixtures/authentication.hex",
         "tests/mongodb/authentication_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Additional mechanisms, TLS client certificates, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
-        "A 64 KiB limit applies to SCRAM payloads. The endpoint still allows anonymous access."
+        "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default."
       ]
     },
     "saslStart": {
@@ -4603,11 +4679,15 @@
         "crates/mako-mongodb/tests/fixtures/authentication.hex",
         "tests/mongodb/authentication_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Additional mechanisms, TLS client certificates, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
-        "A 64 KiB limit applies to SCRAM payloads. The endpoint still allows anonymous access."
+        "A 64 KiB limit applies to SCRAM payloads. Anonymous access remains enabled by default."
       ]
     },
     "serverStatus": {
@@ -4854,10 +4934,14 @@
         "crates/mako-mongodb/src/session_maintenance_tests.rs",
         "tests/mongodb/session_negotiation_cases.py",
         "tests/mongodb/session_driver.mjs",
-        "tests/mongodb/session_negotiation_observations_provenance.json"
+        "tests/mongodb/session_negotiation_observations_provenance.json",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
-        "authenticated user binding, distributed session handling and complete command/option/validation audit",
+        "complete authenticated user binding, distributed session handling and complete command/option/validation audit",
         "complete cancellation coverage, retryable writes, causal consistency and transactions",
         "complete cache capacity, concurrent flush/cursor, TTL-index repair and storage-failure resource audit",
         "session negotiation, immediate initial refresh and concurrent persistence are implemented locally; complete startup-parameter, yield/DDL/failure and resource audits remain open"
@@ -5304,7 +5388,11 @@
         "crates/mako-mongodb/tests/fixtures/user_commands.hex",
         "tests/mongodb/user_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -5333,7 +5421,11 @@
         "crates/mako-mongodb/tests/fixtures/user_commands.hex",
         "tests/mongodb/user_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ],
       "gaps": [
         "Complex inherited privilege and authentication restriction reporting, projected field ordering, filtering, advanced name forms, access control and distributed behavior need additional work."
@@ -5505,7 +5597,11 @@
         "crates/mako-mongodb/src/explain_work.rs",
         "crates/mako-mongodb/src/merge_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/merge_explain.hex",
-        "tests/mongodb/merge_explain_provenance.json"
+        "tests/mongodb/merge_explain_provenance.json",
+        "crates/mako-mongodb/src/authorization/access.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/authorization_driver.mjs"
       ]
     }
   },
@@ -9597,6 +9693,8 @@
     "OP_QUERY initial handshake": "partial",
     "compression": "partial",
     "TLS": "pending",
+    "authentication": "partial",
+    "authorization": "partial",
     "connection_lifetime": "partial",
     "logical_session_metadata": "partial",
     "logical_session_lifecycle": "partial"
