@@ -327,8 +327,13 @@ The [transaction state checks](../testing/turso-sql/catalog-transaction-state.md
 cover `sqlite3_txn_state` on the model and both engines, including TEMP,
 attachments, retained readers, writer reservations and rollback. The
 [C inventory](../testing/turso-sql/c-api-symbols.md) counts 161 of 278
-reference functions. Next, change replica membership during an active
-indexed SQL transaction and check the remaining voters after a restart.
+reference functions.
+
+[Replica membership during an indexed scan](../testing/turso-sql/replication.md#removing-a-voter-during-an-indexed-scan)
+now covers follower removal, commit and rollback, and cold restart of the
+remaining voters. Both engines passed all 10 replication and 16 distributed
+tests. Next, check the outstanding SQL corpus differences with the shared
+KV model and qualify the reduced cases on both engines.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
@@ -2379,8 +2384,10 @@ row and finish the original move. Losing the remote index owner during
 a scan fails before end of data. Reader and writer interruption across
 owners preserve SQLite transaction semantics in the tested cases.
 Both engines recover transactions spanning main and attached catalogs on
-separate owners. Combined recovery qualification and administration
-during active transactions remain open.
+separate owners. Removing a Raft follower during an indexed scan now
+passes for commit and rollback, including restart of both remaining
+voters. Learner promotion, multi-owner administration and full release
+qualification remain open.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -2850,7 +2857,7 @@ and phase 5's recovery exit checks.
 | 2 Shared transaction contract | In progress | Remaining statement/cursor lifecycle, cancellation and application API mapping |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | In progress | Shard and replica administration during active SQL and combined recovery qualification |
+| 5 Distributed recovery | In progress | Learner promotion, multi-owner administration and release qualification |
 | 6 Compatibility | In progress | Full Mako corpus, unsupported fixture forms and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 

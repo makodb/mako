@@ -4,7 +4,7 @@ use mako_sql::{Connection, Database};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
-    net::TcpListener,
+    net::{TcpListener, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -167,6 +167,16 @@ fn replicated_sql_child() {
                     Err(e) => json!({"ok":false,"error":e.to_string()}),
                 }
             }
+            "remove" => {
+                let id = u16::try_from(request["id"].as_u64().unwrap()).unwrap();
+                let result = backend.change_membership(
+                    request["term"].as_u64().unwrap(),
+                    request["index"].as_u64().unwrap(),
+                    mako_kv::MembershipChange::Remove(id),
+                    Duration::from_secs(5),
+                );
+                json!({"ok":result.is_ok(),"error":result.err().map(|e|e.to_string())})
+            }
             "status" | "authority" => {
                 let result = if command == "status" {
                     backend.replica_status()
@@ -180,7 +190,8 @@ fn replicated_sql_child() {
                 match result {
                     Ok(s) => {
                         json!({"ok":true,"healthy":s.healthy,"serving":s.serving,"leader":s.leader_id,
-                        "term":s.term,"commit":s.committed_index,"applied":s.applied_index})
+                        "term":s.term,"commit":s.committed_index,"applied":s.applied_index,
+                        "membership":s.membership_index,"voters":s.voters,"removed":s.removed})
                     }
                     Err(e) => json!({"ok":false,"error":e.to_string()}),
                 }
@@ -222,11 +233,15 @@ fn replicated_sql_child() {
                         .map(|()| Vec::new()),
                 )
             }
-            "query" => {
+            "query" | "drain" => {
                 let conn = connection.as_ref().unwrap();
                 let mut rows = Vec::new();
                 let result = (|| {
-                    let mut s = conn.prepare(request["sql"].as_str().unwrap())?;
+                    let mut s = if command == "drain" {
+                        held.take().expect("suspended query")
+                    } else {
+                        conn.prepare(request["sql"].as_str().unwrap())?
+                    };
                     s.run_with_row_callback(|row| {
                         rows.push(values(row));
                         Ok(())
@@ -391,6 +406,7 @@ struct Replicas {
     apps: Vec<Option<Application>>,
     root: PathBuf,
     ports: Vec<u16>,
+    _port_guards: Vec<UdpSocket>,
 }
 impl Replicas {
     fn new() -> Self {
@@ -412,11 +428,17 @@ impl Replicas {
             .map(|value| value.parse().expect("ephemeral port number"))
             .collect();
         assert!(ephemeral.len() == 2 && ephemeral[0] <= ephemeral[1]);
-        let sockets: Vec<_> = (41000..64000)
+        // Keep the same UDP reservations as the distributed fixture while
+        // TCP listeners are down during bootstrap, removal and restart.
+        let (guards, sockets): (Vec<_>, Vec<_>) = (41000..64000)
             .filter(|port| !(ephemeral[0]..=ephemeral[1]).contains(port))
-            .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+            .filter_map(|port| {
+                let guard = UdpSocket::bind(("127.0.0.1", port)).ok()?;
+                let socket = TcpListener::bind(("127.0.0.1", port)).ok()?;
+                Some((guard, socket))
+            })
             .take(6)
-            .collect();
+            .unzip();
         assert_eq!(sockets.len(), 6, "six free non-ephemeral replica ports");
         let ports: Vec<_> = sockets
             .iter()
@@ -432,6 +454,7 @@ impl Replicas {
             apps: vec![None, None, None],
             root,
             ports,
+            _port_guards: guards,
         };
         for i in 0..3 {
             fixture.apps[i] = Some(Application::start(
@@ -461,7 +484,8 @@ impl Replicas {
 impl Drop for Replicas {
     fn drop(&mut self) {
         self.apps.clear();
-        if std::thread::panicking() {
+        if std::thread::panicking() || std::env::var_os("MAKO_SQL_KEEP_REPLICA_FIXTURES").is_some()
+        {
             eprintln!("preserving SQL replica history at {}", self.root.display());
         } else {
             std::fs::remove_dir_all(&self.root).unwrap();
@@ -482,6 +506,122 @@ fn rows(app: &mut Application, sql: &str, expected: Value) {
         expected,
         "{sql}"
     );
+}
+
+fn membership_during_sql(commit: bool) {
+    let mut f = Replicas::new();
+    let first = f.seed();
+    let retired = (first + 1) % 3;
+    let peer = (first + 2) % 3;
+    let removed = retired + 1;
+    let app = f.apps[first].as_mut().unwrap();
+    let before = ok(app, json!({"command":"authority"}));
+    assert_eq!(before["voters"].as_array().unwrap().len(), 3);
+    execute(
+        app,
+        "BEGIN; INSERT INTO t VALUES(2,'active'); CREATE TABLE marker(n); INSERT INTO marker VALUES(7)",
+    );
+    let scan = "SELECT id,v FROM t INDEXED BY unique_v ORDER BY v";
+    let prefix = ok(app, json!({"command":"hold","sql":scan}));
+    assert_eq!(prefix["rows"], json!([[2, "active"]]));
+    assert_eq!(prefix["auto"], false);
+
+    // Use the original term and configuration once. Even an uncertain reply
+    // requires checking the applied membership before disconnecting a voter.
+    let reply = app.request(json!({"command":"remove","id":removed,
+        "term":before["term"],"index":before["membership"]}));
+    let deadline = Instant::now() + TIMEOUT;
+    let membership = loop {
+        let status = ok(app, json!({"command":"status"}));
+        assert_eq!(status["term"], before["term"], "{status}");
+        if status["removed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(removed))
+        {
+            let index = status["membership"].as_u64().unwrap();
+            assert!(index > before["membership"].as_u64().unwrap());
+            assert!(status["applied"].as_u64().unwrap() >= index);
+            assert_eq!(status["voters"].as_array().unwrap().len(), 2);
+            break index;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "membership change {reply}: {status}"
+        );
+        thread::sleep(Duration::from_millis(40));
+    };
+    drop(f.apps[retired].take());
+    let app = f.apps[first].as_mut().unwrap();
+    let suffix = ok(app, json!({"command":"drain"}));
+    assert_eq!(suffix["rows"], json!([[1, "seed"]]));
+    assert_eq!(suffix["auto"], false);
+    let result = execute(app, if commit { "COMMIT" } else { "ROLLBACK" });
+    assert_eq!(result["auto"], true);
+    let durable = ok(app, json!({"command":"authority"}))["commit"]
+        .as_u64()
+        .unwrap();
+    assert!(durable >= membership);
+
+    // Restart only the two survivors using their original endpoint directory.
+    // The durable voter set must take precedence over bootstrap configuration.
+    for i in [first, peer] {
+        drop(f.apps[i].take());
+    }
+    for i in [first, peer] {
+        f.apps[i] = Some(Application::start(&f.root, i + 1, &f.ports, false));
+    }
+    let next = leader(&mut f.apps);
+    for i in [first, peer] {
+        let app = f.apps[i].as_mut().unwrap();
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let status = ok(app, json!({"command":"status"}));
+            if status["applied"].as_u64().unwrap() >= durable {
+                assert_eq!(status["membership"], membership);
+                assert_eq!(status["removed"], json!([removed]));
+                let mut voters = status["voters"].as_array().unwrap().clone();
+                voters.sort_by_key(|v| v.as_u64().unwrap());
+                assert_eq!(
+                    voters,
+                    vec![json!(first.min(peer) + 1), json!(first.max(peer) + 1)]
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "restart catch-up: {status}");
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+    let app = f.apps[next].as_mut().unwrap();
+    ok(app, json!({"command":"connect"}));
+    if commit {
+        rows(app, scan, json!([[2, "active"], [1, "seed"]]));
+        rows(app, "SELECT n FROM marker", json!([[7]]));
+    } else {
+        rows(app, scan, json!([[1, "seed"]]));
+        rows(
+            app,
+            "SELECT count(*) FROM sqlite_schema WHERE name='marker'",
+            json!([[0]]),
+        );
+    }
+    rows(app, "PRAGMA integrity_check", json!([["ok"]]));
+    execute(app, "INSERT INTO t VALUES(3,'later')");
+    rows(
+        app,
+        "SELECT id FROM t INDEXED BY unique_v WHERE v='later'",
+        json!([[3]]),
+    );
+}
+
+#[test]
+fn sql_membership_change_during_scan_survives_commit_and_restart() {
+    membership_during_sql(true);
+}
+
+#[test]
+fn sql_membership_change_during_scan_survives_rollback_and_restart() {
+    membership_during_sql(false);
 }
 
 #[test]

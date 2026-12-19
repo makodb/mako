@@ -57,3 +57,54 @@ repeated for these test-only changes. Multi-owner SQL transactions and range
 migration are next. Prepared crash points, active cursor partitions,
 distributed cancellation, complete compatibility and sanitizer qualification
 remain open.
+
+## Removing a voter during an indexed scan
+
+Two new histories use the public shared KV membership operation with a
+three-voter Raft group. Both begin an explicit SQL transaction, insert an
+indexed row and create and populate a table. An ordered scan over the
+unique index returns the new row. While the cursor is suspended, the
+leader requests removal of a follower using the original term and
+membership index. The fixture checks the applied membership before
+stopping that follower. The original cursor must return exactly the
+remaining row with the transaction still active.
+
+One history commits and the other rolls back. The fixture kills both
+survivors and starts them from their durable directories with the original
+three-peer configuration. Each must recover the same two voters and
+removed replica, and reach the saved commit index. The new leader checks
+the index and marker table against the SQL outcome, runs integrity checks
+and accepts a later indexed write. The membership change survives both
+SQL outcomes.
+
+The first concurrent Masstree run failed to bind port 61002 during startup.
+The concurrent RocksDB histories passed. The revised replica fixture keeps
+a UDP socket on each selected port while the TCP listeners restart, using
+the convention of the distributed tests. This coordinates cooperating
+fixtures. Other applications can still bind TCP independently. The
+concurrent rerun used 61000–61005 and 61006–61011, outside the system
+ephemeral range. Both histories passed on each engine.
+
+The [evidence manifest](replica-membership-logs.sha256) covers the initial
+failure, focused histories, both full runs, binaries and strict Clippy.
+Set `MAKO_SQL_KEEP_REPLICA_FIXTURES=1` to keep successful replica directories
+and command logs. Run the following inside the development container with
+the native link environment, once per value of `MAKO_KV_HISTORY_ENGINE`
+(`rocksdb` and `masstree`).
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+    --package mako-sql --features test-hooks,masstree-engine \
+    --test replication --test distributed
+```
+
+| Target | SQL histories per engine | Child process entry tests per engine |
+| --- | ---: | ---: |
+| Replication | 9 | 1 |
+| Distributed | 15 | 1 |
+
+All 26 tests per engine passed in fresh processes. The combined run
+covers earlier leader loss, catalog recovery, migration and participant
+faults. This checkpoint exercises removal of a follower in a single
+replicated shard. Learner promotion during active SQL and administration
+of multiple replicated owners remain open.
