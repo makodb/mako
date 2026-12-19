@@ -6,8 +6,10 @@ use bson::Uuid;
 #[derive(Clone)]
 struct Build {
     collection: [u8; 12],
+    collection_uuid: Uuid,
     uuid: Uuid,
     indexes: Vec<[u8; 12]>,
+    joined: bool,
 }
 
 struct Started {
@@ -22,7 +24,9 @@ fn aborted() -> Error {
 fn group(metadata: &Collection, uuid: Uuid) -> Build {
     Build {
         collection: metadata.id,
+        collection_uuid: metadata.uuid,
         uuid,
+        joined: false,
         indexes: metadata
             .indexes
             .iter()
@@ -108,8 +112,20 @@ impl Store {
         mut started: Started,
         count: usize,
     ) -> Result<Document> {
-        for build in started.builds {
-            let after = self.finish_index_build(worker, database, collection, &build)?;
+        let mut builds = started.builds.into_iter();
+        while let Some(build) = builds.next() {
+            let after = match self.finish_index_build(worker, database, collection, &build) {
+                Ok(after) => after,
+                Err(error) => {
+                    // A command joining an older build can also have started
+                    // its own group atomically. Retire any unvisited group it
+                    // owns if the earlier build fails.
+                    for pending in builds.filter(|group| !group.joined) {
+                        self.retire_build(worker, database, collection, &pending)?;
+                    }
+                    return Err(error);
+                }
+            };
             let before = started.response.get_i32("numIndexesBefore").unwrap() as usize;
             started.response.insert("numIndexesAfter", after as i32);
             started.response.remove("note");
@@ -120,6 +136,20 @@ impl Store {
             }
         }
         Ok(started.response)
+    }
+
+    fn retire_build(
+        &self,
+        worker: &mut Worker,
+        database: &str,
+        collection: &str,
+        build: &Build,
+    ) -> Result<()> {
+        crate::session_cache::index_cleanup(|| {
+            self.transaction(worker, |tx| {
+                tx.abort_index_build(database, collection, build)
+            })
+        })
     }
 
     fn finish_index_build(
@@ -146,9 +176,16 @@ impl Store {
                 Ok(Some(count)) => return Ok(count),
                 Ok(None) => std::thread::yield_now(),
                 Err(error) => {
-                    self.transaction(worker, |tx| {
-                        tx.abort_index_build(database, collection, build)
-                    })?;
+                    if build.joined && matches!(error.code, 50 | 237 | 11600 | 11601) {
+                        return Err(error);
+                    }
+                    self.retire_build(worker, database, collection, build)?;
+                    if error.code == 50 {
+                        return Err(error.with_context(&format!(
+                            "Index build failed: {}: Collection {database}.{collection} ( {} )",
+                            build.uuid, build.collection_uuid
+                        )));
+                    }
                     return Err(error);
                 }
             }
@@ -413,7 +450,10 @@ impl DocumentTransaction<'_> {
         };
         let mut builds: Vec<_> = joining
             .into_iter()
-            .map(|uuid| group(&metadata, uuid))
+            .map(|uuid| Build {
+                joined: true,
+                ..group(&metadata, uuid)
+            })
             .collect();
         if existing.len() > before {
             let uuid = Uuid::new();
@@ -660,6 +700,100 @@ mod tests {
             },
         )?;
         Ok(rows)
+    }
+
+    #[test]
+    fn interrupted_builds_retire_only_owned_groups_and_stay_gone_after_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        for id in 0..9 {
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.insert("build", "rows", &doc! {"_id":id,"a":id,"b":id})
+                })
+                .unwrap();
+        }
+        let indexes = specs(vec![
+            doc! {"key":{"a":1},"name":"a"},
+            doc! {"key":{"b":1},"name":"b"},
+        ]);
+        let first = store
+            .transaction(&mut worker, |tx| {
+                tx.start_indexes("build", "rows", &indexes[..1])
+            })
+            .unwrap();
+        let build = &first.builds[0];
+        assert!(!store
+            .transaction(&mut worker, |tx| tx
+                .build_secondary_batch("build", "rows", build))
+            .unwrap());
+        let joined = store
+            .transaction(&mut worker, |tx| {
+                tx.start_indexes("build", "rows", &indexes)
+            })
+            .unwrap();
+        assert_eq!(joined.builds.len(), 2);
+        let command = doc! {"createIndexes":"rows","$db":"build"};
+        {
+            let _operation = crate::operation::Scope::ensure(&command, 1).unwrap();
+            let token = crate::operation::current_token().unwrap();
+            crate::session_cache::mark_interrupted(&token, 11601);
+            let error = store
+                .finish_started_indexes(&mut worker, "build", "rows", joined, 2)
+                .unwrap_err();
+            assert_eq!(error.code, 11601);
+            assert_eq!(
+                crate::session_cache::check_interrupt().unwrap_err().code,
+                11601
+            );
+        }
+        let remaining = store
+            .transaction(&mut worker, |tx| tx.metadata("build", "rows", false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(remaining.indexes.len(), 1);
+        assert_eq!(
+            remaining.indexes[0].build.as_ref().unwrap().uuid,
+            build.uuid
+        );
+        {
+            let _operation = crate::operation::Scope::ensure(&command, 1).unwrap();
+            crate::operation::set_deadline(Some(std::time::Instant::now()));
+            let error = store
+                .finish_index_build(&mut worker, "build", "rows", build)
+                .unwrap_err();
+            assert_eq!(error.code, 50);
+            assert_eq!(error.message,format!("Index build failed: {}: Collection build.rows ( {} ) :: caused by :: operation exceeded time limit",build.uuid,remaining.uuid).as_bytes());
+            assert_eq!(
+                crate::session_cache::check_interrupt().unwrap_err().code,
+                50
+            );
+        }
+        drop(worker);
+        drop(store);
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert!(tx
+                    .metadata("build", "rows", false)?
+                    .unwrap()
+                    .indexes
+                    .is_empty());
+                Ok(())
+            })
+            .unwrap();
+        store
+            .create_indexes(&mut worker, "build", "rows", &indexes)
+            .unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(rows(tx, "a")?.len(), 9);
+                assert_eq!(rows(tx, "b")?.len(), 9);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

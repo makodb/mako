@@ -149,7 +149,13 @@ impl<'a> Rename<'a> {
             field(
                 "renameCollection",
                 key,
-                &["renameCollection", "to", "dropTarget", "writeConcern"],
+                &[
+                    "renameCollection",
+                    "to",
+                    "dropTarget",
+                    "writeConcern",
+                    "maxTimeMS",
+                ],
             )?;
             match key.as_str() {
                 Some("to") => match value {
@@ -184,6 +190,7 @@ impl<'a> Rename<'a> {
                 ))
             }
         };
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::write_concern::parse(command)?;
         let source = namespace_parts(source);
         let target = namespace_parts(target);

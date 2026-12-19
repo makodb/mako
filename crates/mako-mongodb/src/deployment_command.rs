@@ -174,7 +174,7 @@ fn defaults(name: &str, fields: &Fields<'_>) -> Result<()> {
     Ok(())
 }
 
-fn legacy_name(value: &[u8]) -> Result<()> {
+pub(crate) fn legacy_name(value: &[u8]) -> Result<()> {
     if value.contains(&0) {
         return Err(Error::new(
             73,

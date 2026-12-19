@@ -67,6 +67,11 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         catalog.insert("whatsmyuri", doc! {"help": "{whatsmyuri:1}", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("setIndexCommitQuorum", doc! {"help":crate::commit_quorum::HELP,"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         catalog.insert("reIndex", doc! {"help":crate::storage::reindex::HELP,"requiresAuth":true,"secondaryOk":true,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
+        catalog.insert("autoCompact", doc! {"help":crate::storage::compaction::AUTO_HELP,"requiresAuth":true,"secondaryOk":true,"adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
+        catalog.insert("compact", doc! {"help":crate::storage::compaction::COMPACT_HELP,"requiresAuth":true,"secondaryOk":true,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
+        for (name,help) in crate::storage::backup::COMMANDS {
+            catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":true,"adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
+        }
         for entry in crate::deployment_command::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }

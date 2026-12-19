@@ -572,6 +572,18 @@ impl Engine {
         })
     }
 
+    pub(crate) fn stop_backups(&self) {
+        self.store.stop_backups()
+    }
+
+    pub(crate) fn reset_backups(&self) {
+        self.store.reset_backups()
+    }
+
+    pub(crate) fn maintain_compaction(&self, shutdown: &AtomicBool) -> Result<()> {
+        self.store.maintain_compaction(shutdown)
+    }
+
     pub(crate) fn maintain(&self, shutdown: &AtomicBool) -> Result<()> {
         let mut worker = self.store.attach_worker()?;
         let mut next_expiration = Instant::now() + crate::storage::ttl::INTERVAL;
@@ -730,6 +742,30 @@ impl Context {
             return crate::search_index::execute(command, raw, has_document_sequences, name)
                 .unwrap_or_else(|error| error.response());
         }
+        if let Some((_, help)) = crate::storage::backup::COMMANDS
+            .iter()
+            .find(|(n, _)| *n == name)
+        {
+            return self
+                .engine
+                .store
+                .backup_command(name, help, command, raw, has_document_sequences)
+                .unwrap_or_else(|error| error.response());
+        }
+        if name == "compact" {
+            return self
+                .engine
+                .store
+                .compact(&mut self.worker, command, raw, has_document_sequences)
+                .unwrap_or_else(|error| error.response());
+        }
+        if name == "autoCompact" {
+            return self
+                .engine
+                .store
+                .auto_compact(command, raw)
+                .unwrap_or_else(|error| error.response());
+        }
         if name == "reIndex" {
             return self
                 .engine
@@ -754,6 +790,7 @@ impl Context {
                 name,
                 self.engine.parameters.sessions.enable_test_commands,
             )
+            .and_then(|reply| self.engine.store.describe_backup(reply))
             .unwrap_or_else(|error| error.response());
         }
         if crate::connection_diagnostic::handles(name) {
@@ -1205,9 +1242,14 @@ impl Context {
     }
 
     fn drop_database(&mut self, command: &Document) -> Result<Document> {
-        crate::ddl_request::fields(command, "dropDatabase", &["dropDatabase", "writeConcern"])?;
+        crate::ddl_request::fields(
+            command,
+            "dropDatabase",
+            &["dropDatabase", "writeConcern", "maxTimeMS"],
+        )?;
         crate::ddl_request::drop_database_type(command)?;
         crate::session::validate(command)?;
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::write_concern::parse(command)?;
         drop_database_parameter(command.get("dropDatabase"))?;
         let database = string(command, "$db")?;
@@ -1232,7 +1274,8 @@ impl Context {
         )?;
         let collection = crate::ddl_request::collection(command, "drop")?;
         crate::session::validate(command)?;
-        for key in ["readConcern", "maxTimeMS", "help"] {
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
+        for key in ["readConcern", "help"] {
             if command.contains_key(key) {
                 return Err(Error::unsupported(format!(
                     "drop option {key} is not implemented"
@@ -1407,6 +1450,9 @@ impl Context {
                 }) {
                     Ok(_) => inserted += 1,
                     Err(error) => {
+                        if matches!(error.code, 50 | 11600) {
+                            return Err(error);
+                        }
                         if error.code == 11601 {
                             return Err(Error::new(
                                 11601,
@@ -1437,6 +1483,8 @@ impl Context {
 
     fn find_modify(&mut self, command: &Document) -> Result<Document> {
         let request = crate::find_modify::Request::parse(command)?;
+        crate::operation::set_deadline(request.deadline);
+        self.engine.store.await_write_access()?;
         if request.upsert {
             self.engine.store.transaction(&mut self.worker, |tx| {
                 tx.create_collection(request.database, request.collection)
@@ -1460,6 +1508,7 @@ impl Context {
             acknowledged,
             ..
         } = write_request::Request::parse(command, "update")?;
+        self.engine.store.await_write_access()?;
         let mut count = 0;
         let mut modified = 0i64;
         // The reference reports malformed stage names/shapes as command errors
@@ -1563,6 +1612,9 @@ impl Context {
                     }
                 }
                 Err(error) => {
+                    if matches!(error.code, 50 | 11600) {
+                        return Err(error);
+                    }
                     if error.code == 11601 {
                         return Err(Error::new(
                             11601,
@@ -1597,6 +1649,7 @@ impl Context {
             acknowledged,
             ..
         } = write_request::Request::parse(command, "delete")?;
+        self.engine.store.await_write_access()?;
         let context = self
             .engine
             .store
@@ -1656,6 +1709,9 @@ impl Context {
             match operation {
                 Ok(count) => removed += count,
                 Err(error) => {
+                    if matches!(error.code, 50 | 11600) {
+                        return Err(error);
+                    }
                     if error.code == 11601 {
                         return Err(Error::new(
                             11601,

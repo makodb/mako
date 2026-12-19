@@ -8,7 +8,7 @@ use crate::{
 };
 use bson::DateTime;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     marker::PhantomData,
     rc::Rc,
@@ -292,7 +292,26 @@ pub(crate) fn current_token() -> Result<Arc<AtomicI32>> {
         .ok_or_else(|| Error::new(1, "InternalError", "missing command scope"))
 }
 
+thread_local! { static CLEANING_UP: Cell<bool> = const {Cell::new(false)}; }
+
+/// A cancelled index build still owns durable catalog entries. Let only the
+/// transaction retiring those entries complete, preserving the original
+/// cancellation token and deadline for the rest of the command.
+pub(crate) fn index_cleanup<T>(cleanup: impl FnOnce() -> Result<T>) -> Result<T> {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CLEANING_UP.set(self.0);
+        }
+    }
+    let _restore = Restore(CLEANING_UP.replace(true));
+    cleanup()
+}
+
 pub(crate) fn check_interrupt() -> Result<()> {
+    if CLEANING_UP.get() {
+        return Ok(());
+    }
     crate::operation::checked_interrupt()?;
     let code = CURRENT.with(|slot| {
         slot.borrow().as_ref().map_or_else(

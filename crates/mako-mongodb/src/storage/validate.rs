@@ -239,6 +239,7 @@ impl Store {
             );
         };
         crate::operation::set_deadline(request.deadline);
+        self.await_write_access()?;
         if let Some(reply) =
             self.read_transaction(worker, |tx| tx.validate_collection(&request, false))?
         {

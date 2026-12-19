@@ -53,6 +53,8 @@ const DEPLOYMENT_WIRE: &str = include_str!("../tests/fixtures/deployment_wire.he
 const SHARDING_COMMANDS: &str = include_str!("../tests/fixtures/sharding_commands.hex");
 const COMMIT_QUORUM: &str = include_str!("../tests/fixtures/commit_quorum.hex");
 const REINDEX: &str = include_str!("../tests/fixtures/reindex.hex");
+const COMPACTION: &str = include_str!("../tests/fixtures/compaction.hex");
+const BACKUP_COMMANDS: &str = include_str!("../tests/fixtures/backup_commands.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -454,6 +456,32 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn backup_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), BACKUP_COMMANDS, 559));
+}
+
+#[test]
+fn backup_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), BACKUP_COMMANDS, 559);
+    });
+}
+
+#[test]
+fn compaction_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COMPACTION, 981));
+}
+
+#[test]
+fn compaction_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), COMPACTION, 981);
     });
 }
 

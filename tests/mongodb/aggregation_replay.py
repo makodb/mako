@@ -50,13 +50,14 @@ def capture_pipeline(address, client, database, setup, cases):
     return records
 
 
-def capture_commands(address, client, database, cases, normalize=None):
+def capture_commands(address, client, database, cases, normalize=None, *, send=None):
     """Record complete non-cursor replies and the changes that precede each request."""
     records = []
     with client(address) as connection:
         def execute(request):
             db = connection[request["$db"]]
-            return db.command({k: v for k, v in request.items() if k != "$db"})
+            body = {k: v for k, v in request.items() if k != "$db"}
+            return send(db, body) if send else db.command(body)
 
         for name, changes, command in cases:
             setup = []

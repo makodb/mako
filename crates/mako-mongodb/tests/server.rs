@@ -149,3 +149,98 @@ fn idle_connections_survive_io_timeouts_but_partial_frames_expire() {
     assert_eq!(established.read(&mut [0; 1]).unwrap(), 0);
     assert_eq!(fresh.read(&mut [0; 1]).unwrap(), 0);
 }
+
+fn send_command(socket: &mut TcpStream, command: Document) {
+    let body = bson::to_vec(&command).unwrap();
+    let mut frame = Vec::new();
+    for word in [(21 + body.len()) as i32, 92, 0, wire::OP_MSG, 0] {
+        frame.extend(word.to_le_bytes());
+    }
+    frame.push(0);
+    frame.extend(body);
+    socket.write_all(&frame).unwrap();
+}
+
+fn receive_command(socket: &mut TcpStream) -> Document {
+    let mut header = [0; 16];
+    socket.read_exact(&mut header).unwrap();
+    let len = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+    assert!((21..=48_000_000).contains(&len));
+    assert_eq!(i32::from_le_bytes(header[8..12].try_into().unwrap()), 92);
+    let mut body = vec![0; len - 16];
+    socket.read_exact(&mut body).unwrap();
+    Document::from_reader(&mut &body[5..]).unwrap()
+}
+
+#[test]
+fn shutdown_interrupts_backup_waiters_and_releases_retained_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let engine = Engine::new(Store::open(directory.path()).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&shutdown);
+    let config = server::Config {
+        engine: Some(Arc::clone(&engine)),
+        ..Default::default()
+    };
+    let listener = std::thread::spawn(move || server::serve(listener, config, stop).unwrap());
+    let mut control = TcpStream::connect(address).unwrap();
+    control
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    send_command(
+        &mut control,
+        doc! {"insert":"c","documents":[{"_id":1}],"$db":"db"},
+    );
+    assert_eq!(receive_command(&mut control).get_i32("n"), Ok(1));
+    for depth in 1..=2 {
+        send_command(&mut control, doc! {"fsync":1,"lock":true,"$db":"admin"});
+        assert_eq!(
+            receive_command(&mut control).get_i64("lockCount"),
+            Ok(depth)
+        );
+    }
+    let mut writer = TcpStream::connect(address).unwrap();
+    send_command(
+        &mut writer,
+        doc! {"insert":"c","documents":[{"_id":2}],"$db":"db"},
+    );
+    let now = std::time::Instant::now();
+    loop {
+        send_command(
+            &mut control,
+            doc! {"currentOp":1,"waitingForLock":true,"$db":"admin"},
+        );
+        let current = receive_command(&mut control);
+        assert_eq!(current.get_bool("fsyncLock"), Ok(true));
+        if !current.get_array("inprog").unwrap().is_empty() {
+            break;
+        }
+        assert!(now.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    shutdown.store(true, Ordering::Release);
+    let now = std::time::Instant::now();
+    while !listener.is_finished() {
+        assert!(
+            now.elapsed() < Duration::from_secs(5),
+            "listener stuck behind fsync lock"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    listener.join().unwrap();
+    let mut context = mako_mongodb::document::Context::new(engine).unwrap();
+    let reply = context.execute(&doc! {"fsyncUnlock":1,"$db":"admin"}, 1);
+    assert_eq!(reply.get_i32("code"), Ok(20));
+    drop(context);
+    let engine = Engine::new(Store::open(directory.path()).unwrap());
+    let mut context = mako_mongodb::document::Context::new(engine).unwrap();
+    let reply = context.execute(&doc! {"count":"c","$db":"db"}, 1);
+    assert_eq!(reply.get_i32("n"), Ok(1));
+    let reply = context.execute(
+        &doc! {"insert":"c","documents":[{"_id":2}],"maxTimeMS":1000,"$db":"db"},
+        1,
+    );
+    assert_eq!(reply.get_i32("n"), Ok(1));
+}

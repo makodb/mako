@@ -676,8 +676,23 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/authenticate/"
     },
     "autoCompact": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/autocompact/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/compaction.rs",
+        "crates/mako-mongodb/src/storage/backend.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/compaction.hex",
+        "tests/mongodb/compaction_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "crates/mrx-rocks/src/lib.rs",
+        "crates/sto-rocksdb/src/disk_usage.rs"
+      ],
+      "gaps": [
+        "One worker checks current database epochs and compacts local collection ranges. Pass cadence, persistent monitoring, cancellation during a native call and reconfiguration races need broader tests. Enabled state is local and resets at restart.",
+        "Additional concurrency, timeouts, authorization, replication, special collections, resource accounting, unusual numeric values and malformed input require further coverage."
+      ]
     },
     "balancerCollectionStatus": {
       "status": "pending",
@@ -831,7 +846,9 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "checkMetadataConsistency": {
@@ -971,7 +988,9 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "collStats": {
@@ -1044,8 +1063,25 @@
       ]
     },
     "compact": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/compact/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/compact/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/compaction.rs",
+        "crates/mako-mongodb/src/storage/backend.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/compaction.hex",
+        "tests/mongodb/compaction_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "crates/mrx-rocks/src/lib.rs",
+        "crates/sto-rocksdb/src/disk_usage.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
+      ],
+      "gaps": [
+        "Reclamation and dry-run byte counts are local SST estimates. Compression, shared blocks, snapshots and ongoing writes can change the result. Native range compaction exposes no status and cannot be interrupted inside a RocksDB call.",
+        "Additional concurrency, timeouts, authorization, replication, special collections, resource accounting, unusual numeric values and malformed input require further coverage."
+      ]
     },
     "compactStructuredEncryptionData": {
       "status": "pending",
@@ -1477,7 +1513,9 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
         "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
         "crates/mako-mongodb/src/commit_quorum.rs",
-        "tests/mongodb/commit_quorum_cases.py"
+        "tests/mongodb/commit_quorum_cases.py",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "createRole": {
@@ -1527,7 +1565,9 @@
         "tests/mongodb/operation_runtime_cases.py",
         "tests/mongodb/operation_cursor_cases.py",
         "tests/mongodb/operation_driver.mjs",
-        "tests/mongodb/operation_observations_provenance.json"
+        "tests/mongodb/operation_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "dataSize": {
@@ -1750,7 +1790,9 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
         "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
-        "tests/mongodb/text_commands_cases.py"
+        "tests/mongodb/text_commands_cases.py",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "distinct": {
@@ -1909,7 +1951,9 @@
         "tests/mongodb/view_random_provenance.json",
         "crates/mako-mongodb/src/view.rs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/document_views.rs"
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "dropAllRolesFromDatabase": {
@@ -1948,7 +1992,9 @@
         "tests/mongodb/ddl_rename_catalog_cases.py",
         "tests/mongodb/ddl_concern_driver.mjs",
         "crates/mako-mongodb/tests/storage.rs",
-        "tests/mongodb/ddl_concern_observations_provenance.json"
+        "tests/mongodb/ddl_concern_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "dropIndexes": {
@@ -2014,7 +2060,9 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "dropRole": {
@@ -2786,7 +2834,9 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
-        "tests/mongodb/text_commands_cases.py"
+        "tests/mongodb/text_commands_cases.py",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "flushRouterConfig": {
@@ -2804,12 +2854,47 @@
       ]
     },
     "fsync": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/fsync/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/fsync/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "crates/mako-mongodb/src/storage/backend.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/backup_commands.hex",
+        "tests/mongodb/backup_commands_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "crates/mako-mongodb/tests/server.rs",
+        "crates/sto-rocksdb/src/database.rs",
+        "crates/mrx-rocks/src/lib.rs"
+      ],
+      "gaps": [
+        "Local write exclusion and file retention require an atomic storage snapshot. Restore tooling, multi-volume snapshots, storage errors and large concurrent backups need coverage.",
+        "Remaining legacy options and error precedence, authorization, replica sets and coordinated sharded backups."
+      ]
     },
     "fsyncUnlock": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/fsyncunlock/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/fsyncUnlock/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "crates/mako-mongodb/src/storage/backend.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/backup_commands.hex",
+        "tests/mongodb/backup_commands_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "crates/mako-mongodb/tests/server.rs",
+        "crates/sto-rocksdb/src/database.rs",
+        "crates/mrx-rocks/src/lib.rs"
+      ],
+      "gaps": [
+        "Concurrent competing unlock requests, native release failures, recovery, authorization, replica sets and sharded lock coordination need auditing."
+      ]
     },
     "getAuditConfig": {
       "status": "pending",
@@ -3060,7 +3145,9 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -3153,7 +3240,9 @@
         "tests/mongodb/operation_runtime_cases.py",
         "tests/mongodb/operation_cursor_cases.py",
         "tests/mongodb/operation_driver.mjs",
-        "tests/mongodb/operation_observations_provenance.json"
+        "tests/mongodb/operation_observations_provenance.json",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "killSessions": {
@@ -3409,8 +3498,25 @@
       ]
     },
     "lockInfo": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/lockinfo/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/lockInfo/",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "crates/mako-mongodb/src/storage/backend.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/backup_commands.hex",
+        "tests/mongodb/backup_commands_cases.py",
+        "tests/mongodb/maintenance_driver.mjs",
+        "crates/mako-mongodb/tests/server.rs",
+        "crates/sto-rocksdb/src/database.rs",
+        "crates/mrx-rocks/src/lib.rs"
+      ],
+      "gaps": [
+        "Only the local fsync owner and waiting client writes have lock records. Background workers, catalog and data locks, transactions, authorization and the complete lock manager diagnostic format remain open."
+      ]
     },
     "logApplicationMessage": {
       "status": "pending",
@@ -3784,7 +3890,9 @@
         "tests/mongodb/view_random_provenance.json",
         "crates/mako-mongodb/src/view.rs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/document_views.rs"
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "replSetAbortPrimaryCatchUp": {
@@ -4510,7 +4618,9 @@
         "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
         "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
         "tests/mongodb/array_access_diagnostic_provenance.json",
-        "tests/mongodb/text_commands_cases.py"
+        "tests/mongodb/text_commands_cases.py",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ]
     },
     "updateRole": {
@@ -4565,7 +4675,9 @@
         "tests/mongodb/validate_cases.py",
         "tests/mongodb/list_commands_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "crates/mako-mongodb/src/storage/reindex.rs"
+        "crates/mako-mongodb/src/storage/reindex.rs",
+        "crates/mako-mongodb/src/storage/backup.rs",
+        "tests/mongodb/backup_commands_cases.py"
       ],
       "gaps": [
         "Repair of damaged collections, complete corruption diagnostics, index entry and record details, metadata coverage and exact BSON conformance checks.",

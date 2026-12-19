@@ -92,6 +92,14 @@ impl Database {
         (Self::Memory(Arc::new(memory::Memory::new())), 1)
     }
 
+    pub(super) fn flush(&self, retain_files: bool) -> Result<Option<sto_rocksdb::FileRetention>> {
+        match self {
+            Self::Rocks(database) => database.flush(retain_files),
+            #[cfg(any(test, feature = "test-memory"))]
+            Self::Memory(_) => Ok(None),
+        }
+    }
+
     pub(super) fn attach_worker(&self) -> Result<Worker> {
         Ok(Worker(match self {
             Self::Rocks(database) => WorkerKind::Rocks {
@@ -163,6 +171,27 @@ impl Database {
 }
 
 impl DiskUsage {
+    pub(super) fn reclaimable(
+        &self,
+        start: &[u8],
+        end: &[u8],
+        proceed: impl FnMut() -> bool,
+    ) -> Result<Option<u64>> {
+        match self {
+            Self::Rocks(usage) => usage.reclaimable(start, end, proceed),
+            #[cfg(any(test, feature = "test-memory"))]
+            Self::Memory => Ok(Some(0)),
+        }
+    }
+
+    pub(super) fn compact_range(&self, start: &[u8], end: &[u8]) -> Result<()> {
+        match self {
+            Self::Rocks(usage) => usage.compact_range(start, end),
+            #[cfg(any(test, feature = "test-memory"))]
+            Self::Memory => Ok(()),
+        }
+    }
+
     pub(crate) fn range(&self, start: &[u8], end: &[u8]) -> Result<u64> {
         match self {
             Self::Rocks(usage) => usage.range(start, end),

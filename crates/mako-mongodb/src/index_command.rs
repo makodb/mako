@@ -61,7 +61,7 @@ impl Drop {
         let selection = selection.ok_or_else(|| missing("dropIndexes.index"))?;
         let collection = collection(command, "dropIndexes")?.to_owned();
         crate::session::validate(command)?;
-        no_deadline(command)?;
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::index_catalog::local_read_concern(command, "dropIndexes")?;
         crate::write_concern::parse(command)?;
         Ok(Self {
@@ -69,23 +69,6 @@ impl Drop {
             selection,
         })
     }
-}
-
-fn no_deadline(command: &Document) -> Result<()> {
-    if let Some(value) = command.get("maxTimeMS") {
-        let count = crate::key::numeric_i64(value)
-            .ok()
-            .flatten()
-            .filter(|value| *value >= 0)
-            .ok_or_else(|| Error::bad_value("maxTimeMS must be a nonnegative integer"))?;
-        if crate::compare::compare(value, &Bson::Int64(count))? != std::cmp::Ordering::Equal {
-            return Err(Error::bad_value("maxTimeMS must be an integer"));
-        }
-        if count != 0 {
-            return Err(Error::unsupported("command deadlines are not implemented"));
-        }
-    }
-    Ok(())
 }
 
 impl Create {
@@ -155,7 +138,7 @@ impl Create {
         if command.contains_key("help") {
             return Err(Error::unsupported("createIndexes help is not implemented"));
         }
-        no_deadline(command)?;
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         crate::index_catalog::local_read_concern(command, "createIndexes")?;
         crate::write_concern::parse(command)?;
         if indexes.is_empty() {

@@ -14,9 +14,9 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'dataSize', 'dbHash', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
     'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
-    'listCollections', 'listCommands', 'listDatabases',
+    'listCollections', 'listCommands', 'listDatabases', 'fsync', 'fsyncUnlock', 'lockInfo',
     'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
-    'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection',
+    'planCacheSetFilter', 'reIndex', 'refreshSessions', 'renameCollection', 'autoCompact', 'compact',
     'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',
     'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex', 'setIndexCommitQuorum',
     'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])

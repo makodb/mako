@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage, including proximity and standalone deployment errors. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence are implemented. See the inventory for remaining options and execution gaps. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local command discovery, startup, build, connection and live operation diagnostics. Database checksums use a committed snapshot. Six parameters are readable and the disk-use default is writable. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, build, connections, live operations, database checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -1460,6 +1460,68 @@ The gate is global to the store. A rebuild delays writes and new snapshot
 acquisition on unrelated collections. Limits on a single record's expanded
 keys still apply. Special collections, races with active builds, authorization
 and replica-set execution need separate coverage.
+
+## Local storage maintenance and backup locks
+
+[compact](https://www.mongodb.com/docs/v8.0/reference/command/compact/) visits
+the ranges for documents, generation and locator metadata, the identifier
+index and each ready secondary tree. RocksDB estimates the physical bytes of
+the ranges. A native snapshot supplies the live data and versions. The
+estimate uses their difference with saturating arithmetic and checks the
+free-space threshold before compacting. Tests with repeated flushed
+overwrites check actual space reduction and the preservation of records,
+versions and the certification position. File layout, retained snapshots,
+compression and shared blocks affect these numbers. The C API provides
+neither cancellation within a native range call nor a result status for it.
+
+[autoCompact](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/) schedules
+a single pass or repeated passes. Disabling one pass and enabling another
+creates a fresh control object. Completion of the old pass cannot clear the
+new settings. Tests cover option changes, disabling, restart and shutdown.
+The foreground and background commands share range selection. Scheduling,
+contention and concurrent collection changes still need stress tests.
+
+[fsync](https://www.mongodb.com/docs/v8.0/reference/command/fsync/) flushes committed
+memtables under the native apply gate. Its optional write lock takes effect
+under the catalog gate and pins the current generation's files. Capture the
+whole directory with an atomic filesystem snapshot. Background compaction
+can still change files. Each [fsyncUnlock](https://www.mongodb.com/docs/v8.0/reference/command/fsyncUnlock/)
+releases one level. The last release resumes file deletion and wakes waiting
+writers. Snapshot reads can proceed while writers wait. The lock belongs to
+the store for the lifetime of the listener. Losing the issuing client does
+not release it. Reserve a connection for unlock.
+
+The issuing operation identifies the local owner in
+[lockInfo](https://www.mongodb.com/docs/v8.0/reference/command/lockInfo/). Contending
+clients have waiting entries with namespaces, connection identity, commands
+and operation IDs. The live tests use a second client to inspect a waiter,
+interrupt it with killOp and show that a later insert resumes exactly once.
+A TCP test shuts down with a writer queued behind two lock levels and then
+reopens the database. The queued write did not commit. Captures of idle
+lockInfo responses retry the read briefly if unrelated background activity
+is visible. They retain the actual idle BSON. Live contention tests inspect
+the active lock records directly.
+
+Write deadlines now reach the lock wait and transaction checks. The
+reference also blocks updates, deletes and findAndModify with no matching
+document. Timeout and interruption tests check that index build cleanup
+retires owned groups, preserves builds joined from other commands and
+leaves no partial indexes to resume after reopening. Finishing cleanup can
+itself wait for backup release. Distributed coordination, native storage
+failures, races during shutdown, restore workflows and diagnostics for other
+internal locks remain open.
+
+There are 981 compaction and 559 backup records in the two new deterministic
+fixtures. These include bounded waits on CRUD, bulk writes, index commands,
+DDL, validation and compaction. The driver checks also cover reads during a
+backup, unique index enforcement and a cursor held over compaction.
+WiredTiger can return ObjectIsBusy during a transition between background
+passes. The harness retries that transition for up to five seconds, keeping
+all other errors. All 56 fixtures regenerated byte-for-byte and replayed
+38,844 cases. The 605 native tests and strict Clippy passed. The executable
+`6abad09154dcf0f7f335eddb7659c7586a030f5fdd421bf0e751102386228405`
+passed 6,375 live comparisons across 23 suites against 8.0.38 and ordinary
+and Stable API restart checks with PyMongo and Node.
 
 ## References
 

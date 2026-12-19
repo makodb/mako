@@ -24,9 +24,11 @@ pub(crate) mod backend;
 pub use backend::Worker;
 use backend::{Database, Transaction};
 
+pub(crate) mod backup;
 pub(crate) mod catalog_stage;
 mod cleanup;
 mod collection_stats;
+pub(crate) mod compaction;
 mod data_size;
 mod database_hash;
 mod database_list;
@@ -76,6 +78,8 @@ pub struct Store {
     clock: Arc<Clock>,
     plan_cache: Arc<Mutex<crate::plan_cache::Cache>>,
     index_usage: index_stats::Registry,
+    compactor: compaction::Compactor,
+    backup: backup::Backup,
 }
 
 impl Store {
@@ -100,6 +104,8 @@ impl Store {
             clock: Arc::new(Clock::default()),
             plan_cache: Arc::new(Mutex::new(crate::plan_cache::Cache::default())),
             index_usage: index_stats::Registry::default(),
+            compactor: compaction::Compactor::default(),
+            backup: backup::Backup::default(),
         });
         store.prepare_record_sequence()?;
         store.upgrade_ordered_keys()?;
@@ -252,7 +258,7 @@ impl Store {
         Ok(result)
     }
 
-    fn lock_gate(&self) -> Result<std::sync::MutexGuard<'_, BTreeSet<String>>> {
+    fn lock_catalog(&self) -> Result<std::sync::MutexGuard<'_, BTreeSet<String>>> {
         loop {
             crate::session_cache::check_interrupt()?;
             match self.gate.try_lock() {
@@ -284,7 +290,7 @@ impl Store {
         // Catalog presence and plan-cache epoch correspond to the same native
         // position. Release this gate before running any query expressions.
         let (inner, open_databases, cache_epoch) = {
-            let open = self.lock_gate()?;
+            let open = self.lock_catalog()?;
             (
                 worker.begin_snapshot_read()?,
                 open.clone(),
@@ -330,7 +336,7 @@ impl Store {
         // A first read after restart remembers the opened database. Do not
         // resurrect runtime presence if dropDatabase committed during the read.
         if !opened.is_empty() {
-            let mut open = self.lock_gate()?;
+            let mut open = self.lock_catalog()?;
             let mut current = worker.begin_snapshot_read()?;
             let mut names = Vec::new();
             for (name, before) in opened {

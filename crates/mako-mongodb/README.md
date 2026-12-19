@@ -937,6 +937,22 @@ not claim full API support.
   catalog record with a separate identifier tree. Older builds that only read
   versions 1 through 3 cannot open that catalog. Existing catalogs are
   readable without conversion until the collection is rebuilt.
+- `compact` and `autoCompact` work on the local RocksDB ranges backing a
+  collection and its ready indexes. Estimates use physical SST sizes and live
+  records. Actual reclaimable space depends on compression, snapshots and
+  file layout. The default target is 20 MiB. Background settings are local
+  to this process. A running native range compaction can delay cancellation.
+- `fsync` waits for a native flush. With `lock: true` it also excludes
+  mutations and retains files for an **atomic filesystem snapshot** of the
+  entire storage directory. Background file changes can continue. Copying
+  files one at a time can give an inconsistent backup. Keep a control
+  connection available to run `fsyncUnlock` once per successful lock.
+  Disconnecting a client leaves its locks in place. Reads continue during
+  a lock. Writes can wait, time out via `maxTimeMS` or be interrupted by
+  `killOp`. `currentOp` reports the lock and `lockInfo` lists its holder
+  and waiting client operations. These diagnostics cover the backup lock.
+  Native storage locks and internal maintenance threads have separate
+  implementations. A lock does not persist across server restarts.
 - `collMod` updates ordinary views and changes visibility, TTL expiration or
   uniqueness on ready indexes selected by name or key pattern. Preparation blocks
   new duplicate keys, conversion checks existing duplicates, and dry runs preserve

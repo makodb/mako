@@ -135,10 +135,23 @@ mod sys {
             err: *mut *mut c_char,
         ) -> *mut rocksdb_t;
         pub fn rocksdb_close(db: *mut rocksdb_t);
+        pub fn rocksdb_disable_file_deletions(db: *mut rocksdb_t, err: *mut *mut c_char);
+        pub fn rocksdb_enable_file_deletions(
+            db: *mut rocksdb_t,
+            force: c_uchar,
+            err: *mut *mut c_char,
+        );
         pub fn rocksdb_flush(
             db: *mut rocksdb_t,
             o: *const rocksdb_flushoptions_t,
             err: *mut *mut c_char,
+        );
+        pub fn rocksdb_compact_range(
+            db: *mut rocksdb_t,
+            start_key: *const c_char,
+            start_key_len: usize,
+            limit_key: *const c_char,
+            limit_key_len: usize,
         );
         pub fn rocksdb_approximate_sizes(
             db: *mut rocksdb_t,
@@ -451,6 +464,30 @@ unsafe impl Send for RocksBlobs {}
 // SAFETY: as above.
 unsafe impl Sync for RocksBlobs {}
 
+/// Retain obsolete files during an external filesystem snapshot. A shared
+/// reference keeps the exact RocksDB generation alive until release.
+pub struct FileRetention(Option<Arc<RocksBlobs>>);
+
+impl FileRetention {
+    /// Balance just this guard's disable call, even with overlapping backups.
+    pub fn release(&mut self) -> Result<(), BlobError> {
+        if let Some(owner) = &self.0 {
+            let mut e = Err0::new();
+            // SAFETY: owner holds the native handle throughout the call.
+            unsafe { sys::rocksdb_enable_file_deletions(owner.db, 0, e.as_mut()) };
+            e.check("rocksdb_enable_file_deletions")?;
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for FileRetention {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
 impl RocksBlobs {
     /// Open (creating if needed) at `path` with ordered writes and point-in-time
     /// WAL recovery. Corruption stops WAL recovery at a consistent point rather
@@ -587,11 +624,21 @@ impl RocksBlobs {
         }
     }
 
-    /// Force a memtable flush. Only meaningful for tests and shutdown.
+    /// Retain files until the returned guard is released. The database may
+    /// still compact and append metadata, so use an atomic filesystem snapshot.
+    pub fn retain_files(self: &Arc<Self>) -> Result<FileRetention, BlobError> {
+        let mut e = Err0::new();
+        // SAFETY: self owns the native handle and Err0 receives any error.
+        unsafe { sys::rocksdb_disable_file_deletions(self.db, e.as_mut()) };
+        e.check("rocksdb_disable_file_deletions")?;
+        Ok(FileRetention(Some(Arc::clone(self))))
+    }
+
+    /// Flush active memtables synchronously for a backup or shutdown.
     pub fn flush(&self) -> Result<(), BlobError> {
         // RocksDB's flush entry point takes a dedicated flush-options
         // handle, not the database options used at open. Waiting makes this
-        // method's shutdown/testing contract literal: the memtable flush has
+        // method's completion contract literal: the memtable flush has
         // completed before it returns.
         // SAFETY: created here and destroyed exactly once below.
         let flush = unsafe { sys::rocksdb_flushoptions_create() };
@@ -883,6 +930,26 @@ impl Drop for Snapshot {
 }
 
 impl Snapshot {
+    /// Request synchronous manual compaction on the leased physical
+    /// generation. The C API returns no status or reclamation guarantee.
+    /// No logical values or snapshot visibility are changed.
+    pub fn compact_range(&self, start: &[u8], end: &[u8]) {
+        if start >= end {
+            return;
+        }
+        // SAFETY: this snapshot retains the database handle. Both borrowed
+        // non-null buffers and their lengths are valid through the call.
+        unsafe {
+            sys::rocksdb_compact_range(
+                self.database.db,
+                start.as_ptr().cast(),
+                start.len(),
+                end.as_ptr().cast(),
+                end.len(),
+            );
+        }
+    }
+
     /// Physical size estimates use this lease's native database generation.
     /// They can change as background flushes or compactions complete.
     pub fn approximate_disk_size(&self, start: &[u8], end: &[u8]) -> Result<u64, BlobError> {

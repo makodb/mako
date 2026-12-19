@@ -8,7 +8,7 @@ use std::{
     marker::PhantomData,
     rc::Rc,
     sync::{
-        atomic::{AtomicI32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
     },
     time::Instant,
@@ -33,6 +33,7 @@ struct Active {
     command: Arc<Document>,
     interrupted: Arc<AtomicI32>,
     checks: AtomicU64,
+    waiting_for_backup: AtomicBool,
     session: Mutex<Option<Document>>,
     cursor: Mutex<Option<Document>>,
     deadline: OnceLock<Instant>,
@@ -213,6 +214,20 @@ impl Registry {
                     if operation.interrupted.load(Ordering::Acquire) != 0 {
                         row.insert("killPending", true);
                     }
+                    if operation.waiting_for_backup.load(Ordering::Acquire) {
+                        row.insert("waitingForLock", true);
+                        row.insert(
+                            "locks",
+                            doc! {"ReplicationStateTransition":"w", "Global":"w"},
+                        );
+                        row.insert(
+                            "lockStats",
+                            doc! {
+                                "ReplicationStateTransition":{"acquireCount":{"w":1_i64}},
+                                "Global":{"acquireCount":{"w":1_i64},"acquireWaitCount":{"w":1_i64}}
+                            },
+                        );
+                    }
                     row.insert(
                         "numInterruptChecks",
                         operation
@@ -265,6 +280,7 @@ impl Connection {
             command,
             interrupted: Arc::new(AtomicI32::new(0)),
             checks: AtomicU64::new(0),
+            waiting_for_backup: AtomicBool::new(false),
             session: Mutex::new(None),
             cursor: Mutex::new(None),
             deadline: OnceLock::new(),
@@ -377,6 +393,39 @@ pub(crate) fn client_address() -> Result<String> {
                 )
             })
     })
+}
+
+pub(crate) fn current_id() -> Option<i32> {
+    CURRENT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|current| current.active.id as i32)
+    })
+}
+
+/// Expose a blocked write while its worker has released the catalog gate.
+pub(crate) struct BackupWait(Option<Arc<Active>>);
+
+impl BackupWait {
+    pub fn enter() -> Self {
+        Self(CURRENT.with(|slot| {
+            slot.borrow().as_ref().map(|current| {
+                current
+                    .active
+                    .waiting_for_backup
+                    .store(true, Ordering::Release);
+                Arc::clone(&current.active)
+            })
+        }))
+    }
+}
+
+impl Drop for BackupWait {
+    fn drop(&mut self) {
+        if let Some(active) = &self.0 {
+            active.waiting_for_backup.store(false, Ordering::Release);
+        }
+    }
 }
 
 pub(crate) fn current_token() -> Option<Arc<AtomicI32>> {

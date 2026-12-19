@@ -40,7 +40,7 @@ pub(crate) struct Request<'a> {
     strict: bool,
     bypass_timestamps: bool,
     bypass_validation: bool,
-    deadline: Option<Instant>,
+    pub deadline: Option<Instant>,
 }
 
 pub(crate) struct Prepared<'a> {

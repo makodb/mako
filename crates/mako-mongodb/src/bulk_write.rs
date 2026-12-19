@@ -55,7 +55,7 @@ impl Replies {
                 row
             }
             Err(error) => {
-                if error.code == 11601 {
+                if matches!(error.code, 50 | 11600 | 11601) {
                     return Err(error);
                 }
                 let row = error.bulk_write_result(index, kind == "update", self.summary.errors);
@@ -101,6 +101,8 @@ impl Context {
                 doc! {"help": "help for: bulkWrite command to apply inserts, updates and deletes in bulk", "ok": 1.0},
             );
         }
+        crate::operation::set_deadline(request.deadline);
+        self.engine.store.await_write_access()?;
         let context = self.engine.store.expression_context();
         let mut replies = Replies {
             summary: Summary::default(),
@@ -188,7 +190,10 @@ impl Context {
         let mut can_continue = true;
         for index in group {
             let outcome = self.bulk_operation(request, &request.operations[index], context);
-            if outcome.as_ref().is_err_and(|error| error.code == 11601) {
+            if outcome
+                .as_ref()
+                .is_err_and(|error| matches!(error.code, 50 | 11600 | 11601))
+            {
                 return outcome.map(|_| false);
             }
             let failed = outcome.is_err();

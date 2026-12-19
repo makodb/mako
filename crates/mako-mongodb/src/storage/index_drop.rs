@@ -3,10 +3,6 @@
 use super::*;
 use crate::index_command::Selection;
 
-fn missing() -> Error {
-    Error::new(27, "IndexNotFound", "index not found")
-}
-
 fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
     Ok(match selection {
         Selection::Name(name) => vec![name.clone()],
@@ -71,7 +67,11 @@ fn ready_indexes(
             if aborted {
                 continue;
             }
-            return Err(missing());
+            return Err(Error::new(
+                27,
+                "IndexNotFound",
+                format!("index not found with name [{name}]"),
+            ));
         };
         if index.build.is_some() {
             return Err(Error::new(

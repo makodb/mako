@@ -95,10 +95,10 @@ impl<'a> Request<'a> {
                         "Field 'bypassEmptyTsReplacement' should be a boolean value, but found: {}", command::bson_type_name(value)
                     )))?;
                 }
-                Some("writeConcern") => (),
+                Some("writeConcern" | "maxTimeMS") => (),
                 // These are recognized generic request fields. Their pending
                 // implementations must not mask an invalid transaction.
-                Some("readConcern") | Some("maxTimeMS") | Some("help") => {
+                Some("readConcern") | Some("help") => {
                     unsupported.get_or_insert_with(|| {
                         Error::new(
                             40415,
@@ -128,6 +128,7 @@ impl<'a> Request<'a> {
             ));
         }
         crate::session::validate(command)?;
+        crate::operation::set_deadline(crate::read_metadata::deadline(command)?);
         if let Some(error) = unsupported {
             return Err(error);
         }

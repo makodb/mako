@@ -60,6 +60,8 @@ from deployment_wire_cases import deployment_wire_cases
 from sharding_commands_cases import sharding_commands_cases
 from commit_quorum_cases import commit_quorum_cases
 from reindex_cases import reindex_cases
+from compaction_cases import compaction_cases
+from backup_commands_cases import backup_commands_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -111,6 +113,10 @@ def node_reindex(addresses, client):
     return node_driver(addresses, "reindex_driver.mjs")
 
 
+def node_maintenance(addresses, client):
+    return node_driver(addresses, "maintenance_driver.mjs")
+
+
 def node_write_reply(addresses, client):
     return node_driver(addresses, "write_reply_driver.mjs")
 
@@ -149,6 +155,8 @@ SUITES = {suite.__name__: suite for suite in (
     sharding_commands_cases,
     commit_quorum_cases,
     reindex_cases,
+    compaction_cases,
+    backup_commands_cases,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,
     shared_concern_order, concern_provenance, ddl_write_concerns, ddl_concern_phases,
@@ -160,7 +168,7 @@ SUITES = {suite.__name__: suite for suite in (
     distinct_commands, distinct_indexes, distinct_numeric_updates, distinct_query_plans,
     find_modify_commands, find_modify_phases,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
-    list_commands_wire, node_discovery, node_geo, node_text, node_reindex, node_write_reply,
+    list_commands_wire, node_discovery, node_geo, node_text, node_reindex, node_maintenance, node_write_reply,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
     kill_all_sessions, session_interrupt_operations, session_interrupt_cursors,

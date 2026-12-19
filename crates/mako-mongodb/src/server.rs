@@ -53,36 +53,34 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     let operations = crate::operation::Registry::new(format!("{host}:{}", local.port()));
     let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
     if let Some(engine) = &config.engine {
-        for sessions in [false, true] {
-            let engine = Arc::clone(engine);
+        type Maintenance = fn(&document::Engine, &AtomicBool) -> crate::error::Result<()>;
+        let tasks: [(&str, Maintenance); 3] = [
+            ("mongo-cleanup", document::Engine::maintain),
+            ("mongo-sessions", document::Engine::maintain_sessions),
+            ("mongo-compact", document::Engine::maintain_compaction),
+        ];
+        for (name, run) in tasks {
+            let background = Arc::clone(engine);
             let stopping = Arc::clone(&shutdown);
             let worker = thread::Builder::new()
-                .name(
-                    if sessions {
-                        "mongo-sessions"
-                    } else {
-                        "mongo-cleanup"
-                    }
-                    .into(),
-                )
+                .name(name.into())
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn(move || {
-                    let result = if sessions {
-                        engine.maintain_sessions(&stopping)
-                    } else {
-                        engine.maintain(&stopping)
-                    };
-                    if let Err(error) = result {
-                        eprintln!("MongoDB background maintenance: {error}");
+                    if let Err(error) = run(&background, &stopping) {
+                        if error.code != 11600 || !stopping.load(Ordering::Acquire) {
+                            eprintln!("MongoDB background maintenance: {error}");
+                        }
                     }
                 });
             match worker {
                 Ok(worker) => maintenance.push(worker),
                 Err(error) => {
                     shutdown.store(true, Ordering::Release);
+                    engine.stop_backups();
                     for worker in maintenance {
                         let _ = worker.join();
                     }
+                    engine.reset_backups();
                     return Err(error);
                 }
             }
@@ -143,6 +141,9 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
         Ok(())
     })();
     shutdown.store(true, Ordering::Release);
+    if let Some(engine) = &config.engine {
+        engine.stop_backups();
+    }
     for (stream, _) in &workers {
         let _ = stream.shutdown(Shutdown::Both);
     }
@@ -151,6 +152,9 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     }
     for worker in maintenance {
         let _ = worker.join();
+    }
+    if let Some(engine) = &config.engine {
+        engine.reset_backups();
     }
     result
 }

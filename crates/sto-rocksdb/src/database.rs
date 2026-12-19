@@ -212,6 +212,17 @@ impl Database {
     pub fn group(&self) -> u64 {
         self.group
     }
+
+    /// Flush committed state while serialized with application. For a
+    /// filesystem snapshot, pin the flushed generation's files until release.
+    /// The caller must exclude writes and generation changes during the backup.
+    pub fn flush(&self, retain_files: bool) -> Result<Option<crate::FileRetention>> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_serving()?;
+        let rocks = self.rocks();
+        rocks.flush()?;
+        Ok(retain_files.then(|| rocks.retain_files()).transpose()?)
+    }
     pub fn attach_worker(self: &Arc<Self>) -> Result<Worker> {
         self.ensure_serving()?;
         Ok(Worker {
