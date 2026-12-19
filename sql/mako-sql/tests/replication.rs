@@ -177,12 +177,15 @@ fn replicated_sql_child() {
                         "promote" => mako_kv::MembershipChange::Promote(id),
                         _ => mako_kv::MembershipChange::Remove(id),
                     },
-                    Duration::from_secs(5),
+                    Duration::from_millis(request["timeout_ms"].as_u64().unwrap_or(5000)),
                 );
+                let incomplete = result
+                    .as_ref()
+                    .is_err_and(|e| e.kind() == mako_kv::ErrorKind::Incomplete);
                 let busy = result
                     .as_ref()
                     .is_err_and(|e| e.kind() == mako_kv::ErrorKind::Busy);
-                json!({"ok":result.is_ok(),"busy":busy,"error":result.err().map(|e|e.to_string())})
+                json!({"ok":result.is_ok(),"busy":busy,"incomplete":incomplete,"error":result.err().map(|e|e.to_string())})
             }
             "status" | "authority" => {
                 let result = if command == "status" {
@@ -492,7 +495,45 @@ impl Replicas {
         assert_ne!(first, next);
         next
     }
+    fn restart_quorum(
+        &mut self,
+        restart: &[usize],
+        durable: u64,
+        membership: u64,
+        voters: &[usize],
+        removed: &[usize],
+    ) -> usize {
+        // Restart from the unchanged bootstrap configuration. The log is the
+        // authority for the membership that must be recovered.
+        for app in &mut self.apps {
+            drop(app.take());
+        }
+        for &i in restart {
+            self.apps[i] = Some(Application::start(&self.root, i + 1, &self.ports, false));
+        }
+        let next = leader(&mut self.apps);
+        for &i in restart {
+            let status = wait_applied(self.apps[i].as_mut().unwrap(), durable);
+            assert_eq!(status["membership"], membership);
+            check_members(&status, voters, &[], removed);
+        }
+        next
+    }
 }
+
+fn wait_applied(app: &mut Application, durable: u64) -> Value {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = ok(app, json!({"command":"status"}));
+        assert_eq!(status["healthy"], true, "{status}");
+        if status["applied"].as_u64().unwrap() >= durable {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "replica catch-up: {status}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
 impl Drop for Replicas {
     fn drop(&mut self) {
         self.apps.clear();
@@ -617,29 +658,7 @@ fn membership_during_sql(change: MembershipScenario, commit: bool) {
         .unwrap();
     assert!(durable >= membership);
 
-    // Restart from the unchanged bootstrap configuration. The log is the
-    // authority for the membership that must be recovered.
-    for app in &mut f.apps {
-        drop(app.take());
-    }
-    for &i in &restart {
-        f.apps[i] = Some(Application::start(&f.root, i + 1, &f.ports, false));
-    }
-    let next = leader(&mut f.apps);
-    for i in restart {
-        let app = f.apps[i].as_mut().unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
-            let status = ok(app, json!({"command":"status"}));
-            if status["applied"].as_u64().unwrap() >= durable {
-                assert_eq!(status["membership"], membership);
-                check_members(&status, &voters, &[], &removed);
-                break;
-            }
-            assert!(Instant::now() < deadline, "restart catch-up: {status}");
-            thread::sleep(Duration::from_millis(40));
-        }
-    }
+    let next = f.restart_quorum(&restart, durable, membership, &voters, &removed);
     let app = f.apps[next].as_mut().unwrap();
     ok(app, json!({"command":"connect"}));
     if commit {
@@ -708,16 +727,7 @@ fn sql_acknowledged_rows_indexes_and_catalog_survive_leader_replacement() {
         .as_u64()
         .unwrap();
     f.apps[first] = Some(Application::start(&f.root, first + 1, &f.ports, false));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let status = ok(f.apps[first].as_mut().unwrap(), json!({"command":"status"}));
-        assert_eq!(status["healthy"], true, "{status}");
-        if status["applied"].as_u64().unwrap() >= committed {
-            break;
-        }
-        assert!(Instant::now() < deadline, "replica catch-up: {status}");
-        thread::sleep(Duration::from_millis(40));
-    }
+    wait_applied(f.apps[first].as_mut().unwrap(), committed);
 }
 
 #[test]
@@ -764,11 +774,7 @@ fn sql_private_header_rows_and_schema_disappear_after_leader_death() {
 }
 
 #[cfg(feature = "test-hooks")]
-#[test]
-fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
-    let mut f = Replicas::new();
-    let first = f.seed();
-    let app = f.apps[first].as_mut().unwrap();
+fn stage_joined_write(app: &mut Application) {
     ok(
         app,
         json!({"command":"hold","sql":"PRAGMA journal_mode=DELETE"}),
@@ -777,6 +783,10 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
         app,
         "INSERT INTO t VALUES(2,'once'); CREATE TABLE marker(v); INSERT INTO marker VALUES(7); PRAGMA schema_version=-1;",
     );
+}
+
+#[cfg(feature = "test-hooks")]
+fn lose_commit_reply(app: &mut Application) -> Value {
     let unknown = app.request(json!({"command":"finish_fault"}));
     assert_eq!(unknown["ok"], false, "{unknown}");
     assert_eq!(unknown["storage"], "UnknownCommit", "{unknown}");
@@ -786,8 +796,11 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
         app.request(json!({"command":"execute","sql":"INSERT INTO t VALUES(3,'replayed')"}));
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(refused["id"], original, "{refused}");
-    let next = f.replace(first);
-    let app = f.apps[next].as_mut().unwrap();
+    original
+}
+
+#[cfg(feature = "test-hooks")]
+fn verify_joined_commit(app: &mut Application, original: &Value) {
     for _ in 0..2 {
         assert_eq!(
             ok(app, json!({"command":"resolve","id":original}))["outcome"],
@@ -809,6 +822,19 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
     );
     rows(app, "SELECT v FROM marker", json!([[7]]));
     rows(app, "PRAGMA schema_version", json!([[-1]]));
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
+    let mut f = Replicas::new();
+    let first = f.seed();
+    let app = f.apps[first].as_mut().unwrap();
+    stage_joined_write(app);
+    let original = lose_commit_reply(app);
+    let next = f.replace(first);
+    let app = f.apps[next].as_mut().unwrap();
+    verify_joined_commit(app, &original);
     execute(
         app,
         "BEGIN EXCLUSIVE; INSERT INTO t VALUES(3,'fresh'); COMMIT;",
@@ -817,6 +843,154 @@ fn sql_lost_commit_resolves_original_header_rows_and_schema_after_failover() {
         ok(app, json!({"command":"resolve","id":original}))["outcome"],
         "Commit"
     );
+}
+
+#[cfg(feature = "test-hooks")]
+fn failover_during_promotion(lose_reply: bool) {
+    let mut f = Replicas::with_directory(4);
+    let first = f.seed();
+    let app = f.apps[first].as_mut().unwrap();
+    execute(app, "PRAGMA schema_version=17");
+    stage_joined_write(app);
+    let before = ok(app, json!({"command":"authority"}));
+    let learner = Application::start(&f.root, 4, &f.ports, true);
+    let added = apply_membership(app, &before, "add", 4);
+    check_members(&added, &[1, 2, 3], &[4], &[]);
+    let original = lose_reply.then(|| lose_commit_reply(app));
+    let durable = ok(app, json!({"command":"authority"}))["commit"]
+        .as_u64()
+        .unwrap();
+    f.apps.push(Some(learner));
+    let survivors: Vec<_> = (0..4).filter(|&i| i != first).collect();
+    for &i in &survivors {
+        let status = wait_applied(f.apps[i].as_mut().unwrap(), durable);
+        assert_eq!(status["membership"], added["membership"]);
+        check_members(&status, &[1, 2, 3], &[4], &[]);
+    }
+
+    // Keep the leader and learner connected. The learner cannot supply
+    // the vote required to commit its own promotion.
+    for &i in &survivors[..2] {
+        ok(
+            f.apps[i].as_mut().unwrap(),
+            json!({"command":"isolate","active":true}),
+        );
+    }
+    let app = f.apps[first].as_mut().unwrap();
+    let promote = json!({"command":"promote","id":4,"term":added["term"],
+        "index":added["membership"],"timeout_ms":150});
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let reply = app.request(promote.clone());
+        if reply["incomplete"] == true {
+            assert_eq!(reply["ok"], false, "{reply}");
+            assert!(
+                reply["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("membership outcome uncertain"),
+                "{reply}"
+            );
+            break;
+        }
+        // Only a definite refusal before admission permits another attempt.
+        assert!(
+            reply["busy"] == true
+                && reply["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("LearnerNotCaughtUp"),
+            "{reply}"
+        );
+        assert!(Instant::now() < deadline, "learner catch-up: {reply}");
+        thread::sleep(Duration::from_millis(40));
+    }
+    let pending = ok(app, json!({"command":"status"}));
+    assert_eq!(pending["membership"], added["membership"]);
+    check_members(&pending, &[1, 2, 3], &[4], &[]);
+    drop(f.apps[first].take());
+    for &i in &survivors[..2] {
+        ok(
+            f.apps[i].as_mut().unwrap(),
+            json!({"command":"isolate","active":false}),
+        );
+    }
+    let next = leader(&mut f.apps);
+    assert_ne!(next, 3, "learner elected before promotion");
+    let app = f.apps[next].as_mut().unwrap();
+    let current = ok(app, json!({"command":"authority"}));
+    assert!(current["term"].as_u64().unwrap() > added["term"].as_u64().unwrap());
+    assert_eq!(current["membership"], added["membership"]);
+    check_members(&current, &[1, 2, 3], &[4], &[]);
+    let stale = app.request(promote);
+    assert!(
+        stale["busy"] == true && stale["error"].as_str().unwrap().contains("NotLeader"),
+        "{stale}"
+    );
+    assert_eq!(
+        ok(app, json!({"command":"status"}))["membership"],
+        current["membership"]
+    );
+
+    if let Some(id) = &original {
+        verify_joined_commit(app, id);
+    } else {
+        ok(app, json!({"command":"connect"}));
+        rows(app, "PRAGMA journal_mode", json!([["wal"]]));
+        rows(app, "PRAGMA schema_version", json!([[17]]));
+        rows(
+            app,
+            "SELECT count(*) FROM sqlite_schema WHERE name='marker'",
+            json!([[0]]),
+        );
+        rows(
+            app,
+            "SELECT id,v FROM t INDEXED BY unique_v ORDER BY v",
+            json!([[1, "seed"]]),
+        );
+    }
+
+    let promoted = apply_membership(app, &current, "promote", 4);
+    check_members(&promoted, &[1, 2, 3, 4], &[], &[]);
+    let membership = promoted["membership"].as_u64().unwrap();
+    execute(app, "INSERT INTO t VALUES(3,'fresh')");
+    let durable = ok(app, json!({"command":"authority"}))["commit"]
+        .as_u64()
+        .unwrap();
+    assert!(durable > membership);
+    let next = f.restart_quorum(&survivors, durable, membership, &[1, 2, 3, 4], &[]);
+    let app = f.apps[next].as_mut().unwrap();
+    ok(app, json!({"command":"connect"}));
+    let scan = "SELECT id,v FROM t INDEXED BY unique_v ORDER BY v";
+    if let Some(id) = original {
+        assert_eq!(
+            ok(app, json!({"command":"resolve","id":id}))["outcome"],
+            "Commit"
+        );
+        rows(app, scan, json!([[3, "fresh"], [2, "once"], [1, "seed"]]));
+        rows(app, "SELECT v FROM marker", json!([[7]]));
+        rows(app, "PRAGMA schema_version", json!([[-1]]));
+        rows(app, "PRAGMA journal_mode", json!([["delete"]]));
+    } else {
+        rows(app, scan, json!([[3, "fresh"], [1, "seed"]]));
+        execute(
+            app,
+            "INSERT INTO t VALUES(2,'once'); CREATE TABLE marker(v)",
+        );
+    }
+    rows(app, "PRAGMA integrity_check", json!([["ok"]]));
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_pending_promotion_preserves_lost_commit_after_failover() {
+    failover_during_promotion(true);
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sql_pending_promotion_discards_private_write_after_failover() {
+    failover_during_promotion(false);
 }
 
 #[cfg(feature = "test-hooks")]

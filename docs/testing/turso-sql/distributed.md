@@ -248,8 +248,9 @@ suite passed 18 entries per engine, including the child process entry.
 Formatting and strict Clippy checks passed for the target. The [manifest](index-voter-logs.sha256)
 records the source, binaries, logs, two manager membership transitions
 and both replicas' replies. These histories cover quorum growth while
-both leaders remain available. They leave failover during a pending
-membership change for separate testing.
+both leaders remain available. The [single-owner failure histories](replication.md#leader-loss-during-an-uncommitted-promotion)
+cover leader loss during a pending promotion. The corresponding
+manager-driven failure across multiple owners remains open.
 
 Use the native link environment inside the build container. Repeat for
 each value of `MAKO_KV_HISTORY_ENGINE`, `rocksdb` and `masstree`. Omit

@@ -2464,6 +2464,10 @@ passes for commit and rollback, including restart of both remaining
 voters. [Learner promotion](../testing/turso-sql/replication.md#learner-promotion-during-an-index-scan)
 also passes on both engines during the same scan. Recovery requires the
 new voter for quorum while the original leader stays offline.
+[Leader loss during an uncommitted promotion](../testing/turso-sql/replication.md#leader-loss-during-an-uncommitted-promotion)
+also passes on both engines. The replacement rejects the old term,
+recovers the SQL outcome and promotes the learner under a fresh term.
+Both private writes and a lost commit reply are covered through restart.
 
 [Changing the index owner's quorum](../testing/turso-sql/distributed.md#promoting-a-replica-of-the-index-owner)
 now passes during a transaction spanning two replicated owners. Both

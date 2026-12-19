@@ -147,3 +147,53 @@ repeat this suite. To select just the new histories, add both filters.
 
 This tests one replicated owner. The [distributed histories](distributed.md#promoting-a-replica-of-the-index-owner)
 also exercise manager-driven promotion on the remote index owner.
+
+## Leader loss during an uncommitted promotion
+
+These two histories start with three voters and one replicated SQL owner.
+A statement holds a journal-mode change open while SQL inserts an indexed
+row, creates and populates a table and changes the schema version. The
+leader adds a fourth process as a learner during this transaction.
+
+One history leaves the statement open. The other completes the write
+and drops the commit reply. In the second history the connection must
+report `UnknownCommit` and refuse another write with the same transaction
+ID. Both histories wait for the two followers and the learner to apply
+through the leader's saved commit index.
+
+The fixture then isolates both voting followers from Raft traffic.
+The learner stays connected to the leader. A promotion must reach
+proposal admission and return an uncertain outcome after the 150 ms
+deadline. A refusal for a lagging learner alone cannot pass this check.
+The fixture checks that the committed membership still lists the learner,
+kills the leader and reconnects the two voters.
+
+The replacement must confirm authority in a higher term with the same
+membership index. It rejects the old term with `NotLeader`. Before a
+fresh promotion, the SQL checks require either two Commit resolutions
+of the original ID and exactly one copy of the changes, or the original
+header, index and catalog with no private writes.
+
+The replacement promotes the learner under its new term and inserts
+a new row. The test restarts only the three surviving processes, so the
+promoted voter is necessary for quorum. Each must recover the promotion
+index and apply through the new row. The checks cover the unique index,
+integrity, a third resolution of the lost reply and reuse of the private
+row and table names in the other history.
+
+Run in the prepared native build container with `MAKO_KV_HISTORY_ENGINE`
+set to `rocksdb` and then `masstree`. Omit the filters for the full suite.
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+    --package mako-sql --features test-hooks,masstree-engine --test replication \
+    --case sql_pending_promotion_preserves_lost_commit_after_failover \
+    --case sql_pending_promotion_discards_private_write_after_failover
+```
+
+Both focused histories and the full replication suite passed on both
+engines. The suite includes 13 SQL tests covering 16 cluster
+histories and the child process entry.
+Formatting and strict Clippy passed for the replication target. The
+[manifest](pending-promotion-logs.sha256) identifies the commands, logs,
+binaries, source snapshots and replica request and reply histories.
