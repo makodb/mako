@@ -33,6 +33,8 @@ struct State {
     claims: BTreeMap<(TransactionId, u64), Claim>,
     lose_commit_reply: bool,
     fail_reader_exclusion: bool,
+    alias_validation: Result<bool>,
+    alias_gets: usize,
     lose_rollback_reply: bool,
     unavailable: Vec<&'static str>,
 }
@@ -47,6 +49,15 @@ struct Claim {
 }
 
 impl MemoryBackend {
+    /// Select the provider's cache validation response and count actual reads.
+    #[allow(dead_code, reason = "Used by SQL cursor tests.")]
+    pub fn set_alias_validation(&self, response: Result<bool>) {
+        self.0.lock().unwrap().alias_validation = response;
+    }
+    #[allow(dead_code, reason = "Used by SQL cursor tests.")]
+    pub fn alias_gets(&self) -> usize {
+        self.0.lock().unwrap().alias_gets
+    }
     /// Test observation of live writer ownership, without changing admission.
     #[allow(dead_code, reason = "Used by backup ownership tests.")]
     pub fn active_writers(&self) -> Vec<(TransactionId, SqlScope)> {
@@ -64,6 +75,8 @@ impl MemoryBackend {
             claims: BTreeMap::new(),
             lose_commit_reply: false,
             fail_reader_exclusion: false,
+            alias_validation: Ok(true),
+            alias_gets: 0,
             lose_rollback_reply: false,
             unavailable: Vec::new(),
         })))
@@ -562,7 +575,7 @@ impl Session for Attempt {
     }
     fn validate_catalog_alias(&mut self, alias: &CatalogAlias) -> Result<bool> {
         self.alias(alias)?;
-        Ok(true) // Model authority never changes; identity was validated above.
+        self.backend.0.lock().unwrap().alias_validation.clone()
     }
     fn catalog_snapshot(&mut self, handle: &CatalogAlias) -> Result<mako_kv::CatalogSnapshot> {
         let alias = self.alias(handle)?;
@@ -587,6 +600,7 @@ impl Session for Attempt {
     fn get_alias(&mut self, handle: &CatalogAlias, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let alias = self.alias(handle)?;
         check_point(handle.scope(), handle.scope().table(), key)?;
+        self.backend.0.lock().unwrap().alias_gets += 1;
         Ok(self.read(
             handle.serial(),
             &alias.snapshot,

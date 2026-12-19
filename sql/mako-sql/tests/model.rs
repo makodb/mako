@@ -292,3 +292,58 @@ fn interrupt_index_reader_and_returning_writer() {
     assert!(backend.active_writers().is_empty());
     assert!(backend.unavailable_contracts().is_empty());
 }
+
+#[test]
+fn seek_path_reduces_provider_reads_only_with_validation() {
+    let (backend, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute(
+        "CREATE TABLE t(x INTEGER UNIQUE);
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<256)
+        INSERT INTO t SELECT n FROM seq",
+    )
+    .unwrap();
+    for sql in [
+        "SELECT x FROM t NOT INDEXED ORDER BY rowid",
+        "SELECT x FROM t WHERE x<=256 ORDER BY x DESC",
+    ] {
+        let run = |validated| {
+            backend.set_alias_validation(Ok(validated));
+            let before = backend.alias_gets();
+            let rows = integers(&conn, sql);
+            (rows, backend.alias_gets() - before)
+        };
+        let (reference, ordinary) = run(false);
+        let (actual, cached) = run(true);
+        assert_eq!(actual, reference);
+        assert_eq!(actual.len(), 256);
+        eprintln!("{sql}: {cached} validated, {ordinary} ordinary KV gets");
+        assert!(cached * 2 < ordinary);
+    }
+}
+
+#[test]
+fn seek_path_propagates_authority_failure_without_reading_more_rows() {
+    let (backend, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(x); INSERT INTO t VALUES(1),(2),(3),(4)")
+        .unwrap();
+    // A constant projection avoids any record or rowid refresh on this path.
+    let mut stmt = conn.prepare("SELECT 1 FROM t").unwrap();
+    for _ in 0..2 {
+        assert!(matches!(stmt.step().unwrap(), mako_sql::StepResult::Row));
+    }
+    let before = backend.alias_gets();
+    backend.set_alias_validation(Err(mako_kv::Error::new(
+        mako_kv::ErrorKind::IOError,
+        "injected lost authority",
+    )));
+    let error = stmt
+        .step()
+        .expect_err("must validate the path before reuse");
+    assert!(
+        error.to_string().contains("injected lost authority"),
+        "{error}"
+    );
+    assert_eq!(backend.alias_gets(), before);
+}

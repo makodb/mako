@@ -72,45 +72,17 @@ impl Tree {
         s: &mut S,
         query: &[u8],
         op: Seek,
-        mut compare: impl FnMut(&[u8], &[u8]) -> Result<Ordering, S::Error>,
+        compare: impl FnMut(&[u8], &[u8]) -> Result<Ordering, S::Error>,
     ) -> Result<Option<Record>, S::Error> {
-        let root = self.load(s)?;
-        let reverse = matches!(op, Seek::Le | Seek::Lt);
-        let strict = matches!(op, Seek::Gt | Seek::Lt);
-        let mut id = ROOT;
-        let mut candidate = None;
-        let mut path = BTreeSet::new();
-        loop {
-            visit(&mut path, id)?;
-            let node = root.node(s, id)?;
-            let mut position = 0;
-            while position < node.entries.len() {
-                let key = root.key(s, &node.entries[position])?;
-                let order = compare(&key, query)?;
-                let before = if reverse {
-                    order.is_lt() || (!strict && order.is_eq())
-                } else {
-                    order.is_lt() || (strict && order.is_eq())
-                };
-                if !before {
-                    break;
-                }
-                position += 1;
-            }
-            let selected = if reverse {
-                position.checked_sub(1)
-            } else {
-                (position < node.entries.len()).then_some(position)
-            };
-            if let Some(i) = selected {
-                candidate = Some(node.entries[i].clone());
-            }
-            if node.leaf() {
-                break;
-            }
-            id = node.children[position];
-        }
-        candidate.map(|entry| root.record(s, &entry)).transpose()
+        self.load(s)?.seek(s, query, op, compare, None)
+    }
+    /// Start a sequence of searches in a single immutable read view.
+    /// Discard the path before changing views or making private writes.
+    pub fn seek_path<S: Read>(&self, s: &mut S) -> Result<SeekPath, S::Error> {
+        Ok(SeekPath {
+            root: self.load(s)?,
+            nodes: Vec::new(),
+        })
     }
     pub fn first<S: Read>(&self, s: &mut S) -> Result<Option<Record>, S::Error> {
         self.edge(s, false)
@@ -217,7 +189,88 @@ impl Tree {
     }
 }
 
+/// The last root-to-leaf path, bounded by the tree depth. Only structural
+/// nodes are retained. Record payloads and out-of-line keys still use Read.
+/// Like RecordStream, this requires the original, unchanged transaction view
+/// including its read dependencies and participant authorities.
+pub struct SeekPath {
+    root: Root,
+    nodes: Vec<(Id, Node)>,
+}
+
+impl SeekPath {
+    /// Same ordering and prefix contract as Tree::seek.
+    pub fn seek<S: Read>(
+        &mut self,
+        s: &mut S,
+        query: &[u8],
+        op: Seek,
+        compare: impl FnMut(&[u8], &[u8]) -> Result<Ordering, S::Error>,
+    ) -> Result<Option<Record>, S::Error> {
+        self.root.seek(s, query, op, compare, Some(&mut self.nodes))
+    }
+}
+
 impl Root {
+    fn seek<S: Read>(
+        &self,
+        s: &mut S,
+        query: &[u8],
+        op: Seek,
+        mut compare: impl FnMut(&[u8], &[u8]) -> Result<Ordering, S::Error>,
+        mut nodes: Option<&mut Vec<(Id, Node)>>,
+    ) -> Result<Option<Record>, S::Error> {
+        let reverse = matches!(op, Seek::Le | Seek::Lt);
+        let strict = matches!(op, Seek::Gt | Seek::Lt);
+        let mut id = ROOT;
+        let mut candidate = None;
+        let mut path = BTreeSet::new();
+        loop {
+            visit(&mut path, id)?;
+            let fresh;
+            let node = if let Some(nodes) = &mut nodes {
+                // Keep only the common prefix of consecutive searches.
+                let level = path.len() - 1;
+                if nodes.get(level).is_none_or(|(old, _)| *old != id) {
+                    nodes.truncate(level);
+                    nodes.try_reserve(1).map_err(|_| Error::OutOfMemory)?;
+                    nodes.push((id, self.node(s, id)?));
+                }
+                &nodes[level].1
+            } else {
+                fresh = self.node(s, id)?;
+                &fresh
+            };
+            let mut position = 0;
+            while position < node.entries.len() {
+                let key = self.key(s, &node.entries[position])?;
+                let order = compare(&key, query)?;
+                let before = if reverse {
+                    order.is_lt() || (!strict && order.is_eq())
+                } else {
+                    order.is_lt() || (strict && order.is_eq())
+                };
+                if !before {
+                    break;
+                }
+                position += 1;
+            }
+            let selected = if reverse {
+                position.checked_sub(1)
+            } else {
+                (position < node.entries.len()).then_some(position)
+            };
+            if let Some(i) = selected {
+                candidate = Some(node.entries[i].clone());
+            }
+            if node.leaf() {
+                break;
+            }
+            id = node.children[position];
+        }
+        candidate.map(|entry| self.record(s, &entry)).transpose()
+    }
+
     pub(crate) fn key<S: Read>(&self, s: &mut S, entry: &Entry) -> Result<Vec<u8>, S::Error> {
         if let Some(key) = &entry.inline {
             return Ok(key.clone());

@@ -337,8 +337,11 @@ tests.
 [Grouped corpus filters](../testing/turso-sql/corpus-filters.md) reduced
 fixture imports from four to two for six join cases. The KV model passed
 all six. Both native engines passed eleven focused cases before the probe
-deadline. Trace the join timeout without a rowid alias and rerun the group
-with the original query limit.
+deadline. [Reusing the tree path](../testing/turso-sql/cursor-seek-path.md)
+brought both left joins under the original query limit on both engines and
+rowid configurations. The unmatched right join still times out on both.
+Next, verify the automatic checkpoint threshold and planner refresh after
+VACUUM against the failing model cases.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

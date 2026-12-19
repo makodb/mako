@@ -1248,3 +1248,28 @@ fn page_size_invalid_requests_and_damaged_formats_do_not_change_rows() {
         assert!(s.marks.is_empty());
     }
 }
+
+#[test]
+fn seek_path_matches_fresh_searches_across_levels_and_directions() {
+    let (mut s, _, tree) = setup();
+    for n in 0..300 {
+        insert(&mut s, tree, n * 2);
+    }
+    let mut path = tree.seek_path(&mut s).unwrap();
+    let mut seed = 129;
+    for n in (-2..603).chain((0..300).map(|_| (random(&mut seed) % 600) as i64)) {
+        for op in [Seek::Ge, Seek::Gt, Seek::Le, Seek::Lt] {
+            let key = rowid_key(n);
+            let expected = tree.seek(&mut s, &key, op, compare).unwrap();
+            assert_eq!(path.seek(&mut s, &key, op, compare).unwrap(), expected);
+        }
+    }
+    let key = rowid_key(296);
+    let expected = path.seek(&mut s, &key, Seek::Ge, compare).unwrap();
+    s.clear_trace();
+    assert_eq!(
+        path.seek(&mut s, &key, Seek::Ge, compare).unwrap(),
+        expected
+    );
+    assert_eq!(s.reads.len(), 1, "only the payload requires another read");
+}

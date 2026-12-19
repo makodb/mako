@@ -89,6 +89,7 @@ pub(crate) struct Cursor {
     anchor: Option<Vec<u8>>,
     record: Option<ImmutableRecord>,
     stamp: Option<ReadStamp>,
+    path: Option<mako_sql_storage::SeekPath>,
     valid: bool,
     null: bool,
     blob_pin: Option<Arc<BlobPin>>,
@@ -106,6 +107,7 @@ impl Cursor {
             anchor: None,
             record: None,
             stamp: None,
+            path: None,
             valid: false,
             null: false,
             blob_pin: None,
@@ -113,6 +115,7 @@ impl Cursor {
     }
     fn position(&mut self, row: Option<Record>) {
         self.stamp = None;
+        self.path = None;
         self.valid = row.is_some();
         match row {
             Some(row) => {
@@ -142,10 +145,27 @@ impl Cursor {
             SeekOp::GE { eq_only: true } | SeekOp::LE { eq_only: true }
         );
         let info = self.info.as_deref();
-        let (row, stamp) = self.session.read_stamped(|s, db, _| {
-            let row = db
-                .tree(self.tree)
-                .seek(s, key, direction, |a, b| record::compare(a, b, info))?;
+        // A failed seek must not leave a partially populated path attached
+        // to the previous position. Check authority before any reuse.
+        let mut path = self.path.take();
+        let (row, stamp) = self.session.read_stamped(|s, db, stamp| {
+            let tree = db.tree(self.tree);
+            let row = if stamp.can_reuse_record() {
+                if path.is_none()
+                    || self.stamp.as_ref() != Some(stamp)
+                    || !s
+                        .validate_record_cache()
+                        .map_err(mako_sql_storage::Error::Backend)?
+                {
+                    path = Some(tree.seek_path(s)?);
+                }
+                path.as_mut()
+                    .expect("initialized path")
+                    .seek(s, key, direction, |a, b| record::compare(a, b, info))?
+            } else {
+                path = None;
+                tree.seek(s, key, direction, |a, b| record::compare(a, b, info))?
+            };
             if let Some(row) = row {
                 if !exact || record::compare(&row.key, key, info)?.is_eq() {
                     return Ok(Some(row));
@@ -155,6 +175,7 @@ impl Cursor {
         })?;
         self.position(row);
         self.stamp = Some(stamp);
+        self.path = path;
         Ok(if self.valid {
             SeekResult::Found
         } else {
@@ -459,6 +480,7 @@ impl CursorTrait for Cursor {
     }
     fn invalidate_record(&mut self) {
         self.record = None;
+        self.path = None;
         self.stamp = None;
     }
     fn has_rowid(&self) -> bool {

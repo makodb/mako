@@ -21,7 +21,7 @@ pub use catalog_writer::CatalogWriter;
 pub use codec::MAX_RECORD_BYTES;
 pub use database::{AutoVacuum, Database, ImportFormat, ImportTree, JournalPolicy, Kind, Tree};
 pub use record_writer::RecordWriter;
-pub use tree::{Record, RecordStream, Seek};
+pub use tree::{Record, RecordStream, Seek, SeekPath};
 
 /// Globally unique within the database, even across failed or rolled-back work.
 /// The Mako provider uses the transaction identity followed by a monotone local
