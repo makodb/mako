@@ -41,6 +41,19 @@ impl Request<'_> {
             &self.hint,
         )?;
         let hint = policy.hint(&self.hint);
+        if self.query.near().is_some() {
+            let Some(index) = tx
+                .proximity_index(database, collection, &self.query, hint, false, &policy)
+                .map_err(|error| self.plan_error(error, database, collection))?
+            else {
+                return Ok(());
+            };
+            tx.index_access(database, index.id);
+            return crate::geo::near::visit(tx, &index, &self.query, |document| {
+                values.document(document, &self.path)?;
+                Ok(true)
+            });
+        }
         let index = if hint.secondary() {
             let Hint::Index(value) = hint else {
                 unreachable!()

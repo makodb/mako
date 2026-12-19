@@ -182,6 +182,24 @@ impl Pipeline {
         collection: &str,
         generation: Option<[u8; 12]>,
     ) -> Result<()> {
+        if self.geo.is_some() {
+            let mut bytes = self.source_batch.charge(self.source_materialized);
+            loop {
+                crate::session_cache::check_interrupt()?;
+                let Some(row) = self.geo.as_mut().unwrap().next(tx)? else {
+                    self.close_source(0);
+                    break;
+                };
+                bytes = bytes.saturating_add(self.push_source(row)?);
+                if bytes > SOURCE_BYTES
+                    || (self.source_batch_count != 0
+                        && self.source_batch.len() >= self.source_batch_count)
+                {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if self.source_prefix.is_some() {
             let mut bytes = self.source_batch.charge(self.source_materialized);
             loop {

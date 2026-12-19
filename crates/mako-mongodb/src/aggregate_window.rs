@@ -392,7 +392,7 @@ impl Column {
                 let offset = Arithmetic::Multiply.apply(&slope, Some(&delta))?.0;
                 let result = Arithmetic::Add.apply(&offset, Some(base))?.0;
                 let filled = lookup::write(&waiting.row, &self.path, Value::from_bson(result)?);
-                waiting.row = filled.with_rand_val(waiting.row.rand_val());
+                waiting.row = filled.with_metadata(&waiting.row);
                 waiting.waits -= 1;
             }
             self.gap = 0;
@@ -502,7 +502,7 @@ impl Window {
                         waiting.bytes = waiting.bytes.saturating_add(extra);
                         check_buffer(self.bytes)?;
                         let output = lookup::write(&waiting.row, &column.path, result);
-                        waiting.row = output.with_rand_val(waiting.row.rand_val());
+                        waiting.row = output.with_metadata(&waiting.row);
                         Ok(())
                     },
                 )? {
@@ -706,7 +706,7 @@ impl Window {
         self.history.push(row.clone());
         check_buffer(self.bytes.saturating_add(self.history.bytes))?;
         self.pending.push_back(Pending {
-            row: output.with_rand_val(row.rand_val()),
+            row: output.with_metadata(&row),
             position,
             waits,
             bytes,

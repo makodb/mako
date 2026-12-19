@@ -50,9 +50,9 @@ impl Value {
                 Data::Object {
                     fields,
                     index,
-                    rand_val,
+                    metadata,
                 } => Data::Object {
-                    rand_val: *rand_val,
+                    metadata: metadata.clone(),
                     fields: fields
                         .iter()
                         .map(|(name, child)| (name.clone(), copies[&child.identity()].clone()))
@@ -66,7 +66,7 @@ impl Value {
                 Self(Arc::new(Inner {
                     data,
                     bytes: value.bytes(),
-                    memory: value.memory(),
+                    memory: value.0.memory,
                     depth: value.depth(),
                     budget: value.0.budget.clone(),
                     source_bson: value.0.source_bson,
@@ -113,9 +113,9 @@ impl Value {
                 Data::Object {
                     fields,
                     index,
-                    rand_val,
+                    metadata,
                 } => Data::Object {
-                    rand_val: *rand_val,
+                    metadata: metadata.clone(),
                     fields: fields
                         .iter()
                         .map(|(name, child)| (name.clone(), copies[&child.identity()].clone()))
@@ -129,7 +129,7 @@ impl Value {
                 Self(Arc::new(Inner {
                     data,
                     bytes: value.bytes(),
-                    memory: value.memory(),
+                    memory: value.0.memory,
                     depth: value.depth(),
                     budget: value.0.budget.clone(),
                     source_bson: false,

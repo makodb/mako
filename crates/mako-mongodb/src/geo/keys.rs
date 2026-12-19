@@ -18,7 +18,7 @@ pub(crate) struct Pattern {
     geographic: Vec<bool>,
 }
 
-fn collect<'a>(
+pub(super) fn collect<'a>(
     doc: &'a Document,
     path: &[FieldName],
     position: usize,

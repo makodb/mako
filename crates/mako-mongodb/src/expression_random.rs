@@ -32,7 +32,7 @@ pub(super) fn evaluate() -> Result<Value> {
     Value::from_bson(Bson::Double(rand::random::<f64>()))
 }
 
-pub(super) fn metadata(value: &Bson, strict: bool) -> Result<Expression> {
+pub(super) fn metadata(value: &Bson, strict: bool, proximity: bool) -> Result<Expression> {
     let name = value.as_string_bytes().ok_or_else(|| {
         Error::new(
             17307,
@@ -57,6 +57,13 @@ pub(super) fn metadata(value: &Bson, strict: bool) -> Result<Expression> {
             "Location40218",
             "query requires text score metadata, but it is not available",
         )),
+        b"geoNearDistance" if proximity => Ok(Expression::GeoDistance),
+        b"geoNearPoint" if proximity => Ok(Expression::GeoPoint),
+        b"geoNearPoint" => Err(Error::new(
+            40218,
+            "Location40218",
+            "query requires $geoNear point metadata, but it is not available",
+        )),
         b"geoNearDistance" => Err(Error::new(
             40218,
             "Location40218",
@@ -65,7 +72,6 @@ pub(super) fn metadata(value: &Bson, strict: bool) -> Result<Expression> {
         b"recordId"
         | b"indexKey"
         | b"sortKey"
-        | b"geoNearPoint"
         | b"searchScore"
         | b"searchHighlights"
         | b"searchScoreDetails"

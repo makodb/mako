@@ -37,6 +37,10 @@ from deployment_stages_cases import deployment_stages_cases
 from search_indexes_cases import search_indexes_cases
 from geo_predicates_cases import geo_predicates_cases
 from geo_indexes_cases import geo_indexes_cases
+from near_find_cases import near_find_cases
+from geo_near_cases import geo_near_cases
+from near_commands_cases import near_commands_cases
+from near_options_cases import near_options_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -100,6 +104,10 @@ SUITES = {suite.__name__: suite for suite in (
     search_indexes_cases,
     geo_predicates_cases,
     geo_indexes_cases,
+    near_find_cases,
+    geo_near_cases,
+    near_commands_cases,
+    near_options_cases,
     plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
     plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
     plan_cache_duplicate_fields,

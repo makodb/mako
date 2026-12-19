@@ -197,6 +197,32 @@ impl<'a> Request<'a> {
             limit: self.limit,
             count: 0,
         };
+        if self.query.near().is_some() {
+            let Some(index) = tx
+                .proximity_index(
+                    database,
+                    collection,
+                    &self.query,
+                    hint,
+                    self.api_strict,
+                    &policy,
+                )
+                .map_err(|error| {
+                    error.with_plan_context(|| {
+                        crate::query::PlanContext {
+                            collation: self.collation,
+                            ..crate::query::PlanContext::new(database, collection, &self.query)
+                        }
+                        .format()
+                    })
+                })?
+            else {
+                return Ok(0);
+            };
+            tx.index_access(database, index.id);
+            crate::geo::near::visit(tx, &index, &self.query, |_| Ok(counter.accept()))?;
+            return Ok(counter.count);
+        }
         let index = if hint.secondary() {
             let Hint::Index(value) = hint else {
                 unreachable!()

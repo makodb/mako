@@ -422,6 +422,21 @@ impl RecordRef {
         Self { key, generation }
     }
 
+    pub(crate) fn from_dedup_key(bytes: &[u8]) -> Result<Self> {
+        let invalid = || Error::new(1, "InternalError", "invalid buffered record identity");
+        match bytes {
+            [0, key @ ..] => Ok(Self::from_parts(key.to_vec(), None)),
+            [1, rest @ ..] if rest.len() >= 12 => {
+                let (generation, key) = rest.split_at(12);
+                Ok(Self::from_parts(
+                    key.to_vec(),
+                    Some(generation.try_into().map_err(|_| invalid())?),
+                ))
+            }
+            _ => Err(invalid()),
+        }
+    }
+
     pub(crate) fn dedup_key(&self) -> Vec<u8> {
         let mut key = Vec::with_capacity(self.key.len() + 13);
         key.push(u8::from(self.generation.is_some()));

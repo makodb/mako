@@ -157,14 +157,8 @@ fn forbidden(name: &str, operand: &Bson, context: &Context) -> Result<bool> {
         {
             Ok(true)
         }
-        "$geoNear"
-            if operand.as_document().is_some_and(|fields| {
-                fields.contains_key("near")
-                    && fields
-                        .get("distanceField")
-                        .is_some_and(|field| field.as_string_bytes().is_some())
-            }) =>
-        {
+        "$geoNear" => {
+            crate::geo::stage::Source::parse(operand, context, false)?;
             Ok(true)
         }
         "$currentOp" => Err(Error::new(
@@ -190,6 +184,7 @@ impl Facet {
         let context = context.for_lookup_pipeline();
         let mut branches = Vec::new();
         for (name, stages) in raw {
+            let mut context = context.clone();
             if stages.len() > 1000 {
                 return Err(Error::new(
                     7749501,
@@ -219,6 +214,9 @@ impl Facet {
                 }
                 if forbidden(stage_name.as_str().unwrap(), operand, &context)? {
                     blocked.get_or_insert_with(|| stage_name.clone());
+                    if stage_name == "$geoNear" {
+                        context = context.with_proximity(true);
+                    }
                     continue;
                 }
                 let next = Pipeline::parse_stages(

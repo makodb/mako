@@ -19,12 +19,18 @@ impl DocumentTransaction<'_> {
         policy: &Policy,
     ) -> Result<Option<crate::secondary_scan::Index>> {
         use bson::FieldPath;
-        let Some((path, predicate)) = query.geographic_predicate() else {
+        let near = query.near();
+        let region = query.geographic_predicate();
+        let path = if let Some((path, _)) = near {
+            path
+        } else if let Some((path, _)) = region {
+            if query.identifier_bounds()?.is_some() {
+                return Ok(None);
+            }
+            path
+        } else {
             return Ok(None);
         };
-        if query.identifier_bounds()?.is_some() {
-            return Ok(None);
-        }
         let Some(metadata) = self.lookup_collection(database, collection)? else {
             return Ok(None);
         };
@@ -38,9 +44,13 @@ impl DocumentTransaction<'_> {
                     .get_document("key")
                     .unwrap()
                     .get(&field)
-                    .is_some_and(|v| predicate.supports(v))
+                    .is_some_and(|v| match near {
+                        Some((_, request)) => request.supports(v),
+                        None => region.unwrap().1.supports(v),
+                    })
                 || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?
+                || near.is_some() && !query.proximity_prefix(&entry.spec)?
             {
                 continue;
             }
@@ -55,6 +65,94 @@ impl DocumentTransaction<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Unqualified $geoNear chooses the sole 2d index, falling back to
+    /// 2dsphere only if no 2d index is available.
+    pub(crate) fn geo_near_field(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<bson::FieldName> {
+        let metadata = self
+            .lookup_collection(database, collection)?
+            .expect("existing collection");
+        for kind in ["2d", "2dsphere"] {
+            let mut candidates = metadata
+                .indexes
+                .iter()
+                .filter(|index| index.build.is_none())
+                .filter_map(|index| {
+                    index
+                        .spec
+                        .get_document("key")
+                        .unwrap()
+                        .iter()
+                        .find(|(_, value)| value.as_str() == Some(kind))
+                });
+            if let Some((field, _)) = candidates.next() {
+                if candidates.next().is_some() {
+                    return Err(Error::new(27, "IndexNotFound",
+                        format!("There is more than one {kind} index on {database}.{collection}; unsure which to use for $geoNear")));
+                }
+                return Ok(field.clone());
+            }
+        }
+        Err(Error::new(
+            27,
+            "IndexNotFound",
+            "$geoNear requires a 2d or 2dsphere index, but none were found",
+        ))
+    }
+
+    pub(crate) fn proximity_index(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &crate::query::Query,
+        hint: &crate::hint::Hint,
+        api_strict: bool,
+        policy: &Policy,
+    ) -> Result<Option<crate::secondary_scan::Index>> {
+        use crate::hint::Hint;
+        use bson::FieldPath;
+        if self.lookup_collection(database, collection)?.is_none() {
+            return Ok(None);
+        }
+        let (path, near) = query.near().expect("proximity query");
+        if hint.natural_direction()?.is_some() {
+            return Err(
+                Error::bad_value("geoNear expression not allowed with $natural hint")
+                    .before_execution(),
+            );
+        }
+        let index = match hint {
+            Hint::None => {
+                self.geographic_read_index(database, collection, query, api_strict, policy)?
+            }
+            Hint::Index(value) if hint.secondary() => self
+                .resolve_secondary_hint(database, collection, value, api_strict)?
+                .filter(|index| {
+                    index
+                        .spec
+                        .get_document("key")
+                        .unwrap()
+                        .get(path.join_names("."))
+                        .is_some_and(|v| near.supports(v))
+                }),
+            _ => None,
+        };
+        if let Some(index) = index {
+            if query.permits_partial_index(&index.spec)? {
+                return Ok(Some(index));
+            }
+        }
+        Err(Error::new(
+            291,
+            "NoQueryExecutionPlans",
+            "unable to find index for $geoNear query",
+        )
+        .planning())
     }
 
     pub(crate) fn ordered_read_indexes(

@@ -154,6 +154,7 @@ fn eligible_condition(value: &Condition) -> bool {
         | Condition::Types(_)
         | Condition::Bits(_)
         | Condition::Geo(_)
+        | Condition::Near(_)
         | Condition::Regex(_)
         | Condition::Never => true,
     }

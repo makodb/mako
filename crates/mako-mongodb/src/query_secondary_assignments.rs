@@ -298,6 +298,7 @@ pub(super) fn predicate_identity(value: &Condition) -> Result<Option<Vec<u8>>> {
         Condition::Regex(regex) => key.extend(regex.predicate_identity()),
         Condition::Modulo(modulo) => key.extend(modulo.predicate_identity()),
         Condition::Geo(predicate) => key.extend(crate::codec::encode(&predicate.source)?),
+        Condition::Near(near) => key.extend(crate::codec::encode(&near.source)?),
         Condition::Types(types) => key.extend(
             (1..=19)
                 .chain([127, 255])

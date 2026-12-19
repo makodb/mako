@@ -148,6 +148,8 @@ pub(crate) enum Expression {
     HashedIndex(Box<Expression>),
     Random,
     RandVal,
+    GeoDistance,
+    GeoPoint,
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
     Accumulator(accumulators::Function),
@@ -245,7 +247,11 @@ impl Expression {
             | Self::Cast(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
-            Self::HashedIndex(_) | Self::Random | Self::RandVal => true,
+            Self::HashedIndex(_)
+            | Self::Random
+            | Self::RandVal
+            | Self::GeoDistance
+            | Self::GeoPoint => true,
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
             }
@@ -482,7 +488,9 @@ impl Expression {
             | Self::Regex(_)
             | Self::HashedIndex(_)
             | Self::Random
-            | Self::RandVal => false,
+            | Self::RandVal
+            | Self::GeoDistance
+            | Self::GeoPoint => false,
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
             Self::Conversion(function) => function.operand.is_constant(),
@@ -656,7 +664,9 @@ impl Expression {
                             Self::ArrayFunction(arrays::Function::parse(operator, value, context)?),
                         ),
                         "$rand" => random::parse(value),
-                        "$meta" => random::metadata(value, context.api_strict()),
+                        "$meta" => {
+                            random::metadata(value, context.api_strict(), context.proximity())
+                        }
                         "$toHashedIndexKey" => {
                             Ok(Self::HashedIndex(Box::new(Self::parse(value, context)?)))
                         }
@@ -763,6 +773,16 @@ impl Expression {
             Self::DateTrunc(function) => Some(function.evaluate(root)?),
             Self::HashedIndex(operand) => Some(hashed_index::evaluate(operand.eval(root, None)?)?),
             Self::Random => Some(random::evaluate()?),
+            Self::GeoDistance => root
+                .root
+                .proximity()
+                .map(|(distance, _)| Value::from_bson(Bson::Double(*distance)))
+                .transpose()?,
+            Self::GeoPoint => root
+                .root
+                .proximity()
+                .filter(|(_, point)| !point.is_missing())
+                .map(|(_, point)| point.clone()),
             Self::RandVal => root
                 .root
                 .rand_val()

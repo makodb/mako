@@ -118,7 +118,7 @@ impl Shift {
             *bytes = bytes.saturating_add(extra);
             waiting.bytes = waiting.bytes.saturating_add(extra);
             let result = lookup::write(&waiting.row, path, value);
-            waiting.row = result.with_rand_val(waiting.row.rand_val());
+            waiting.row = result.with_metadata(&waiting.row);
             waiting.waits -= 1;
         }
         Ok(None)

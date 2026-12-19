@@ -13,6 +13,17 @@ use std::io::{BufReader, BufWriter, Read, Seek, Write};
 pub(crate) const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 const NULL: Bson = Bson::Null;
 const UNDEFINED: Bson = Bson::Undefined;
+// A component containing NUL cannot be a BSON field. It reserves one
+// position in a compound key without looking up a field in the document.
+const DISTANCE: &str = "\0geoNearDistance";
+
+pub(crate) fn illegal_point_sort() -> Error {
+    Error::new(
+        31138,
+        "Location31138",
+        "Illegal $meta sort: $meta: \"geoNearPoint\"",
+    )
+}
 
 #[derive(Clone)]
 pub(crate) struct Sort {
@@ -73,6 +84,14 @@ impl Sort {
     }
 
     pub fn parse(document: &Document) -> Result<Option<Self>> {
+        let sort = Self::parse_find(document)?;
+        if let Some(sort) = &sort {
+            sort.validate_distance(false)?;
+        }
+        Ok(sort)
+    }
+
+    pub(crate) fn parse_find(document: &Document) -> Result<Option<Self>> {
         if document.is_empty() {
             return Ok(None);
         }
@@ -85,6 +104,20 @@ impl Sort {
         let mut fields = Vec::new();
         for (name, direction) in document {
             if let Bson::Document(metadata) = direction {
+                if metadata.get_str("$meta") == Ok("geoNearPoint") {
+                    return Err(illegal_point_sort());
+                }
+                if metadata.get_str("$meta") == Ok("geoNearDistance") {
+                    if metadata.len() != 1 {
+                        return Err(Error::new(
+                            9,
+                            "FailedToParse",
+                            "$meta sort has additional keys",
+                        ));
+                    }
+                    fields.push((vec![DISTANCE.into()], false));
+                    continue;
+                }
                 if metadata.get_str("$meta") == Ok("textScore") {
                     return Err(Error::new(
                         40218,
@@ -102,6 +135,21 @@ impl Sort {
             fields,
             natural_reverse: None,
         }))
+    }
+
+    fn distance_key(&self) -> bool {
+        self.fields.iter().any(|(path, _)| path == &[DISTANCE])
+    }
+
+    pub(crate) fn validate_distance(&self, proximity: bool) -> Result<()> {
+        if !proximity && self.distance_key() {
+            return Err(Error::new(
+                40218,
+                "Location40218",
+                "query requires $geoNear distance metadata, but it is not available",
+            ));
+        }
+        Ok(())
     }
 
     pub fn validate_collection(&self) -> Result<()> {
@@ -334,6 +382,10 @@ impl Record {
         } else {
             document
         };
+        Self::keyed(key, document)
+    }
+
+    fn keyed(key: Vec<Bson>, document: Document) -> Result<Self> {
         // The BSON encoder grows geometrically. Compact the retained buffer
         // so spare capacity cannot make a valid sort exceed its memory budget.
         let document = crate::codec::encode(&document)?.into_boxed_slice();
@@ -378,8 +430,46 @@ fn heap_size(value: &Bson) -> usize {
     }
 }
 
+// The GEO_NEAR stage buffers rows in a min-heap and compares distance
+// alone. In particular, equal distances do not acquire an _id tie-breaker.
+struct ByDistance(Record);
+
+impl ByDistance {
+    fn distance(&self) -> f64 {
+        self.0.key[0].as_f64().expect("proximity key")
+    }
+
+    fn release(self, dest: &mut Vec<Record>) {
+        // A location first found outside its own interval cannot be
+        // returned by a later scan (notably legacy non-wrapping 2d keys).
+        if self.distance() >= self.0.key[1].as_f64().expect("search lower bound") {
+            dest.push(self.0);
+        }
+    }
+}
+
+impl Ord for ByDistance {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.distance().total_cmp(&self.distance())
+    }
+}
+
+impl PartialOrd for ByDistance {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Eq for ByDistance {}
+impl PartialEq for ByDistance {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
 pub(crate) struct Sorter {
     pub projection_before_sort: bool,
+    distance: bool,
     sort: Sort,
     records: Vec<Record>,
     bytes: usize,
@@ -393,6 +483,7 @@ impl Sorter {
     pub fn new(sort: Sort, allow_disk: bool, top: Option<usize>) -> Self {
         Self {
             projection_before_sort: false,
+            distance: false,
             sort,
             records: Vec::new(),
             bytes: 0,
@@ -413,6 +504,65 @@ impl Sorter {
         projection: &crate::projection::Projection,
     ) -> Result<()> {
         let record = Record::new(&self.sort, document, projection)?;
+        self.push_record(record)
+    }
+
+    pub(crate) fn distances(allow_disk: bool, top: Option<usize>) -> Self {
+        // Keep the distance in the sort record, outside the user document.
+        let sort = Sort {
+            fields: vec![(Vec::new(), true)],
+            natural_reverse: None,
+        };
+        Self {
+            distance: true,
+            ..Self::new(sort, allow_disk, top)
+        }
+    }
+
+    pub(crate) fn push_proximity(
+        &mut self,
+        document: Document,
+        query: &crate::query::Query,
+    ) -> Result<()> {
+        let mut key = self.sort.key(&document)?;
+        if self.sort.distance_key() {
+            let (field, request) = query.near().expect("proximity sort");
+            let distance = request
+                .closest(&document, field)?
+                .map_or(Bson::Null, |hit| Bson::Double(hit.distance));
+            for ((path, _), item) in self.sort.fields.iter().zip(&mut key) {
+                if path == &[DISTANCE] {
+                    *item = distance.clone();
+                }
+            }
+        }
+        self.push_record(Record::keyed(key, document)?)
+    }
+
+    pub(crate) fn push_distance(&mut self, doc: Document, distance: f64, lower: f64) -> Result<()> {
+        self.push_record(Record::keyed(
+            vec![Bson::Double(distance), Bson::Double(lower)],
+            doc,
+        )?)
+    }
+
+    pub(crate) fn enough_within(&self, radius: f64) -> bool {
+        self.top.is_some_and(|limit| {
+            self.records.len() >= limit
+                && self
+                    .records
+                    .iter()
+                    .filter(|record| {
+                        let d = record.key[0].as_f64().unwrap();
+                        d < radius && d >= record.key[1].as_f64().unwrap()
+                    })
+                    .take(limit)
+                    .count()
+                    == limit
+        })
+    }
+
+    fn push_record(&mut self, record: Record) -> Result<()> {
         self.bytes += record.bytes;
         self.records.push(record);
         if self.bytes > self.memory_limit {
@@ -432,17 +582,38 @@ impl Sorter {
     }
 
     fn order(&mut self) -> Result<()> {
-        let mut error = None;
-        self.records
-            .sort_unstable_by(|left, right| match self.sort.compare(left, right) {
-                Ok(order) => order,
-                Err(problem) => {
-                    error = Some(problem);
-                    Ordering::Equal
+        if self.distance {
+            let mut heap = std::collections::BinaryHeap::<ByDistance>::new();
+            let mut previous = None;
+            for record in std::mem::take(&mut self.records) {
+                crate::session_cache::check_interrupt()?;
+                let lower = record.key[1].as_f64().unwrap();
+                // Finish a complete search interval before draining it.
+                if previous != Some(lower) {
+                    while heap.peek().is_some_and(|row| row.distance() < lower) {
+                        heap.pop().unwrap().release(&mut self.records);
+                    }
+                    previous = Some(lower);
                 }
-            });
-        if let Some(error) = error {
-            return Err(error);
+                heap.push(ByDistance(record));
+            }
+            while let Some(row) = heap.pop() {
+                crate::session_cache::check_interrupt()?;
+                row.release(&mut self.records);
+            }
+        } else {
+            let mut error = None;
+            self.records
+                .sort_unstable_by(|left, right| match self.sort.compare(left, right) {
+                    Ok(order) => order,
+                    Err(problem) => {
+                        error = Some(problem);
+                        Ordering::Equal
+                    }
+                });
+            if let Some(error) = error {
+                return Err(error);
+            }
         }
         if let Some(top) = self.top {
             if self.records.len() > top {
@@ -720,6 +891,39 @@ fn io_error(error: std::io::Error) -> Error {
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn proximity_merges_spilled_runs_with_bounds_and_limit() {
+        for top in [None, Some(11)] {
+            let mut sorter = Sorter::distances(true, top);
+            sorter.memory_limit = 900;
+            for id in (0..64).rev() {
+                sorter
+                    .push_distance(doc! {"_id":id,"payload":"x".repeat(256)}, f64::from(id), 0.)
+                    .unwrap();
+            }
+            // A second location from an already returned document must
+            // neither take a slot in the limit nor leak from a merged run.
+            sorter.push_distance(doc! {"_id":-1}, 0.5, 1.).unwrap();
+            let mut sorted = sorter.finish().unwrap();
+            assert!(matches!(sorted.source, Source::Disk(_)));
+            for id in 0..top.unwrap_or(64) {
+                let row = sorted.next().unwrap().unwrap();
+                assert_eq!(row.get_i32("_id"), Ok(id as i32));
+                assert_eq!(row.len(), 2);
+            }
+            assert!(sorted.next().unwrap().is_none());
+        }
+        let mut blocked = Sorter::distances(false, None);
+        blocked.memory_limit = 10;
+        assert_eq!(
+            blocked
+                .push_distance(doc! {"x":0}, 5., 0.)
+                .unwrap_err()
+                .code,
+            292
+        );
+    }
 
     #[test]
     fn retained_bson_buffers_fit_the_sort_budget() {

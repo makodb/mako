@@ -486,6 +486,15 @@ not claim full API support.
   geometry. The older spherical versions scan the index without narrowing
   the range. More work remains on competing plans, exact range selection,
   explain output and key limits for large shapes and arrays.
+- `$near`, `$nearSphere` and the `$geoNear` pipeline source use geographic
+  indexes to return documents in closest-first order. Legacy coordinates
+  use planar distances or spherical radians. GeoJSON points use meters.
+  Aggregation supports distance bounds, query filters, multipliers, nested
+  output paths, `includeLocs` and correlated lookup variables. Projections
+  can read the original location and unscaled distance with `$meta`.
+  `count` and `distinct` avoid buffering ordered documents. Writes recheck
+  record identities across transaction boundaries. Distance ties, compound
+  plans, numerical edges and cursor behavior during writes need further audit.
 - `count` and driver `estimatedDocumentCount` support collection names and UUIDs,
   numeric skip/limit conversions, simple collation, standalone local/available/
   majority reads and explicit ordinary index hints. Exact single-interval counts

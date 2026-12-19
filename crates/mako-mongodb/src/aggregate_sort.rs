@@ -50,6 +50,10 @@ enum Output {
 
 impl Sorting {
     pub fn parse(operand: &Bson, allow_disk: bool) -> Result<Self> {
+        Self::parse_stage(operand, allow_disk, false)
+    }
+
+    pub(super) fn parse_stage(operand: &Bson, allow_disk: bool, proximity: bool) -> Result<Self> {
         let document = operand
             .as_document()
             .ok_or_else(|| Error::new(15973, "Location15973", "$sort needs an object"))?;
@@ -60,19 +64,19 @@ impl Sorting {
                 "$sort needs at least one key",
             ));
         }
-        Self::parse_pattern(document, allow_disk)
+        Self::parse_pattern(document, allow_disk, proximity)
     }
 
     pub fn accumulator_pattern(document: &Document) -> Result<Self> {
         // Ranked accumulators accept an empty pattern, making all keys equal.
-        Self::parse_pattern(document, false)
+        Self::parse_pattern(document, false, false)
     }
 
     pub fn directions(&self) -> impl Iterator<Item = bool> + '_ {
         self.pattern.fields.iter().map(|(_, ascending)| *ascending)
     }
 
-    fn parse_pattern(document: &Document, allow_disk: bool) -> Result<Self> {
+    fn parse_pattern(document: &Document, allow_disk: bool, proximity: bool) -> Result<Self> {
         let mut fields = Vec::new();
         let mut signature = Vec::new();
         let mut unavailable_metadata = false;
@@ -95,6 +99,8 @@ impl Sorting {
                     ));
                 }
                 let name = match meta.get_str("$meta").ok() {
+                    Some("geoNearDistance") if proximity => "geoNearDistance",
+                    Some("geoNearPoint") => return Err(crate::sort::illegal_point_sort()),
                     Some(name @ ("textScore" | "geoNearDistance")) => {
                         unavailable_metadata = true;
                         name
@@ -182,7 +188,11 @@ impl Sorting {
         if self.has_metadata {
             for (index, (path, _)) in self.signature.iter().enumerate() {
                 if path[0] == "\0meta" {
-                    let key = row.rand_val().map_or(Bson::Null, Bson::Double);
+                    let number = match path[1].as_str() {
+                        Some("geoNearDistance") => row.proximity().map(|(distance, _)| *distance),
+                        _ => row.rand_val(),
+                    };
+                    let key = number.map_or(Bson::Null, Bson::Double);
                     keys.insert(index, Value::from_bson(key)?);
                 }
             }
@@ -383,6 +393,7 @@ impl Sorting {
         let shared = self.shared_spill
             || self.rows.iter().any(|record| {
                 record.row.rand_val().is_some()
+                    || record.row.proximity().is_some()
                     || record.row.has_missing_slots()
                     || record.key.iter().any(Value::has_missing_slots)
             });
@@ -719,6 +730,25 @@ mod tests {
                 row.materialize(1024).unwrap(),
                 original.materialize(1024).unwrap()
             );
+        }
+        assert!(sort.next().unwrap().is_none());
+    }
+
+    #[test]
+    fn proximity_metadata_survives_sort_spills() {
+        let mut sort = Sorting::parse(&Bson::Document(doc! {"_id": -1}), true).unwrap();
+        sort.memory_limit = 256;
+        for id in 0..40 {
+            let row = Value::from_document(doc! {"_id": id}).unwrap();
+            sort.push(row.with_proximity(f64::from(id), Value::int32(id)))
+                .unwrap();
+        }
+        sort.finish().unwrap();
+        for id in (0..40).rev() {
+            let row = sort.next().unwrap().unwrap();
+            let (distance, point) = row.proximity().unwrap();
+            assert_eq!(*distance, f64::from(id));
+            assert_eq!(point.materialize(1024).unwrap(), Bson::Int32(id));
         }
         assert!(sort.next().unwrap().is_none());
     }

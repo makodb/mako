@@ -397,7 +397,9 @@ impl Parser {
                 Action::Element(_) => 3,
                 // A metadata projection alone retains the other fields and
                 // can be mixed with either inclusion or exclusion.
-                Action::Computed(Expression::RandVal) => 5,
+                Action::Computed(
+                    Expression::RandVal | Expression::GeoDistance | Expression::GeoPoint,
+                ) => 5,
                 Action::Computed(_) => 4,
             };
             // A path collision is reported before a conflicting projection mode.

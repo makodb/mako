@@ -64,6 +64,12 @@ impl Drop for Inner {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct RowMetadata {
+    random: Option<f64>,
+    near: Option<(f64, Value)>,
+}
+
 #[derive(Clone)]
 pub(crate) enum Data {
     Missing,
@@ -73,7 +79,7 @@ pub(crate) enum Data {
         fields: Vec<(bson::FieldName, Value)>,
         index: BTreeMap<bson::FieldName, usize>,
         // Aggregation metadata belongs to a row, never its BSON fields.
-        rand_val: Option<f64>,
+        metadata: Option<Arc<RowMetadata>>,
     },
 }
 
@@ -196,7 +202,7 @@ impl Value {
             .filter_map(|name| fields.remove(&name).map(|value| (name, value)))
             .collect();
         // Freezing a modified document clears its previous size snapshot.
-        Self::build_object(fields, budget).with_rand_val(self.rand_val())
+        Self::build_object(fields, budget).with_metadata(self)
     }
 
     fn build_object(mut fields: Vec<(bson::FieldName, Value)>, budget: Budget) -> Self {
@@ -224,7 +230,7 @@ impl Value {
             data: Data::Object {
                 fields,
                 index,
-                rand_val: None,
+                metadata: None,
             },
             bytes,
             memory,
@@ -330,26 +336,54 @@ impl Value {
         &self.0.data
     }
 
-    pub(crate) fn rand_val(&self) -> Option<f64> {
+    fn metadata(&self) -> Option<&Arc<RowMetadata>> {
         match self.data() {
-            Data::Object { rand_val, .. } => *rand_val,
+            Data::Object { metadata, .. } => metadata.as_ref(),
             _ => None,
         }
     }
 
+    pub(crate) fn rand_val(&self) -> Option<f64> {
+        self.metadata()?.random
+    }
+
+    pub(crate) fn proximity(&self) -> Option<&(f64, Value)> {
+        self.metadata()?.near.as_ref()
+    }
+
     pub(crate) fn with_rand_val(mut self, value: Option<f64>) -> Self {
         if self.rand_val() != value {
-            if let Data::Object { rand_val, .. } = &mut Arc::make_mut(&mut self.0).data {
-                *rand_val = value;
+            if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+                Arc::make_mut(metadata.get_or_insert_with(Default::default)).random = value;
             }
         }
         self
     }
+
+    pub(crate) fn with_proximity(mut self, distance: f64, point: Self) -> Self {
+        if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+            Arc::make_mut(metadata.get_or_insert_with(Default::default)).near =
+                Some((distance, point));
+        }
+        self
+    }
+
+    pub(crate) fn with_metadata(mut self, source: &Self) -> Self {
+        if self.metadata().is_some() || source.metadata().is_some() {
+            if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+                *metadata = source.metadata().cloned();
+            }
+        }
+        self
+    }
+
     pub fn bytes(&self) -> usize {
         self.0.bytes
     }
     pub fn memory(&self) -> usize {
-        self.0.memory
+        self.0
+            .memory
+            .saturating_add(self.proximity().map_or(0, |(_, value)| value.0.memory))
     }
     pub fn cursor_bytes(&self) -> usize {
         self.0

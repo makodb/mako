@@ -47,10 +47,10 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic containment and intersection work in the shared matcher. Distance ordering, server-side JavaScript, remaining options and mutation audits are pending. |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic containment, intersection and distance ordering have differential coverage. Text search, server-side JavaScript, remaining options and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, 2d and 2dsphere keys share durable builds, transaction maintenance and unique enforcement. Partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans are implemented. Text, wildcard, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 46 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. This includes standalone deployment errors for replication, sharding and search features. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. See the inventory for remaining options and execution gaps. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage, including proximity and standalone deployment errors. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence are implemented. See the inventory for remaining options and execution gaps. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Database checksums use a single committed snapshot. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -1201,6 +1201,47 @@ also passed the restart smoke suite. The longer run on `5133b2329`
 predates these changes. Remaining work includes proximity queries,
 covering edge cases, automatic selection across commands, plan competition,
 diagnostics and resource limits on large or complex keys.
+
+## Distance queries and the $geoNear source
+
+`$near`, `$nearSphere` and `$geoNear` share index selection, cell traversal
+and distance measurement. Version 3 spherical scans subtract previously
+visited cells from each S2 ring and check split cells against the ring.
+Planar scans use the index grid. A multikey row contributes its closest
+location. The distance queue handles ties and skips a repeated key from a
+row that was already returned. An explicit sort can reorder the results.
+A leading limit can end the search after the nearest rows are known.
+
+The pipeline source supports command and lookup variables, a query,
+distance bounds, scaling, nested distance and location fields, hints,
+views and selected nested pipelines. Location and unscaled distance
+metadata survive projection and sort spills. Count and distinct stream
+matches. Write cursors retain record incarnations and recheck documents
+after transaction boundaries. The reopen test exercises nearest-neighbor
+reads before and after moving a point and verifies failed writes leave
+both index families unchanged.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `near_find` | 607 | `11a15c606b73795f5f98f896a7c73d6461c4f3604faf5e8ddece0009d754f1c8` |
+| `geo_near` | 719 | `f7e3f0b1efd18219d2bb4e22513309917059241efcf21c8bcde48238bce31df8` |
+| `near_commands` | 725 | `8aae7862fe1c92056c59edc27c71d5a0fe3339b0ce2a2852ca54ce0c3bd3d565` |
+| `near_options` | 718 | `d9f1bac34b1c3cb09a5b22a23ad7e5b730e9374c86612960805f45913221f303` |
+
+The 40 captured suites regenerated identically and replayed 21,427 cases
+in memory. Native validation passed 562 tests and strict Clippy, including
+durable replay, small-memory spills, and restart. The pinned executable
+`63c8a400ccd6ed8c6591f1a1e9900be33a6df4186c405fb698bccb1f5975c89a`
+passed 34,094 live comparisons in 21 suites and the PyMongo and Node.js
+restart checks in ordinary and strict API modes.
+
+Each of the 47 inventoried stages now has some coverage. This includes
+standalone errors for deployment-dependent features. The inventory audit
+found and added the missing `$text` query entry. Remaining proximity work
+includes exact planner and explain output, concurrent cursor changes,
+distance ties across spills, numerical edges, huge geometries, time series,
+nonbinary collation and distributed execution. The longer aggregation run
+on `5133b2329` predates this change.
 
 ## References
 

@@ -157,6 +157,21 @@ impl Cursor {
         Ok(())
     }
 
+    pub fn resolve_proximity(&mut self, index: Index) -> Result<()> {
+        if !self.query.proximity_prefix(&index.spec)? {
+            // An explicit hint on an unbounded compound prefix yields a
+            // full IXSCAN, with no distance or location metadata.
+            self.query = self.query.without_near();
+            return self.resolve_index(index);
+        }
+        self.query.prepare_secondary_expression_constants(&index)?;
+        self.bounds = crate::secondary_bounds::Plan::new(&index, &self.query)?;
+        self.scan = Some(Scan::new(self.bounds.clone(), false, true, 0));
+        self.dedup = true;
+        self.index = Some(index);
+        Ok(())
+    }
+
     pub fn resolve_geographic(&mut self, index: Index) -> Result<()> {
         // A competing _id scan makes the planner trial the blocking sort.
         // A complete trial already knows EOF on a full last batch.
@@ -309,7 +324,26 @@ impl Cursor {
             return Ok((batch, !exhausted && *remaining != Some(0)));
         }
         let scan = self.scan.as_mut().expect("resolved secondary scan");
-        if let Some(sort) = self.sort.take() {
+        let proximity = self.query.near().is_some();
+        if proximity && self.sorted.is_none() {
+            let top = remaining.and_then(|limit| limit.checked_add(*skip));
+            let mut distances = crate::geo::near::ordered(
+                tx,
+                index,
+                &self.query,
+                self.allow_disk,
+                if self.sort.is_some() { None } else { top },
+            )?;
+            self.sorted = Some(if let Some(sort) = self.sort.take() {
+                let mut sorter = Sorter::new(sort, self.allow_disk, top);
+                while let Some(doc) = distances.next()? {
+                    sorter.push_proximity(doc, &self.query)?;
+                }
+                sorter.finish()?
+            } else {
+                distances
+            });
+        } else if let Some(sort) = self.sort.take() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
             let mut sorter = Sorter::new(sort, self.allow_disk, top);
             while let Some(document) = next_document(scan, &mut self.positions, tx, index)? {
@@ -333,7 +367,7 @@ impl Cursor {
             }
             let more = more
                 && (!self.sorted_trial || sorted.has_more())
-                && (*remaining != Some(0) || batch.len() == batch_size);
+                && (*remaining != Some(0) || (!proximity && batch.len() == batch_size));
             return Ok((batch, more));
         }
         let mut budget = Budget::find(first);

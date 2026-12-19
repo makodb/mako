@@ -106,6 +106,10 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
     if let Some(random) = value.rand_val() {
         record.insert("rand_val", random);
     }
+    if let Some((distance, location)) = value.proximity() {
+        record.insert("distance", *distance);
+        record.insert("location", encode(location, nodes, bytes)?);
+    }
     record.insert(
         "classic_snapshot",
         value
@@ -171,6 +175,12 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
         };
         if let Ok(random) = record.get_f64("rand_val") {
             value = value.with_rand_val(Some(random));
+        }
+        if let Ok(distance) = record.get_f64("distance") {
+            let location = record
+                .get("location")
+                .ok_or_else(|| invalid("missing location metadata"))?;
+            value = value.with_proximity(distance, child(location)?);
         }
         Arc::get_mut(&mut value.0).unwrap().budget =
             Budget::restore(record.get_document("budget").map_err(invalid)?)?;

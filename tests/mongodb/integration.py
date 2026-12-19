@@ -305,6 +305,10 @@ from deployment_stages_cases import deployment_stages_cases
 from search_indexes_cases import search_indexes_cases
 from geo_predicates_cases import geo_predicates_cases
 from geo_indexes_cases import geo_indexes_cases
+from near_find_cases import near_find_cases
+from geo_near_cases import geo_near_cases
+from near_commands_cases import near_commands_cases
+from near_options_cases import near_options_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1132,6 +1136,10 @@ def main():
                     search_indexes_checks = search_indexes_cases(addresses, client)
                     geo_predicates_checks = geo_predicates_cases(addresses, client)
                     geo_indexes_checks = geo_indexes_cases(addresses, client)
+                    near_find_checks = near_find_cases(addresses, client)
+                    geo_near_checks = geo_near_cases(addresses, client)
+                    near_commands_checks = near_commands_cases(addresses, client)
+                    near_options_checks = near_options_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2127,6 +2135,10 @@ def main():
                               "python_search_indexes_cases": search_indexes_checks,
                               "python_geo_predicates_cases": geo_predicates_checks,
                               "python_geo_indexes_cases": geo_indexes_checks,
+                              "python_near_find_cases": near_find_checks,
+                              "python_geo_near_cases": geo_near_checks,
+                              "python_near_commands_cases": near_commands_checks,
+                              "python_near_options_cases": near_options_checks,
                               "node_geo_scenarios": 1,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,

@@ -26,6 +26,8 @@ mod explain_index;
 pub(crate) use diagnostic::{PlanContext, ProjectionSpec};
 #[path = "query_membership.rs"]
 mod membership;
+#[path = "query_near.rs"]
+mod near;
 #[path = "query_partial_implication.rs"]
 mod partial_implication;
 #[path = "query_paths.rs"]
@@ -246,6 +248,7 @@ enum Condition {
     Modulo(Modulo),
     Bits(Bits),
     Geo(Arc<crate::geo::Predicate>),
+    Near(Arc<crate::geo::near::Near>),
     Size(usize),
     ElemObject(Box<Expression>),
     ElemValue(Box<Condition>),
@@ -313,6 +316,7 @@ impl Query {
     }
 
     fn from_root(document: &Document, root: Expression) -> Result<Self> {
+        near::validate(&root)?;
         let literal_id = document.len() == 1 && document.get("_id").is_some_and(|value| {
             !matches!(value, Bson::Document(fields) if fields.keys().any(|key| key.starts_with('$')))
         });
@@ -821,16 +825,21 @@ fn parse_operators(
                 }
                 continue;
             }
-            Some("$near" | "$nearSphere") if mode.validator() => {
-                return Err(Error::new(5626500, "Location5626500", "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider using $geoWithin instead. Check out https://dochub.mongodb.org/core/near-sort-operation and https://dochub.mongodb.org/core/nearSphere-sort-operationfor more details."));
-            }
             Some(op @ ("$geoWithin" | "$within" | "$geoIntersects")) => {
                 Condition::Geo(Arc::new(crate::geo::Predicate::parse(document, op, value)?))
             }
-            Some("$near") | Some("$nearSphere") => {
-                return Err(Error::unsupported(format!(
-                    "query operator {operator} is not implemented"
-                )))
+            Some(op @ ("$near" | "$nearSphere" | "$geoNear")) => {
+                if mode.validator()
+                    || matches!(
+                        mode,
+                        ParseMode::Partial | ParseMode::Restricted | ParseMode::ArrayFilter
+                    )
+                {
+                    return Err(crate::geo::near::prohibited());
+                }
+                return Ok(Condition::Near(Arc::new(crate::geo::near::Near::parse(
+                    document, op, value,
+                )?)));
             }
             _ => {
                 return Err(Error::from_bytes(
@@ -1180,6 +1189,7 @@ impl Condition {
             Self::In(_) => 13,
             Self::Bits(bits) => 14 + bits.position_order(),
             Self::Geo(_) => 19,
+            Self::Near(_) => 21,
             Self::Types(_) => 20,
             _ => 0,
         }
@@ -1288,6 +1298,7 @@ impl Condition {
                 Some(value) => predicate.matches(value),
                 None => Ok(false),
             },
+            Self::Near(_) => Err(crate::geo::near::prohibited()),
             Self::Size(size) => Ok(value
                 .and_then(ValueView::array)
                 .is_some_and(|values| values.len() == *size)),

@@ -448,7 +448,11 @@ impl<'a> Request<'a> {
         let sort = if simple {
             None
         } else {
-            self.sort.map(Sort::parse).transpose()?.flatten()
+            let sort = self.sort.map(Sort::parse_find).transpose()?.flatten();
+            if let Some(sort) = &sort {
+                sort.validate_distance(query.near().is_some())?;
+            }
+            sort
         };
         self.hint.natural_direction()?;
         Ok(Prepared {
@@ -468,7 +472,10 @@ impl Prepared<'_> {
         let empty = Document::new();
         let projection = Projection::parse_with_context(
             self.request.fields.unwrap_or(&empty),
-            &self.context.for_query(),
+            &self
+                .context
+                .for_query()
+                .with_proximity(self.query.near().is_some()),
         )?;
         if self.request.new && projection.needs_position() {
             return Err(Error::bad_value(

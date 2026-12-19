@@ -34,6 +34,11 @@ enum Plan {
     Identifier(crate::index_scan::Scan),
     Branches(Box<crate::index_branches::Cursor>),
     Secondary(Box<Secondary>),
+    Proximity {
+        id: [u8; 12],
+        references: Box<crate::sort::Sorted>,
+        residual: Box<Query>,
+    },
 }
 
 pub(crate) struct Secondary {
@@ -71,6 +76,25 @@ impl Cursor {
             let policy = tx.index_filter(database, collection, &query, None, Vec::new, hint)?;
             let hint = policy.hint(hint);
             let natural = hint.natural_direction()?;
+            if query.near().is_some() {
+                let index = tx
+                    .proximity_index(database, collection, &query, hint, strict, &policy)?
+                    .expect("existing collection");
+                query.prepare_secondary_expression_constants(&index)?;
+                tx.index_access(database, index.id);
+                let rows = crate::geo::near::ordered_references(tx, &index, &query)?;
+                let residual = Box::new(query.without_near());
+                return Ok(Self {
+                    generation,
+                    query,
+                    plan: Plan::Proximity {
+                        id: index.id,
+                        references: Box::new(rows),
+                        residual,
+                    },
+                    updated: RecordSet::new(),
+                });
+            }
             let mut indexes = Vec::new();
             if let Hint::Index(value) = hint {
                 if hint.secondary() {
@@ -189,8 +213,12 @@ impl Cursor {
                 "collection was dropped or renamed",
             ));
         }
-        if let Plan::Secondary(plan) = &self.plan {
-            tx.validate_secondary_cursor(database, collection, &plan.index.id)?;
+        match &self.plan {
+            Plan::Secondary(plan) => {
+                tx.validate_secondary_cursor(database, collection, &plan.index.id)?
+            }
+            Plan::Proximity { id, .. } => tx.validate_secondary_cursor(database, collection, id)?,
+            _ => (),
         }
         Ok(())
     }
@@ -212,7 +240,7 @@ impl Cursor {
         let Some(document) = tx.fetch_reference(record)? else {
             return Ok(None);
         };
-        Ok(self.query.matches(&document)?.then_some(document))
+        Ok(self.query.recheck_selected(&document)?.then_some(document))
     }
 
     pub fn work(
@@ -223,6 +251,30 @@ impl Cursor {
     ) -> Result<Step<(RecordRef, Document)>> {
         let candidate = match &mut self.plan {
             Plan::Empty => return Ok(Step::Eof),
+            Plan::Proximity {
+                references,
+                residual,
+                ..
+            } => {
+                let Some(row) = references.next()? else {
+                    return Ok(Step::Eof);
+                };
+                let bytes = row.get_binary_generic("ref").map_err(|_| {
+                    Error::new(1, "InternalError", "invalid proximity write record")
+                })?;
+                let record = RecordRef::from_dedup_key(bytes)?;
+                let Some(document) = tx.fetch_reference(&record)? else {
+                    return Ok(Step::NeedTime);
+                };
+                let (path, near) = self.query.near().expect("proximity selector");
+                return Ok(
+                    if residual.matches(&document)? && near.closest(&document, path)?.is_some() {
+                        Step::Advanced((record, document))
+                    } else {
+                        Step::NeedTime
+                    },
+                );
+            }
             Plan::Natural { reverse, after } => {
                 let mut selected = None;
                 tx.visit_documents_after(
@@ -265,15 +317,7 @@ impl Cursor {
                 if let Some(slot) = plan.remaining.next() {
                     let bytes = plan.buffered.get(slot)?.expect("buffered trial identity");
                     plan.buffered.remove(slot);
-                    let (generation, start) = if bytes[0] == 1 {
-                        (
-                            Some(bytes[1..13].try_into().expect("record incarnation")),
-                            13,
-                        )
-                    } else {
-                        (None, 1)
-                    };
-                    let record = RecordRef::from_parts(bytes[start..].to_vec(), generation);
+                    let record = RecordRef::from_dedup_key(&bytes)?;
                     let Some(document) = tx.fetch_reference(&record)? else {
                         return Ok(Step::NeedTime);
                     };

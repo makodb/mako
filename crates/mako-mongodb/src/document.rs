@@ -2233,7 +2233,7 @@ impl Context {
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .for_query()
             .bind_let(variables)?;
-        let sort = sort_spec.map(Sort::parse).transpose()?.flatten();
+        let sort = sort_spec.map(Sort::parse_find).transpose()?.flatten();
         let natural_sort = sort.as_ref().and_then(|sort| sort.natural_reverse);
         let natural_hint = hint.natural_direction()?;
         if natural_sort.is_some() && hint.index() {
@@ -2252,10 +2252,25 @@ impl Context {
         let disable_point = natural_sort.is_some() || hint.explicit();
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let mut query = Query::parse_unoptimized(filter, &context)?;
+        let proximity = query.near().is_some();
+        if let Some(sort) = &sort {
+            sort.validate_distance(proximity)?;
+        }
+        if proximity && natural_sort.is_some() {
+            return Err(Error::bad_value(
+                "geoNear expression not allowed with $natural sort order",
+            ));
+        }
+        if proximity && natural_hint.is_some() {
+            return Err(Error::bad_value(
+                "geoNear expression not allowed with $natural hint",
+            ));
+        }
         // Empty membership selects EOF before sort validation. Folding a
         // constant $expr has different plan behavior, so inspect the original
         // predicate tree before optimization removes or creates this shape.
         let plan_eof = query.trivially_false();
+        let context = context.with_proximity(proximity);
         let mut projection = Projection::parse_unoptimized(projection_spec, &context)?;
         if projection.needs_position() && query.uses_expression() {
             return Err(Error::new(
@@ -2314,18 +2329,19 @@ impl Context {
                 } else {
                     sort
                 };
-                let geographic = if !hint.explicit() && direction.is_none() && !plan_eof {
-                    tx.geographic_read_index(
-                        database,
-                        collection,
-                        &query,
-                        command.get_bool("apiStrict").unwrap_or(false),
-                        &policy,
-                    )?
-                } else {
-                    None
-                };
-                let secondary = hint.secondary() || geographic.is_some();
+                let geographic =
+                    if !proximity && !hint.explicit() && direction.is_none() && !plan_eof {
+                        tx.geographic_read_index(
+                            database,
+                            collection,
+                            &query,
+                            command.get_bool("apiStrict").unwrap_or(false),
+                            &policy,
+                        )?
+                    } else {
+                        None
+                    };
+                let secondary = proximity || hint.secondary() || geographic.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
                 let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
@@ -2480,7 +2496,18 @@ impl Context {
                         }
                     }
                     if let CursorSource::Secondary(source) = &mut cursor.source {
-                        if let Some(index) = geographic {
+                        if proximity {
+                            if let Some(index) = tx.proximity_index(
+                                database,
+                                collection,
+                                source.diagnostic_query(),
+                                hint,
+                                command.get_bool("apiStrict").unwrap_or(false),
+                                &policy,
+                            )? {
+                                source.resolve_proximity(index)?;
+                            }
+                        } else if let Some(index) = geographic {
                             source.resolve_geographic(index)?;
                         } else if secondary {
                             source.resolve(

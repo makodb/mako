@@ -4552,12 +4552,56 @@
       ]
     },
     "$near": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/near/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/near/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/src/geo/near.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/near_find.hex",
+        "tests/mongodb/near_find_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "tests/mongodb/near_commands_cases.py",
+        "tests/mongodb/near_options_cases.py",
+        "crates/mako-mongodb/tests/fixtures/near_options.hex",
+        "crates/mako-mongodb/tests/fixtures/near_commands.hex"
+      ],
+      "gaps": [
+        "Full audit of equal-distance ordering, multikey and compound plans, explicit hints and partial index implication, large geometries, numerical boundaries and raw BSON.",
+        "Explain, cancellation, getMore during concurrent mutations, all write paths, nonbinary collation and distributed planning."
+      ]
     },
     "$nearSphere": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/nearsphere/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/nearSphere/",
+      "evidence": [
+        "crates/mako-mongodb/src/query_near.rs",
+        "crates/mako-mongodb/src/geo/near.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/sort.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/near_find.hex",
+        "tests/mongodb/near_find_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "tests/mongodb/near_commands_cases.py",
+        "tests/mongodb/near_options_cases.py",
+        "crates/mako-mongodb/tests/fixtures/near_options.hex",
+        "crates/mako-mongodb/tests/fixtures/near_commands.hex"
+      ],
+      "gaps": [
+        "Full audit of equal-distance ordering, multikey and compound plans, explicit hints and partial index implication, large geometries, numerical boundaries and raw BSON.",
+        "Explain, cancellation, getMore during concurrent mutations, all write paths, nonbinary collation and distributed planning."
+      ]
     },
     "$nin": {
       "status": "partial",
@@ -4642,6 +4686,10 @@
         "tests/mongodb/query_cases.py"
       ]
     },
+    "$text": {
+      "status": "pending",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/text/"
+    },
     "$type": {
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/type/",
@@ -4692,10 +4740,13 @@
       "evidence": [
         "crates/mako-mongodb/src/projection.rs",
         "tests/mongodb/metadata_cases.py",
+        "tests/mongodb/near_find_cases.py",
+        "tests/mongodb/near_options_cases.py",
+        "crates/mako-mongodb/src/projection_find.rs",
         "crates/mako-mongodb/tests/fixtures/metadata.hex"
       ],
       "gaps": [
-        "Only randVal absence and selected field validation are covered for find.",
+        "Audit geoNearDistance and geoNearPoint for all plans, projections, and writes.",
         "Remaining metadata fields, nested projection paths, planner behavior and errors."
       ]
     },
@@ -6304,10 +6355,12 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/metadata.hex",
         "tests/mongodb/metadata_cases.py",
+        "tests/mongodb/near_options_cases.py",
+        "tests/mongodb/geo_near_cases.py",
         "tests/mongodb/smoke.mjs"
       ],
       "gaps": [
-        "Remaining metadata fields including recordId, indexKey, sortKey, text score, geospatial and search metadata.",
+        "Remaining metadata fields including recordId, indexKey, sortKey, text score and search metadata. Audit all paths for geographic metadata.",
         "Audit Stable API restrictions, parse and execution error ordering, all propagation paths, ranked accumulators, storage plans and distributed operations."
       ]
     },
@@ -8620,8 +8673,27 @@
       ]
     },
     "$geoNear": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/geonear/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/geoNear/",
+      "evidence": [
+        "crates/mako-mongodb/src/geo/stage.rs",
+        "crates/mako-mongodb/src/geo/near/scan.rs",
+        "crates/mako-mongodb/src/geo/near/distance.rs",
+        "crates/mako-mongodb/src/geo/near/search.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_source.rs",
+        "crates/mako-mongodb/src/expression_value_storage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/geo_near.hex",
+        "tests/mongodb/geo_near_cases.py",
+        "tests/mongodb/geo_driver.mjs",
+        "tests/mongodb/near_options_cases.py",
+        "crates/mako-mongodb/tests/fixtures/near_options.hex"
+      ],
+      "gaps": [
+        "Time series, concurrent cursor changes, exact resource limits, optimization, distance ties, geometry boundaries, and distributed execution.",
+        "Audit index competition, error ordering, nested pipelines and metadata propagation through all stages."
+      ]
     },
     "$graphLookup": {
       "status": "partial",

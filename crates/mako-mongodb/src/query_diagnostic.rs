@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod partial;
 
 const GEO: u8 = 22;
+const NEAR: u8 = 24;
 
 pub(crate) enum ProjectionSpec<'a> {
     Bson(&'a Document),
@@ -211,7 +212,11 @@ impl Node {
     fn write(&self, output: &mut Vec<u8>, depth: usize) {
         output.resize(output.len() + 4 * depth, b' ');
         // GEO displays the original object including the path.
-        if let Some(path) = self.path.as_ref().filter(|_| self.kind != GEO) {
+        if let Some(path) = self
+            .path
+            .as_ref()
+            .filter(|_| !matches!(self.kind, GEO | NEAR))
+        {
             output.extend_from_slice(path.as_bytes());
             output.push(b' ');
         }
@@ -365,6 +370,7 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
             bson_text::document(&mut text, &types.diagnostic())?;
         }
         Condition::Modulo(modulo) => modulo.diagnostic(&mut text),
+        Condition::Near(near) => near.diagnostic(path, &mut text),
         Condition::Bits(bits) => bits.diagnostic(&mut text),
         Condition::Geo(predicate) => {
             text.extend_from_slice(b"GEO raw = { ");

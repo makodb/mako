@@ -89,6 +89,38 @@ impl SourcePlan {
     }
 }
 
+pub(super) fn plan_proximity(source: &mut crate::geo::stage::Source, stages: &mut [Stage]) {
+    let mut skip = 0u64;
+    let mut top = None;
+    for stage in stages.iter() {
+        match stage {
+            Stage::Skip(count) => skip = skip.saturating_add(*count),
+            Stage::Limit(count) => {
+                top = skip
+                    .checked_add(*count)
+                    .and_then(|n| usize::try_from(n).ok());
+                break;
+            }
+            _ => break,
+        }
+    }
+    // Redaction stops metadata dependency discovery. Distance is always
+    // needed, but the point must have been requested before this boundary.
+    let point = if let Some(end) = stages
+        .iter()
+        .position(|stage| matches!(stage, Stage::Redact(_)))
+    {
+        let mut dependencies = Dependencies::default();
+        for stage in &mut stages[..end] {
+            residual_dependencies(std::slice::from_mut(stage), &mut dependencies);
+        }
+        dependencies.geo_point
+    } else {
+        true
+    };
+    source.configure(top, point);
+}
+
 pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dependencies) {
     let mut exhaustive = false;
     for stage in stages {
@@ -142,7 +174,7 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 unwind.dependencies(dependencies);
                 false
             }
-            Stage::Lookup(_) | Stage::LookupCache => {
+            Stage::GeoNear(_) | Stage::Lookup(_) | Stage::LookupCache => {
                 // A prefix cache must retain fields needed by later outer
                 // bindings, including branches folded away for this row.
                 // Join dependency rewriting also requires the whole input.

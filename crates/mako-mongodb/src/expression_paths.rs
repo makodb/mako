@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 pub(crate) struct Dependencies {
     pub whole: bool,
     pub random: bool,
+    pub geo_point: bool,
     pub paths: BTreeSet<Vec<bson::FieldName>>,
 }
 
@@ -66,7 +67,11 @@ impl Expression {
     }
 
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
-        dependencies.random |= self.uses_random();
+        self.visit(&mut |expression| match expression {
+            Self::Random => dependencies.random = true,
+            Self::GeoPoint => dependencies.geo_point = true,
+            _ => (),
+        });
         self.visit_fields(false, &mut |path| dependencies.insert(path));
     }
 
@@ -210,6 +215,8 @@ impl Expression {
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot
             | Self::RandVal
+            | Self::GeoDistance
+            | Self::GeoPoint
             | Self::Random => (),
             Self::Array { values, .. } | Self::Slice(values) => {
                 for value in values {

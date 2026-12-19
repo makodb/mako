@@ -7,7 +7,7 @@ use crate::index_bounds::{Bounds, Endpoint};
 use bson::Bson;
 use s2rst::{
     s1::Angle,
-    s2::{region_coverer::RegionCoverer, Cap, CellId, Level, Region},
+    s2::{region_coverer::RegionCoverer, Cap, Cell, CellId, CellUnion, Level, Region},
 };
 use std::collections::BTreeSet;
 
@@ -21,9 +21,15 @@ impl Predicate {
     }
 
     pub(crate) fn bounds(&self, kind: Kind) -> Result<Bounds> {
+        self.shape.bounds(kind)
+    }
+}
+
+impl Shape {
+    pub(super) fn bounds(&self, kind: Kind) -> Result<Bounds> {
         match kind {
             Kind::Plane(grid) => {
-                let (lo, hi) = match &self.shape {
+                let (lo, hi) = match self {
                     Shape::Box(a, b) => (
                         Pair {
                             x: a.x.min(b.x),
@@ -77,22 +83,53 @@ impl Predicate {
                 };
                 grid.bounds(lo, hi)
             }
-            Kind::Sphere(3) => self.spherical_bounds(),
+            Kind::Sphere(3) => self.spherical_bounds(0., None),
             Kind::Sphere(_) => Ok(Bounds::all()),
         }
     }
 
-    fn spherical_bounds(&self) -> Result<Bounds> {
+    pub(super) fn spherical_bounds(
+        &self,
+        inner: f64,
+        mut visited: Option<&mut CellUnion>,
+    ) -> Result<Bounds> {
         let coverer = RegionCoverer {
             max_level: Level::new(23),
             max_cells: 20,
             ..Default::default()
         };
         let mut cells = BTreeSet::new();
-        let cover = |cells: &mut BTreeSet<CellId>, region: &dyn Region| {
-            cells.extend(coverer.covering(region).cell_ids().iter().copied());
+        let mut cover = |cells: &mut BTreeSet<CellId>, region: &dyn Region| {
+            let covering = coverer.covering(region);
+            if let Some(previous) = visited.as_deref_mut() {
+                // Subtracting earlier rings can split a coarse cell. Only scan
+                // children intersecting this ring, leaving the rest for later.
+                let new = CellUnion::from_cell_ids(
+                    covering
+                        .difference(previous)
+                        .cell_ids()
+                        .iter()
+                        .copied()
+                        .filter(|id| region.intersects_cell(&Cell::from(*id)))
+                        .collect(),
+                );
+                *previous = previous.union(&new);
+                cells.extend(new.cell_ids().iter().copied());
+            } else {
+                cells.extend(covering.cell_ids().iter().copied());
+            }
         };
-        match &self.shape {
+        match self {
+            Shape::Cap(point, radius) if inner > 0. => {
+                use s2rst::s2::region_intersection::RegionIntersection;
+                let outer = Cap::from_center_angle(*point, Angle::from_radians(*radius));
+                let hole = Cap::from_center_angle(*point, Angle::from_radians(inner));
+                let ring = RegionIntersection::from_regions(vec![
+                    Box::new(outer),
+                    Box::new(hole.complement()),
+                ]);
+                cover(&mut cells, &ring);
+            }
             Shape::Cap(point, radius) => cover(
                 &mut cells,
                 &Cap::from_center_angle(*point, Angle::from_radians(*radius)),
@@ -155,7 +192,7 @@ impl Tile {
         self.lo.x <= hi.x && self.hi.x >= lo.x && self.lo.y <= hi.y && self.hi.y >= lo.y
     }
 
-    fn children(self, lo: Pair, hi: Pair) -> Vec<Self> {
+    fn children(self, overlaps: &impl Fn(Self) -> bool) -> Vec<Self> {
         let x = self.lo.x.midpoint(self.hi.x);
         let y = self.lo.y.midpoint(self.hi.y);
         (0..4u64)
@@ -175,7 +212,7 @@ impl Tile {
                     prefix: self.prefix | quadrant << (64 - 2 * level),
                     level,
                 };
-                child.overlaps(lo, hi).then_some(child)
+                overlaps(child).then_some(child)
             })
             .collect()
     }
@@ -183,6 +220,37 @@ impl Tile {
 
 impl super::index::Grid {
     fn bounds(self, lo: Pair, hi: Pair) -> Result<Bounds> {
+        self.cover(
+            |cell| cell.overlaps(lo, hi),
+            |cell| cell.lo.in_box(lo, hi) && cell.hi.in_box(lo, hi),
+        )
+    }
+
+    pub(super) fn ring(self, point: Pair, inner: f64, outer: f64) -> Result<Bounds> {
+        let distances = |cell: Tile| {
+            let min_x = point.x.clamp(cell.lo.x, cell.hi.x);
+            let min_y = point.y.clamp(cell.lo.y, cell.hi.y);
+            let dx = (point.x - cell.lo.x).abs().max((point.x - cell.hi.x).abs());
+            let dy = (point.y - cell.lo.y).abs().max((point.y - cell.hi.y).abs());
+            ((point.x - min_x).hypot(point.y - min_y), dx.hypot(dy))
+        };
+        self.cover(
+            |cell| {
+                let (near, far) = distances(cell);
+                near <= outer.next_up() && far >= inner.next_down()
+            },
+            |cell| {
+                let (near, far) = distances(cell);
+                near >= inner && far <= outer
+            },
+        )
+    }
+
+    fn cover(
+        self,
+        overlaps: impl Fn(Tile) -> bool,
+        contains: impl Fn(Tile) -> bool,
+    ) -> Result<Bounds> {
         const BUDGET: usize = 16;
         let root = Tile {
             lo: Pair {
@@ -196,14 +264,14 @@ impl super::index::Grid {
             prefix: 0,
             level: 0,
         };
-        if !root.overlaps(lo, hi) {
+        if !overlaps(root) {
             return Ok(Bounds::empty());
         }
         let mut pending = std::collections::VecDeque::from([root]);
         let mut final_cells = Vec::new();
         while let Some(cell) = pending.pop_front() {
-            if cell.level < self.bits && !(cell.lo.in_box(lo, hi) && cell.hi.in_box(lo, hi)) {
-                let children = cell.children(lo, hi);
+            if cell.level < self.bits && !contains(cell) {
+                let children = cell.children(&overlaps);
                 if pending.len() + final_cells.len() + children.len() <= BUDGET {
                     pending.extend(children);
                     continue;

@@ -49,7 +49,33 @@ for (const uri of JSON.parse(process.argv[2])) {
                 error => error.code === 16755);
             await world.updateOne({_id: 3}, {$set: {loc: point([178, 2])}});
             assert.deepEqual(await ids(world.find(dateLine).hint(sphere).sort({_id: 1})), [1, 2, 3]);
+            const anchor = point([180, 0]);
+            const near = {loc: {$near: {$geometry: anchor, $maxDistance: 180000}}};
+            const radians = {loc: {$nearSphere: [180, 0], $maxDistance: 0.03}};
+            assert.deepEqual(await ids(world.find(near).batchSize(1)), [1, 2]);
+            assert.deepEqual(await ids(world.find(radians).hint(sphere).skip(1).limit(1)), [2]);
+            const metadata = {point: {$meta: 'geoNearPoint'}, meters: {$meta: 'geoNearDistance'}};
+            const distances = await world.aggregate([
+                {$geoNear: {near: '$$origin', key: 'loc', spherical: true, distanceField: 'km',
+                    distanceMultiplier: 0.001, includeLocs: 'matched', maxDistance: 180000}},
+                {$project: {km: 1, matched: 1, ...metadata}},
+            ], {let: {origin: anchor}, batchSize: 1}).toArray();
+            assert.deepEqual(distances.map(d => d._id), [1, 2]);
+            assert.deepEqual(distances.map(d => d.point), [point([179, 0]), [-179, 1]]);
+            for (const entry of distances) {
+                assert.deepEqual(entry.point, entry.matched);
+                assert.equal(entry.km, entry.meters * 0.001);
+            }
+            assert.equal((await world.findOneAndUpdate(near, {$set: {closest: true}}))._id, 1);
+            if (strict) {
+                await assert.rejects(world.distinct('_id', near), error => error.code === 323);
+            } else {
+                assert.deepEqual(await world.distinct('_id', near), [1, 2]);
+            }
+            assert.equal((await world.deleteOne(radians)).deletedCount, 1);
+            assert.deepEqual(await ids(world.find(near)), [2]);
             await world.dropIndex(sphere);
+            await assert.rejects(world.find(near).toArray(), error => error.code === 291);
 
             const plane = db.collection('plane');
             const grid = await plane.createIndex({loc: '2d'}, {bits: 16, min: -200, max: 200, unique: true});
@@ -57,6 +83,13 @@ for (const uri of JSON.parse(process.argv[2])) {
             await assert.rejects(plane.insertOne({_id: 5, loc: [2, 3]}), error => error.code === 11000);
             assert.deepEqual(await ids(plane.find(within).hint(grid).sort({_id: 1}).batchSize(1)), [1, 2]);
             assert.deepEqual(await ids(plane.find({}).hint(grid).sort({_id: 1})), [1, 2, 4]);
+            assert.deepEqual(await ids(plane.find({loc: {$near: [3, 3], $maxDistance: 5}})), [2, 1]);
+            assert.deepEqual(await plane.aggregate([
+                {$geoNear: {near: [2, 0], distanceField: 'result.d', includeLocs: 'result.p'}},
+                {$limit: 2}, {$project: {result: 1}},
+            ], {batchSize: 1}).toArray(), [
+                {_id: 1, result: {d: 2, p: [0, 0]}}, {_id: 2, result: {d: 3, p: [2, 3]}},
+            ]);
             await plane.dropIndex(grid);
         } finally {
             await db.dropDatabase();

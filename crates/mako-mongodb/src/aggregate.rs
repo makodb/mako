@@ -59,6 +59,7 @@ pub(crate) struct Pipeline {
     source_done: bool,
     source_uuid: Option<bson::Uuid>,
     source_prefix: Option<Box<Pipeline>>,
+    geo: Option<Box<crate::geo::stage::Source>>,
     native_query: bool,
     native_nested: bool,
     finish: usize,
@@ -93,6 +94,7 @@ pub(crate) struct Pipeline {
 }
 
 enum Stage {
+    GeoNear(Box<crate::geo::stage::Source>),
     Transform(Box<Transform>),
     Match(Query),
     Redact(Box<crate::expression::Redact>),
@@ -116,7 +118,7 @@ enum Stage {
 impl Stage {
     fn allowed_inside_facet(&self) -> bool {
         match self {
-            Self::Facet(_) => false,
+            Self::Facet(_) | Self::GeoNear(_) => false,
             Self::Lookup(lookup) => lookup.allowed_inside_facet(),
             Self::Union(union) => union.allowed_inside_facet(),
             _ => true,
@@ -449,7 +451,9 @@ impl Pipeline {
                 "Pipeline length must be no longer than 1000 stages.",
             ));
         }
+        let geo_context = std::cell::OnceCell::new();
         let mut stages = Vec::new();
+        let mut context = context;
         let mut parsed_classic = context.is_lookup_pipeline();
         let mut documents = Vec::new();
         let mut split_event = false;
@@ -508,6 +512,19 @@ impl Pipeline {
                 continue;
             }
             let stage = match name.as_str() {
+                Some("$geoNear") => {
+                    let source = crate::geo::stage::Source::parse(operand, context, allow_disk)?;
+                    if !collection_source {
+                        return Err(Error::new(
+                            73,
+                            "InvalidNamespace",
+                            "{aggregate: 1} is not valid for '$geoNear'; a collection is required.",
+                        ));
+                    }
+                    context = geo_context.get_or_init(|| context.clone().with_proximity(true));
+                    parsed_classic = true;
+                    Stage::GeoNear(Box::new(source))
+                }
                 Some("$setWindowFields") => {
                     parsed_classic = true;
                     window::parse(operand, context, allow_disk)?
@@ -588,15 +605,20 @@ impl Pipeline {
                         allow_disk,
                     )?))
                 }
-                Some("$sort") => {
-                    Stage::Sort(Box::new(sorting::Sorting::parse(operand, allow_disk)?))
-                }
+                Some("$sort") => Stage::Sort(Box::new(sorting::Sorting::parse_stage(
+                    operand,
+                    allow_disk,
+                    context.proximity(),
+                )?)),
                 Some("$unwind") => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 Some("$match") => {
                     let document = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
                     let query = Query::parse_unoptimized(document, context)?;
+                    if query.near().is_some() {
+                        return Err(crate::geo::near::prohibited());
+                    }
                     Stage::Match(query)
                 }
                 Some("$skip") | Some("$limit") => {
@@ -867,6 +889,22 @@ impl Pipeline {
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         validate_expanded_length(&stages, source_stages)?;
+        let geo = if matches!(stages.first(), Some(Stage::GeoNear(_))) {
+            let Stage::GeoNear(mut source) = stages.remove(0) else {
+                unreachable!()
+            };
+            plan::plan_proximity(&mut source, &mut stages);
+            Some(source)
+        } else {
+            None
+        };
+        if stages
+            .iter()
+            .any(|stage| matches!(stage, Stage::GeoNear(_)))
+        {
+            return Err(crate::geo::stage::placement());
+        }
+        let collection_source = collection_source && geo.is_none();
         for stage in &stages {
             match stage {
                 Stage::Sort(sort) => sort.validate()?,
@@ -922,6 +960,7 @@ impl Pipeline {
                     classic = true;
                 }
                 Stage::Unwind(_)
+                | Stage::GeoNear(_)
                 | Stage::GraphLookup(_)
                 | Stage::LookupCache
                 | Stage::Facet(_)
@@ -1104,6 +1143,7 @@ impl Pipeline {
             source_done: false,
             source_uuid: None,
             source_prefix: None,
+            geo,
             native_query: false,
             native_nested: false,
             finish: 0,
@@ -1288,6 +1328,7 @@ impl Pipeline {
                 value = value.classic_group_copy()?;
             }
             match stage {
+                Stage::GeoNear(_) => unreachable!("geoNear is a collection source"),
                 Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().record(&value),
                 // The left input passes through unchanged. Only its exhaustion
                 // starts the right stream, including when the left was empty.
@@ -1297,7 +1338,7 @@ impl Pipeline {
                     return Ok(None);
                 }
                 Stage::Redact(redact) => match redact.apply(&value)? {
-                    Some(output) => value = output.with_rand_val(value.rand_val()),
+                    Some(output) => value = output.with_metadata(&value),
                     None => return Ok(None),
                 },
                 Stage::GraphLookup(graph) => {
@@ -1354,7 +1395,7 @@ impl Pipeline {
                         // constructs its reference document and field cache.
                         value.enable_cursor_cache();
                     }
-                    value = transform.apply(&value)?.with_rand_val(value.rand_val());
+                    value = transform.apply(&value)?.with_metadata(&value);
                 }
                 Stage::Match(query) => {
                     if !(index == 0 && self.source_match_in_branches) && !query.matches(&value)? {
@@ -1440,6 +1481,7 @@ impl Pipeline {
 
     fn close_source(&mut self, finish: usize) {
         self.source_prefix = None;
+        self.geo = None;
         self.source_branches = None;
         self.source_trial = None;
         self.lookup_trial_rows = None;
@@ -1566,11 +1608,18 @@ impl Pipeline {
         let first = std::mem::replace(&mut self.first, false);
         // A source missing at cursor creation remains empty after later creates.
         // A drained source no longer depends on the collection's incarnation.
-        if ((self.query_plan && !self.source_done) || (self.native_query && !self.done))
+        if (((self.query_plan || self.geo.is_some()) && !self.source_done)
+            || (self.native_query && !self.done))
             && generation.is_some()
             && tx.collection_generation(database, collection)? != generation
         {
             return Err(self.source_dropped(tx, database, collection)?);
+        }
+        if let Some(source) = &mut self.geo {
+            source.resolve(tx, database, collection, &Hint::None, self.api_strict)?;
+            if let Some(id) = source.index_id() {
+                tx.validate_secondary_cursor(database, collection, &id)?;
+            }
         }
         if self.native_query && !self.done && generation.is_some() {
             for stage in &self.stages {
@@ -1771,6 +1820,7 @@ impl Pipeline {
                 }
                 Stage::Lookup(lookup) => lookup.clear(),
                 Stage::GraphLookup(graph) => graph.clear(),
+                Stage::GeoNear(_) => unreachable!("geoNear is a collection source"),
                 Stage::LookupCache => self.lookup_input_cache.as_mut().unwrap().complete(),
                 _ => (),
             }

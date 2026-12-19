@@ -26,6 +26,7 @@ pub(crate) struct Context {
     foreign_pipeline: bool,
     subpipeline_depth: u8,
     api_strict: bool,
+    proximity: bool,
     database: Option<String>,
     local_reads: Vec<Arc<LocalReads>>,
 }
@@ -56,6 +57,7 @@ impl Default for Context {
             foreign_pipeline: false,
             subpipeline_depth: 0,
             api_strict: false,
+            proximity: false,
             database: None,
             local_reads: Vec::new(),
         }
@@ -134,6 +136,15 @@ impl Context {
 
     pub(crate) fn api_strict(&self) -> bool {
         self.api_strict
+    }
+
+    pub(crate) fn with_proximity(mut self, available: bool) -> Self {
+        self.proximity = available;
+        self
+    }
+
+    pub(crate) fn proximity(&self) -> bool {
+        self.proximity
     }
 
     /// Ordinary query execution leaves search metadata unbound. Pipelines

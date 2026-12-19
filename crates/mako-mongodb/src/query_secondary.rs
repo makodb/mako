@@ -21,6 +21,33 @@ pub(crate) struct FieldBounds {
 }
 
 impl Query {
+    /// The proximity planner can assign a nonleading geographic key only
+    /// if a predicate can use the first key of the same index.
+    pub(crate) fn proximity_prefix(&self, spec: &bson::Document) -> Result<bool> {
+        let (field, direction) = spec.get_document("key").unwrap().iter().next().unwrap();
+        let (path, _) = self.near().expect("proximity query");
+        if *field == path.join_names(".") {
+            return Ok(true);
+        }
+        if crate::geo::index::geographic_direction(direction) {
+            return Ok(self
+                .geographic_predicate()
+                .is_some_and(|(path, predicate)| {
+                    *field == path.join_names(".") && predicate.supports(direction)
+                }));
+        }
+        let context = Context {
+            field,
+            arrays: None,
+            sparse: true,
+            hashed: false,
+        };
+        Ok(context
+            .expression(&self.root, "", &None, &mut Vec::new())?
+            .bounds
+            .is_some())
+    }
+
     // An affirmative field predicate in a conjunction establishes the
     // presence of a location. A negated or disjunctive predicate cannot
     // justify scanning a sparse geographic index by itself.
@@ -213,6 +240,22 @@ impl Query {
         position: usize,
     ) -> Result<FieldBounds> {
         if let Some(kind) = crate::geo::index::Kind::parse(&index.spec)? {
+            if let Some((path, near)) = self.near() {
+                let (key, direction) = index
+                    .spec
+                    .get_document("key")
+                    .unwrap()
+                    .iter()
+                    .nth(position)
+                    .expect("index position");
+                if path.join_names(".") == *key && near.supports(direction) {
+                    return Ok(FieldBounds {
+                        bounds: Some(near.bounds(kind)?),
+                        scope: None,
+                    });
+                }
+                return Ok(FieldBounds::default());
+            }
             if let Some((path, predicate)) = self.geographic_predicate() {
                 if let Some((key, direction)) =
                     index.spec.get_document("key").unwrap().iter().nth(position)

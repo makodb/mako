@@ -5,9 +5,11 @@ mod bounds;
 mod cover;
 pub(crate) mod index;
 pub(crate) mod keys;
+pub(crate) mod near;
 mod parse;
 mod polygon;
 mod sphere;
+pub(crate) mod stage;
 
 use crate::arithmetic::as_double;
 use crate::error::Result;

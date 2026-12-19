@@ -118,7 +118,7 @@ impl DeleteCursor {
             let Some(document) = tx.refetch_for_deletion(&previous.record)? else {
                 continue;
             };
-            if !self.original.matches(&document)? {
+            if !self.original.recheck_selected(&document)? {
                 continue;
             }
             let guard = tx.write_guard(
@@ -311,7 +311,7 @@ impl DeleteCursor {
                     processed += 1;
                     continue;
                 };
-                if !self.original.matches(document)? {
+                if !self.original.recheck_selected(document)? {
                     self.staged.pop();
                     processed += 1;
                     continue;

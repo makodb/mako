@@ -287,6 +287,42 @@ impl Prepared<'_> {
         )?;
         let hint = policy.hint(&self.request.hint);
         let natural = natural_sort.or(hint.natural_direction()?);
+        if self.query.near().is_some() {
+            if natural_sort.is_some() {
+                return Err(Error::bad_value(
+                    "geoNear expression not allowed with $natural sort order",
+                )
+                .before_execution());
+            }
+            let index = tx
+                .proximity_index(
+                    database,
+                    collection,
+                    &self.query,
+                    hint,
+                    self.request.strict,
+                    &policy,
+                )
+                .map_err(|error| self.plan_error(error))?
+                .expect("existing collection");
+            self.selection_indexes.push(index.id);
+            tx.index_access(database, index.id);
+            let mut rows = crate::geo::near::ordered(
+                tx,
+                &index,
+                &self.query,
+                false,
+                self.sort.is_none().then_some(1),
+            )?;
+            if let Some(sort) = &self.sort {
+                let mut sorted = crate::sort::Sorter::new(sort.clone(), false, Some(1));
+                while let Some(row) = rows.next()? {
+                    sorted.push_proximity(row, &self.query)?;
+                }
+                rows = sorted.finish()?;
+            }
+            return rows.next();
+        }
         let mut indexes = Vec::new();
         if hint.secondary() {
             let Hint::Index(value) = hint else {

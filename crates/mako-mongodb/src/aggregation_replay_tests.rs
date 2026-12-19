@@ -35,6 +35,10 @@ const DEPLOYMENT_STAGES: &str = include_str!("../tests/fixtures/deployment_stage
 const SEARCH_INDEXES: &str = include_str!("../tests/fixtures/search_indexes.hex");
 const GEO_PREDICATES: &str = include_str!("../tests/fixtures/geo_predicates.hex");
 const GEO_INDEXES: &str = include_str!("../tests/fixtures/geo_indexes.hex");
+const NEAR_FIND: &str = include_str!("../tests/fixtures/near_find.hex");
+const GEO_NEAR: &str = include_str!("../tests/fixtures/geo_near.hex");
+const NEAR_COMMANDS: &str = include_str!("../tests/fixtures/near_commands.hex");
+const NEAR_OPTIONS: &str = include_str!("../tests/fixtures/near_options.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -224,6 +228,25 @@ fn geographic_index_reopen_and_rollback() {
                 assert_eq!(rows.len(), if step == 1 { 2 } else { 1 });
                 assert_eq!(rows[0].as_document().unwrap().get_i32("_id"), Ok(1));
             }
+            // After rollback the nearest location to [1,1] is still the
+            // second row. Reopening after its move must favor the origin.
+            let nearest = if step == 1 { 2 } else { 1 };
+            for command in [
+                doc! {"find":"places","filter":{"p":{"$near":[1,1]}},"hint":"plane","limit":1},
+                doc! {"aggregate":"places","pipeline":[
+                    {"$geoNear":{"near":{"type":"Point","coordinates":[1,1]},"key":"p","distanceField":"d"}},
+                    {"$limit":1}
+                ],"hint":"world","cursor":{}},
+            ] {
+                let reply = exec(command);
+                let rows = reply
+                    .get_document("cursor")
+                    .unwrap()
+                    .get_array("firstBatch")
+                    .unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].as_document().unwrap().get_i32("_id"), Ok(nearest));
+            }
             if step == 1 {
                 let reply = exec(doc! {"update":"places","updates":[
                     {"q":{"_id":2},"u":{"$set":{"p":[75,40]}}}
@@ -259,6 +282,58 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn near_options_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), NEAR_OPTIONS, 718));
+}
+
+#[test]
+fn near_options_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), NEAR_OPTIONS, 718);
+    });
+}
+
+#[test]
+fn near_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), NEAR_COMMANDS, 725));
+}
+
+#[test]
+fn near_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), NEAR_COMMANDS, 725);
+    });
+}
+
+#[test]
+fn geo_near_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), GEO_NEAR, 719));
+}
+
+#[test]
+fn geo_near_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), GEO_NEAR, 719);
+    });
+}
+
+#[test]
+fn near_find_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), NEAR_FIND, 607));
+}
+
+#[test]
+fn near_find_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), NEAR_FIND, 607);
     });
 }
 

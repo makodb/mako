@@ -22,10 +22,22 @@ impl Projection {
                 })
             })
             .transpose()?;
-        let root = Value::from_document(document)?;
         if self.root.children.is_empty() {
-            return Ok(root);
+            return Value::from_document(document);
         }
+        let root = if let Some((path, near)) = query.near() {
+            let metadata = near
+                .closest(&document, path)?
+                .map(|hit| Ok::<_, Error>((hit.distance, Value::from_bson(hit.location.clone())?)))
+                .transpose()?;
+            let row = Value::from_document(document)?;
+            match metadata {
+                Some((distance, point)) => row.with_proximity(distance, point),
+                None => row,
+            }
+        } else {
+            Value::from_document(document)?
+        };
         self.root.find_document(
             Some(&root),
             &root,
