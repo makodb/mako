@@ -376,9 +376,11 @@ storage change. The broad native corpus and recovery gates remain open.
 0170 aligns all 164 shared function declarations with the pinned SQLite
 build on the tested target. [Keyword and pattern utilities](../testing/turso-sql/string-utilities.md)
 in patch 0171 bring both native builds to 169 shared function declarations
-and exports. All 184 selected SQL cases passed on the KV model. The C
-inventory lacks 109 functions and three public globals. Continue with
-connection ownership alongside the remaining corpus and recovery checks.
+and exports. All 184 selected SQL cases passed on the KV model. [Connection
+client data](../testing/turso-sql/client-data.md) in patch 0172 passes
+95 cases on the KV model and 59 on each native engine. Both libraries
+now export 171 shared functions. The C inventory lacks 107 functions
+and three public globals. The wider corpus and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

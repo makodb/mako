@@ -2446,5 +2446,18 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "client-data",
+    "file": "sqlite3_client_data_tests.c",
+    "modes": {
+      "replace": 6,
+      "busy": 3,
+      "deferred": 3,
+      "isolation": 2
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

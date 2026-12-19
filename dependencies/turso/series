@@ -170,3 +170,4 @@
 0169-expose-connection-controls-and-explain-mode.patch
 0170-align-public-declarations-and-extended-result-codes.patch
 0171-expose-keyword-and-string-pattern-utilities.patch
+0172-own-client-data-through-connection-close.patch

@@ -1,0 +1,377 @@
+From 7bd6e89538f7571cc1cc8c3c01c9044e2dae81a1 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 04:09:23 +0000
+Subject: [PATCH] bindings/c: own named client data through connection close
+
+Retain entries on a busy close. Release them after tracing on accepted close or close_v2, even when a statement keeps the connection alive. Permit destructor lookups without holding the connection mutex.
+---
+ bindings/c/include/sqlite3.h                 |   3 +
+ bindings/c/src/client_data.rs                | 114 +++++++++++++++++++
+ bindings/c/src/lib.rs                        |  55 ++++-----
+ bindings/c/tests/sqlite3_client_data_tests.c | 111 ++++++++++++++++++
+ 4 files changed, 257 insertions(+), 26 deletions(-)
+ create mode 100644 bindings/c/src/client_data.rs
+ create mode 100644 bindings/c/tests/sqlite3_client_data_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 2df759fe6..b44df128c 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -189,6 +189,9 @@ int sqlite3_close(sqlite3 *db);
+ 
+ int sqlite3_close_v2(sqlite3 *db);
+ 
++void *sqlite3_get_clientdata(sqlite3 *db, const char *name);
++int sqlite3_set_clientdata(sqlite3 *db, const char *name, void *value, void (*destroy)(void *));
++
+ const char *sqlite3_db_name(sqlite3 *db, int index);
+ const char *sqlite3_db_filename(sqlite3 *db, const char *db_name);
+ 
+diff --git a/bindings/c/src/client_data.rs b/bindings/c/src/client_data.rs
+new file mode 100644
+index 000000000..68a4bee84
+--- /dev/null
++++ b/bindings/c/src/client_data.rs
+@@ -0,0 +1,114 @@
++//! Named application pointers belong to a connection, never to the SQL catalog.
++use super::{enter_db, sqlite3, SQLITE_MISUSE, SQLITE_NOMEM, SQLITE_OK, SQLITE_STATE_ZOMBIE};
++use std::ffi::{c_char, c_int, c_void, CStr};
++use std::ptr;
++
++type Destructor = unsafe extern "C" fn(*mut c_void);
++
++struct Entry {
++    name: Vec<u8>,
++    value: *mut c_void,
++    destroy: Option<Destructor>,
++}
++
++#[derive(Default)]
++pub(super) struct ClientData {
++    entries: Vec<Entry>,
++    // The API lock permits same-thread callbacks. A recursive close must
++    // never release the raw connection owner twice.
++    pub(super) closing: bool,
++    pub(super) destroying: bool,
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_get_clientdata(
++    db: *mut sqlite3,
++    name: *const c_char,
++) -> *mut c_void {
++    let _api = enter_db(db);
++    if db.is_null() || name.is_null() {
++        return ptr::null_mut();
++    }
++    let name = CStr::from_ptr(name).to_bytes();
++    let inner = (*db).inner.lock().unwrap();
++    inner
++        .client_data
++        .entries
++        .iter()
++        .find(|e| e.name == name)
++        .map_or(ptr::null_mut(), |e| e.value)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_set_clientdata(
++    db: *mut sqlite3,
++    name: *const c_char,
++    value: *mut c_void,
++    destroy: Option<Destructor>,
++) -> c_int {
++    let _api = enter_db(db);
++    if db.is_null() || name.is_null() {
++        return SQLITE_MISUSE;
++    }
++    let name = CStr::from_ptr(name).to_bytes();
++    let mut inner = (*db).inner.lock().unwrap();
++    if inner.e_open_state == SQLITE_STATE_ZOMBIE {
++        return SQLITE_MISUSE;
++    }
++    loop {
++        let data = &mut inner.client_data;
++        let Some(index) = data.entries.iter().position(|e| e.name == name) else {
++            if value.is_null() {
++                return SQLITE_OK;
++            }
++            let mut key = Vec::new();
++            if key.try_reserve_exact(name.len()).is_err() || data.entries.try_reserve(1).is_err() {
++                drop(inner);
++                if let Some(callback) = destroy {
++                    callback(value);
++                }
++                return SQLITE_NOMEM;
++            }
++            key.extend_from_slice(name);
++            data.entries.push(Entry {
++                name: key,
++                value,
++                destroy,
++            });
++            return SQLITE_OK;
++        };
++        let old = &mut data.entries[index];
++        if let Some(callback) = old.destroy.take() {
++            // Replacement leaves the old pointer visible to get_clientdata
++            // until its destructor returns. No lock or index survives a
++            // callback, which may also register or remove other names.
++            let previous = old.value;
++            let nested = std::mem::replace(&mut data.destroying, true);
++            drop(inner);
++            callback(previous);
++            inner = (*db).inner.lock().unwrap();
++            inner.client_data.destroying = nested;
++            continue;
++        }
++        if value.is_null() {
++            data.entries.remove(index);
++        } else {
++            old.value = value;
++            old.destroy = destroy;
++        }
++        return SQLITE_OK;
++    }
++}
++
++/// Both close variants release client data on acceptance, even when open
++/// statements keep a zombie connection alive. Remove each entry before
++/// invoking its callback, in reverse order of first registration.
++pub(super) unsafe fn drain(db: &sqlite3) {
++    loop {
++        let entry = db.inner.lock().unwrap().client_data.entries.pop();
++        let Some(entry) = entry else { break };
++        if let Some(callback) = entry.destroy {
++            callback(entry.value);
++        }
++    }
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 6e88644ae..28de43c9d 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -22,6 +22,8 @@ pub use backup::{
+     sqlite3_backup_remaining, sqlite3_backup_step,
+ };
+ mod api_lock;
++mod client_data;
++pub use client_data::{sqlite3_get_clientdata, sqlite3_set_clientdata};
+ mod collation;
+ mod collation_encoding;
+ pub use collation::sqlite3_create_collation_v2;
+@@ -264,6 +266,7 @@ struct LiveConnection {
+ }
+ 
+ struct sqlite3Inner {
++    client_data: client_data::ClientData,
+     live: Option<LiveConnection>,
+     /// Registration ownership is separate from references in old compiled
+     /// programs, which may remain alive until their next step or finalize.
+@@ -348,6 +351,7 @@ impl sqlite3 {
+                 _db: db,
+                 conn,
+             }),
++            client_data: client_data::ClientData::default(),
+             function_callbacks: std::collections::BTreeMap::new(),
+             collation_callbacks: std::collections::BTreeMap::new(),
+             err_code: SQLITE_OK,
+@@ -389,6 +393,7 @@ impl sqlite3 {
+         Self {
+             inner: Mutex::new(sqlite3Inner {
+                 live: None,
++                client_data: client_data::ClientData::default(),
+                 function_callbacks: std::collections::BTreeMap::new(),
+                 collation_callbacks: std::collections::BTreeMap::new(),
+                 err_code: code,
+@@ -1126,18 +1131,35 @@ fn temp_database_path() -> std::path::PathBuf {
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_close(db: *mut sqlite3) -> ffi::c_int {
+-    let _api = unsafe { enter_db(db) };
+-    trace!("sqlite3_close");
++    close_connection(db, false)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_close_v2(db: *mut sqlite3) -> ffi::c_int {
++    close_connection(db, true)
++}
++
++unsafe fn close_connection(db: *mut sqlite3, deferred: bool) -> ffi::c_int {
++    let _api = enter_db(db);
++    trace!(deferred, "closing SQLite connection");
+     if db.is_null() {
+         return SQLITE_OK;
+     }
+-    if (*db).inner.lock().unwrap().e_open_state == SQLITE_STATE_ZOMBIE {
+-        return SQLITE_MISUSE;
++    {
++        let mut inner = (*db).inner.lock().unwrap();
++        if inner.e_open_state == SQLITE_STATE_ZOMBIE {
++            return SQLITE_MISUSE;
++        }
++        if inner.client_data.closing || inner.client_data.destroying {
++            return SQLITE_BUSY;
++        }
++        inner.client_data.closing = true;
+     }
+     trace_callback::emit_close(db);
+-    {
++    if !deferred {
+         let mut inner = (*db).inner.lock().unwrap();
+         if !inner.stmt_list.is_null() || inner.open_blobs != 0 || inner.open_backups != 0 {
++            inner.client_data.closing = false;
+             set_db_err_msg(
+                 &mut inner,
+                 SQLITE_BUSY,
+@@ -1146,27 +1168,8 @@ pub unsafe extern "C" fn sqlite3_close(db: *mut sqlite3) -> ffi::c_int {
+             return SQLITE_BUSY;
+         }
+     }
+-    drop(Arc::from_raw(db));
+-    SQLITE_OK
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_close_v2(db: *mut sqlite3) -> ffi::c_int {
+-    let _api = unsafe { enter_db(db) };
+-    trace!("sqlite3_close_v2");
+-    if db.is_null() {
+-        return SQLITE_OK;
+-    }
+-    if (*db).inner.lock().unwrap().e_open_state == SQLITE_STATE_ZOMBIE {
+-        return SQLITE_MISUSE;
+-    }
+-    trace_callback::emit_close(db);
+-    {
+-        let mut inner = (*db).inner.lock().unwrap();
+-        if !inner.stmt_list.is_null() || inner.open_blobs != 0 || inner.open_backups != 0 {
+-            inner.e_open_state = SQLITE_STATE_ZOMBIE;
+-        }
+-    }
++    client_data::drain(&*db);
++    (*db).inner.lock().unwrap().e_open_state = SQLITE_STATE_ZOMBIE;
+     drop(Arc::from_raw(db));
+     SQLITE_OK
+ }
+diff --git a/bindings/c/tests/sqlite3_client_data_tests.c b/bindings/c/tests/sqlite3_client_data_tests.c
+new file mode 100644
+index 000000000..cf3bb3be3
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_client_data_tests.c
+@@ -0,0 +1,111 @@
++/* Connection-local client data, including callback visibility during close. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++typedef struct {
++    sqlite3 *db;
++    const char *name;
++    int id;
++    int destroyed;
++} Item;
++
++static void destroy(void *data) {
++    Item *item = data;
++    assert(item && ++item->destroyed == 1);
++    void *visible = sqlite3_get_clientdata(item->db, item->name);
++    printf("{\"destroy\":%d,\"visible\":%d,\"present\":%d}\n",
++           item->id, visible == item, visible != NULL);
++}
++
++static void put(Item *item, const char *name) {
++    assert(sqlite3_set_clientdata(item->db, name, item, destroy) == SQLITE_OK);
++    assert(sqlite3_get_clientdata(item->db, item->name) == item);
++}
++
++static void replacement(sqlite3 *db) {
++    Item first = {db, "key", 1, 0};
++    Item second = {db, "key", 2, 0};
++    Item lower = {db, "key", 3, 0};
++    Item upper = {db, "KEY", 4, 0};
++    Item empty = {db, "", 5, 0};
++    Item bytes = {db, "\xff", 6, 0};
++    char key[] = "key";
++    assert(!sqlite3_get_clientdata(db, key));
++    put(&first, key);
++    key[0] = 'X';
++    assert(sqlite3_get_clientdata(db, "key") == &first);
++    assert(!sqlite3_get_clientdata(db, key));
++    put(&upper, "KEY");
++    put(&second, "key");
++    assert(first.destroyed && !second.destroyed);
++    assert(sqlite3_get_clientdata(db, "KEY") == &upper);
++    assert(sqlite3_set_clientdata(db, "key", NULL, destroy) == SQLITE_OK);
++    assert(second.destroyed && !sqlite3_get_clientdata(db, "key"));
++    assert(sqlite3_set_clientdata(db, "key", NULL, destroy) == SQLITE_OK);
++    put(&lower, "key");
++    put(&empty, "");
++    put(&bytes, "\xff");
++    assert(sqlite3_set_clientdata(db, "borrowed", &first, NULL) == SQLITE_OK);
++    assert(sqlite3_get_clientdata(db, "borrowed") == &first);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(lower.destroyed && upper.destroyed && empty.destroyed && bytes.destroyed);
++}
++
++static int trace_close(unsigned mask, void *data, void *connection, void *unused) {
++    Item *item = data;
++    (void)unused;
++    assert(mask == SQLITE_TRACE_CLOSE && item->db == connection);
++    assert(sqlite3_get_clientdata(connection, item->name) == item);
++    printf("{\"trace\":%d}\n", item->id);
++    return 0;
++}
++
++static void closing(sqlite3 *db, int deferred) {
++    Item item = {db, "state", 7, 0};
++    put(&item, "state");
++    assert(sqlite3_trace_v2(db, SQLITE_TRACE_CLOSE, trace_close, &item) == SQLITE_OK);
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT 123", -1, &stmt, NULL) == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_BUSY);
++    assert(!item.destroyed && sqlite3_get_clientdata(db, "state") == &item);
++    if (deferred) {
++        assert(sqlite3_close_v2(db) == SQLITE_OK);
++        assert(item.destroyed);
++    }
++    assert(sqlite3_step(stmt) == SQLITE_ROW);
++    assert(sqlite3_column_int(stmt, 0) == 123);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    if (!deferred) {
++        assert(!item.destroyed);
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    assert(item.destroyed == 1);
++}
++
++static void isolation(sqlite3 *db) {
++    sqlite3 *other = NULL;
++    assert(sqlite3_open(":memory:", &other) == SQLITE_OK);
++    Item a = {db, "name", 8, 0};
++    Item b = {other, "name", 9, 0};
++    put(&a, "name");
++    put(&b, "name");
++    assert(sqlite3_exec(db, "BEGIN; CREATE TABLE t(id); ROLLBACK", NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_get_clientdata(db, "name") == &a);
++    assert(sqlite3_close(other) == SQLITE_OK);
++    assert(b.destroyed && !a.destroyed);
++    assert(sqlite3_get_clientdata(db, "name") == &a);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(a.destroyed);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (!strcmp(argv[1], "replace")) replacement(db);
++    else if (!strcmp(argv[1], "isolation")) isolation(db);
++    else closing(db, !strcmp(argv[1], "deferred"));
++    return 0;
++}
+-- 
+2.43.0
+
