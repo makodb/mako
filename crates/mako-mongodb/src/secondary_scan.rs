@@ -430,7 +430,9 @@ pub(crate) fn index_order(
     sort: &Sort,
     plan: &crate::secondary_bounds::Plan,
 ) -> Result<Option<bool>> {
-    if crate::geo::index::geographic(&index.spec) {
+    if crate::geo::index::geographic(&index.spec)
+        || crate::text_search::catalog::is_text(&index.spec)
+    {
         return Ok(None);
     }
     let Some(paths) = &index.paths else {

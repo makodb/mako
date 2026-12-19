@@ -486,6 +486,13 @@ not claim full API support.
   geometry. The older spherical versions scan the index without narrowing
   the range. More work remains on competing plans, exact range selection,
   explain output and key limits for large shapes and arrays.
+- Native `text` indexes maintain weighted terms and per-document scores on
+  inserts, updates, deletes and builds. They support scalar prefix and suffix
+  fields, dotted paths, arrays, partial filters, language overrides and
+  the `{"$**":"text"}` pattern. The index stores one key per distinct term.
+  See [the language data notes](src/text_search/NOTICE.md) for the scope
+  of the stop word lists and Unicode tables. Legacy language processing,
+  key limits and concurrent builds need more testing.
 - `$near`, `$nearSphere` and the `$geoNear` pipeline source use geographic
   indexes to return documents in closest-first order. Legacy coordinates
   use planar distances or spherical radians. GeoJSON points use meters.

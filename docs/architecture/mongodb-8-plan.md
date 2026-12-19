@@ -48,7 +48,7 @@ or advertised wire version does not establish complete compatibility.
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic containment, intersection and distance ordering have differential coverage. Text search, server-side JavaScript, remaining options and mutation audits are pending. |
-| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, 2d and 2dsphere keys share durable builds, transaction maintenance and unique enforcement. Partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans are implemented. Text, wildcard, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
+| 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage, including proximity and standalone deployment errors. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence are implemented. See the inventory for remaining options and execution gaps. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
@@ -1242,6 +1242,52 @@ includes exact planner and explain output, concurrent cursor changes,
 distance ties across spills, numerical edges, huge geometries, time series,
 nonbinary collation and distributed execution. The longer aggregation run
 on `5133b2329` predates this change.
+
+## Native text index storage and catalog
+
+A native [text index](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-text/)
+uses the existing secondary tree. Each document contributes one key for
+each distinct non-stop word. The stored tuple contains the scalar prefix,
+the term, the weighted score and any scalar suffix. Catalog reads preserve
+the normalized `_fts` and `_ftsx` columns and the field weights. A hint
+on that index enumerates its members. Ordinary filters on fields named
+`_fts` or `_ftsx` must still inspect the original document.
+
+The tokenizer uses Unicode 8 simple case folding, language-specific
+Snowball stemming and stop words identified through reference queries.
+See the [language data notes](../../crates/mako-mongodb/src/text_search/NOTICE.md)
+for sources, licensing and regeneration. Long terms use the version 2 or
+version 3 prefix and digest. Tests compare duplicate-key reports down to
+the bytes of those values. Text wildcard paths are distinct from ordinary
+wildcard indexes, which remain open.
+
+When `validate` finds no remaining multikey entries in a healthy index,
+it rechecks the complete collection under the write gate before clearing
+stale multikey history and invalidating cached plans. Metadata-only checks
+leave the flags intact. Damaged collections still require separate repair
+work. Strict API catalog checks now include text indexes.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `text_indexes` | 912 | `6392bbe7c80a4aba5b32bc0b16f28f59fa724a52eba87a0c8f07236c65d63168` |
+| `text_catalog` | 360 | `9f7788b5ed2c3aba64df7c02928cbca246c9048680c39b1254e726f81f79711a` |
+
+Both traces replayed on the in-memory store and Mako. The 42 registered
+suites regenerated byte-for-byte and replayed 22,699 cases in memory.
+The native run passed 565 tests including text-index rollback and reopen.
+The subsequent catalog corrections passed both additional replay tests
+and strict Clippy. The pinned executable
+`2f2bfc8efea035194b39631bc3c305827bf8544d5d7f98f4d274065a9de6b37d`
+passed 39,065 live comparisons in 26 suites and both PyMongo and Node.js
+restart checks in ordinary and strict API modes.
+
+The live metadata run found that MongoDB returned violations across
+collections in a different order. The same 161 namespace and index pairs
+appeared on both servers. The text suites now remove their private test
+databases after collecting their replies. Cross-collection ordering,
+legacy language processing, unusual encodings, large keys, build failures,
+recovery under concurrent writes, remaining command options and detailed
+query plans require more coverage.
 
 ## References
 

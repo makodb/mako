@@ -176,6 +176,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             if entry.build.is_some()
                 || crate::geo::index::geographic(&entry.spec)
+                || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || entry.spec.contains_key("partialFilterExpression")
                 || !policy.secondary(&entry.spec)?
@@ -218,6 +219,7 @@ impl DocumentTransaction<'_> {
             crate::session_cache::check_interrupt()?;
             if entry.build.is_some()
                 || crate::geo::index::geographic(&entry.spec)
+                || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?
@@ -270,6 +272,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             if entry.build.is_some()
                 || crate::geo::index::geographic(&entry.spec)
+                || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || !policy.secondary(&entry.spec)?
                 || !query.permits_partial_index(&entry.spec)?
@@ -356,7 +359,7 @@ impl DocumentTransaction<'_> {
         for index in metadata.indexes {
             if index.build.is_some()
                 || index.spec.get_bool("hidden").unwrap_or(false)
-                || api_strict && index.spec.get_bool("sparse").unwrap_or(false)
+                || api_strict && crate::index_spec::excluded_by_strict_api(&index.spec)
             {
                 continue;
             }

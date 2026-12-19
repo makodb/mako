@@ -655,10 +655,12 @@ dependencies = [
  "mako-mongodb-calendar",
  "mako-mongodb-compression",
  "mako-mongodb-decimal",
+ "murmur3",
  "num-bigint",
  "pcre2",
  "pkg-config",
  "rand",
+ "rust-stemmers",
  "s2rst",
  "sha2",
  "sto-rocksdb",
@@ -770,6 +772,12 @@ version = "0.0.0"
 [[package]]
 name = "mtx-sys"
 version = "0.1.0"
+
+[[package]]
+name = "murmur3"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9252111cf132ba0929b6f8e030cac2a24b507f3a4d6db6fb2896f27b354c714b"
 
 [[package]]
 name = "nix"
@@ -1065,6 +1073,16 @@ dependencies = [
  "serde_json",
  "srpc",
  "sto-rocksdb",
+]
+
+[[package]]
+name = "rust-stemmers"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e46a2036019fdb888131db7a4c847a1063a7493f971ed94ea82c67eada63ca54"
+dependencies = [
+ "serde",
+ "serde_derive",
 ]
 
 [[package]]

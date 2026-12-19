@@ -105,6 +105,7 @@ fn number(n: usize) -> Bson {
 struct Report {
     errors: Vec<String>,
     details: BTreeMap<String, (usize, Document)>,
+    cleared: Vec<String>,
 }
 
 impl Report {
@@ -200,16 +201,27 @@ impl Report {
                 "Repair of damaged Mako collections is not supported",
             ));
         }
+        let repaired = !self.cleared.is_empty();
+        warnings.extend(self.cleared.iter().map(String::as_str));
         output.extend(doc! {
             "valid":self.errors.is_empty(),
-            "repaired":false,
+            "repaired":repaired,
             "warnings":warnings,
             "errors":self.errors,
             "extraIndexEntries":[],
             "missingIndexEntries":[],
             "corruptRecords":[],
-            "ok":1.0,
         });
+        if repaired {
+            output.extend(doc! {
+                "numRemovedCorruptRecords":0,
+                "numRemovedExtraIndexEntries":0,
+                "numInsertedMissingIndexEntries":0,
+                "numDocumentsMovedToLostAndFound":0,
+                "numOutdatedMissingIndexEntry":0,
+            });
+        }
+        output.insert("ok", 1.0);
         Ok(output)
     }
 }
@@ -227,12 +239,27 @@ impl Store {
             );
         };
         crate::operation::set_deadline(request.deadline);
-        self.read_transaction(worker, |tx| tx.validate_collection(&request))
+        if let Some(reply) =
+            self.read_transaction(worker, |tx| tx.validate_collection(&request, false))?
+        {
+            return Ok(reply);
+        }
+        // A writer may have added new keys since the snapshot was opened.
+        // Prove the index is still scalar under the write gate before clearing
+        // its multikey flag. Ordinary validations remain snapshot reads.
+        self.transaction(worker, |tx| {
+            tx.validate_collection(&request, true)?
+                .ok_or_else(|| Error::new(1, "InternalError", "failed to refresh index metadata"))
+        })
     }
 }
 
 impl DocumentTransaction<'_> {
-    fn validate_collection(&mut self, request: &Request<'_>) -> Result<Document> {
+    fn validate_collection(
+        &mut self,
+        request: &Request<'_>,
+        refresh: bool,
+    ) -> Result<Option<Document>> {
         let database = request.database;
         let name = request.collection;
         let collection = match self.lookup_collection(database, name) {
@@ -265,7 +292,7 @@ impl DocumentTransaction<'_> {
                     Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?;
                 report.metadata(name, &mut tree, index.build.is_none())?;
             }
-            return report.reply(request, &collection, &records);
+            return report.reply(request, &collection, &records).map(Some);
         }
         let mut indexes = Vec::new();
         for index in &collection.indexes {
@@ -326,6 +353,7 @@ impl DocumentTransaction<'_> {
             primary.validate_index(&prefix, true, request),
             !records.wrong_key,
         )?;
+        let mut stale = Vec::new();
         for expected in indexes {
             check_deadline(request.deadline)?;
             let spec = &expected.index.spec;
@@ -334,11 +362,18 @@ impl DocumentTransaction<'_> {
             let mut tree =
                 Tree::secondary(&mut self.inner, self.table, expected.index.id, spec, true)?;
             let paths_valid = match tree.multikey_paths() {
-                Ok(Some(paths)) => expected
-                    .paths
-                    .iter()
-                    .zip(paths)
-                    .all(|(seen, saved)| seen.is_subset(&saved)),
+                Ok(Some(paths)) => {
+                    if expected.paths.iter().all(BTreeSet::is_empty)
+                        && paths.iter().any(|path| !path.is_empty())
+                    {
+                        stale.push((expected.index, expected.pattern.empty_paths()));
+                    }
+                    expected
+                        .paths
+                        .iter()
+                        .zip(paths)
+                        .all(|(seen, saved)| seen.is_subset(&saved))
+                }
                 Ok(None) => true, // older trees did not persist array history
                 Err(error) if identifier_index::is_invalid(&error) => false,
                 Err(error) => return Err(error),
@@ -351,7 +386,27 @@ impl DocumentTransaction<'_> {
             )?;
         }
         check_deadline(request.deadline)?;
-        report.reply(request, &collection, &records)
+        if !stale.is_empty() && records.invalid == 0 && report.errors.is_empty() {
+            if !refresh {
+                return Ok(None);
+            }
+            for (index, paths) in stale {
+                check_deadline(request.deadline)?;
+                let mut tree =
+                    Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?;
+                tree.save_multikey_paths(&paths)?;
+                let label = index.spec.get_str("name").expect("validated index name");
+                report
+                    .cleared
+                    .push(format!("Unset index multikey metadata: {label}"));
+            }
+            self.cache_invalidations
+                .push(crate::plan_cache::Invalidation::Collection(
+                    database.into(),
+                    name.into(),
+                ));
+        }
+        report.reply(request, &collection, &records).map(Some)
     }
 }
 

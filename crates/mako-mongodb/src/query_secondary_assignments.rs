@@ -54,7 +54,10 @@ impl Query {
         &self,
         index: &Index,
     ) -> Result<Option<Vec<Assignment>>> {
-        if crate::geo::index::geographic(&index.spec) || !self.permits_partial_index(&index.spec)? {
+        if crate::geo::index::geographic(&index.spec)
+            || crate::text_search::catalog::is_text(&index.spec)
+            || !self.permits_partial_index(&index.spec)?
+        {
             return Ok(None);
         }
         let Some(paths) = &index.paths else {

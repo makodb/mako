@@ -256,7 +256,10 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         Ok(Some(paths))
     }
 
-    fn save_multikey_paths(&mut self, paths: &crate::index_key::MultikeyPaths) -> Result<()> {
+    pub(crate) fn save_multikey_paths(
+        &mut self,
+        paths: &crate::index_key::MultikeyPaths,
+    ) -> Result<()> {
         let paths: Vec<_> = paths
             .iter()
             .map(|field| {

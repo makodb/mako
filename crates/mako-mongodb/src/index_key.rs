@@ -21,6 +21,7 @@ pub(crate) struct Pattern {
     fields: Vec<(Vec<bson::FieldName>, bool)>,
     hashed: Option<usize>,
     geographic: Option<crate::geo::keys::Pattern>,
+    text: Option<Box<crate::text_search::index::Pattern>>,
     sparse: bool,
     partial: Option<Box<crate::query::Query>>,
 }
@@ -53,6 +54,7 @@ impl Pattern {
         Ok(Self {
             fields,
             geographic: crate::geo::keys::Pattern::new(spec)?,
+            text: crate::text_search::index::Pattern::new(spec)?.map(Box::new),
             hashed: key
                 .values()
                 .position(|kind| kind.as_str() == Some("hashed")),
@@ -113,6 +115,13 @@ impl Pattern {
             keys.values.insert(key);
             Ok(true)
         })?;
+        if let Some(text) = &self.text {
+            // An index scan must de-duplicate the record if one string
+            // produces multiple distinct terms, even without BSON arrays.
+            if keys.values.len() > 1 {
+                keys.multikey[text.term].insert(0);
+            }
+        }
         Ok(keys)
     }
 
@@ -200,6 +209,12 @@ impl Pattern {
         paths: &mut MultikeyPaths,
         visitor: &mut impl FnMut(Vec<u8>, &[Cursor<'_>]) -> Result<bool>,
     ) -> Result<()> {
+        if let Some(text) = &self.text {
+            return text.keys(document, &self.fields, |components| {
+                let cursors = components.iter().map(|v| Cursor::Value(Some(v))).collect();
+                self.expand(cursors, paths, visitor)
+            });
+        }
         let Some(geographic) = &self.geographic else {
             self.expand(
                 vec![Cursor::Object(Some(document), 0); self.fields.len()],

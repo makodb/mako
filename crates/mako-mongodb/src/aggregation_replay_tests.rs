@@ -39,6 +39,8 @@ const NEAR_FIND: &str = include_str!("../tests/fixtures/near_find.hex");
 const GEO_NEAR: &str = include_str!("../tests/fixtures/geo_near.hex");
 const NEAR_COMMANDS: &str = include_str!("../tests/fixtures/near_commands.hex");
 const NEAR_OPTIONS: &str = include_str!("../tests/fixtures/near_options.hex");
+const TEXT_INDEXES: &str = include_str!("../tests/fixtures/text_indexes.hex");
+const TEXT_CATALOG: &str = include_str!("../tests/fixtures/text_catalog.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -151,6 +153,80 @@ fn on_worker(run: impl FnOnce() + Send + 'static) {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn text_indexes_reopen_and_rollback() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        for step in 0..3 {
+            let engine = Engine::new(Store::open(directory.path()).unwrap());
+            let mut context = Context::new(Arc::clone(&engine)).unwrap();
+            let mut exec = |mut command: Document| {
+                command.insert("$db", "books");
+                let reply = context.execute(&command, 1);
+                assert_eq!(reply.get_f64("ok"), Ok(1.), "{command:?}: {reply:?}");
+                reply
+            };
+            if step == 0 {
+                let reply = exec(doc! {"insert":"pages","documents":[
+                    {"_id":1,"title":"blue sky","body":"bright sky","tag":1},
+                    {"_id":2,"title":"the","body":["sea","sea"],"tag":1},
+                    {"_id":3,"tag":2},
+                ]});
+                assert_eq!(reply.get_i32("n"), Ok(3));
+                let built = exec(doc! {"createIndexes":"pages","indexes":[
+                    {"key":{"tag":1,"title":"text","body":"text"},"name":"words",
+                     "weights":{"title":3},"language_override":"lang"}
+                ]});
+                assert_eq!(built.get_i32("numIndexesAfter"), Ok(2));
+                continue;
+            }
+            if step == 1 {
+                for (change, code) in [
+                    (doc! {"lang": "unknown","title":"lost"}, 17262),
+                    (doc! {"tag":[1],"body":"lost"}, 201),
+                ] {
+                    let error = exec(doc! {"update":"pages","updates":[
+                        {"q":{"_id":1},"u":{"$set":change}}
+                    ]});
+                    assert_eq!(error.get_i32("n"), Ok(0));
+                    assert_eq!(
+                        error.get_array("writeErrors").unwrap()[0]
+                            .as_document()
+                            .unwrap()
+                            .get_i32("code"),
+                        Ok(code)
+                    );
+                }
+            }
+            let report = exec(doc! {"validate":"pages","full":true});
+            assert_eq!(report.get_bool("valid"), Ok(true));
+            assert_eq!(
+                report
+                    .get_document("keysPerIndex")
+                    .unwrap()
+                    .get_i32("words"),
+                Ok(if step == 1 { 4 } else { 1 })
+            );
+            let reply =
+                exec(doc! {"find":"pages","hint":"words","sort":{"_id":1},"projection":{"_id":1}});
+            let rows = reply
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            let ids: Vec<_> = rows
+                .iter()
+                .map(|row| row.as_document().unwrap().get_i32("_id").unwrap())
+                .collect();
+            assert_eq!(ids, if step == 1 { vec![1, 2] } else { vec![2] });
+            if step == 1 {
+                let reply = exec(doc! {"delete":"pages","deletes":[{"q":{"_id":1},"limit":1}]});
+                assert_eq!(reply.get_i32("n"), Ok(1));
+            }
+        }
+    });
 }
 
 #[test]
@@ -282,6 +358,32 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn text_catalog_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_CATALOG, 360));
+}
+
+#[test]
+fn text_catalog_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_CATALOG, 360);
+    });
+}
+
+#[test]
+fn text_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_INDEXES, 912));
+}
+
+#[test]
+fn text_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_INDEXES, 912);
     });
 }
 

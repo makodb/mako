@@ -239,6 +239,11 @@ impl Query {
         index: &crate::secondary_scan::Index,
         position: usize,
     ) -> Result<FieldBounds> {
+        // A hint on a text index visits its members. Its term and score
+        // columns have no correspondence to user fields named _fts/_ftsx.
+        if crate::text_search::catalog::is_text(&index.spec) {
+            return Ok(FieldBounds::default());
+        }
         if let Some(kind) = crate::geo::index::Kind::parse(&index.spec)? {
             if let Some((path, near)) = self.near() {
                 let (key, direction) = index

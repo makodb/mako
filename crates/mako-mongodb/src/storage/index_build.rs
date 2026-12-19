@@ -351,6 +351,7 @@ impl DocumentTransaction<'_> {
                     != spec.get("expireAfterSeconds")
                     || crate::geo::index::OPTIONS
                         .iter()
+                        .chain(crate::text_search::catalog::OPTIONS.iter())
                         .any(|field| other.get(field) != spec.get(field));
                 if different_options {
                     let prefix = if different_name {
@@ -386,6 +387,15 @@ impl DocumentTransaction<'_> {
                     }
                 }
             } else {
+                if crate::text_search::catalog::is_text(spec) {
+                    if let Some(current) = existing
+                        .iter()
+                        .find(|index| crate::text_search::catalog::is_text(index))
+                    {
+                        let name = current.get_str("name").unwrap();
+                        return Err(Error::new(67,"CannotCreateIndex",format!("only one text index per collection allowed, found existing text index \"{name}\"")));
+                    }
+                }
                 existing.push(spec.clone());
                 information.push(crate::index_spec::information(spec));
             }

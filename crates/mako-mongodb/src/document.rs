@@ -1329,6 +1329,7 @@ impl Context {
                 row
             };
             crate::geo::index::first_batch(spec)?;
+            crate::text_search::catalog::first_batch(spec);
         }
         self.first_batch(cursor, batch, more)
     }

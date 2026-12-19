@@ -89,6 +89,7 @@ impl Store {
                     if index.build.is_none()
                         && index.spec.contains_key("expireAfterSeconds")
                         && !crate::index_spec::hashed(&index.spec)
+                        && !crate::text_search::catalog::is_text(&index.spec)
                     {
                         targets.push_back(Target {
                             database: database.to_owned(),
@@ -135,7 +136,10 @@ impl DocumentTransaction<'_> {
         let Ok(seconds) = index.spec.get_i32("expireAfterSeconds") else {
             return Ok((0, true));
         };
-        if index.build.is_some() || crate::index_spec::hashed(&index.spec) {
+        if index.build.is_some()
+            || crate::index_spec::hashed(&index.spec)
+            || crate::text_search::catalog::is_text(&index.spec)
+        {
             return Ok((0, true));
         }
         let Some(cutoff) = now

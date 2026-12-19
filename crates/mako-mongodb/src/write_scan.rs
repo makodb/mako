@@ -108,7 +108,7 @@ impl Cursor {
                 && (!policy.identifier() || query.identifier_bounds()?.is_none())
             {
                 for index in tx.filtered_read_indexes(database, collection, &policy)? {
-                    if !(strict && index.spec.get_bool("sparse").unwrap_or(false))
+                    if !(strict && crate::index_spec::excluded_by_strict_api(&index.spec))
                         && query.secondary_index_bounds(&index, 0)?.bounds.is_some()
                     {
                         indexes.push(index);

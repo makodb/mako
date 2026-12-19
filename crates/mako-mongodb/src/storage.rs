@@ -1121,7 +1121,9 @@ impl DocumentTransaction<'_> {
                     "inconsistent secondary index readiness",
                 ));
             }
-            let spec = if crate::geo::index::geographic(&index.spec) {
+            let spec = if crate::geo::index::geographic(&index.spec)
+                || crate::text_search::catalog::is_text(&index.spec)
+            {
                 index.information()
             } else {
                 index.spec.clone()

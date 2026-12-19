@@ -185,6 +185,18 @@ impl Create {
         let mut specs = Vec::new();
         for spec in indexes {
             specs.push(crate::index_spec::CommandSpec::parse(spec)?);
+            if command.get_bool("apiStrict") == Ok(true)
+                && crate::text_search::catalog::is_text(spec)
+            {
+                return Err(crate::index_spec::specification_context(
+                    spec,
+                    Error::new(
+                        323,
+                        "APIStrictError",
+                        "text indexes cannot be created with apiStrict: true",
+                    ),
+                ));
+            }
         }
         Ok(Self { collection, specs })
     }

@@ -41,6 +41,8 @@ from near_find_cases import near_find_cases
 from geo_near_cases import geo_near_cases
 from near_commands_cases import near_commands_cases
 from near_options_cases import near_options_cases
+from text_indexes_cases import text_indexes_cases
+from text_catalog_cases import text_catalog_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -108,6 +110,8 @@ SUITES = {suite.__name__: suite for suite in (
     geo_near_cases,
     near_commands_cases,
     near_options_cases,
+    text_indexes_cases,
+    text_catalog_cases,
     plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
     plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
     plan_cache_duplicate_fields,

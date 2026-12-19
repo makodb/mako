@@ -1,12 +1,17 @@
-//! Validation and catalog normalization for ordered, hashed and geographic indexes.
+//! Validation and catalog normalization for secondary indexes.
 //! Index construction and key maintenance are separate from this representation.
 use crate::error::{Error, Result};
 use crate::geo::index as geo;
+use crate::text_search::catalog as text;
 use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
 
 fn cannot_create(message: impl Into<String>) -> Error {
     Error::new(67, "CannotCreateIndex", message)
+}
+
+pub(crate) fn excluded_by_strict_api(spec: &Document) -> bool {
+    spec.get_bool("sparse").unwrap_or(false) || text::is_text(spec)
 }
 
 pub(crate) fn hashed(spec: &Document) -> bool {
@@ -86,7 +91,16 @@ fn key_pattern(pattern: &Document) -> Result<()> {
     let plugin = pattern
         .values()
         .filter_map(Bson::as_str)
-        .find(|kind| matches!(*kind, "hashed" | "2dsphere" | "2d"));
+        .find(|kind| matches!(*kind, "hashed" | "2dsphere" | "2d" | "text"));
+    if plugin == Some("text") {
+        if let Some(unknown) = pattern
+            .values()
+            .filter_map(Bson::as_str)
+            .find(|p| !matches!(*p, "text" | "hashed" | "2dsphere" | "2d"))
+        {
+            return Err(cannot_create(format!("Unknown index plugin '{unknown}'")));
+        }
+    }
     if plugin.is_some_and(|first| {
         pattern
             .values()
@@ -99,9 +113,9 @@ fn key_pattern(pattern: &Document) -> Result<()> {
     }
     for (name, direction) in pattern {
         if let Bson::String(plugin) = direction {
-            if !matches!(plugin.as_str(), "hashed" | "2d" | "2dsphere") {
+            if !matches!(plugin.as_str(), "hashed" | "2d" | "2dsphere" | "text") {
                 return Err(
-                    if matches!(plugin.as_str(), "text" | "columnstore" | "2dsphere_bucket") {
+                    if matches!(plugin.as_str(), "columnstore" | "2dsphere_bucket") {
                         Error::unsupported(format!("{plugin} indexes are not implemented"))
                     } else {
                         cannot_create(format!("unknown index plugin {plugin}"))
@@ -131,11 +145,22 @@ fn key_pattern(pattern: &Document) -> Result<()> {
         if plugin.is_none() && (name == "$**" || name.ends_with(".$**")) {
             return Err(Error::unsupported("wildcard indexes are not implemented"));
         }
-        if name == "_fts" || name.contains('\0') {
+        if name == "_fts" && direction.as_str() != Some("text") {
+            return Err(cannot_create(
+                "Index key contains an illegal field name: '_fts'",
+            ));
+        }
+        if name == "$**" && direction.as_str() == Some("text") {
+            continue;
+        }
+        if name.contains('\0') {
             return Err(cannot_create("invalid index field name"));
         }
         for (offset, part) in name.split('.').enumerate() {
             if part.is_empty() {
+                if plugin == Some("text") {
+                    return Err(cannot_create("Index keys cannot contain an empty field."));
+                }
                 return Err(cannot_create("Index keys cannot be an empty field."));
             }
             if part.starts_with('$')
@@ -198,9 +223,12 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
-    finish_plugin(geo::catalog(
+    finish_plugin(text::catalog(
         input,
-        finish_partial(input, finish_ttl(input, normalize_base(input)?)?)?,
+        geo::catalog(
+            input,
+            finish_partial(input, finish_ttl(input, normalize_base(input)?, true)?)?,
+        )?,
     )?)
 }
 
@@ -231,14 +259,15 @@ impl CommandSpec {
             finish_ttl(
                 &self.original,
                 finish_partial(&self.original, self.normalized.clone())?,
+                false,
             )
         } else {
             finish_partial(
                 &self.original,
-                finish_ttl(&self.original, self.normalized.clone())?,
+                finish_ttl(&self.original, self.normalized.clone(), false)?,
             )
         }?;
-        geo::catalog(&self.original, output)
+        text::catalog(&self.original, geo::catalog(&self.original, output)?)
     }
 
     #[cfg(test)]
@@ -288,7 +317,7 @@ fn finish_partial(input: &Document, output: Document) -> Result<Document> {
     Ok(output)
 }
 
-fn finish_ttl(input: &Document, mut output: Document) -> Result<Document> {
+fn finish_ttl(input: &Document, mut output: Document, stored: bool) -> Result<Document> {
     if let Some(value) = input.get("expireAfterSeconds") {
         let seconds = expiration(value).map_err(|error| {
             let mut message = b". Index spec: ".to_vec();
@@ -303,7 +332,10 @@ fn finish_ttl(input: &Document, mut output: Document) -> Result<Document> {
                 Err(error) => error,
             }
         })?;
-        if output.get_document("key").unwrap().len() != 1 {
+        // A single text field expands to two physical columns in the catalog.
+        // Command syntax is checked against the original, unexpanded key.
+        let key = output.get_document("key").unwrap();
+        if key.len() != 1 && !(stored && key.len() == 2 && key.get_str("_fts") == Ok("text")) {
             let mut message = b"TTL indexes are single-field indexes, compound indexes do not support TTL. Index spec: ".to_vec();
             crate::bson_diagnostic::document(&mut message, input)?;
             return Err(Error::from_bytes(67, "CannotCreateIndex", message));
@@ -434,6 +466,9 @@ fn normalize_base(input: &Document) -> Result<Document> {
             Some("ns") | Some("_id") => (),
             // TTL validation follows ordinary index and _id-index validation.
             Some("expireAfterSeconds") => (),
+            Some(name) if text::OPTIONS.contains(&name) && text::is_text(input) => {
+                text::check_option(input, name, value)?;
+            }
             Some(name) if geo::OPTIONS.contains(&name) && geo::geographic(input) => {
                 if !numeric(value) {
                     return Err(specification_context(
@@ -508,6 +543,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
         && pattern.contains_key("_id")
         && !hashed(input)
         && !geo::geographic(input)
+        && !text::is_text(input)
     {
         for field in input.keys() {
             if !field.as_str().is_some_and(|field| {

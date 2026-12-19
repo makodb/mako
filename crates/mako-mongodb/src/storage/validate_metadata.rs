@@ -263,7 +263,8 @@ impl DocumentTransaction<'_> {
                 }
             }
             for index in &collection.indexes {
-                if index.build.is_some() || index.spec.get_bool("sparse") != Ok(true) {
+                if index.build.is_some() || !crate::index_spec::excluded_by_strict_api(&index.spec)
+                {
                     continue;
                 }
                 let index_name = index.spec.get_str("name").expect("validated index name");

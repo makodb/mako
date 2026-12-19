@@ -101,6 +101,7 @@ mod session_targets;
 mod sort;
 pub mod startup;
 pub mod storage;
+mod text_search;
 mod transaction_command;
 mod update;
 mod update_array;
