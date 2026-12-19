@@ -1,0 +1,77 @@
+From 6dcebb4458ad6c22b99b2530dbceb7bc35b9d7d3 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 12:18:42 +0000
+Subject: [PATCH] sqlite: bind quoted literals inside VALUES expressions
+
+Use an empty column scope for the single-row path so nested expressions obey the per-connection DQS_DML setting.
+---
+ core/translate/insert.rs             |  4 +++-
+ tests/integration/logical_storage.rs | 35 ++++++++++++++++++++++++++++
+ 2 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 38ff8ba4c..8ab54b389 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -2518,9 +2518,11 @@ fn bind_insert(
+                                     }
+                                     _ => {}
+                                 }
++                                // VALUES has no source columns. An empty scope lets nested
++                                // expressions use the same DQS fallback as a bare value.
+                                 bind_and_rewrite_expr(
+                                     expr,
+-                                    None,
++                                    Some(&mut TableReferences::new(vec![], vec![])),
+                                     None,
+                                     resolver,
+                                     BindingBehavior::ResultColumnsNotAllowed,
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index fdf842116..529c2a49f 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -83,6 +83,41 @@ fn logical_data_rollback_preserves_initialized_literals() {
+     ));
+ }
+ 
++#[test]
++fn logical_values_quoted_literals_follow_dml_in_trigger_and_statement() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.set_dqs_ddl(false);
++    conn.execute(
++        r#"CREATE TABLE t(x);
++           CREATE TABLE log(v);
++           CREATE TRIGGER tr AFTER INSERT ON t BEGIN
++             INSERT INTO log VALUES(new.x||"tag");
++           END;
++           INSERT INTO t VALUES(lower("ABC"))"#,
++    )
++    .unwrap();
++    assert!(conn
++        .prepare(r#"INSERT INTO t VALUES(lower(t."x"))"#)
++        .is_err());
++    assert!(conn.prepare("INSERT INTO t VALUES(lower(x))").is_err());
++    conn.set_dqs_ddl(true);
++    conn.set_dqs_dml(false);
++    assert!(conn
++        .prepare(r#"INSERT INTO t VALUES(lower("ABC"))"#)
++        .is_err());
++    assert!(conn.prepare("INSERT INTO t VALUES('bad')").is_err());
++    conn.set_dqs_dml(true);
++    conn.execute("INSERT INTO t VALUES('def')").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM log ORDER BY rowid"),
++        vec![
++            vec![rusqlite::types::Value::Text("abctag".into())],
++            vec![rusqlite::types::Value::Text("deftag".into())],
++        ]
++    );
++}
++
+ #[test]
+ fn logical_drop_quoted_literals_keeps_indexes_and_original_values() {
+     let model = Model::new();
+-- 
+2.43.0
+

@@ -68,6 +68,31 @@ static void matrix(sqlite3 *db, int dml, int ddl) {
     run(db, "SELECT x FROM audit");
 }
 
+static void nested_values(sqlite3 *db, int dml, int ddl) {
+    config(db, SQLITE_DBCONFIG_DQS_DML, dml, 1);
+    config(db, SQLITE_DBCONFIG_DQS_DDL, ddl, 1);
+    run(db, "CREATE TABLE t(x)");
+    run(db, "CREATE TABLE log(v)");
+    run(db, "INSERT INTO t VALUES(lower(\"ABC\"))");
+    run(db, "INSERT INTO t VALUES('pre'||\"x\")");
+    run(db, "INSERT INTO t VALUES(upper(\"a\"\"b\"))");
+    run(db, "INSERT INTO t VALUES(lower(t.\"x\"))");
+    run(db, "INSERT INTO t VALUES(lower(x))");
+    run(db, "INSERT INTO t VALUES(lower([absent]))");
+    run(db, "INSERT INTO t VALUES(lower('OK'))");
+    run(db, "SELECT x IN ('abc','prex','A\"B','ok') FROM t ORDER BY rowid");
+    run(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES(new.x||\"tag\"); END");
+    run(db, "SAVEPOINT s");
+    run(db, "INSERT INTO t VALUES('first')");
+    run(db, "SELECT v='firsttag' FROM log");
+    run(db, "ROLLBACK TO s");
+    run(db, "RELEASE s");
+    config(db, SQLITE_DBCONFIG_DQS_DML, !dml, 1);
+    run(db, "INSERT INTO t VALUES('next')");
+    run(db, "SELECT v='nexttag' FROM log");
+    run(db, "SELECT count(*) FROM t");
+}
+
 static void stored(const char *path, sqlite3 *db) {
     run(db, "CREATE TABLE t(x CHECK(x<>\"no\"), y AS (x+\"4\") STORED)");
     run(db, "CREATE INDEX i ON t(x+\"2\")");
@@ -142,6 +167,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "expiry")) expiry(db);
     else if (!strcmp(argv[1], "stored")) { stored(argv[2], db); return 0; }
     else if (!strcmp(argv[1], "names")) names(db);
+    else if (!strncmp(argv[1], "values-", 7)) nested_values(db, argv[1][7] == '1', argv[1][8] == '1');
     else matrix(db, argv[1][0] == '1', argv[1][1] == '1');
     assert(sqlite3_close(db) == SQLITE_OK);
     return 0;

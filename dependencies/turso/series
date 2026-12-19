@@ -202,3 +202,4 @@
 0201-resolve-double-quoted-strings-by-sql-context.patch
 0202-preserve-schema-literals-during-alter-table.patch
 0203-fix-schema-literals-before-dropping-columns.patch
+0204-bind-quoted-literals-inside-values-expressions.patch

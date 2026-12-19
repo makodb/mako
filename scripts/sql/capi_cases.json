@@ -2929,7 +2929,11 @@
       "11": 34,
       "expiry": 16,
       "stored": 17,
-      "names": 16
+      "names": 16,
+      "values-00": 22,
+      "values-01": 22,
+      "values-10": 22,
+      "values-11": 22
     },
     "guard": null,
     "paths": 1,

@@ -70,3 +70,37 @@ SQLite observations and model results under `sql-dqs-probe-04`.
   and column renames at execution. Turso allowed both. With DQS_DDL on,
   SQLite changed the two occurrences of `"no"` in stored SQL to single
   quotes on column rename. Turso preserved the double quotes.
+
+## Nested VALUES expressions
+
+Patch 0204 fixes the single-row INSERT path. It now binds nested
+expressions with an empty set of source tables. This lets DQS_DML
+control whether `lower("ABC")` uses a string. The target table's columns
+remain out of scope. A qualified reference such as `t."x"` still fails.
+
+The four new `values-` modes check all combinations of DQS_DML and
+DQS_DDL. They exercise function arguments, concatenation, escaped
+quotes and invalid names. A trigger appends `"tag"` to `new.x`. After
+a savepoint rollback the fixture switches DQS_DML and tries the same
+trigger again.
+
+All four modes failed on patch 0203 and matched SQLite 3.50.4 with the
+fix. Using the prebuilt mock library, the 11 DQS cases took 3.74 seconds
+and matched all 273 observations. Six suites together matched all 1,561
+observations across 92 cases in 21.43 seconds. These times exclude the
+frontend build. Turso passed 278 logical storage tests and 1,906 core
+tests with nine ignored.
+
+Run the following command in the prepared container to repeat the
+wider mock comparison.
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh dev-c-fixtures dqs trusted-schema object-config foreign-config legacy-alter alter-dqs
+```
+
+The [evidence](values-dqs-logs.sha256) covers frontend tree
+`88a88080a06a5993fe6536967af15f356bd38e2d`. Native checks for the four
+new modes are pending. The separate [schema probe](alter-dqs.md#dropping-columns)
+still differs in eight cases. The trigger now runs before ALTER TABLE,
+but schema changes can still lose the distinction between a quoted name
+and a string.

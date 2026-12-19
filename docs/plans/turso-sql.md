@@ -578,9 +578,14 @@ preserves legacy literals in table and index expressions. Six more cases
 match SQLite on the mock and both engines. Two-owner recovery preserves
 the old or new row layout according to the commit decision.
 
-Next, fix quoted strings inside nested VALUES expressions, then check
-view and trigger bodies on DROP COLUMN and RENAME COLUMN. Check both
-stored SQL and query results when a column takes the name of a string.
+[Nested VALUES expressions](../testing/turso-sql/dqs.md#nested-values-expressions)
+now follow DQS_DML in single-row inserts and triggers. All four new
+cases match SQLite on the KV mock. Include the expanded DQS suite in
+the next native schema checkpoint.
+
+Next, resolve legacy strings in views and triggers on DROP COLUMN and
+RENAME COLUMN. Check both stored SQL and query results when a column
+takes the name of a string.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
