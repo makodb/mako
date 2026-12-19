@@ -2850,7 +2850,15 @@
       "temp-aux-legacy-visible": 14,
       "temp-aux-legacy-shadow": 15,
       "temp-aux-modern-visible": 14,
-      "temp-aux-modern-shadow": 15
+      "temp-aux-modern-shadow": 15,
+      "target-main-legacy": 16,
+      "target-main-modern": 16,
+      "target-aux-legacy": 16,
+      "target-aux-modern": 16,
+      "target-own-legacy": 16,
+      "target-own-modern": 16,
+      "target-early-legacy": 16,
+      "target-early-modern": 16
     },
     "guard": null,
     "paths": 2,

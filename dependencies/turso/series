@@ -195,3 +195,4 @@
 0194-prepare-per-catalog-journal-size-limits.patch
 0195-honor-legacy-alter-table-on-rename.patch
 0196-resolve-temp-objects-before-table-rename.patch
+0197-scope-temp-table-renames-to-the-temp-catalog.patch

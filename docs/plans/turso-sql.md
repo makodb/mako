@@ -542,9 +542,15 @@ passes before prepare and after durable commit on both engines.
 now follows the original table when renaming a persistent table.
 All 453 observations match SQLite on the mock and both engines.
 
-Next, handle renaming a TEMP table itself. Preserve explicit references
-to other catalogs and match SQLite's failure and rollback behavior when a
-TEMP trigger targets a same-named table on another database.
+[Renaming a TEMP table](../testing/turso-sql/legacy-alter.md#renaming-a-temp-table)
+preserves explicit references to other catalogs and rejects conflicting
+trigger targets. The expanded suite matches 581 observations in 40 cases
+on the mock, RocksDB and Masstree.
+
+Next, implement `SQLITE_DBCONFIG_ENABLE_FKEY` and qualify it alongside
+`PRAGMA foreign_keys`. Compare enforcement in open transactions, prepared
+statement expiration and reprepare, deferred violations, rollback, reopen
+and the legacy rename interaction against SQLite.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

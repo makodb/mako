@@ -119,6 +119,30 @@ and 1,906 core tests passed, with nine core tests ignored. Both engines
 passed three native rename histories, six attached recovery cases and
 strict Clippy for the two test targets.
 
-Renaming `temp.t` itself still needs work. A separate probe found that
-the frontend rewrote references qualified with `main` or `aux` and
-accepted some renames SQLite rejected.
+## Renaming a TEMP table
+
+Patch 0197 identifies a TEMP rename in the catalog rewrite and applies
+the same rules in the live schema. Renaming `temp.t` leaves `main.t`
+and `aux.t` intact in view definitions and trigger bodies. An unqualified
+`t` can still follow the TEMP table in modern mode. Legacy mode preserves
+the text and resolves it again when used.
+
+When a TEMP trigger explicitly targets another catalog's same-named
+table, SQLite rejects the rename during execution in both modes. The
+failure leaves earlier writes in the transaction intact. An unqualified
+trigger created before the TEMP table has a separate control because
+its behavior differs from an explicit `ON main.t`.
+
+Six of the eight new C comparisons failed on patch 0196. All eight
+now pass, including the schema, trigger writes and rollback checks.
+The [evidence](temp-target-logs.sha256) covers patched Turso tree
+`2786c28daa4988cfaf0d92cda74d3f391c2564ba`. The commands above now
+exercise 40 cases and 581 observations against SQLite 3.50.4. The mock
+and both native engines matched all observations. Turso passed 270
+logical-storage and 1,906 core tests with nine core tests ignored.
+Both engines passed the three rename and restart histories, six attached
+recovery cases and strict Clippy for the native and distributed targets.
+
+The fixture records primary error codes and observable state. Exact
+diagnostic text and other combinations of invalid schema objects remain
+outside these results.

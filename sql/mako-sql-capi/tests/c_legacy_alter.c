@@ -156,6 +156,13 @@ static void expiry(sqlite3 *db) {
     assert(sqlite3_finalize(set) == SQLITE_OK);
 }
 
+static void attach_aux(sqlite3 *db, const char *path) {
+    sqlite3_stmt *attach = prepare(db, "ATTACH ? AS aux");
+    assert(sqlite3_bind_text(attach, 1, path, -1, SQLITE_STATIC) == SQLITE_OK);
+    assert(sqlite3_step(attach) == SQLITE_DONE);
+    assert(sqlite3_finalize(attach) == SQLITE_OK);
+}
+
 static void check_temp(sqlite3 *db) {
     report(db, "SELECT name,tbl_name,sql FROM sqlite_temp_schema ORDER BY name");
     report(db, "SELECT * FROM tm ORDER BY k");
@@ -168,10 +175,7 @@ static void check_temp(sqlite3 *db) {
 static void temp_rename(sqlite3 *db, const char *mode, const char *path) {
     int aux = strstr(mode, "aux") != NULL;
     int shadow = strstr(mode, "shadow") != NULL;
-    sqlite3_stmt *attach = prepare(db, "ATTACH ? AS aux");
-    assert(sqlite3_bind_text(attach, 1, path, -1, SQLITE_STATIC) == SQLITE_OK);
-    assert(sqlite3_step(attach) == SQLITE_DONE);
-    assert(sqlite3_finalize(attach) == SQLITE_OK);
+    attach_aux(db, path);
     execute(db, "CREATE TABLE main.t(k TEXT); INSERT INTO main.t VALUES('original-main');"
                 "CREATE TABLE aux.t(k TEXT); INSERT INTO aux.t VALUES('original-aux')");
     if (shadow) {
@@ -202,11 +206,54 @@ static void temp_rename(sqlite3 *db, const char *mode, const char *path) {
     check_temp(db);
 }
 
+static void rename_temp_table(sqlite3 *db, const char *mode, const char *path) {
+    attach_aux(db, path);
+    execute(db, "CREATE TABLE main.t(k); INSERT INTO main.t VALUES('main');"
+                "CREATE TABLE aux.t(k); INSERT INTO aux.t VALUES('aux');"
+                "CREATE TABLE main.s(k); CREATE TEMP TABLE log(k)");
+    if (strstr(mode, "early")) {
+        execute(db, "CREATE TEMP TRIGGER early AFTER INSERT ON t BEGIN "
+                    "INSERT INTO log VALUES(new.k); END");
+    }
+    execute(db, "CREATE TEMP TABLE t(k); INSERT INTO temp.t VALUES('temp');"
+                "CREATE TEMP VIEW tm AS SELECT k FROM main.t;"
+                "CREATE TEMP VIEW ta AS SELECT k FROM aux.t;"
+                "CREATE TEMP VIEW tt AS SELECT k FROM t;"
+                "CREATE TEMP TRIGGER scan AFTER INSERT ON main.s BEGIN "
+                "INSERT INTO log SELECT k FROM main.t;"
+                "INSERT INTO log SELECT k FROM aux.t;"
+                "INSERT INTO log SELECT k FROM t; END");
+    if (strstr(mode, "main")) {
+        execute(db, "CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN "
+                    "INSERT INTO log VALUES(new.k); END");
+    } else if (strstr(mode, "aux")) {
+        execute(db, "CREATE TEMP TRIGGER tr AFTER INSERT ON aux.t BEGIN "
+                    "INSERT INTO log VALUES(new.k); END");
+    } else if (!strstr(mode, "early")) {
+        execute(db, "CREATE TEMP TRIGGER tr AFTER INSERT ON temp.t BEGIN "
+                    "INSERT INTO log VALUES(new.k); END");
+    }
+    execute(db, strstr(mode, "legacy") ? "PRAGMA legacy_alter_table=ON" :
+                                        "PRAGMA legacy_alter_table=OFF");
+    execute(db, "BEGIN; INSERT INTO log VALUES('prior'); SAVEPOINT s");
+    report(db, "ALTER TABLE temp.t RENAME TO r");
+    report(db, "INSERT INTO main.t VALUES('new-main')");
+    report(db, "INSERT INTO aux.t VALUES('new-aux')");
+    report(db, "INSERT INTO temp.r VALUES('new-temp')");
+    report(db, "INSERT INTO main.s VALUES(1)");
+    check_temp(db);
+    execute(db, "ROLLBACK TO s; RELEASE s; COMMIT");
+    report(db, "INSERT INTO temp.t VALUES('after-undo')");
+    check_temp(db);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4);
     const char *mode = argv[1];
     sqlite3 *db = open_db(argv[2]);
-    if (!strncmp(mode, "temp-", 5)) {
+    if (!strncmp(mode, "target-", 7)) {
+        rename_temp_table(db, mode, argv[3]);
+    } else if (!strncmp(mode, "temp-", 5)) {
         temp_rename(db, mode, argv[3]);
     } else if (!strcmp(mode, "controls")) {
         controls(db, argv[2]);
