@@ -1,7 +1,7 @@
 //! Document and range frames share $group's BSON arithmetic and selection rules.
 //! Running totals and whole partitions use one accumulator. Other frames
 //! retain evaluated inputs so an expression only runs once per document.
-use super::accumulator::{Spec, State};
+use super::accumulator::{MovingRanked, Spec, State};
 use crate::{
     error::{Error, Result},
     expression::{Context, Expression},
@@ -55,6 +55,14 @@ fn offset(value: &Bson) -> Result<Option<i64>> {
 }
 
 impl Bounds {
+    fn moving(&self) -> bool {
+        match self {
+            Self::Current | Self::Slice(Some(_), _) => true,
+            Self::Range(range) => !range.prefix(),
+            _ => false,
+        }
+    }
+
     fn parse(spec: &Document, sort: Option<&Document>, context: &Context) -> Result<Self> {
         let Some(window) = spec.get("window") else {
             return Ok(Self::All);
@@ -136,6 +144,7 @@ enum Method {
 struct Group {
     spec: Spec,
     state: Option<State>,
+    ranked: Option<MovingRanked>,
 }
 
 impl Method {
@@ -149,12 +158,7 @@ impl Method {
         let mut operation = Document::new();
         operation.insert(key.clone(), operand.clone());
         let spec = Spec::window(&Bson::Document(operation), context)?;
-        let moving = match bounds {
-            Bounds::Current | Bounds::Slice(Some(_), _) => true,
-            Bounds::Range(range) => !range.prefix(),
-            _ => false,
-        };
-        if moving {
+        if bounds.moving() {
             if let Some(values) =
                 Sliding::moving(key.as_str().unwrap(), spec.probabilities.as_deref())
             {
@@ -164,7 +168,11 @@ impl Method {
                 });
             }
         }
-        Ok(Self::Group(Box::new(Group { spec, state: None })))
+        Ok(Self::Group(Box::new(Group {
+            spec,
+            state: None,
+            ranked: None,
+        })))
     }
 
     fn expression(&mut self) -> &mut Expression {
@@ -186,7 +194,12 @@ impl Method {
     fn clear(&mut self) {
         match self {
             Self::Calculus(values) => values.clear(),
-            Self::Group(group) => group.state = None,
+            Self::Group(group) => {
+                group.state = None;
+                if let Some(ranked) = &mut group.ranked {
+                    ranked.clear();
+                }
+            }
             Self::Sliding { values, .. } => values.clear(),
         }
     }
@@ -259,6 +272,11 @@ impl Method {
                 running_value(state)?
             }
             Self::Group(group) => {
+                if let Some(ranked) = &mut group.ranked {
+                    let value = ranked.advance(&group.spec, inputs, start, end, previous.1)?;
+                    *previous = (start, end);
+                    return Ok(value);
+                }
                 let mut state = State::new(&group.spec, &Value::null(), false)?;
                 if let State::Selection(values) = &mut state {
                     values.use_window_ties();
@@ -293,7 +311,16 @@ impl Frame {
             }
             if matches!(
                 key.as_str(),
-                Some("$median" | "$percentile" | "$integral" | "$derivative")
+                Some(
+                    "$median"
+                        | "$percentile"
+                        | "$integral"
+                        | "$derivative"
+                        | "$top"
+                        | "$bottom"
+                        | "$topN"
+                        | "$bottomN"
+                )
             ) {
                 return Err(invalid(format!("{key} got unexpected argument: {field}")));
             }
@@ -346,6 +373,12 @@ impl Frame {
             let value = expr.evaluate(&Value::object(Vec::new()), None)?;
             let n = crate::n_accumulator::validate(value.as_ref(), true, false)?;
             *expr = Expression::Constant(Value::from_bson(Bson::Int64(n as i64))?);
+            if group.spec.sort.is_some()
+                && self.bounds.moving()
+                && !matches!(self.bounds, Bounds::Current)
+            {
+                group.ranked = Some(MovingRanked::new(&group.spec, n));
+            }
         }
         self.initialized = true;
         Ok(())
@@ -367,8 +400,9 @@ impl Frame {
         if matches!(self.bounds, Bounds::Slice(..) | Bounds::Range(_)) {
             // A derivative evaluates only the endpoints. Integration visits
             // only observations actually admitted to a frame.
-            let input = match self.method {
+            let input = match &self.method {
                 Method::Calculus(_) => Some(row.clone()),
+                Method::Group(group) if group.spec.sort.is_some() => Some(row.clone()),
                 _ => self.expression().evaluate(row, None)?,
             };
             let bytes = std::mem::size_of::<Option<Value>>()
@@ -449,7 +483,11 @@ fn add_inputs(state: &mut State, spec: &Spec, inputs: &[Option<Value>]) -> Resul
         if !state.needs_input(spec) {
             break;
         }
-        state.add(input.clone(), spec)?;
+        if spec.sort.is_some() {
+            state.add_row(input.as_ref().expect("ranked window input is a row"), spec)?;
+        } else {
+            state.add(input.clone(), spec)?;
+        }
     }
     Ok(())
 }
@@ -467,6 +505,7 @@ fn running_value(state: &mut State) -> Result<Value> {
         State::Selected(value) => Ok(value.clone().unwrap_or_else(Value::null)),
         State::Bounded(values) => Ok(values.partial()),
         State::Selection(values) => values.clone().value(),
+        State::Ranked(values) => values.clone().value(),
         State::Values { values, .. } => Ok(Value::array(values.clone())),
         _ => unreachable!("unsupported running accumulator"),
     }

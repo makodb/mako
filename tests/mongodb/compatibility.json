@@ -8753,6 +8753,9 @@
         "crates/mako-mongodb/src/aggregate_window_sliding.rs",
         "crates/mako-mongodb/src/aggregate_window_covariance.rs",
         "crates/mako-mongodb/src/aggregate_window_calculus.rs",
+        "crates/mako-mongodb/src/aggregate_group_ranked.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/selection_order.rs",
         "crates/mako-mongodb/src/arithmetic_window_sum.rs",
         "crates/mako-mongodb/src/aggregate_group_quantile.rs",
         "crates/mako-mongodb/src/quantile.rs",
@@ -8773,6 +8776,7 @@
         "crates/mako-mongodb/tests/fixtures/window_statistics.hex",
         "crates/mako-mongodb/tests/fixtures/window_covariance.hex",
         "crates/mako-mongodb/tests/fixtures/window_calculus.hex",
+        "crates/mako-mongodb/tests/fixtures/window_ranked.hex",
         "tests/mongodb/window_cases.py",
         "tests/mongodb/shift_cases.py",
         "tests/mongodb/moving_average_cases.py",
@@ -8781,10 +8785,11 @@
         "tests/mongodb/window_statistics_cases.py",
         "tests/mongodb/window_covariance_cases.py",
         "tests/mongodb/window_calculus_cases.py",
+        "tests/mongodb/window_ranked_cases.py",
         "tests/mongodb/smoke.mjs"
       ],
       "gaps": [
-        "$top, $topN, $bottom and $bottomN remain unsupported.",
+        "Ranked windows need broader coverage of metadata and nested arrays, initializer errors and exact tie order across spilled runs. Moving ranked selection can require linear work per output.",
         "Derivatives and integrals need broader coverage of extreme dates and offsets, floating-point and Decimal128 cancellation, metadata sort keys, mixed-function error timing and resource limits.",
         "Covariance and sliding sums and averages need broader coverage of extreme cancellation, decimal exponents, noncanonical numbers and transitions between finite and nonfinite pairs.",
         "Set iteration order is unspecified. Moving quantile ties, NaN removal, large cumulative percentiles and memory accounting need broader coverage.",
@@ -8825,6 +8830,7 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sort/",
       "gaps": [
+        "bounded and unbounded tie order across spill runs, optimizer rewrites and reference builds",
         "secondary index hints, remaining range plans, secondary indexed sorts and collation",
         "metadata-producing stages, nested pipelines, distributed sorting and full optimizer/error-order audit",
         "exact memory thresholds, spill serialization/depth, cancellation, concurrency and resource audit"
@@ -8834,6 +8840,9 @@
         "crates/mako-mongodb/src/aggregate_source.rs",
         "crates/mako-mongodb/src/aggregate.rs",
         "tests/mongodb/aggregate_sort_cases.py",
+        "crates/mako-mongodb/src/selection_order.rs",
+        "crates/mako-mongodb/tests/fixtures/sort_ties.hex",
+        "tests/mongodb/sort_ties_cases.py",
         "tests/mongodb/driver.mjs",
         "tests/mongodb/cursor_resource_cases.py",
         "tests/mongodb/identifier_index_cases.py",

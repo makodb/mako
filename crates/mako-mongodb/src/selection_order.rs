@@ -57,6 +57,20 @@ fn adjust_heap<T>(values: &mut [T], mut position: usize, compare: Compare<'_, T>
     Ok(())
 }
 
+pub(crate) fn make_heap<T>(values: &mut [T], compare: Compare<'_, T>) -> Result<()> {
+    for root in (0..values.len() / 2).rev() {
+        adjust_heap(values, root, compare)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn sort_heap<T>(values: &mut [T], compare: Compare<'_, T>) -> Result<()> {
+    for end in (2..=values.len()).rev() {
+        pop_heap(&mut values[..end], compare)?;
+    }
+    Ok(())
+}
+
 // The pinned Linux reference uses median-of-three introsort with a 16-entry
 // insertion threshold. Its tie permutations are observable for numerically
 // equal BSON values. This independent, fallible implementation keeps that
@@ -80,13 +94,8 @@ pub(crate) fn compatibility_sort<T>(values: &mut [T], compare: Compare<'_, T>) -
 fn partition_sort<T>(mut values: &mut [T], mut depth: u32, compare: Compare<'_, T>) -> Result<()> {
     while values.len() > 16 {
         if depth == 0 {
-            for root in (0..values.len() / 2).rev() {
-                adjust_heap(values, root, compare)?;
-            }
-            for end in (2..=values.len()).rev() {
-                pop_heap(&mut values[..end], compare)?;
-            }
-            return Ok(());
+            make_heap(values, compare)?;
+            return sort_heap(values, compare);
         }
         depth -= 1;
         let left = partition(values, compare)?;

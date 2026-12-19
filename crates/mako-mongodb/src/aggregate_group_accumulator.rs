@@ -16,6 +16,7 @@ mod bounded;
 mod quantile;
 #[path = "aggregate_group_ranked.rs"]
 mod ranked;
+pub(super) use ranked::MovingRanked;
 #[path = "aggregate_group_selection.rs"]
 mod selection;
 
@@ -186,7 +187,7 @@ impl Spec {
         let mut probabilities = None;
         let expression = if matches!(kind, Kind::Top | Kind::Bottom | Kind::TopN | Kind::BottomN) {
             let (n, output, pattern) =
-                ranked::parse(operand, context, matches!(kind, Kind::Top | Kind::Bottom))?;
+                ranked::parse(operand, context, operator.as_str().unwrap(), window)?;
             initializer = Some(n);
             sort = Some(pattern);
             output

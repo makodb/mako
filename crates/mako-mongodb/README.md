@@ -67,6 +67,12 @@ use `$firstN`, `$lastN`, `$minN` or `$maxN` with `{input: "$v", n: 3}`. Omit
 `window` for a whole partition. With a sort key, use
 `window: {documents: ["unbounded", "current"]}` for running totals.
 
+To rank the rows inside a window, use `$top`, `$bottom`, `$topN` or
+`$bottomN`. For example, `$topN: {sortBy: {score: -1, _id: 1}, output: "$name", n: 3}`
+returns up to three names in descending score order. The stage's outer
+`sortBy` determines window membership. Include a unique field in each
+sort pattern when tie order matters.
+
 Use `$covariancePop: ["$x", "$y"]` for population covariance or
 `$covarianceSamp: ["$x", "$y"]` for sample covariance. Only pairs of
 numeric values contribute. A single finite pair gives zero for population

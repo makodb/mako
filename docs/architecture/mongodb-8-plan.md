@@ -831,6 +831,44 @@ dates, error ordering at partition changes, dependent metadata and
 the window buffer's memory limit and lack of spill. The running full suite
 is pinned to `5133b2329` and does not cover these changes.
 
+## Ranked windows and bounded aggregation sorts
+
+`$top`, `$bottom`, `$topN` and `$bottomN` have an inner sort pattern
+independent of the stage order. Whole and growing frames use the group
+heap. Moving frames retain candidates in key order. With tied keys a
+growing `$bottom` retains the first winner, while a moving `$bottom` takes
+the last surviving equal value. Applications can add a unique key to
+both sorts to specify a deterministic order.
+
+The first 585 ranked-window cases passed. Extending that set to 683
+exposed 32 differences in the outer sort's permutations on 20 rows.
+Using the existing fallible compatibility sort resolved them. A separate
+216-case sort matrix exposed 124 differences with limits. The bounded
+sort now builds a heap after K entries, discards noncompetitive entries
+and replaces the worst retained entry for a better key. It orders a
+full heap with heap sort and shorter runs with the general comparison
+sort. Retention is bounded before the spill threshold.
+
+MongoDB 8.0.38 repeat captures matched for `window_ranked.hex` (SHA-256
+`5492655d4d68d1369abbe3a393f37b93178e05a79bef3be96040b404a3fcbd45`)
+and `sort_ties.hex` (SHA-256
+`20de2313388f569c45746ced832034fc3c4661ff69d46c456c9b7981c1663e8e`).
+Both storage backends passed. All 21 regenerated aggregation traces matched
+their saved files byte for byte. The 5,958 cases replayed in 14.42 seconds
+inside the Rust test. Validation passed 19,020 live comparisons across
+21 suites, ordinary and strict PyMongo and Node.js checks, durable reopen,
+509 native tests and strict Clippy.
+
+The [8.0 window catalog](https://www.mongodb.com/docs/v8.0/reference/mql/window-functions/)
+also links to `$minMaxScaler`. The pinned server rejects that name with
+code 9, as it does for `$concatArrays`, `$setUnion` and `$mergeObjects` in
+window output. Mako keeps that behavior. The window stage remains partial.
+Outstanding work includes spill and tie behavior across runs, nested paths,
+metadata, collation, initializer and mixed-function error order, resource
+limits, cancellation and distributed execution. Wide moving rankings can
+still take linear work per output. The full suite on `5133b2329` predates
+this change.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

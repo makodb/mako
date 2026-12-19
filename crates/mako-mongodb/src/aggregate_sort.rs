@@ -4,6 +4,7 @@ use crate::{
     error::{Error, Result},
     expression::{compare_values, field_path, Dependencies, Expression, MAX_RESULT_BYTES},
     expression_value::{Data, Value},
+    selection_order::{compatibility_sort, make_heap, pop_heap, push_heap, sort_heap},
     sort::Sort,
 };
 use bson::{Bson, Document};
@@ -314,50 +315,66 @@ impl Sorting {
     }
 
     pub fn push_keyed(&mut self, row: Value, key: Vec<Value>) -> Result<()> {
+        if self.top == Some(0) {
+            return Ok(());
+        }
         let bytes = key.iter().fold(row.memory(), |bytes, value| {
             bytes.saturating_add(value.memory())
         });
+        let incoming = Record { key, row, bytes };
+        // Build a heap once the first K records arrive. On a boundary
+        // tie, retain the record already in the heap. This preserves the
+        // reference's tie order and bounds each run before the spill check.
+        if self.top == Some(self.rows.len() as u64) {
+            if self.compare(&incoming, &self.rows[0])? != Ordering::Less {
+                return Ok(());
+            }
+            let mut heap = std::mem::take(&mut self.rows);
+            self.bytes -= heap[0].bytes;
+            let last = heap.len() - 1;
+            let compare = |a: &Record, b: &Record| self.compare(a, b);
+            pop_heap(&mut heap, &compare)?;
+            heap[last] = incoming;
+            push_heap(&mut heap, last, &compare)?;
+            self.rows = heap;
+        } else {
+            self.rows.push(incoming);
+            if self.top == Some(self.rows.len() as u64) {
+                let mut rows = std::mem::take(&mut self.rows);
+                make_heap(&mut rows, &|left, right| self.compare(left, right))?;
+                self.rows = rows;
+            }
+        }
         self.bytes = self.bytes.saturating_add(bytes);
-        self.rows.push(Record { key, row, bytes });
         let threshold = if self.allow_disk {
             SPILL_BYTES.min(self.memory_limit)
         } else {
             self.memory_limit
         };
         if self.bytes > threshold {
-            self.order()?;
-            if self.bytes > threshold {
-                if !self.allow_disk {
-                    return Err(Error::new(
-                        292,
-                        "QueryExceededMemoryLimitNoDiskUseAllowed",
-                        "sort exceeded its memory limit without disk use",
-                    ));
-                }
-                self.spill()?;
+            if !self.allow_disk {
+                return Err(Error::new(
+                    292,
+                    "QueryExceededMemoryLimitNoDiskUseAllowed",
+                    "sort exceeded its memory limit without disk use",
+                ));
             }
+            self.order()?;
+            self.spill()?;
         }
         Ok(())
     }
 
     fn order(&mut self) -> Result<()> {
         let mut rows = std::mem::take(&mut self.rows);
-        let mut error = None;
-        rows.sort_unstable_by(|left, right| {
-            self.compare(left, right).unwrap_or_else(|problem| {
-                error = Some(problem);
-                Ordering::Equal
-            })
-        });
-        if let Some(error) = error {
-            return Err(error);
+        // Equal sort keys can still have distinct outputs, especially
+        // when a window's inner ordering uses a different set of fields.
+        let compare = |a: &Record, b: &Record| self.compare(a, b);
+        if self.top == Some(rows.len() as u64) {
+            sort_heap(&mut rows, &compare)?;
+        } else {
+            compatibility_sort(&mut rows, &compare)?;
         }
-        if let Some(top) = self.top {
-            rows.truncate(usize::try_from(top).unwrap_or(usize::MAX));
-        }
-        self.bytes = rows
-            .iter()
-            .fold(0usize, |bytes, row| bytes.saturating_add(row.bytes));
         self.rows = rows;
         Ok(())
     }
@@ -817,6 +834,7 @@ mod tests {
         bounded.top = Some(1);
         for index in (0..100).rev() {
             bounded.push(make_row(index)).unwrap();
+            assert_eq!(bounded.rows.len(), 1);
         }
         bounded.finish().unwrap();
         let row = bounded.next().unwrap().unwrap();

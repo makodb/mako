@@ -54,6 +54,19 @@ for (const stable of [false, true]) {
         next: null, previous: 'b', lead: 'last', average: 1.5, weighted: 1.75,
         first: ['b'], last: ['a'], low: [1, 2], high: [2, 1] },
     ]);
+    const selections = await collection.aggregate([
+      { $setWindowFields: { sortBy: { _id: 1 }, output: {
+        first: { $top: { sortBy: { k: -1 }, output: '$_id' } },
+        last: { $bottom: { sortBy: { n: 1 }, output: '$k' }, window: { documents: [-1, 0] } },
+        best: { $topN: { sortBy: { k: -1 }, output: '$k', n: 2 }, window: { range: [0, 1] } },
+        tail: { $bottomN: { sortBy: { n: 1, k: 1 }, output: '$_id', n: 1 } },
+      } } },
+      { $project: { first: 1, last: 1, best: 1, tail: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(selections, [
+      { _id: 1, first: 2, last: 'a', best: ['b', 'a'], tail: [2] },
+      { _id: 2, first: 2, last: 'b', best: ['b'], tail: [2] },
+    ]);
     const measurements = await collection.aggregate([
       { $set: { t: { $toDate: { $multiply: ['$_id', Long.fromNumber(60000)] } } } },
       { $setWindowFields: { sortBy: { t: 1 }, output: {
