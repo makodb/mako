@@ -69,10 +69,10 @@ impl DeleteCursor {
         })
     }
 
-    pub fn with_plan(plan: crate::write_scan::Cursor, one: bool) -> Result<Self> {
+    pub fn with_plan(mut plan: crate::write_scan::Cursor, one: bool) -> Result<Self> {
         // Rechecks after yielding or retrying a write must preserve the exact
         // predicate selected by the scan, including clustered type brackets.
-        let mut query = plan.recheck_query().clone();
+        let mut query = plan.take_delete_predicate();
         if plan.generation().is_none() {
             // Missing collections skip access planning but still validate
             // constant expressions when opening a delete cursor.
@@ -609,6 +609,48 @@ mod tests {
         fn position(&self) -> u64 {
             self.store.database.applied().unwrap().index
         }
+    }
+
+    #[test]
+    fn planned_delete_rechecks_original_expression_memory_after_yield() {
+        let store = Store::in_memory().unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        // A scan can reuse a compact constant. Evaluating the original
+        // predicate after a yield exceeds the 100 MiB expression budget.
+        let predicate = doc! {"$expr":{"$isArray":{"$map":{
+            "input":{"$range":[0,"$n"]},"in":{"a":1}
+        }}}};
+        let query =
+            Query::parse_unoptimized(&predicate, &store.expression_context().for_query()).unwrap();
+        let plan = store
+            .transaction(&mut worker, |tx| {
+                tx.insert("test", "rows", &doc! {"_id":0,"n":450_000})?;
+                crate::write_scan::Cursor::new(
+                    tx,
+                    "test",
+                    "rows",
+                    query,
+                    &crate::hint::Hint::None,
+                    false,
+                    None,
+                )
+            })
+            .unwrap();
+        let mut cursor = DeleteCursor::with_plan(plan, false).unwrap();
+        cursor.yield_period = Some(Duration::ZERO);
+        let first = cursor.advance(&store, &mut worker, "test", "rows").unwrap();
+        assert_eq!(first.deleted, 0);
+        assert!(!first.done);
+        assert_eq!(cursor.staged.len(), 1);
+        let error = cursor
+            .advance(&store, &mut worker, "test", "rows")
+            .err()
+            .expect("memory error after yielding");
+        assert_eq!(error.code, 146);
+        let survivor = store
+            .read_transaction(&mut worker, |tx| tx.get("test", "rows", &Bson::Int32(0)))
+            .unwrap();
+        assert!(survivor.is_some());
     }
 
     #[test]

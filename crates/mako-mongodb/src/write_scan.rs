@@ -22,6 +22,9 @@ pub(crate) struct Cursor {
     generation: Option<[u8; 12]>,
     identifier: Option<[u8; 12]>,
     query: Query,
+    // Expression constants can be reparsed for the selected access path.
+    // A staged delete must re-evaluate the original, bound predicate.
+    delete_recheck: Option<Box<Query>>,
     plan: Plan,
     updated: RecordSet,
 }
@@ -74,6 +77,7 @@ impl Cursor {
                 .map_err(Error::before_execution)?;
         }
         let mut plan = Plan::Empty;
+        let mut delete_recheck = None;
         if let Some((_, id)) = identity {
             query.optimize().map_err(Error::before_execution)?;
             // Optimizing a cloned query can rebuild private set/lookup caches.
@@ -101,12 +105,16 @@ impl Cursor {
                             })
                             .before_execution()
                     })?;
+                if query.uses_expression() {
+                    delete_recheck = Some(Box::new(query.clone()));
+                }
                 query.prepare_expression_constants(true);
                 tx.index_access(database, cursor.0.id);
                 return Ok(Self {
                     generation,
                     identifier: None,
                     query,
+                    delete_recheck,
                     plan: Plan::Text(Box::new(cursor)),
                     updated: RecordSet::new(),
                 });
@@ -115,6 +123,9 @@ impl Cursor {
                 let index = tx
                     .proximity_index(database, collection, &query, hint, strict, &policy)?
                     .expect("existing collection");
+                if query.uses_expression() {
+                    delete_recheck = Some(Box::new(query.clone()));
+                }
                 query.prepare_secondary_expression_constants(&index)?;
                 tx.index_access(database, index.id);
                 let rows = crate::geo::near::ordered_references(tx, &index, &query)?;
@@ -123,6 +134,7 @@ impl Cursor {
                     generation,
                     identifier: None,
                     query,
+                    delete_recheck,
                     plan: Plan::Proximity {
                         id: index.id,
                         references: Box::new(rows),
@@ -167,6 +179,7 @@ impl Cursor {
                     None
                 };
                 if query.uses_expression() {
+                    delete_recheck = Some(Box::new(query.clone()));
                     query.prepare_expression_constants(bounds.is_some());
                 }
                 if let Some(branches) = branches {
@@ -229,6 +242,7 @@ impl Cursor {
                 .filter(|_| matches!(&plan, Plan::Identifier(_) | Plan::Branches(_)))
                 .map(|(_, id)| id),
             query,
+            delete_recheck,
             plan,
             updated: RecordSet::new(),
         })
@@ -238,8 +252,10 @@ impl Cursor {
         self.generation
     }
 
-    pub(crate) fn recheck_query(&self) -> &Query {
-        &self.query
+    pub(crate) fn take_delete_predicate(&mut self) -> Query {
+        self.delete_recheck
+            .take()
+            .map_or_else(|| self.query.clone(), |bound| *bound)
     }
 
     pub(crate) fn text_query(&self) -> Option<&Query> {
