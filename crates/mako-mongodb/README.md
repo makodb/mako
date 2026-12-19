@@ -499,7 +499,10 @@ the test container and exercises PyMongo and Node against both servers.
   startup settings `enableTestCommands`, `disableLogicalSessionCacheRefresh`,
   `localLogicalSessionTimeoutMinutes`, `logicalSessionRefreshMillis` and
   `maxSessions`. It also reports `tlsMode` and its alias `sslMode`.
-  The wildcard and `allParameters` list these settings.
+  The authentication settings are `authenticationMechanisms`,
+  `enableLocalhostAuthBypass`, `scramIterationCount` and
+  `scramSHA256IterationCount`. The wildcard and `allParameters` list
+  the 13 supported settings.
   Use `showDetails` to inspect their mutability.
 - `setFeatureCompatibilityVersion` accepts a confirmed 8.0 request.
   Mako remains at 8.0. A confirmed 7.0 downgrade returns
@@ -572,6 +575,14 @@ the test container and exercises PyMongo and Node against both servers.
   client and server address restrictions, and database-scoped `logout`.
   A successful `authenticate` with `MONGODB-X509` uses a verified TLS client
   identity. Both explicit and speculative X.509 authentication are supported.
+- Restrict login mechanisms at startup with, for example,
+  `--setParameter authenticationMechanisms=SCRAM-SHA-256,MONGODB-X509`.
+  The allowed list also limits the verifiers generated for new passwords.
+  SCRAM iteration settings accept integer counts of at least 5,000 at
+  startup or runtime. The defaults are 10,000 for SHA-1 and 15,000 for
+  SHA-256. Existing credentials retain their counts across changes and
+  restarts. `serverStatus.security.authentication` reports negotiation
+  requests, login attempts and successes, including speculative attempts.
 - `connectionStatus` reports the authenticated user, inherited roles and
   requested privileges. It checks the current user UUID and origin restrictions
   to catch deleted or replaced accounts. Both diagnostic commands support

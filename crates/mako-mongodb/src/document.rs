@@ -36,7 +36,6 @@ mod write_statement;
 
 pub struct Engine {
     store: Arc<Store>,
-    authorization: crate::authorization::Config,
     profiler: crate::profiler::Profiler,
     cursors: Mutex<Cursors>,
     sessions: Arc<crate::session_cache::Cache>,
@@ -573,7 +572,6 @@ impl Engine {
         Self::configured(
             store,
             crate::parameters::Parameters::new(options, None, true),
-            crate::authorization::Config::default(),
         )
     }
 
@@ -584,21 +582,21 @@ impl Engine {
             startup.allow_disk,
         );
         parameters.tls = startup.tls;
-        Self::configured(store, parameters, startup.authorization)
+        parameters.authentication = Arc::new(startup.authentication);
+        Self::configured(store, parameters)
+    }
+
+    pub(crate) fn authentication(&self) -> &Arc<crate::authorization::Settings> {
+        &self.parameters.authentication
     }
 
     pub(crate) fn tls(&self) -> &crate::tls::Listener {
         &self.parameters.tls
     }
 
-    fn configured(
-        store: Arc<Store>,
-        parameters: crate::parameters::Parameters,
-        authorization: crate::authorization::Config,
-    ) -> Arc<Self> {
+    fn configured(store: Arc<Store>, parameters: crate::parameters::Parameters) -> Arc<Self> {
         Arc::new(Self {
             store,
-            authorization,
             profiler: crate::profiler::Profiler::default(),
             sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
             parameters,
@@ -763,9 +761,9 @@ impl Context {
     pub fn new(engine: Arc<Engine>) -> Result<Self> {
         let worker = engine.store.attach_worker()?;
         Ok(Self {
+            authentication: crate::authorization::Connection::new(engine.authentication().clone()),
             engine,
             worker,
-            authentication: Default::default(),
             embedded: None,
         })
     }
@@ -790,22 +788,20 @@ impl Context {
             Err(error) => return error.response(),
         };
         self.authentication.begin(connection_id);
-        let _authorization = match self.authentication.authorize(
-            self.engine.authorization,
-            command,
-            raw,
-            &self.engine.store,
-            &mut self.worker,
-        ) {
-            Ok(scope) => scope,
-            Err(error) => return error.response(),
-        };
-        if self.engine.authorization.enabled {
+        let _authorization =
+            match self
+                .authentication
+                .authorize(command, raw, &self.engine.store, &mut self.worker)
+            {
+                Ok(scope) => scope,
+                Err(error) => return error.response(),
+            };
+        if self.engine.authentication().enabled {
             crate::operation::set_owner(crate::authorization::access::owner());
         }
         let sample = self.engine.profiler.command(command);
         let reply = self.run_command(command, raw, has_document_sequences, connection_id);
-        if self.engine.authorization.enabled
+        if self.engine.authentication().enabled
             && command::command_name(command)
                 .is_ok_and(|name| crate::authorization::AUTH_COMMANDS.contains(&name))
         {
@@ -963,7 +959,11 @@ impl Context {
                 command,
                 raw,
                 name,
-                Some((&self.engine.store, &mut self.worker)),
+                Some((
+                    &self.engine.store,
+                    &mut self.worker,
+                    self.engine.authentication(),
+                )),
             )
             .unwrap_or_else(|error| error.response());
         }

@@ -154,3 +154,95 @@ fn cross_database_role_cleanup_is_atomic_and_durable() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn startup_credential_policy_survives_connection_changes_and_rejects_bad_values() {
+    let startup = |setting: &str| {
+        crate::startup::Startup::parse(
+            [
+                "mako-mongodb",
+                "--dbpath",
+                "test",
+                "--setParameter",
+                setting,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )
+    };
+    for k in [
+        "scramIterationCount=4999",
+        "scramSHA256IterationCount=-1",
+        "scramSHA256IterationCount=5.5",
+        "authenticationMechanisms=unknown",
+    ] {
+        assert!(startup(k).is_err());
+    }
+    let config = startup("authenticationMechanisms=SCRAM-SHA-256")
+        .unwrap()
+        .unwrap();
+    let engine = Engine::with_startup(Store::in_memory().unwrap(), config);
+    let mut ctx = Context::new(engine.clone()).unwrap();
+    run(
+        &mut ctx,
+        doc! {"createUser":"reader","pwd":"example-only","roles":[]},
+    );
+    for id in [1, 2, 3, 1] {
+        let hello = ctx.execute(
+            &doc! {"hello":1,"saslSupportedMechs":"tenant.reader","$db":"admin"},
+            id,
+        );
+        assert_eq!(
+            hello.get_array("saslSupportedMechs").unwrap(),
+            &vec![Bson::from("SCRAM-SHA-256")]
+        );
+        let rejected = ctx.execute(
+            &doc! {"saslStart":1,"mechanism":"SCRAM-SHA-1","payload":"","$db":"tenant"},
+            id,
+        );
+        assert_eq!(rejected.get_i32("code"), Ok(334));
+    }
+    let snapshot = engine.authentication().status();
+    assert_eq!(snapshot.get_i64("saslSupportedMechsReceived"), Ok(4));
+    assert!(!snapshot
+        .get_document("mechanisms")
+        .unwrap()
+        .contains_key("SCRAM-SHA-1"));
+}
+
+#[test]
+fn iteration_settings_are_scoped_to_an_engine_and_existing_verifiers_are_stable() {
+    let settings = Settings::default();
+    let other = Settings::default();
+    let name = Name::new("tenant", "reader");
+    let derive =
+        || credentials::derive(&name, Some("example-only"), true, None, &settings).unwrap();
+    let first = derive();
+    settings
+        .set("scramIterationCount", &Bson::Int32(5500))
+        .unwrap();
+    settings
+        .set("scramSHA256IterationCount", &Bson::Double(6201.7))
+        .unwrap();
+    let second = derive();
+    for (mechanism, old, new) in [("SCRAM-SHA-1", 10000, 5500), ("SCRAM-SHA-256", 15000, 6201)] {
+        assert_eq!(
+            first
+                .get_document(mechanism)
+                .unwrap()
+                .get_i32("iterationCount"),
+            Ok(old)
+        );
+        assert_eq!(
+            second
+                .get_document(mechanism)
+                .unwrap()
+                .get_i32("iterationCount"),
+            Ok(new)
+        );
+        assert_eq!(
+            other.iterations(credentials::Mechanism::parse(mechanism).unwrap()),
+            old as u32
+        );
+    }
+}

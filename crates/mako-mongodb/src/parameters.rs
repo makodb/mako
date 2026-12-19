@@ -11,20 +11,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const DISK: &str = "allowDiskUseByDefault";
 const FCV: &str = "featureCompatibilityVersion";
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 13] = [
     DISK,
+    "authenticationMechanisms",
     "disableLogicalSessionCacheRefresh",
+    "enableLocalhostAuthBypass",
     "enableTestCommands",
     FCV,
     "localLogicalSessionTimeoutMinutes",
     "logicalSessionRefreshMillis",
     "maxSessions",
+    "scramIterationCount",
+    "scramSHA256IterationCount",
     "sslMode",
     "tlsMode",
 ];
 
 fn runtime(name: &str) -> bool {
-    matches!(name, DISK | "sslMode" | "tlsMode")
+    matches!(
+        name,
+        DISK | "scramIterationCount" | "scramSHA256IterationCount" | "sslMode" | "tlsMode"
+    )
 }
 
 fn startup(name: &str) -> bool {
@@ -51,6 +58,7 @@ pub(crate) fn help(name: &str) -> String {
 }
 
 pub(crate) struct Parameters {
+    pub authentication: std::sync::Arc<crate::authorization::Settings>,
     pub tls: crate::tls::Listener,
     pub sessions: Options,
     pub startup: Option<Document>,
@@ -67,6 +75,7 @@ impl Parameters {
     pub fn new(sessions: Options, startup: Option<Document>, allow_disk: bool) -> Self {
         Self {
             tls: crate::tls::Listener::default(),
+            authentication: Default::default(),
             sessions,
             startup,
             allow_disk: AtomicBool::new(allow_disk),
@@ -133,6 +142,10 @@ impl Parameters {
                 }
                 "maxSessions" => Bson::Int32(self.sessions.maximum as i32),
                 "tlsMode" | "sslMode" => Bson::String(self.tls.mode(name).into()),
+                "authenticationMechanisms"
+                | "enableLocalhostAuthBypass"
+                | "scramIterationCount"
+                | "scramSHA256IterationCount" => self.authentication.get(name),
                 _ => unreachable!(),
             };
             if details {
@@ -195,7 +208,11 @@ impl Parameters {
                     let previous = self.allow_disk.swap(enabled, Ordering::Relaxed);
                     doc! {"was":previous,"ok":1.0}
                 }
-                _ => self.tls.set(key, value)?,
+                "scramIterationCount" | "scramSHA256IterationCount" => {
+                    self.authentication.set(key, value)?
+                }
+                "sslMode" | "tlsMode" => self.tls.set(key, value)?,
+                _ => unreachable!(),
             };
             first.get_or_insert(result);
         }

@@ -327,6 +327,18 @@ def observe(binary, reference, log, base, rogue):
             assert third == digest
             promotion(rows, addr, base)
         revocation(rows, binary, data, log, reference, base, digest)
+        args = [*flags(base), "--setParameter", "authenticationMechanisms=SCRAM-SHA-256"]
+        with endpoint(binary, data, log, reference, args, ready) as (addr, last):
+            assert digest == last
+            with connect(addr, base, "reader") as conn:
+                request = {"authenticate": 1, "mechanism": "MONGODB-X509"}
+                hello = conn.admin.command({"hello": 1, "speculativeAuthenticate": request})
+                assert "speculativeAuthenticate" not in hello
+                result = command(conn["$external"], request)
+                assert result["code"] == 18 and status(conn)["authenticatedUsers"] == []
+                rows["disabled-x509"] = result
+            with connect(addr, base, "reader", username="reader", password=PWD, authSource=DB) as conn:
+                assert conn[DB].visible.count_documents({}) == 1
     return rows, digest
 
 

@@ -1862,6 +1862,30 @@ concurrency and resource behavior are still partial. See the MongoDB 8.0
 [client certificate configuration](https://www.mongodb.com/docs/v8.0/tutorial/configure-x509-client-authentication/) and
 [rotation command](https://www.mongodb.com/docs/v8.0/reference/command/rotateCertificates/).
 
+## Authentication settings and login metrics
+
+The startup `authenticationMechanisms` list controls verifier creation,
+hello discovery and explicit and speculative login. A disabled mechanism
+stays disabled on connections opened after restart even if an existing
+account has its verifier. Re-enabling it makes that verifier available
+again. `enableLocalhostAuthBypass` is queryable and remains startup only.
+
+The two [MongoDB 8.0 SCRAM parameters](https://www.mongodb.com/docs/v8.0/reference/parameters/)
+are per engine. They accept counts of at least 5,000 at startup and
+runtime. Changing them leaves existing verifiers unchanged. New users
+and password updates sample the current values. The security section of
+`serverStatus` counts negotiation requests, attempts, successful
+authentications and speculative attempts by mechanism. It also reports
+elapsed microseconds. Precise timing, abandoned conversations, monitoring
+under load, more mechanisms and cluster counters remain open.
+
+The in-memory checks cover isolation, connection reuse and verifier lifetime.
+A fixed source snapshot passed 655 native checks, strict Clippy, 15 live
+settings comparisons over four starts, 31 TLS comparisons, 415 authenticated
+access checks, 25,517 comparisons across 44 additional suites and both
+driver smoke runs with restart. The tests compare iteration counts and
+login counters without logging keys or SCRAM transcripts.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

@@ -118,9 +118,11 @@ pub(super) fn describe(
     }
     if enabled("security")? {
         if let Some(engine) = engine {
-            if let Some(security) = engine.tls().status()? {
-                result.insert("security", security);
+            let mut security = doc! {"authentication":engine.authentication().status()};
+            if let Some(tls) = engine.tls().status()? {
+                security.extend(tls);
             }
+            result.insert("security", security);
         }
     }
     if enabled("storageEngine")? {

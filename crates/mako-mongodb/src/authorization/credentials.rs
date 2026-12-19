@@ -80,10 +80,10 @@ impl Mechanism {
         }
     }
 
-    fn verifier(self, prepared: &str) -> Result<Document> {
-        let (algorithm, iterations) = match self {
-            Self::Sha1 => (pbkdf2::PBKDF2_HMAC_SHA1, 10000),
-            Self::Sha256 => (pbkdf2::PBKDF2_HMAC_SHA256, 15000),
+    fn verifier(self, prepared: &str, iterations: u32) -> Result<Document> {
+        let algorithm = match self {
+            Self::Sha1 => pbkdf2::PBKDF2_HMAC_SHA1,
+            Self::Sha256 => pbkdf2::PBKDF2_HMAC_SHA256,
         };
         let width = self.digest().output_len();
         let mut salt = vec![0u8; width - 4];
@@ -114,6 +114,7 @@ pub(super) fn derive(
     password: Option<&str>,
     digest_password: bool,
     mechanisms: Option<&[&str]>,
+    settings: &super::Settings,
 ) -> Result<Document> {
     if name.db == "$external" {
         if password.is_some() {
@@ -129,18 +130,29 @@ pub(super) fn derive(
             if Mechanism::parse(name).is_none() {
                 return Err(Error::bad_value(format!("Unknown auth mechanism '{name}'")));
             }
+            if !settings.supports(name) {
+                return Err(Error::bad_value(format!(
+                    "{name} not supported in authMechanisms"
+                )));
+            }
         }
     }
     let mut prepared = Vec::new();
     for m in Mechanism::ALL {
-        if mechanisms.is_none_or(|values| values.contains(&m.name())) {
+        if settings.supports(m.name()) && mechanisms.is_none_or(|values| values.contains(&m.name()))
+        {
             prepared.push((m, m.prepare(&name.name, password, digest_password)?));
         }
     }
     let mut result = Document::new();
     for (m, secret) in prepared {
         crate::session_cache::check_interrupt()?;
-        result.insert(m.name(), m.verifier(&secret)?);
+        result.insert(m.name(), m.verifier(&secret, settings.iterations(m))?);
+    }
+    if result.is_empty() {
+        return Err(Error::bad_value(
+            "User document needs 'credentials' field to be a non-empty object",
+        ));
     }
     Ok(result)
 }

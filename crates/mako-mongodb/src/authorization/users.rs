@@ -256,7 +256,7 @@ fn remove_all(tx: &mut DocumentTransaction<'_>, db: &str) -> Result<Document> {
 }
 
 impl Input<'_> {
-    fn validate(&self, name: &Name, action: &str) -> Result<Option<Document>> {
+    fn validate(&self, name: &Name, action: &str, settings: &Settings) -> Result<Option<Document>> {
         if action == "updateUser"
             && self.password.is_none()
             && self.custom.is_none()
@@ -293,6 +293,7 @@ impl Input<'_> {
                 self.password,
                 self.digest.unwrap_or(true),
                 self.mechanisms.as_deref(),
+                settings,
             )
             .map(Some);
         }
@@ -406,7 +407,7 @@ pub(super) fn execute(
     req: &Request<'_>,
     db: &str,
     action: &str,
-    backend: Option<(&Store, &mut Worker)>,
+    backend: Option<(&Store, &mut Worker, &Settings)>,
 ) -> Result<Document> {
     let mut input = Input::default();
     let mut info = UserInfo::default();
@@ -489,12 +490,12 @@ pub(super) fn execute(
         return Ok(doc! {"help":format!("help for: {action} no help defined"),"ok":1.0});
     }
     crate::operation::set_deadline(req.check_options(false, !view)?);
-    let (store, worker) =
+    let (store, worker, settings) =
         backend.ok_or_else(|| Error::unsupported("user commands require a document engine"))?;
     if view {
         return store.read_transaction(worker, |tx| info.describe(db, tx));
     }
     let name = Name::new(db, &target);
-    let verifiers = input.validate(&name, action)?;
+    let verifiers = input.validate(&name, action, settings)?;
     store.transaction(worker, |tx| input.apply(tx, name, action, verifiers))
 }

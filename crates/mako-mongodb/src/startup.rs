@@ -10,7 +10,7 @@ pub struct Startup {
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
     pub(crate) allow_disk: bool,
-    pub(crate) authorization: crate::authorization::Config,
+    pub(crate) authentication: crate::authorization::Settings,
     pub(crate) tls: crate::tls::Listener,
     pub(crate) response: Document,
 }
@@ -25,7 +25,7 @@ impl Startup {
         let mut sessions = session_options::Options::default();
         let mut allow_disk = true;
         let mut authorization = None;
-        let mut localhost = true;
+        let mut authentication = crate::authorization::Settings::default();
         let mut tls = crate::tls::Options::default();
         let mut parameters = std::collections::BTreeMap::new();
         let mut args = argv.iter().skip(1);
@@ -58,19 +58,13 @@ impl Startup {
                     let (name, value) = parameter
                         .split_once('=')
                         .ok_or("--setParameter requires name=value")?;
-                    if name == "enableLocalhostAuthBypass" {
-                        localhost = match value {
-                            "true" | "1" => true,
-                            "false" | "0" => false,
-                            _ => return Err("enableLocalhostAuthBypass must be boolean".into()),
-                        };
-                    } else if name == "allowDiskUseByDefault" {
+                    if name == "allowDiskUseByDefault" {
                         allow_disk = match value {
                             "true" | "1" => true,
                             "false" | "0" => false,
                             _ => return Err("allowDiskUseByDefault must be boolean".into()),
                         };
-                    } else {
+                    } else if !authentication.startup(name, value)? {
                         sessions.set_parameter(parameter)?;
                     }
                     parameters.insert(name, value);
@@ -126,6 +120,7 @@ impl Startup {
             parsed.insert("setParameter", settings);
         }
         parsed.insert("storage", doc! {"dbPath":&dbpath});
+        authentication.enabled = authorization.unwrap_or(false);
         Ok(Some(Self {
             bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
             dbpath,
@@ -133,10 +128,7 @@ impl Startup {
             sessions,
             allow_disk,
             tls,
-            authorization: crate::authorization::Config {
-                enabled: authorization.unwrap_or(false),
-                localhost,
-            },
+            authentication,
             response: doc! {"argv":argv,"parsed":parsed,"ok":1.0},
         }))
     }

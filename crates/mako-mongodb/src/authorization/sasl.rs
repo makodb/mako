@@ -7,7 +7,7 @@ use super::{
     scram::Challenge,
     *,
 };
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc};
 
 pub(super) fn failure() -> Error {
     Error::new(18, "AuthenticationFailed", "Authentication failed.")
@@ -23,8 +23,9 @@ enum Pending {
     Acknowledge(Login),
 }
 
-#[derive(Default)]
 pub(crate) struct Connection {
+    settings: Arc<Settings>,
+    attempt: Option<metrics::Attempt>,
     connection_id: Option<i64>,
     certificate: Option<String>,
     endpoints: Endpoints,
@@ -34,7 +35,25 @@ pub(crate) struct Connection {
 
 type Backend<'a> = Option<(&'a Store, &'a mut Worker)>;
 
+impl Default for Connection {
+    fn default() -> Self {
+        Self::new(Arc::default())
+    }
+}
+
 impl Connection {
+    pub(crate) fn new(settings: Arc<Settings>) -> Self {
+        Self {
+            settings,
+            attempt: None,
+            connection_id: None,
+            certificate: None,
+            endpoints: Endpoints::default(),
+            pending: None,
+            login: None,
+        }
+    }
+
     pub(crate) fn owner(&self) -> Option<access::Owner> {
         self.login.as_ref().map(access::Owner::new)
     }
@@ -53,20 +72,19 @@ impl Connection {
         if self.connection_id.replace(id).is_some_and(|old| old != id) {
             *self = Self {
                 connection_id: Some(id),
-                ..Self::default()
+                ..Self::new(self.settings.clone())
             };
         }
     }
 
     pub(crate) fn authorize(
         &mut self,
-        config: Config,
         command: &Document,
         raw: Option<&[u8]>,
         store: &Store,
         worker: &mut Worker,
     ) -> Result<Option<access::Scope>> {
-        if !config.enabled {
+        if !self.settings.enabled {
             return Ok(None);
         }
         let name = crate::command::command_name(command)?;
@@ -86,7 +104,7 @@ impl Connection {
             }
         }
         if self.login.is_none()
-            && config.localhost
+            && self.settings.localhost
             && self.endpoints.client.is_some_and(|ip| ip.is_loopback())
         {
             permissions.localhost =
@@ -113,20 +131,45 @@ impl Connection {
             return Ok(doc! {"help":format!("help for: {name} {}",exchange::help(name)),"ok":1.0});
         }
         crate::operation::set_deadline(req.options(false)?);
-        let mut result = match name {
-            "logout" => {
-                self.pending = None;
+        let mut result = self.exchange(name, db, &exchange, backend, false)?;
+        result.insert("ok", 1.0);
+        Ok(result)
+    }
+
+    fn finish(&mut self, success: bool) {
+        if let Some(attempt) = self.attempt.take() {
+            self.settings.metrics.finish(attempt, success);
+        }
+    }
+
+    fn exchange(
+        &mut self,
+        method: &str,
+        db: &str,
+        exchange: &Exchange<'_>,
+        backend: Backend<'_>,
+        speculative: bool,
+    ) -> Result<Document> {
+        if method != "saslContinue" {
+            self.finish(false);
+            self.pending = None;
+            if method == "logout" {
                 if self.login.as_ref().is_some_and(|login| login.name.db == db) {
                     self.login = None;
                 }
-                Document::new()
+                return Ok(Document::new());
             }
-            "saslStart" => self.start(db, &exchange, backend)?,
-            "saslContinue" => self.step(db, &exchange, backend)?,
-            _ => self.x509(db, &exchange, backend)?,
+            self.attempt = self.settings.metrics.start(exchange.mechanism, speculative);
+        }
+        let result = match method {
+            "saslStart" => self.start(db, exchange, backend),
+            "saslContinue" => self.step(db, exchange, backend),
+            _ => self.x509(db, exchange, backend),
         };
-        result.insert("ok", 1.0);
-        Ok(result)
+        if result.is_err() || self.pending.is_none() {
+            self.finish(result.is_ok());
+        }
+        result
     }
 
     fn x509(
@@ -135,8 +178,7 @@ impl Connection {
         exchange: &Exchange<'_>,
         backend: Backend<'_>,
     ) -> Result<Document> {
-        self.pending = None;
-        if exchange.mechanism != Some("MONGODB-X509") {
+        if exchange.mechanism != Some("MONGODB-X509") || !self.settings.supports("MONGODB-X509") {
             return Err(failure());
         }
         // The user field can constrain identity, never supply it.
@@ -176,9 +218,13 @@ impl Connection {
         exchange: &Exchange<'_>,
         backend: Backend<'_>,
     ) -> Result<Document> {
-        self.pending = None;
         let name = exchange.mechanism.ok_or_else(failure)?;
         let disabled = |message| Error::new(334, "MechanismUnavailable", message);
+        if name == "SCRAM-SHA-1" && !self.settings.supports(name) {
+            return Err(disabled(format!(
+                "Received authentication for mechanism {name} which is not enabled"
+            )));
+        }
         if name == "MONGODB-X509" || (db == "$external" && Mechanism::parse(name).is_some()) {
             return Err(disabled(format!(
                 "Unsupported mechanism '{name}' on authentication database '{db}'"
@@ -189,6 +235,9 @@ impl Connection {
                 "Received authentication for mechanism {name} which is not enabled"
             ))
         })?;
+        if !self.settings.supports(name) {
+            return Err(failure());
+        }
         let skip_empty = match exchange.options.and_then(|d| d.get("skipEmptyExchange")) {
             None => false,
             Some(Bson::Boolean(skip)) => *skip,
@@ -314,6 +363,8 @@ impl Connection {
     ) -> Result<()> {
         if let Some(value) = command.get("saslSupportedMechs") {
             let name = qualified_name(value)?;
+            self.finish(false);
+            self.settings.metrics.negotiation();
             self.pending = Some(Pending::Negotiation);
             let account = store.read_transaction(worker, |tx| tx.user(&name))?;
             if let Some(credentials) = account
@@ -324,11 +375,9 @@ impl Connection {
                     .into_iter()
                     .rev()
                     .map(Mechanism::name)
-                    .filter(|n| credentials.contains_key(*n))
+                    .filter(|n| self.settings.supports(n) && credentials.contains_key(*n))
                     .collect();
-                if !methods.is_empty() || credentials.get_bool("external") == Ok(true) {
-                    reply.insert("saslSupportedMechs", methods);
-                }
+                reply.insert("saslSupportedMechs", methods);
             }
         }
         if let Some(value) = command.get("speculativeAuthenticate").filter(|v| !null(v)) {
@@ -342,6 +391,7 @@ impl Connection {
                 Some(method @ ("authenticate" | "saslStart")) => {
                     // The nested request uses "db". Failure is advisory and
                     // drivers can retry with an explicit saslStart request.
+                    self.finish(false);
                     self.pending = None;
                     if let Ok(result) = self.speculate(method, spec, store, worker) {
                         reply.insert("speculativeAuthenticate", result);
@@ -382,11 +432,7 @@ impl Connection {
         let req = Request::stable(&body, None, method)?;
         let exchange = Exchange::parse(&req, method)?;
         let db = body.get_str("$db").map_err(|_| failure())?;
-        if method == "authenticate" {
-            self.x509(db, &exchange, Some((store, worker)))
-        } else {
-            self.start(db, &exchange, Some((store, worker)))
-        }
+        self.exchange(method, db, &exchange, Some((store, worker)), true)
     }
 }
 

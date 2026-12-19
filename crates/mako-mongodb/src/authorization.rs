@@ -15,12 +15,14 @@ mod exchange;
 mod graph;
 mod identity;
 mod management;
+mod metrics;
 mod name;
 pub(crate) mod pipeline;
 mod policy;
 mod privilege;
 mod sasl;
 mod scram;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod users;
@@ -31,11 +33,7 @@ pub(crate) use name::Name;
 use privilege::Grant;
 pub(crate) use sasl::Connection;
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Config {
-    pub enabled: bool,
-    pub localhost: bool,
-}
+pub(crate) use settings::Settings;
 
 pub(crate) const COMMANDS: &[&str] = &[
     "createRole",
@@ -153,7 +151,7 @@ pub(crate) fn execute(
     command: &Document,
     raw: Option<&[u8]>,
     action: &str,
-    backend: Option<(&Store, &mut Worker)>,
+    backend: Option<(&Store, &mut Worker, &Settings)>,
 ) -> Result<Document> {
     // These IDL commands ignore unrecognized OP_MSG document sequences.
     let req = Request::parse(command, raw, action, false)?;
@@ -244,7 +242,7 @@ pub(crate) fn execute(
     if action == "invalidateUserCache" {
         return Ok(doc! {"ok":1.0});
     }
-    let (store, worker) =
+    let (store, worker, _) =
         backend.ok_or_else(|| Error::unsupported("role commands require a document engine"))?;
     if action == "rolesInfo" {
         return store.read_transaction(worker, |tx| Graph::load(tx)?.describe(db, &info));

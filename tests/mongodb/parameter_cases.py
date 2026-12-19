@@ -1,5 +1,5 @@
 """Read and update supported server parameters, including mixed update ordering."""
-from bson import BSON, Int64
+from bson import BSON, Decimal128, Int64
 from pymongo.errors import OperationFailure
 
 from connection_diagnostic_cases import SID, VALUES
@@ -7,11 +7,13 @@ from transaction_command_raw_cases import wire_command
 from transaction_generic_cases import rawdoc
 
 DISK = "allowDiskUseByDefault"
-NAMES = [DISK, "disableLogicalSessionCacheRefresh", "enableTestCommands",
+NAMES = [DISK, "authenticationMechanisms", "disableLogicalSessionCacheRefresh",
+         "enableLocalhostAuthBypass", "enableTestCommands",
          "featureCompatibilityVersion",
-         "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", "maxSessions", "sslMode", "tlsMode"]
+         "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", "maxSessions",
+         "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode"]
 COMMANDS = ("getParameter", "setParameter")
-RUNTIME = [DISK, "sslMode", "tlsMode"]
+RUNTIME = [DISK, "scramIterationCount", "scramSHA256IterationCount", "sslMode", "tlsMode"]
 
 
 def cases():
@@ -46,6 +48,12 @@ def cases():
         for value in ["allowTLS", "preferTLS", "requireTLS", "preferSSL", "disabled", False, None, {}]:
             yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
         yield rawdoc([("setParameter", 1), (field, "disabled"), (field, "preferTLS"), ("$db", "admin")]).raw
+    for field, default in [("scramIterationCount", 10000), ("scramSHA256IterationCount", 15000)]:
+        for value in [*VALUES, 4999, 5000, 5201.4, "5400", -1, Int64(2**31), float("inf"), float("nan"),
+                      Decimal128("5043.9"), Decimal128("4999.999999999999999999"), Decimal128("Infinity"),
+                      Decimal128("1E100"), Decimal128("NaN"), default]:
+            yield BSON.encode({"setParameter": 1, field: value, "$db": "admin"})
+            yield BSON.encode({"getParameter": 1, field: 1, "$db": "admin"})
     for value in [*VALUES, "false", False, True]:
         yield BSON.encode({"setParameter": 1, DISK: value, "$db": "admin"})
         yield BSON.encode({"getParameter": 1, DISK: 1, "$db": "admin"})

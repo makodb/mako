@@ -696,7 +696,10 @@
         "tests/mongodb/authorization_driver.mjs",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py",
+        "crates/mako-mongodb/src/authorization/metrics.rs"
       ],
       "gaps": [
         "Verified MONGODB-X509 client subjects can authenticate against $external, including speculative authentication. Distinguished-name formatting, cluster membership rules, additional mechanisms and policy or timing edge cases remain open."
@@ -1713,7 +1716,9 @@
         "tests/mongodb/authorization_cases.py",
         "tests/mongodb/authorization_driver.mjs",
         "crates/mako-mongodb/src/authorization/management.rs",
-        "crates/mako-mongodb/src/authorization/access_tests.rs"
+        "crates/mako-mongodb/src/authorization/access_tests.rs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -3266,10 +3271,12 @@
         "crates/mako-mongodb/tests/fixtures/feature_commands.hex",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py"
       ],
       "gaps": [
-        "Nine settings include tlsMode and its sslMode alias. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
+        "Thirteen settings include supported authentication and transport controls. Wildcard and help output cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
       ]
@@ -3395,7 +3402,10 @@
         "tests/mongodb/smoke.py",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py",
+        "crates/mako-mongodb/src/authorization/metrics.rs"
       ]
     },
     "hostInfo": {
@@ -4677,7 +4687,10 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py",
+        "crates/mako-mongodb/src/authorization/metrics.rs"
       ],
       "gaps": [
         "Additional mechanisms, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
@@ -4704,7 +4717,10 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py",
+        "crates/mako-mongodb/src/authorization/metrics.rs"
       ],
       "gaps": [
         "Additional mechanisms, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
@@ -4731,11 +4747,14 @@
         "tests/mongodb/capped_collections_cases.py",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py",
+        "crates/mako-mongodb/src/authorization/metrics.rs"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
-        "Section selection and nested metric exclusions are partial. Replication, sharding, authentication, allocator and engine-specific data depend on deployment capabilities."
+        "Section selection and nested metric exclusions are partial. Failed or interrupted login timing, clusters, replication, sharding, allocator and engine-specific data still require coverage."
       ]
     },
     "setAllowMigrations": {
@@ -4840,10 +4859,12 @@
         "crates/mako-mongodb/tests/fixtures/feature_commands.hex",
         "crates/mako-mongodb/src/tls.rs",
         "tests/mongodb/tls_cases.py",
-        "tests/mongodb/tls_driver.mjs"
+        "tests/mongodb/tls_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py"
       ],
       "gaps": [
-        "Runtime changes include allowDiskUseByDefault and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
+        "Runtime changes include allowDiskUseByDefault, SCRAM iteration counts and promotions of tlsMode or sslMode. Startup and runtime parameters, multi-setting ordering, side effects and failure behavior require wider coverage.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
       ]
@@ -5419,7 +5440,9 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py"
       ],
       "gaps": [
         "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
@@ -5452,7 +5475,9 @@
         "crates/mako-mongodb/src/authorization/access.rs",
         "crates/mako-mongodb/src/authorization/policy.rs",
         "tests/mongodb/authorization_cases.py",
-        "tests/mongodb/authorization_driver.mjs"
+        "tests/mongodb/authorization_driver.mjs",
+        "crates/mako-mongodb/src/authorization/settings.rs",
+        "tests/mongodb/authentication_settings_cases.py"
       ],
       "gaps": [
         "Complex inherited privilege and authentication restriction reporting, projected field ordering, filtering, advanced name forms, access control and distributed behavior need additional work."
