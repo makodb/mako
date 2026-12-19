@@ -1405,4 +1405,10 @@ fixtures! {
         transitions: "5",
         column_transitions: "6",
     },
+    database_names: "database-names" {
+        reserved: "reserved",
+        private: "private",
+        logical: "logical",
+        callback: "callback",
+    },
 }

@@ -321,10 +321,12 @@ column and callback text, explicit byte orders and byte counts. The model
 and both native engines match SQLite on 222 focused observations. The
 [value property tests](../testing/turso-sql/value-properties.md) cover
 `sqlite3_value_encoding`, `sqlite3_value_numeric_type` and byte counts
-after switching between BLOB and text. The [C inventory](../testing/turso-sql/c-api-symbols.md)
-counts 159 of 278 reference functions. Next, compare `sqlite3_db_name`
-and `sqlite3_txn_state` against SQLite on the model, including TEMP,
-multiple attachments, active reads, writes, rollback and detach.
+after switching between BLOB and text. The [database name tests](../testing/turso-sql/database-names.md)
+cover `sqlite3_db_name` and `PRAGMA database_list` across detach and slot reuse.
+The [C inventory](../testing/turso-sql/c-api-symbols.md) counts 160 of 278
+reference functions. Next, compare `sqlite3_txn_state` against SQLite on
+the model, including TEMP, multiple attachments, active reads, reserved
+writers, rollback and detach.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

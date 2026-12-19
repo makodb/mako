@@ -2393,5 +2393,18 @@
     "guard": null,
     "paths": 0,
     "void": false
+  },
+  {
+    "name": "database-names",
+    "file": "sqlite3_database_names_tests.c",
+    "modes": {
+      "reserved": 21,
+      "private": 38,
+      "logical": 31,
+      "callback": 10
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

@@ -86,7 +86,7 @@
 "sqlite3_db_filename"	"function"	"function"	"same"	"0"	"sqlite3_filename (sqlite3 *, const char *)"	"const char *(sqlite3 *, const char *)"	"function"	"function"	"function"
 "sqlite3_db_handle"	"function"	"function"	"same"	"0"	"sqlite3 *(sqlite3_stmt *)"	"sqlite3 *(sqlite3_stmt *)"	"function"	"function"	"function"
 "sqlite3_db_mutex"	"function"	""	"missing_frontend_declaration"	"0"	"sqlite3_mutex *(sqlite3 *)"	""	"function"	""	""
-"sqlite3_db_name"	"function"	""	"missing_frontend_declaration"	"0"	"const char *(sqlite3 *, int)"	""	"function"	""	""
+"sqlite3_db_name"	"function"	"function"	"same"	"0"	"const char *(sqlite3 *, int)"	"const char *(sqlite3 *, int)"	"function"	"function"	"function"
 "sqlite3_db_readonly"	"function"	"function"	"same"	"0"	"int (sqlite3 *, const char *)"	"int (sqlite3 *, const char *)"	"function"	"function"	"function"
 "sqlite3_db_release_memory"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *)"	""	"function"	""	""
 "sqlite3_db_status"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *, int, int *, int *, int)"	""	"function"	""	""

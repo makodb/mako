@@ -1,0 +1,453 @@
+From dc7b81ae1903d8d96d6171cc2b05d60f7f243b6e Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 01:16:45 +0000
+Subject: [PATCH] c: enumerate schema names in attachment order
+
+Keep original alias bytes in catalog-owned C strings for sqlite3_db_name. Compact public slots on detach while retaining internal IDs for schema and cursor ownership. Test spelling, slot reuse and reentrant access against SQLite.
+---
+ bindings/c/include/sqlite3.h                  |  1 +
+ bindings/c/src/lib.rs                         | 15 +++
+ .../c/tests/sqlite3_database_names_tests.c    | 98 +++++++++++++++++++
+ core/attach.rs                                | 25 +++--
+ core/connection.rs                            | 38 ++++---
+ core/connection/logical_attach.rs             | 14 ++-
+ core/database.rs                              | 41 +++-----
+ core/translate/pragma.rs                      | 15 ++-
+ docs/sql-reference/compatibility.mdx          |  5 +
+ 9 files changed, 196 insertions(+), 56 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_database_names_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 8c41b5971..c3fa2ae41 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -110,6 +110,7 @@ int sqlite3_close(sqlite3 *db);
+ 
+ int sqlite3_close_v2(sqlite3 *db);
+ 
++const char *sqlite3_db_name(sqlite3 *db, int index);
+ const char *sqlite3_db_filename(sqlite3 *db, const char *db_name);
+ 
+ #define SQLITE_TRACE_STMT 0x01
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 832c0e7e6..6f7197b50 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1166,6 +1166,21 @@ pub unsafe extern "C" fn sqlite3_close_v2(db: *mut sqlite3) -> ffi::c_int {
+     SQLITE_OK
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_db_name(
++    db: *mut sqlite3,
++    index: ffi::c_int,
++) -> *const ffi::c_char {
++    let _api = unsafe { enter_db(db) };
++    if db.is_null() || index < 0 {
++        return std::ptr::null();
++    }
++    let connection = (*db).inner.lock().unwrap().connection();
++    connection
++        .and_then(|conn| conn.with_database_name(index as usize, CStr::as_ptr))
++        .unwrap_or(std::ptr::null())
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_db_filename(
+     db: *mut sqlite3,
+diff --git a/bindings/c/tests/sqlite3_database_names_tests.c b/bindings/c/tests/sqlite3_database_names_tests.c
+new file mode 100644
+index 000000000..d956f2142
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_database_names_tests.c
+@@ -0,0 +1,98 @@
++/* Compare public schema slots with the names returned by database_list. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <limits.h>
++#include <stdio.h>
++#include <string.h>
++
++static void execute(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc != SQLITE_OK) fprintf(stderr, "%s: %s\n", sql, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++
++static void names(sqlite3 *db, const char *stage) {
++    const int slots[] = {INT_MIN, -1, 0, 1, 2, 3, 4, 5, INT_MAX};
++    int error = sqlite3_errcode(db);
++    for (unsigned i = 0; i < sizeof slots / sizeof slots[0]; ++i) {
++        const char *name = sqlite3_db_name(db, slots[i]);
++        printf("{\"stage\":\"%s\",\"slot\":%d,\"present\":%d,\"name\":\"%s\"}\n",
++               stage, slots[i], name != NULL, name ? name : "");
++    }
++    assert(sqlite3_errcode(db) == error);
++}
++
++static void listing(sqlite3 *db) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, "PRAGMA database_list", -1, &s, NULL) == SQLITE_OK);
++    int rc;
++    while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++        int slot = sqlite3_column_int(s, 0);
++        const char *name = (const char *)sqlite3_column_text(s, 1);
++        printf("{\"listed\":%d,\"name\":\"%s\"}\n", slot, name);
++        assert(strcmp(name, sqlite3_db_name(db, slot)) == 0);
++    }
++    assert(rc == SQLITE_DONE);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++}
++
++static void lookup(sqlite3_context *ctx, int argc, sqlite3_value **args) {
++    assert(argc == 1);
++    const char *name = sqlite3_db_name(sqlite3_context_db_handle(ctx), sqlite3_value_int(args[0]));
++    sqlite3_result_text(ctx, name, -1, SQLITE_TRANSIENT);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 4);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (!strcmp(argv[1], "reserved")) {
++        names(db, "fresh");
++        listing(db);
++        execute(db, "CREATE TEMP TABLE t(v)");
++        names(db, "temp");
++        listing(db);
++    } else if (!strcmp(argv[1], "private")) {
++        execute(db, "ATTACH ':memory:' AS MiXeD; ATTACH ':memory:' AS \"Á B\"; ATTACH '' AS 'Last'");
++        names(db, "three");
++        listing(db);
++        execute(db, "DETACH 'mIxEd'");
++        names(db, "gap");
++        listing(db);
++        execute(db, "ATTACH ':memory:' AS NewDb; CREATE TABLE newdb.t(v); CREATE TABLE \"Á b\".u(w)");
++        names(db, "reuse");
++        listing(db);
++    } else {
++        char *sql = sqlite3_mprintf("ATTACH %Q AS \"Work Db\"", argv[3]);
++        assert(sql);
++        execute(db, sql);
++        sqlite3_free(sql);
++        execute(db, "CREATE TABLE \"work db\".t(v); INSERT INTO \"WORK DB\".t VALUES (2)");
++        const char *alias = sqlite3_db_name(db, 2);
++        assert(alias);
++        if (!strcmp(argv[1], "logical")) {
++            names(db, "attached");
++            listing(db);
++            execute(db, "BEGIN; SELECT * FROM \"work db\".t; ROLLBACK");
++            assert(!strcmp(alias, "Work Db"));
++            assert(sqlite3_exec(db, "ATTACH ':memory:' AS \"work db\"", NULL, NULL, NULL) != SQLITE_OK);
++            names(db, "duplicate");
++            execute(db, "ATTACH ':memory:' AS NewDb; DETACH \"Work db\"");
++            names(db, "detached");
++            listing(db);
++        } else {
++            assert(!strcmp(argv[1], "callback"));
++            assert(sqlite3_create_function(db, "lookup", 1, SQLITE_UTF8, NULL,
++                                           lookup, NULL, NULL) == SQLITE_OK);
++            sqlite3_stmt *s = NULL;
++            assert(sqlite3_prepare_v2(db, "SELECT lookup(v) FROM \"work db\".t", -1, &s, NULL) == SQLITE_OK);
++            assert(sqlite3_step(s) == SQLITE_ROW);
++            printf("{\"callback\":\"%s\"}\n", sqlite3_column_text(s, 0));
++            names(db, "reading");
++            assert(!strcmp(alias, "Work Db"));
++            assert(sqlite3_finalize(s) == SQLITE_OK);
++        }
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/attach.rs b/core/attach.rs
+index 3dc01c7b8..db7fe8d61 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -96,10 +96,9 @@ pub fn translate_attach(
+             });
+         }
+         Expr::Id(id) => {
+-            // For ATTACH, identifiers should be treated as name strings
+-            // Use normalize_ident to strip quotes from double-quoted identifiers
++            // The parser removed quotes. Preserve case for schema enumeration.
+             program.emit_insn(Insn::String8 {
+-                value: normalize_ident(id.as_str()),
++                value: id.as_str().to_owned(),
+                 dest: arg_reg + 1,
+             });
+         }
+@@ -652,11 +651,16 @@ impl Connection {
+                     };
+                 }
+                 AttachDatabaseState::Publish { alias, db, pager } => {
++                    let name = std::ffi::CString::new(alias.as_str()).map_err(|_| {
++                        LimboError::InvalidArgument("attachment alias contains NUL".into())
++                    })?;
+                     self.has_secondary_pagers.store(true, Ordering::Release);
+-                    let database_id = self
+-                        .attached_databases
+-                        .write()
+-                        .insert(db.clone(), pager.clone());
++                    let database_id = self.attached_databases.write().insert(
++                        db.clone(),
++                        pager.clone(),
++                        name,
++                        None,
++                    );
+                     if private {
+                         self.attached_databases.write().index_to_data
+                             .get_mut(&database_id).expect("new private attachment")
+@@ -665,7 +669,10 @@ impl Connection {
+                                 journal_mode: if path.is_empty() { "delete" } else { "memory" },
+                             });
+                     }
+-                    self.add_qualifier(crate::Qualifier::database(alias, database_id));
++                    self.add_qualifier(crate::Qualifier::database(
++                        &normalize_ident(alias),
++                        database_id,
++                    ));
+                     *state = AttachDatabaseState::Done;
+                     return Ok(IOResult::Done(()));
+                 }
+@@ -686,6 +693,8 @@ impl Connection {
+             return Err(LimboError::InternalError("Connection closed".to_string()));
+         }
+ 
++        let normalized = normalize_ident(alias);
++        let alias = normalized.as_str();
+         if alias == "main" || alias == "temp" {
+             return Err(LimboError::InvalidArgument(format!(
+                 "cannot detach database: {alias}"
+diff --git a/core/connection.rs b/core/connection.rs
+index 553d97d61..e9cdb4ff1 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -4362,8 +4362,25 @@ impl Connection {
+         }
+     }
+ 
+-    /// List all databases (main + attached) with their sequence numbers, names, and file paths
+-    /// Returns a vector of tuples: (seq_number, name, file_path)
++    /// Public schema slots always reserve main and temp. The name is owned
++    /// by the connection and its allocation stays valid until DETACH or close.
++    pub fn with_database_name<R>(
++        &self,
++        slot: usize,
++        read: impl FnOnce(&std::ffi::CStr) -> R,
++    ) -> Option<R> {
++        match slot {
++            MAIN_DB_ID => Some(read(c"main")),
++            crate::TEMP_DB_ID => Some(read(c"temp")),
++            _ => {
++                let attached = self.attached_databases.read();
++                let (_, name) = attached.names.get(slot - 2)?;
++                Some(read(name))
++            }
++        }
++    }
++
++    /// List databases in attachment order, with their stable internal IDs.
+     pub fn list_all_databases(&self) -> Vec<(usize, String, String)> {
+         let mut databases = Vec::new();
+ 
+@@ -4382,20 +4399,11 @@ impl Connection {
+             databases.push((crate::TEMP_DB_ID, "temp".to_string(), String::new()));
+         }
+ 
+-        // Add attached databases
+-        let attached_dbs = self.attached_databases.read();
+-        for namespace in self.qualifiers.attached_databases() {
+-            let seq_number = namespace.database_id();
+-            let file_path = if let Some(entry) = attached_dbs.index_to_data.get(&seq_number) {
+-                Self::get_canonical_path_for_database(&entry.db)
+-            } else {
+-                String::new()
+-            };
+-            databases.push((seq_number, namespace.name, file_path));
++        let attached = self.attached_databases.read();
++        for (id, name) in &attached.names {
++            let path = Self::get_canonical_path_for_database(&attached.index_to_data[id].db);
++            databases.push((*id, name.to_string_lossy().into_owned(), path));
+         }
+-
+-        // Sort by sequence number to ensure consistent ordering
+-        databases.sort_by_key(|&(seq, _, _)| seq);
+         databases
+     }
+ 
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index b94976863..e9d4bd06a 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -146,6 +146,8 @@ impl Connection {
+                 "database {alias} is already in use"
+             )));
+         }
++        let display_name = std::ffi::CString::new(alias)
++            .map_err(|_| LimboError::InvalidArgument("attachment alias contains NUL".into()))?;
+         let filename = std::ffi::CString::new(name)
+             .map_err(|_| LimboError::InvalidArgument("attachment name contains NUL".into()))?;
+         let pending = if let Some(provider) = self.logical_session.provider.get() {
+@@ -202,19 +204,23 @@ impl Connection {
+         let readonly = *readonly;
+         *db.schema.lock() = schema;
+         let storage = pending.publish()?;
+-        let inserted = catalog.insert_logical(
++        let inserted = catalog.insert(
+             db,
+             pager,
+-            LogicalCatalog {
++            display_name,
++            Some(LogicalCatalog {
+                 filename,
+                 storage,
+                 readonly,
+                 cursor_epoch: Arc::new(AtomicU64::new(0)),
+-            },
++            }),
+         );
+         assert_eq!(id, inserted, "reserved attachment ID changed");
+         drop(catalog);
+-        self.add_qualifier(crate::Qualifier::database(alias, id));
++        self.add_qualifier(crate::Qualifier::database(
++            &crate::util::normalize_ident(alias),
++            id,
++        ));
+         if let Some(base) = self.logical_saved_schema.lock().as_mut() {
+             base.adopt(self, id);
+             self.logical_schema_pending.lock().insert(id);
+diff --git a/core/database.rs b/core/database.rs
+index 255b87ab1..9f40947a5 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -4327,9 +4327,12 @@ impl AttachedDatabase {
+ }
+ 
+ /// The databases of a connection other than main and temp, by database id.
+-/// Their names are in the connection's [`crate::Qualifiers`].
++/// Lookup keys live in the connection's [`crate::Qualifiers`].
+ // Optimized for fast get() operations and supports unlimited attached databases.
+ pub(crate) struct DatabaseCatalog {
++    /// ATTACH order and original spelling for public schema slots. Internal
++    /// IDs may be reused, but surviving slots compact on DETACH.
++    pub(crate) names: Vec<(usize, std::ffi::CString)>,
+     allocated: Vec<u64>,
+     pub(crate) index_to_data: HashMap<usize, AttachedDatabase>,
+ }
+@@ -4339,6 +4342,7 @@ impl DatabaseCatalog {
+     pub(crate) fn new() -> Self {
+         Self {
+             index_to_data: HashMap::default(),
++            names: Vec::new(),
+             allocated: vec![3], // 0 | 1, as those are reserved for main and temp
+         }
+     }
+@@ -4351,8 +4355,15 @@ impl DatabaseCatalog {
+         self.index_to_data.get(idx).map(|entry| entry.pager.clone())
+     }
+ 
+-    pub(crate) fn insert(&mut self, db: Arc<Database>, pager: Arc<Pager>) -> usize {
++    pub(crate) fn insert(
++        &mut self,
++        db: Arc<Database>,
++        pager: Arc<Pager>,
++        alias: std::ffi::CString,
++        logical: Option<LogicalCatalog>,
++    ) -> usize {
+         let idx = self.allocate_index();
++        self.names.push((idx, alias));
+         let read_schema = Mutex::new(db.schema.lock().clone());
+         self.index_to_data.insert(
+             idx,
+@@ -4362,7 +4373,7 @@ impl DatabaseCatalog {
+                 rolled_back_schema: Mutex::new(None),
+                 pager,
+                 synchronous_level: SyncMode::Full as u8,
+-                logical: None,
++                logical,
+                 private: None,
+             },
+         );
+@@ -4373,6 +4384,7 @@ impl DatabaseCatalog {
+         // Should be impossible to remove main or temp.
+         turso_assert_greater_than_or_equal!(index, 2);
+         self.deallocate_index(index);
++        self.names.retain(|(id, _)| *id != index);
+         self.index_to_data.remove(&index);
+     }
+ 
+@@ -4395,29 +4407,6 @@ impl DatabaseCatalog {
+         self.allocated.len() * 64
+     }
+ 
+-    pub(crate) fn insert_logical(
+-        &mut self,
+-        db: Arc<Database>,
+-        pager: Arc<Pager>,
+-        logical: LogicalCatalog,
+-    ) -> usize {
+-        let idx = self.allocate_index();
+-        let read_schema = Mutex::new(db.schema.lock().clone());
+-        self.index_to_data.insert(
+-            idx,
+-            AttachedDatabase {
+-                db,
+-                read_schema,
+-                rolled_back_schema: Mutex::new(None),
+-                pager,
+-                synchronous_level: SyncMode::Full as u8,
+-                logical: Some(logical),
+-                private: None,
+-            },
+-        );
+-        idx
+-    }
+-
+     fn allocate_index(&mut self) -> usize {
+         for word_idx in 0..self.allocated.len() {
+             let word = self.allocated[word_idx];
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index dca1d10fe..90bf821f3 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -1035,9 +1035,18 @@ fn query_pragma(
+ 
+             // Get all databases (main + attached) and emit a row for each
+             let all_databases = connection.list_all_databases();
+-            for (seq_number, name, file_path) in all_databases {
+-                // seq (sequence number)
+-                program.emit_int(seq_number as i64, base_reg);
++            // Only public slots compact on DETACH. Internal IDs in prepared
++            // statements keep referring to their original databases.
++            let mut next_slot = 2;
++            for (id, name, file_path) in all_databases {
++                let slot = if id < 2 {
++                    id
++                } else {
++                    let current = next_slot;
++                    next_slot += 1;
++                    current
++                };
++                program.emit_int(slot as i64, base_reg);
+ 
+                 // name (alias)
+                 program.emit_string8(name, base_reg + 1);
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 27c4ac857..4398c1c47 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -403,6 +403,11 @@ attachment can coexist with writable catalogs. The provider must enforce the
+ requested access mode on each attached catalog. Configured sessions use
+ `Session::prepare_readonly_attachment` for restricted opens. The C filename query reports
+ the decoded provider name or an empty string for private attachments.
++`sqlite3_db_name` reserves slots 0 and 1 for main and temp, even before
++the first TEMP object. Attached names retain their spelling and follow
++ATTACH order. DETACH closes the gap in both this API and
++`PRAGMA database_list`. SQL still resolves aliases case insensitively.
++
+ URI mode=memory selects a private pager. Shared named memory across ATTACH
+ and open is still incomplete.
+ 
+-- 
+2.43.0
+

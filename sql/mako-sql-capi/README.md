@@ -198,6 +198,9 @@ fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
 
+Patch 0161 adds `sqlite3_db_name`. The [database name checks](../../docs/testing/turso-sql/database-names.md)
+compare schema names with `PRAGMA database_list` before and after detach.
+
 Patch 0160 adds `sqlite3_value_encoding` and `sqlite3_value_numeric_type`.
 The [value property checks](../../docs/testing/turso-sql/value-properties.md)
 cover numeric affinity and byte lengths after text and BLOB conversions.
