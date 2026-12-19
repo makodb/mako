@@ -3,11 +3,13 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | capture NAME... | compare SUITE... | native | smoke | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
   replay FILE     Run command and cursor traces in memory without either server.
+  record NAME     Record stable reference traces without building or running Mako.
+                  Requires the pinned reference server and drivers.
   capture NAME    Capture command or cursor cases twice on the pinned reference
                   server, then replay in memory. Requires provisioned tools.
   compare SUITE   Run selected PyMongo suites against Mako and MongoDB 8.0.
@@ -33,7 +35,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  compare|capture|replay)
+  compare|record|capture|replay)
     if [ "$#" -lt 2 ]; then
       usage >&2
       exit 2
@@ -53,9 +55,13 @@ if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ]; then
   exit 2
 fi
 
-if [ "$mode" = capture ]; then
+if [ "$mode" = capture ] || [ "$mode" = record ]; then
   shift
-  exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/capture_aggregation.py "$@"
+  flags=()
+  if [ "$mode" = record ]; then
+    flags+=(--record-only)
+  fi
+  exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/capture_aggregation.py "${flags[@]}" -- "$@"
 fi
 
 if [ "$mode" = focused ] || [ "$mode" = replay ]; then

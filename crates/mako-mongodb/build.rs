@@ -63,9 +63,9 @@ fn build_metadata() {
         .ok()
         .or_else(|| {
             let mut revision = command("git", &["rev-parse", "HEAD"])?;
-            // During iteration a change in this crate already proves the
-            // worktree is dirty. Scanning every submodule can dominate a
-            // focused rebuild, especially over a network filesystem.
+            // New reference cases often precede Rust edits. Any local change
+            // in the endpoint or its tests proves the worktree is dirty and
+            // avoids a full submodule scan over a network filesystem.
             let status = command(
                 "git",
                 &[
@@ -74,6 +74,8 @@ fn build_metadata() {
                     "--untracked-files=normal",
                     "--",
                     ".",
+                    "../../tests/mongodb",
+                    "../../scripts/test_mongodb.sh",
                 ],
             )
             .filter(|local| !local.is_empty())

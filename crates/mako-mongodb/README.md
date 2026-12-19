@@ -159,6 +159,9 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_
 # Capture cursor and single-reply commands on MongoDB and replay them in memory.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh capture window fill densify validate_metadata
 
+# Record a new reference suite while the Rust implementation is in progress.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh record cluster_parameters
+
 # Repeat a captured trace without starting a database server.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay /mako-target/mongodb-captures/window.hex
 
@@ -205,6 +208,11 @@ It checks the pinned server version and rejects empty or changing results.
 The in-memory executor compares ordered BSON, batch boundaries and errors.
 The files in `/mako-target/mongodb-captures` persist even when the Mako
 comparison fails. Capturing leaves the checked-in fixtures untouched.
+
+`record NAME...` performs the same two reference runs and stability checks
+without invoking Cargo. Use it to develop expected replies independently
+of a Rust build. A successful recording establishes the reference behavior
+only. Run `replay` on those files or use `capture` for the Mako comparison.
 
 Wire fixtures preserve the OP_MSG request bytes, reply flags, response ID
 and ordered BSON body. Capture and live comparison also send a second request

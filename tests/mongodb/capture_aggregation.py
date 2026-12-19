@@ -32,8 +32,10 @@ def capture(trace, reference, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--record-only", action="store_true", help="skip the in-memory Rust comparison")
     parser.add_argument("suites", nargs="+", help="base name of a capture module such as fill or window")
-    suites = list(dict.fromkeys(parser.parse_args().suites))
+    options = parser.parse_args()
+    suites = list(dict.fromkeys(options.suites))
     if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
         parser.error("reference capture requires a container")
     traces = {}
@@ -75,12 +77,17 @@ def main():
 
         fixtures = [staging / f"{name}.hex" for name in suites]
         # Replay this invocation's files, even if another capture finishes concurrently.
-        result = subprocess.run(["bash", "scripts/test_mongodb.sh", "replay", *fixtures], check=False)
+        status = 0
+        if options.record_only:
+            print("Reference only. Run replay to compare the recorded cases with Mako.", flush=True)
+        else:
+            status = subprocess.run(["bash", "scripts/test_mongodb.sh", "replay", *fixtures],
+                                    check=False).returncode
         for path in fixtures:
             final = destination / path.name
             path.replace(final)
             print(f"Recorded {final}", flush=True)
-        raise SystemExit(result.returncode)
+        raise SystemExit(status)
 
 
 if __name__ == "__main__":
