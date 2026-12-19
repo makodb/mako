@@ -33,7 +33,7 @@ struct Candidates {
     referenced: BTreeSet<FieldName>,
 }
 
-fn admissible(value: &Condition, mismatched: bool) -> bool {
+pub(super) fn admissible(value: &Condition, mismatched: bool) -> bool {
     match value {
         Condition::Compare(Comparison::Eq | Comparison::Lte | Comparison::Gte, Bson::Null) => false,
         Condition::Compare(_, Bson::Array(a)) => a.is_empty(),
@@ -219,7 +219,8 @@ impl Query {
             } else {
                 "No query solutions"
             };
-            return Err(Error::new(291, "NoQueryExecutionPlans", message).planning());
+            return Err(Error::new(291, "NoQueryExecutionPlans", message)
+                .planned_paths(candidates.referenced.into_iter().collect()));
         }
         let prefix_alternative = position > 0 && selected.is_some();
         let mut alternatives = Vec::new();

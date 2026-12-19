@@ -56,12 +56,12 @@ impl Request<'_> {
                 .text_index(database, collection, &mut query, &policy, options)
                 .map_err(|error| {
                     error
-                        .with_plan_context(|| {
+                        .with_plan_context(|attempted| {
                             crate::query::PlanContext {
                                 collation: self.collation,
                                 ..crate::query::PlanContext::new(database, collection, &query)
                             }
-                            .format()
+                            .format_indexed(tx, attempted)
                         })
                         .before_execution()
                 })?;
@@ -76,7 +76,7 @@ impl Request<'_> {
         if self.query.near().is_some() {
             let Some(index) = tx
                 .proximity_index(database, collection, &self.query, hint, false, &policy)
-                .map_err(|error| self.plan_error(error, database, collection))?
+                .map_err(|error| self.plan_error(tx, error, database, collection))?
             else {
                 return Ok(());
             };
@@ -91,7 +91,7 @@ impl Request<'_> {
                 unreachable!()
             };
             tx.resolve_query_hint(database, collection, value, false, &self.query)
-                .map_err(|error| self.plan_error(error, database, collection))?
+                .map_err(|error| self.plan_error(tx, error, database, collection))?
         } else if !hint.explicit() {
             let mut indexes = tx.filtered_read_indexes(database, collection, &policy)?;
             if self.empty_query {
@@ -161,7 +161,7 @@ impl Request<'_> {
             return self.secondary(tx, database, collection, &index, values);
         }
         hint.validate_collection(true)
-            .map_err(|error| self.plan_error(error, database, collection))?;
+            .map_err(|error| self.plan_error(tx, error, database, collection))?;
         let natural = if policy.identifier() {
             hint.natural_direction()?
         } else {

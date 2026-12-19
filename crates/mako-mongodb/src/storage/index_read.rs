@@ -10,6 +10,27 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    /// Planner diagnostics consider indexes rejected before scan selection,
+    /// including hidden indexes. Only look them up on the error path.
+    pub(crate) fn mismatched_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<Vec<Document>> {
+        let Some(metadata) = self.lookup_collection(database, collection)? else {
+            return Ok(Vec::new());
+        };
+        let mut result = Vec::new();
+        if !crate::collation::matches_identifier() {
+            result.push(crate::collation::identifier_spec());
+        }
+        result.extend(metadata.indexes.into_iter().filter_map(|index| {
+            (index.build.is_none() && !crate::collation::matches_index(&index.spec))
+                .then_some(index.spec)
+        }));
+        Ok(result)
+    }
+
     pub(crate) fn text_entry(
         &mut self,
         database: &str,

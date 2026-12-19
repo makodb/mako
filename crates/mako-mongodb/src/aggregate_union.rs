@@ -21,6 +21,7 @@ enum Source {
     Collection {
         name: String,
         generation: Option<[u8; 12]>,
+        ordering: crate::collation::Collation,
     },
 }
 
@@ -171,9 +172,12 @@ impl Union {
             ));
         }
         let (name, mut view) = tx.resolve_view(database, name)?;
+        let planned_for_identifier = crate::collation::matches_identifier();
+        let ordering = tx.source_ordering(database, &name)?;
+        let _physical = ordering.enter();
         let mut pipeline = self.pipeline.take().unwrap();
         let raw = std::mem::take(&mut self.raw);
-        if !view.is_empty() {
+        if !view.is_empty() || planned_for_identifier != crate::collation::matches_identifier() {
             view.extend(raw);
             *pipeline = Pipeline::parse(&view, &self.context, self.allow_disk, &Hint::None)?;
         }
@@ -183,7 +187,11 @@ impl Union {
             .map(|identity| identity.0);
         pipeline.resolve_hint(tx, database, &name, &Hint::None, generation.is_some())?;
         self.pipeline = Some(Box::new(pipeline.buffered_query()?));
-        self.source = Some(Source::Collection { name, generation });
+        self.source = Some(Source::Collection {
+            name,
+            generation,
+            ordering,
+        });
         Ok(())
     }
 
@@ -199,7 +207,12 @@ impl Union {
                     || Ok(std::mem::take(pending).then(|| Value::object(Vec::new()))),
                     storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
                 )?,
-                Source::Collection { name, generation } => {
+                Source::Collection {
+                    name,
+                    generation,
+                    ordering,
+                } => {
+                    let _physical = ordering.enter();
                     let (tx, database) = storage.as_mut().ok_or_else(|| {
                         Error::unsupported("$unionWith requires an aggregation storage context")
                     })?;

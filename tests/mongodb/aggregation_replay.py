@@ -30,6 +30,23 @@ def run(db, command, between):
             "batches": batches, "rows": rows}
 
 
+def normalize_collection_uuids(records):
+    """Check the UUID type and mask only the server-generated payload."""
+    from bson import Binary
+
+    for row in records:
+        if "listCollections" in row["command"]:
+            row["normalizeCollectionUUID"] = True
+            for entry in row["expected"]["rows"]:
+                if entry["type"] == "view":
+                    assert "uuid" not in entry["info"]
+                    continue
+                uuid = entry["info"]["uuid"]
+                assert isinstance(uuid, Binary) and uuid.subtype == 4 and len(uuid) == 16
+                entry["info"]["uuid"] = Binary(bytes(16), 4)
+    return records
+
+
 def capture_pipeline(address, client, database, setup, cases):
     records = []
     with client(address) as connection:

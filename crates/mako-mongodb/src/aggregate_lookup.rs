@@ -20,7 +20,8 @@ mod stream;
 pub(super) struct Lookup {
     database: Option<String>,
     collection: String,
-    view_resolved: bool,
+    ordering: Option<crate::collation::Collation>,
+    view_stages: usize,
     local: Option<Vec<FieldName>>,
     foreign: Option<FieldName>,
     output: Vec<FieldName>,
@@ -332,7 +333,8 @@ impl Lookup {
         Ok(Self {
             database,
             collection: collection.unwrap_or_default(),
-            view_resolved: false,
+            ordering: None,
+            view_stages: 0,
             local,
             foreign: foreign.map(FieldName::from),
             output,
@@ -396,10 +398,13 @@ impl Lookup {
     }
 
     pub fn prepare(&mut self, tx: &mut DocumentTransaction<'_>, database: &str) -> Result<()> {
-        if !self.view_resolved && self.documents.is_none() {
+        if self.ordering.is_none() && self.documents.is_none() {
             let database = self.database.as_deref().unwrap_or(database);
             let (source, mut stages) = tx.resolve_view(database, &self.collection)?;
+            let ordering = tx.source_ordering(database, &source)?;
+            let _physical = ordering.enter();
             if source != self.collection || !stages.is_empty() {
+                self.view_stages = stages.len();
                 stages.extend_from_slice(&self.pipeline);
                 let mut validation = self.context.clone();
                 let mut binding_ids = Vec::new();
@@ -449,9 +454,10 @@ impl Lookup {
                 self.basic = false;
                 self.classic_keys = true;
             }
-            self.view_resolved = true;
+            self.ordering = Some(ordering);
         }
         if !self.classic_keys && self.foreign_plan.is_none() {
+            let _physical = self.ordering.as_ref().map(|value| value.enter());
             let database = self.database.as_deref().unwrap_or(database);
             self.foreign_plan = Some(plan::Plan::prepare(
                 tx,

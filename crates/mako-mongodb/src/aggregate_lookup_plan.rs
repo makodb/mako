@@ -35,13 +35,14 @@ impl Plan {
         let identity = tx.collection_read_identity(database, collection)?;
         let access = if identity.is_none() {
             Access::Scan
-        } else if foreign == "_id" {
+        } else if foreign == "_id" && crate::collation::matches_identifier() {
             Access::Identifier
         } else {
             let mut selected: Option<Index> = None;
             for index in tx.ordered_read_indexes(database, collection)? {
                 let key = index.spec.get_document("key").expect("normalized index");
                 if index.spec.get_bool("sparse").unwrap_or(false)
+                    || !crate::collation::matches_index(&index.spec)
                     || index.spec.contains_key("partialFilterExpression")
                     || !key.iter().next().is_some_and(|(name, _)| name == foreign)
                 {

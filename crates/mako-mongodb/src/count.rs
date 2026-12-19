@@ -216,12 +216,12 @@ impl<'a> Request<'a> {
             let (index, mut scan) = tx
                 .text_index(database, collection, &mut query, &policy, options)
                 .map_err(|error| {
-                    error.with_plan_context(|| {
+                    error.with_plan_context(|attempted| {
                         crate::query::PlanContext {
                             collation: self.collation,
                             ..crate::query::PlanContext::new(database, collection, &query)
                         }
-                        .format()
+                        .format_count(tx, attempted)
                     })
                 })?;
             tx.index_access(database, index.id);
@@ -243,12 +243,12 @@ impl<'a> Request<'a> {
                     &policy,
                 )
                 .map_err(|error| {
-                    error.with_plan_context(|| {
+                    error.with_plan_context(|attempted| {
                         crate::query::PlanContext {
                             collation: self.collation,
                             ..crate::query::PlanContext::new(database, collection, &self.query)
                         }
-                        .format()
+                        .format_count(tx, attempted)
                     })
                 })?
             else {
@@ -264,12 +264,12 @@ impl<'a> Request<'a> {
             };
             tx.resolve_query_hint(database, collection, value, self.api_strict, &self.query)
                 .map_err(|error| {
-                    error.with_plan_context(|| {
+                    error.with_plan_context(|attempted| {
                         crate::query::PlanContext {
                             collation: self.collation,
                             ..crate::query::PlanContext::new(database, collection, &self.query)
                         }
-                        .format()
+                        .format_count(tx, attempted)
                     })
                 })?
         } else if !hint.explicit() {
@@ -342,12 +342,12 @@ impl<'a> Request<'a> {
             return Ok(0);
         }
         hint.validate_collection(true).map_err(|error| {
-            error.with_plan_context(|| {
+            error.with_plan_context(|attempted| {
                 crate::query::PlanContext {
                     collation: self.collation,
                     ..crate::query::PlanContext::new(database, collection, &self.query)
                 }
-                .format()
+                .format_count(tx, attempted)
             })
         })?;
         let natural = if policy.identifier() {

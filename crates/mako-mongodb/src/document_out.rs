@@ -182,6 +182,7 @@ impl Context {
         let mut pending = None;
         let page = self.engine.store.read_transaction(&mut self.worker, |tx| {
             prepare(cursor, tx)?;
+            let _physical = cursor.collation.enter();
             let Some(target) = cursor.output_target().cloned() else {
                 return cursor.data_page(tx, batch_size, first);
             };

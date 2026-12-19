@@ -14,7 +14,9 @@ pub struct Error {
     pub name: &'static str,
     pub message: Vec<u8>,
     phase: Phase,
-    planner: bool,
+    // Paths whose membership bounds were evaluated before planning failed.
+    // None means the message requires no further planner context.
+    planner: Option<Box<[bson::FieldName]>>,
     duplicate_value: Option<Box<Document>>,
     extra: Option<Box<Document>>,
 }
@@ -68,7 +70,7 @@ impl Error {
             name,
             message,
             phase: Phase::Execution,
-            planner: false,
+            planner: None,
             duplicate_value: None,
             extra: None,
         }
@@ -85,21 +87,27 @@ impl Error {
         self
     }
 
-    pub(crate) fn planning(mut self) -> Self {
-        self.planner = true;
+    pub(crate) fn planning(self) -> Self {
+        self.planned_paths(Box::default())
+    }
+
+    pub(crate) fn planned_paths(mut self, paths: Box<[bson::FieldName]>) -> Self {
+        self.planner = Some(paths);
         self.before_execution()
     }
 
-    pub(crate) fn with_plan_context(mut self, build: impl FnOnce() -> Result<Vec<u8>>) -> Self {
-        if !self.planner {
+    pub(crate) fn with_plan_context(
+        mut self,
+        build: impl FnOnce(Box<[bson::FieldName]>) -> Result<Vec<u8>>,
+    ) -> Self {
+        let Some(paths) = self.planner.take() else {
             return self;
-        }
-        match build() {
+        };
+        match build(paths) {
             Ok(mut text) => {
                 text.extend_from_slice(b" :: caused by :: ");
                 text.extend_from_slice(&self.message);
                 self.message = text;
-                self.planner = false;
                 self.before_execution()
             }
             Err(error) => error.before_execution(),
@@ -297,8 +305,8 @@ mod tests {
     fn diagnostic_bytes_survive_context_and_wire_serialization() {
         let error = Error::from_bytes(2, "BadValue", b"a\xff\0z".to_vec())
             .planning()
-            .with_plan_context(|| Ok(b"query".to_vec()))
-            .with_plan_context(|| panic!("an attached plan context must not be rebuilt"))
+            .with_plan_context(|_| Ok(b"query".to_vec()))
+            .with_plan_context(|_| panic!("an attached plan context must not be rebuilt"))
             .with_executor_context("must not wrap preparation");
         let encoded = crate::codec::encode(&error.response()).unwrap();
         let decoded = crate::codec::decode(&encoded).unwrap();

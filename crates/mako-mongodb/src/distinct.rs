@@ -273,13 +273,19 @@ impl<'a> Request<'a> {
         Ok(())
     }
 
-    fn plan_error(&self, error: Error, database: &str, collection: &str) -> Error {
-        error.with_plan_context(|| {
+    fn plan_error(
+        &self,
+        tx: &mut crate::storage::DocumentTransaction<'_>,
+        error: Error,
+        database: &str,
+        collection: &str,
+    ) -> Error {
+        error.with_plan_context(|attempted| {
             crate::query::PlanContext {
                 collation: self.collation,
                 ..crate::query::PlanContext::new(database, collection, &self.query)
             }
-            .format()
+            .format_indexed(tx, attempted)
         })
     }
 }

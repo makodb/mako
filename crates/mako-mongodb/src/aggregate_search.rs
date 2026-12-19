@@ -83,7 +83,7 @@ impl Search {
         let plan = tx
             .text_index(database, collection, query, &policy, options)
             .map_err(|err| {
-                err.with_plan_context(|| {
+                err.with_plan_context(|attempted| {
                     crate::query::PlanContext {
                         sort: sort.as_ref(),
                         limit,
@@ -91,7 +91,7 @@ impl Search {
                         collation: Some(&crate::collation::description()),
                         ..crate::query::PlanContext::new(database, collection, query)
                     }
-                    .format()
+                    .format_indexed(tx, attempted)
                 })
                 // Foreign collections get planned while the parent pipeline runs.
                 .during_execution()

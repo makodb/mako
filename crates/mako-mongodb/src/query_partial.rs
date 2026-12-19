@@ -14,8 +14,8 @@ impl Query {
     pub fn partial_equivalent(left: &Document, right: &Document) -> Result<bool> {
         let left = Self::parse_partial(left)?;
         let right = Self::parse_partial(right)?;
-        let left = expression(&left.root.normalize())?;
-        let right = expression(&right.root.normalize())?;
+        let left = expression(&left.root.normalize(), None)?;
+        let right = expression(&right.root.normalize(), None)?;
         Ok(left.kind == right.kind
             && left.path == right.path
             && left.identity.is_some()
@@ -78,7 +78,7 @@ fn raw_expression(value: &Expression) -> Result<Node> {
             raw_condition(path.join_names("."), value)?
         }
         Expression::Always(true) => Node::leaf(42, None, b"$alwaysTrue: 1".to_vec(), None),
-        _ => expression(value)?,
+        _ => expression(value, None)?,
     })
 }
 
@@ -132,6 +132,6 @@ fn raw_condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
             };
             node
         }
-        _ => condition(path, value)?,
+        _ => condition(path, value, None)?,
     })
 }

@@ -80,6 +80,9 @@ impl DocumentTransaction<'_> {
         let mut metadata = self
             .metadata(database, collection, true)?
             .expect("created collection");
+        if let Some(version) = options.identifier_version {
+            metadata.identifier_version = version;
+        }
         metadata.options = information;
         self.inner.put(
             self.table,

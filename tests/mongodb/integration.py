@@ -360,6 +360,11 @@ from collation_collections_cases import collation_collections_cases
 from collation_defaults_cases import collation_defaults_cases
 from collation_identifiers_cases import collation_identifiers_cases
 from insert_reservations_cases import insert_reservations_cases
+from identifier_options_cases import identifier_options_cases
+from collation_views_cases import collation_views_cases
+from collation_view_reads_cases import collation_view_reads_cases
+from collation_joins_cases import collation_joins_cases
+from membership_hints_cases import membership_hints_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1244,6 +1249,11 @@ def main():
                     collation_defaults_checks = collation_defaults_cases(addresses, client)
                     collation_identifiers_checks = collation_identifiers_cases(addresses, client)
                     insert_reservations_checks = insert_reservations_cases(addresses, client)
+                    identifier_options_checks = identifier_options_cases(addresses, client)
+                    collation_views_checks = collation_views_cases(addresses, client)
+                    collation_view_reads_checks = collation_view_reads_cases(addresses, client)
+                    collation_joins_checks = collation_joins_cases(addresses, client)
+                    membership_hints_checks = membership_hints_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2296,6 +2306,11 @@ def main():
                               "python_collation_defaults_cases": collation_defaults_checks,
                               "python_collation_identifiers_cases": collation_identifiers_checks,
                               "python_insert_reservations_cases": insert_reservations_checks,
+                              "python_identifier_options_cases": identifier_options_checks,
+                              "python_collation_views_cases": collation_views_checks,
+                              "python_collation_view_reads_cases": collation_view_reads_checks,
+                              "python_collation_joins_cases": collation_joins_checks,
+                              "python_membership_hints_cases": membership_hints_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

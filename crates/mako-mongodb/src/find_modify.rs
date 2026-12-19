@@ -512,8 +512,8 @@ impl Prepared<'_> {
         Ok(())
     }
 
-    fn plan_error(&self, error: Error) -> Error {
-        error.with_plan_context(|| {
+    fn plan_error(&self, tx: &mut crate::storage::DocumentTransaction<'_>, error: Error) -> Error {
+        error.with_plan_context(|attempted| {
             crate::query::PlanContext {
                 sort: self.request.sort,
                 limit: self.sort.as_ref().map(|_| 1),
@@ -524,7 +524,7 @@ impl Prepared<'_> {
                     &self.query,
                 )
             }
-            .format()
+            .format_indexed(tx, attempted)
         })
     }
 

@@ -11,6 +11,7 @@ pub(crate) struct Definition {
     pub name: String,
     pub source: String,
     pub pipeline: Vec<Bson>,
+    pub collation: Option<Document>,
 }
 
 #[derive(Default)]
@@ -79,8 +80,36 @@ impl Definition {
         Ok(())
     }
 
+    pub fn ordering(&self) -> Result<crate::collation::Collation> {
+        crate::collation::Collation::for_read(self.collation.as_ref())
+    }
+
+    pub(crate) fn check_ordering(&self, foreign_database: Option<&str>) -> Result<()> {
+        if crate::collation::current().spec() != self.collation.as_ref() {
+            let namespace = foreign_database
+                .map(|database| format!("{database}.{}", self.name))
+                .unwrap_or_default();
+            return Err(Error::new(
+                167,
+                "OptionNotSupportedOnView",
+                format!("Cannot override a view's default collation{namespace}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn options(&self) -> Document {
+        let mut options = doc! {"viewOn":&self.source,"pipeline":self.pipeline.clone()};
+        if let Some(locale) = &self.collation {
+            options.insert("collation", locale);
+        }
+        options
+    }
+
     pub fn document(&self, database: &str) -> Document {
-        doc! {"_id":format!("{database}.{}",self.name),"viewOn":&self.source,"pipeline":self.pipeline.clone()}
+        let mut document = doc! {"_id":format!("{database}.{}",self.name)};
+        document.extend(self.options());
+        document
     }
 
     pub fn decode(database: &str, document: &Document) -> Result<Self> {
@@ -107,6 +136,14 @@ impl Definition {
             name: name.into(),
             source: source.into(),
             pipeline: pipeline.clone(),
+            collation: document
+                .get("collation")
+                .map(|value| {
+                    let spec = value.as_document().ok_or_else(invalid)?;
+                    let locale = crate::collation::Collation::parse(spec).map_err(|_| invalid())?;
+                    locale.spec().cloned().ok_or_else(invalid)
+                })
+                .transpose()?,
         })
     }
 
@@ -114,11 +151,12 @@ impl Definition {
         if name_only {
             doc! {"name":&self.name,"type":"view"}
         } else {
-            doc! {"name":&self.name,"type":"view","options":{"viewOn":&self.source,"pipeline":self.pipeline.clone()},"info":{"readOnly":true}}
+            doc! {"name":&self.name,"type":"view","options":self.options(),"info":{"readOnly":true}}
         }
     }
 
     pub fn validate_pipeline(&self, database: &str, context: &Context) -> Result<()> {
+        let _scope = self.ordering()?.enter();
         // Envelope errors precede the view-specific pipeline context.
         crate::pipeline_stage::validate_envelope(&self.pipeline)?;
         let context_message = format!("Invalid pipeline for view {database}.{}", self.name);
@@ -141,7 +179,14 @@ impl Definition {
             .map_err(|error| error.with_context(&context_message))
     }
 
-    pub fn equivalent(&self, database: &str, source: &str, pipeline: &[Bson]) -> Result<()> {
+    pub fn equivalent(
+        &self,
+        database: &str,
+        other: Option<&Definition>,
+        requested: Option<&Document>,
+    ) -> Result<()> {
+        let source = other.map_or("", |view| view.source.as_str());
+        let pipeline = other.map_or(&[][..], |view| view.pipeline.as_slice());
         let prefix = format!("namespace {database}.{} already exists, but ", self.name);
         if self.source != source {
             let requested = if source.is_empty() {
@@ -165,12 +210,32 @@ impl Definition {
             crate::bson_diagnostic::array_object(&mut message, pipeline)?;
             return Err(Error::from_bytes(48, "NamespaceExists", message));
         }
+        if self.collation.as_ref() != other.and_then(|view| view.collation.as_ref()) {
+            let mut message = format!("{prefix}with collation: ").into_bytes();
+            crate::bson_diagnostic::document(
+                &mut message,
+                self.collation.as_ref().unwrap_or(&Document::new()),
+            )?;
+            message.extend_from_slice(b" rather than ");
+            let typed = requested
+                .map(|raw| crate::collation::creation_options(raw, "create.collation"))
+                .transpose()?
+                .unwrap_or_default();
+            crate::bson_diagnostic::document(&mut message, &typed)?;
+            return Err(Error::from_bytes(48, "NamespaceExists", message));
+        }
         Ok(())
     }
 
     fn references(&self) -> BTreeSet<String> {
-        let mut references = BTreeSet::from([self.source.clone()]);
-        let mut pending = vec![self.pipeline.as_slice()];
+        let mut references = Self::pipeline_references(&self.pipeline);
+        references.insert(self.source.clone());
+        references
+    }
+
+    pub(crate) fn pipeline_references(pipeline: &[Bson]) -> BTreeSet<String> {
+        let mut references = BTreeSet::new();
+        let mut pending = vec![pipeline];
         while let Some(stages) = pending.pop() {
             for stage in stages {
                 let Some(stage) = stage.as_document() else {
@@ -304,6 +369,25 @@ pub(crate) fn validate_graph(
     let mut memo = BTreeMap::new();
     for name in views.keys() {
         walk(database, name, name, views, &mut Vec::new(), &mut memo)?;
+    }
+    if let Some(view) = views.get(changed) {
+        for source in view.references() {
+            if views
+                .get(&source)
+                .is_some_and(|target| target.collation != view.collation)
+            {
+                return Err(Error::new(167, "OptionNotSupportedOnView",
+                    format!("View {database}.{changed} has conflicting collation with view {database}.{source}")));
+            }
+        }
+        // A reference may predate the target. Validate incoming edges when
+        // the missing name becomes a view.
+        for (name, parent) in views {
+            if parent.collation != view.collation && parent.references().contains(changed) {
+                return Err(Error::new(167, "OptionNotSupportedOnView",
+                    format!("View {database}.{changed} has a collation that does not match the collation of view {database}.{name}")));
+            }
+        }
     }
     Ok(())
 }

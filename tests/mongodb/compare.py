@@ -98,10 +98,28 @@ from collation_collections_cases import collation_collections_cases
 from collation_defaults_cases import collation_defaults_cases
 from collation_identifiers_cases import collation_identifiers_cases
 from insert_reservations_cases import insert_reservations_cases
+from identifier_options_cases import identifier_options_cases
+from collation_views_cases import collation_views_cases
+from collation_view_reads_cases import collation_view_reads_cases
+from collation_joins_cases import collation_joins_cases
+from membership_hints_cases import membership_hints_cases
+from hint_diagnostic_cases import hint_diagnostics
+from hint_diagnostic_edge_cases import (
+    hint_diagnostic_normalization, hint_diagnostic_values,
+    hint_diagnostic_options, hint_diagnostic_catalog,
+)
 from read_collation_cases import read_collation_parser, read_collation_phases, read_collation_binary
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
 from view_find_options_cases import view_find_options
+from view_builtin_plan_cases import view_builtin_plans
+from view_catalog_cases import view_catalog
+from view_creation_cases import view_creations
+from view_cursor_cases import view_cursors
+from view_phase_cases import view_phases
+from view_query_cases import view_queries
+from view_read_cases import view_reads
+from view_scope_cases import view_scopes
 from read_deadline_cases import read_deadline_validation
 from read_deadline_runtime_cases import read_deadline_continuations
 from server_lifecycle import server_lifecycle
@@ -154,6 +172,10 @@ def node_record_ids(addresses, client):
 
 def node_read_collation(addresses, client):
     return node_driver(addresses, "read_collation_driver.mjs")
+
+
+def node_views(addresses, client):
+    return node_driver(addresses, "view_driver.mjs")
 
 
 def node_javascript(addresses, client):
@@ -252,6 +274,16 @@ SUITES = {suite.__name__: suite for suite in (
     collation_defaults_cases,
     collation_identifiers_cases,
     insert_reservations_cases,
+    identifier_options_cases,
+    collation_views_cases,
+    collation_view_reads_cases,
+    collation_joins_cases,
+    membership_hints_cases,
+    hint_diagnostics,
+    hint_diagnostic_normalization,
+    hint_diagnostic_values,
+    hint_diagnostic_options,
+    hint_diagnostic_catalog,
     tailable_runtime,
     node_tailable,
     node_record_ids,
@@ -259,6 +291,8 @@ SUITES = {suite.__name__: suite for suite in (
     read_collation_phases,
     read_collation_binary,
     node_read_collation,
+    node_views, view_creations, view_cursors, view_catalog, view_reads, view_phases,
+    view_queries, view_scopes, view_builtin_plans,
     natural_cases, view_find_options, read_deadline_validation, read_deadline_continuations,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,

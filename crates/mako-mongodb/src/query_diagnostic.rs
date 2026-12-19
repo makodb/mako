@@ -47,7 +47,43 @@ impl<'a> PlanContext<'a> {
         self.with_message(b"planner returned error")
     }
 
+    pub(crate) fn format_indexed(
+        self,
+        tx: &mut crate::storage::DocumentTransaction<'_>,
+        attempted: Box<[bson::FieldName]>,
+    ) -> Result<Vec<u8>> {
+        self.for_planner(tx, attempted, false)
+    }
+
+    pub(crate) fn format_count(
+        self,
+        tx: &mut crate::storage::DocumentTransaction<'_>,
+        attempted: Box<[bson::FieldName]>,
+    ) -> Result<Vec<u8>> {
+        // Direct count folds singleton lists before binding an inherited locale.
+        let before_default = self.collation.is_none();
+        self.for_planner(tx, attempted, before_default)
+    }
+
+    fn for_planner(
+        self,
+        tx: &mut crate::storage::DocumentTransaction<'_>,
+        attempted: Box<[bson::FieldName]>,
+        before_default: bool,
+    ) -> Result<Vec<u8>> {
+        let membership = Membership {
+            mismatches: tx.mismatched_indexes(self.database, self.collection)?,
+            attempted,
+            before_default,
+        };
+        self.render(b"planner returned error", &membership)
+    }
+
     pub(crate) fn with_message(self, message: &[u8]) -> Result<Vec<u8>> {
+        self.render(message, &Membership::default())
+    }
+
+    fn render(self, message: &[u8], membership: &Membership) -> Result<Vec<u8>> {
         let mut output = format!(
             "error processing query: ns={}.{}",
             self.database, self.collection
@@ -63,7 +99,8 @@ impl<'a> PlanContext<'a> {
             output.extend_from_slice(format!(" skip={}", self.skip).as_bytes());
         }
         output.extend_from_slice(b"Tree: ");
-        self.query.diagnostic_tree(&mut output)?;
+        let root = self.query.root.clone().normalize();
+        expression(&root, Some(membership))?.write(&mut output, 0);
         output.extend_from_slice(b"Sort: ");
         if let Some(sort) = self.sort {
             bson_text::document(&mut output, sort)?;
@@ -88,11 +125,38 @@ impl<'a> PlanContext<'a> {
     }
 }
 
-impl Query {
-    pub fn diagnostic_tree(&self, output: &mut Vec<u8>) -> Result<()> {
-        let root = self.root.clone().normalize();
-        expression(&root)?.write(output, 0);
-        Ok(())
+/// A mismatched index forces the planner to examine sorted membership
+/// bounds before a bad hint is rejected. Other paths retain the input list.
+/// Partial filter equivalence always uses the canonical representation.
+#[derive(Default)]
+struct Membership {
+    mismatches: Vec<Document>,
+    attempted: Box<[bson::FieldName]>,
+    before_default: bool,
+}
+
+impl Membership {
+    fn ordered(&self, path: &[u8], value: &Condition) -> Result<bool> {
+        let field = bson::FieldName::from(path);
+        if self.attempted.binary_search(&field).is_ok() {
+            return Ok(true);
+        }
+        for index in &self.mismatches {
+            if index
+                .get_document("key")
+                .is_ok_and(|key| key.contains_key(&field))
+            {
+                return Ok(true);
+            }
+            if let Some(pattern) = crate::wildcard::Pattern::new(index)? {
+                if pattern.includes(&field.split('.').collect::<Vec<_>>())
+                    && super::wildcard::admissible(value, false)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -233,7 +297,7 @@ impl Node {
     }
 }
 
-fn expression(value: &Expression) -> Result<Node> {
+fn expression(value: &Expression, membership: Option<&Membership>) -> Result<Node> {
     Ok(match value {
         Expression::Or(children) => {
             let mut groups: BTreeMap<_, Vec<Condition>> = BTreeMap::new();
@@ -248,13 +312,13 @@ fn expression(value: &Expression) -> Result<Node> {
                         continue;
                     }
                 }
-                nodes.push(expression(child)?);
+                nodes.push(expression(child, membership)?);
             }
             for (path, mut predicates) in groups {
                 nodes.push(if predicates.len() == 1 {
-                    condition(&path, &predicates.pop().unwrap())?
+                    condition(&path, &predicates.pop().unwrap(), membership)?
                 } else {
-                    condition(&path, &Condition::In(predicates))?
+                    condition(&path, &Condition::In(predicates), membership)?
                 });
             }
             Node::logical(1, nodes)
@@ -267,10 +331,13 @@ fn expression(value: &Expression) -> Result<Node> {
             };
             Node::logical(
                 kind,
-                children.iter().map(expression).collect::<Result<_>>()?,
+                children
+                    .iter()
+                    .map(|child| expression(child, membership))
+                    .collect::<Result<_>>()?,
             )
         }
-        Expression::Field(path, value) => condition(path.join_names("."), value)?,
+        Expression::Field(path, value) => condition(path.join_names("."), value, membership)?,
         Expression::Always(true) => Node::logical(0, Vec::new()),
         Expression::Always(false) => never(),
         Expression::Text(request) => Node::leaf(43, None, request.diagnostic(), None),
@@ -299,7 +366,11 @@ fn never() -> Node {
     Node::leaf(41, None, b"$alwaysFalse: 1".to_vec(), Some(vec![41]))
 }
 
-fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
+fn condition(
+    path: impl AsRef<[u8]>,
+    value: &Condition,
+    membership: Option<&Membership>,
+) -> Result<Node> {
     let path = path.as_ref();
     let mut text = Vec::new();
     match value {
@@ -308,11 +379,13 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
                 0,
                 children
                     .iter()
-                    .map(|child| condition(path, child))
+                    .map(|child| condition(path, child, membership))
                     .collect::<Result<_>>()?,
             ))
         }
-        Condition::Not(child) => return Ok(Node::logical(21, vec![condition(path, child)?])),
+        Condition::Not(child) => {
+            return Ok(Node::logical(21, vec![condition(path, child, membership)?]))
+        }
         Condition::Never => return Ok(never()),
         Condition::Compare(operator, value) => {
             text.extend_from_slice(match operator {
@@ -329,9 +402,12 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
                 return Ok(never());
             }
             if children.len() == 1 {
-                return condition(path, &children[0]);
+                return condition(path, &children[0], membership);
             }
             if let Condition::Compare(Comparison::Eq, first) = &children[0] {
+                let _binary = membership
+                    .is_some_and(|m| m.before_default)
+                    .then(|| crate::collation::Collation::default().enter());
                 let mut single = true;
                 for child in &children[1..] {
                     single &= match child {
@@ -345,7 +421,7 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
                     }
                 }
                 if single {
-                    return condition(path, &children[0]);
+                    return condition(path, &children[0], membership);
                 }
             }
             text.extend_from_slice(b"$in [");
@@ -355,10 +431,19 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
             {
                 text.push(b' ');
             }
+            let sorted = match membership {
+                Some(context) => context.ordered(path, value)?,
+                None => true,
+            };
             let mut values = BTreeMap::new();
             for child in children {
                 if let Condition::Compare(_, value) = child {
-                    values.entry(crate::collation::key(value)?).or_insert(value);
+                    if sorted {
+                        values.entry(crate::collation::key(value)?).or_insert(value);
+                    } else {
+                        text.push(b' ');
+                        bson_text::value(&mut text, value)?;
+                    }
                 }
             }
             for value in values.into_values() {
@@ -395,12 +480,13 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
         Condition::Size(size) => text.extend_from_slice(format!("$size : {size}").as_bytes()),
         Condition::ElemObject(child) => {
             let mut node = Node::leaf(5, Some(path.into()), b"$elemMatch (obj)".to_vec(), None);
-            node.children.push(expression(&child.clone().normalize())?);
+            node.children
+                .push(expression(&child.clone().normalize(), membership)?);
             return Ok(node);
         }
         Condition::ElemValue(child) => {
             let mut node = Node::leaf(6, Some(path.into()), b"$elemMatch (value)".to_vec(), None);
-            let child = condition("", child)?;
+            let child = condition("", child, membership)?;
             node.children = if child.kind == 0 {
                 child.children
             } else {

@@ -21,6 +21,7 @@ impl Context {
                 "size",
                 "max",
                 "autoIndexId",
+                "idIndex",
                 "collation",
                 "viewOn",
                 "pipeline",
@@ -37,9 +38,14 @@ impl Context {
         crate::session_cache::check_interrupt()?;
         let options = crate::view::Options::parse(command, "create")?;
         let mut validation = crate::collection_validation_options::Options::default();
+        let mut id_index = None;
         let strict = command.get_bool("apiStrict").unwrap_or(false);
         for (field, value) in command {
-            if !validation.capped.field(field, value, "create", strict)? {
+            if field == "idIndex" && !matches!(value, Bson::Null | Bson::Undefined) {
+                id_index = Some(value.as_document().ok_or_else(|| {
+                    crate::ddl_request::wrong_type("create.idIndex", value, "object")
+                })?);
+            } else if !validation.capped.field(field, value, "create", strict)? {
                 validation.field(field, value, "create")?;
             }
         }
@@ -52,6 +58,17 @@ impl Context {
             .expression_context()
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+        if options.source.is_none() {
+            validation.capped.validate()?;
+        }
+        if let Some(spec) = id_index {
+            validation.identifier_version = Some(crate::index_spec::identifier::create(
+                spec,
+                options.source.is_some(),
+                validation.capped.auto_index.is_some(),
+                validation.collation.as_ref(),
+            )?);
+        }
         if let Some(source) = options.source {
             if uuid.is_some() {
                 return Err(Error::unsupported(
@@ -62,6 +79,7 @@ impl Context {
                 name: collection.into(),
                 source,
                 pipeline: options.pipeline.unwrap_or_default(),
+                collation: validation.collation,
             };
             // Catalog creation commits before definition validation on MongoDB.
             self.engine.store.transaction(&mut self.worker, |tx| {
@@ -69,11 +87,14 @@ impl Context {
             })?;
             definition.validate_source()?;
             definition.validate_pipeline(database, &context)?;
-            self.engine
-                .store
-                .transaction(&mut self.worker, |tx| tx.create_view(database, &definition))?;
+            self.engine.store.transaction(&mut self.worker, |tx| {
+                tx.create_view(
+                    database,
+                    &definition,
+                    command.get_document("collation").ok(),
+                )
+            })?;
         } else {
-            validation.capped.validate()?;
             if validation.capped.auto_index == Some(false) {
                 if database == "local" {
                     return Err(Error::unsupported(
@@ -84,7 +105,7 @@ impl Context {
             }
             self.engine.store.transaction(&mut self.worker, |tx| {
                 if let Some(view) = tx.view_definition(database, collection)? {
-                    return view.equivalent(database, "", &[]);
+                    return view.equivalent(database, None, None);
                 }
                 if let Some(uuid) = uuid {
                     tx.restore_collection(database, collection, uuid, &validation, &context)

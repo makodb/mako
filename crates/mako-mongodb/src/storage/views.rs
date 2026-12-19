@@ -50,10 +50,15 @@ impl DocumentTransaction<'_> {
         Ok(result)
     }
 
-    pub(crate) fn create_view(&mut self, database: &str, definition: &Definition) -> Result<()> {
+    pub(crate) fn create_view(
+        &mut self,
+        database: &str,
+        definition: &Definition,
+        requested: Option<&Document>,
+    ) -> Result<()> {
         crate::authorization::pipeline::check_view(database, definition)?;
         if let Some(existing) = self.view_definition(database, &definition.name)? {
-            return existing.equivalent(database, &definition.source, &definition.pipeline);
+            return existing.equivalent(database, Some(definition), requested);
         }
         if let Some(existing) = self.lookup_collection(database, &definition.name)? {
             return existing.creation_conflict(database, &definition.name);
@@ -61,6 +66,9 @@ impl DocumentTransaction<'_> {
         let mut views = self.view_definitions(database)?;
         views.insert(definition.name.clone(), definition.clone());
         crate::view::validate_graph(database, &definition.name, &views)?;
+        if definition.collation.is_some() {
+            self.has_collations.store(true, AtomicOrdering::Release);
+        }
         self.insert(database, "system.views", &definition.document(database))?;
         Ok(())
     }
@@ -90,6 +98,34 @@ impl DocumentTransaction<'_> {
         )
     }
 
+    /// An expanded view compares values using the view locale, but its
+    /// bounds and index-key metadata must refer to the physical collection.
+    pub(crate) fn source_ordering(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<crate::collation::Collation> {
+        Ok(crate::collation::current()
+            .with_identifier(self.namespace_ordering(database, collection)?))
+    }
+
+    /// Check view conflicts before a pipeline can yield a row, including
+    /// pipelines whose outer input is empty or ends before a union starts.
+    pub(crate) fn check_view_references(
+        &mut self,
+        database: &str,
+        pipeline: &[Bson],
+    ) -> Result<()> {
+        if self.has_collations.load(AtomicOrdering::Acquire) || !crate::collation::simple() {
+            for name in Definition::pipeline_references(pipeline) {
+                if let Some(view) = self.view_definition(database, &name)? {
+                    view.check_ordering(Some(database))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolve_view(
         &mut self,
         database: &str,
@@ -98,6 +134,7 @@ impl DocumentTransaction<'_> {
         let mut collection = collection.to_owned();
         let mut definitions = Vec::new();
         while let Some(view) = self.view_definition(database, &collection)? {
+            view.check_ordering(None)?;
             if definitions.len() == 19 {
                 return Err(Error::new(
                     165,
@@ -200,7 +237,9 @@ mod tests {
                             name: "v".into(),
                             source: "base".into(),
                             pipeline: vec![doc! {"$match":{"value":7}}.into()],
+                            collation: None,
                         },
+                        None,
                     )?;
                     Ok(())
                 })
@@ -217,6 +256,7 @@ mod tests {
                             name: "v".into(),
                             source: "v".into(),
                             pipeline: Vec::new(),
+                            collation: None,
                         },
                     )
                 })
@@ -243,6 +283,7 @@ mod tests {
             name: "v".into(),
             source: "base".into(),
             pipeline: vec![doc! {"$project":{"x":{"$divide":[1,0]}}}.into()],
+            collation: None,
         };
         let context = crate::expression::Context::default();
         definition.validate_pipeline("test", &context).unwrap();

@@ -503,7 +503,7 @@ and exact syntax and stack diagnostics remain open.
   `reIndex`. Partial membership, duplicate keys, wildcard path bounds,
   raw index metadata, and first and later catalog batches have reference
   coverage. A worker retains at most 16 recent ICU handles for reuse.
-  View defaults, remaining planner choices, mixed locale diagnostics,
+  Remaining planner choices, mixed locale diagnostics,
   large secondary keys and concurrency need further testing.
 - A collection's default collation applies to its identifier tree, new
   secondary indexes and read and write operations. An explicit simple
@@ -511,6 +511,19 @@ and exact syntax and stack diagnostics remain open.
   bytes through `returnKey` while a direct point lookup returns the original
   identifier. Tests cover ordered BSON, uniqueness, rebuilds, capped copies
   and durable reopen with matching key prefixes longer than 8 KiB.
+- `create.idIndex` accepts the canonical identifier key, validates index
+  options and normalizes the index name to `_id_`. Binary collections can
+  request version 1. An interrupted rebuild leaves that version intact.
+  A successful rebuild or capped copy produces version 2.
+- Views default to binary comparison, independently of the physical
+  collection. Creating or modifying a view checks the collations of both
+  dependencies and dependents. `find`, `count`, `distinct` and `aggregate`
+  enforce the view's ordering. Joins and union branches keep the outer
+  locale while checking the foreign index's physical key encoding. A
+  foreign view's stages run before the equality predicate in `$lookup`.
+  These checks include nested views and empty inputs from `$documents`.
+  Changes during a running cursor and more complex nested plans need
+  further validation.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
   checksum validation and checksummed replies, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with

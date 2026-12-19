@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d, 2dsphere and wildcard keys share durable builds and transactional maintenance. Tests cover partial and sparse membership, TTL and uniqueness changes, hints, compound ranges, multikey history, wildcard projections and selected automatic plans. Nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Command variables, JavaScript functions, accumulators and mapReduce, query validators, JSON Schema parser precedence, capped storage, resizing, clone, conversion and tailable reads have differential tests. Time series remains open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage and tailable reads. View defaults, nested dependencies and mixed-locale joins have standalone coverage. Time series remains open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
@@ -2364,6 +2364,53 @@ strict Clippy, 51,900 comparisons across 51 suites, four PyMongo and Node
 smoke scenarios with durable restart, and 625 security and scripting
 checks. Native binary SHA-256 was
 `938a5be606ea3e78923a0ecd8c11100ff943b7fe236e6026385df40aaeb8227a`.
+
+## Collection identifiers, view defaults and planner diagnostics
+
+The [create command](https://www.mongodb.com/docs/v8.0/reference/command/create/) accepts an explicit
+`idIndex`. The catalog retains version 1 for binary keys, including
+after an interrupted rebuild. An absent version in stored metadata
+means version 2. Tests check the key, index name, version, option and
+collation rules, ordered catalog replies and successful reindexing.
+
+[Views](https://www.mongodb.com/docs/v8.0/core/views/create-view/) default to binary comparison
+independently of their source. Creating or modifying a view checks its
+dependencies in both directions. View expansion keeps the operation's
+comparison rules and checks the physical key ordering separately.
+The reference cases cover conflicting overrides, cursor continuation,
+nested sources, `$lookup`, `$graphLookup`, `$facet` and
+[`$unionWith`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unionWith/), including empty inputs.
+A durable restart also checks the view definition and its dependencies.
+
+A rejected index hint can expose whether the planner already sorted
+membership bounds. Diagnostic rendering preserves the supplied order
+and repeated entries until that happens. Direct counts can fold a
+singleton before binding the collection's default. Tests check both
+spellings of a membership predicate, negations, hidden and compound
+indexes, wildcard projections and missing hints. The original view
+suite found 48 differing replies. Subsequent replay exposed eight
+more for rejected wildcard scans. The error now records the paths
+examined by that scan. This work leaves partial filter equivalence
+independent of failed-plan diagnostics.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| identifier_options | 767 | `35b096ef7d96f30c333c46a689ce17ae7d237bca327ae137315305ad42993ee4` |
+| collation_views | 296 | `ba09c8f8550bdc70ba52c9d2bf7094a05a2cfa4e5c9cdb9d03c4932d4ea254ce` |
+| collation_view_reads | 3,780 | `319e45b137402c10bbe90fc707a8fb6f0c7e50f16200603fa323c4543f64d75a` |
+| collation_joins | 1,512 | `b16a949963ab4900e34220d33a09701a7659a60788024408ed3467e18cb8d4f5` |
+| membership_hints | 2,588 | `d4acb825736136ec83ef8f576e99b1e51a5e4c4e8dc6930de8d42e735f822e06` |
+
+Open checks include view changes between batches, more deeply nested
+foreign plans, index eligibility for nested element matches, cache
+filters, malformed catalog entries and distributed behavior.
+
+The staged tree `39f846d8d79154405cd60292ec600fd9308d6b3a` passed formatting,
+strict Clippy, 742 native tests and 74,391 live comparisons across 75
+suites against MongoDB 8.0.38. PyMongo and Node each passed ordinary
+and strict restart scenarios. The same binary passed 625 authorization,
+login, scripting and TLS checks including X.509 and certificate rotation.
+Its SHA-256 was `245283862db7d033f0453000b9d69e818bc33d3671679b0b711018ea32c96126`.
 
 ## References
 

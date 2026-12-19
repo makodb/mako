@@ -83,6 +83,22 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal((await places.deleteOne({_id: 'CAFE2'})).deletedCount, 1);
             const definitions = await places.listIndexes({batchSize: 1}).toArray();
             assert.deepEqual(definitions.map(i => i.collation?.locale), ['en', 'en', undefined]);
+            const bilingual = await db.createCollection('bilingual', {
+                viewOn: 'names', pipeline: [{$match: {name: 'a2'}}], collation: english,
+            });
+            assert.deepEqual(await bilingual.find({}).toArray(), [{_id: 1, name: 'Á02'}]);
+            await assert.rejects(bilingual.find({}).collation({locale: 'simple'}).toArray(), {code: 167});
+            const child = await db.createCollection('child', {viewOn: 'bilingual', collation: english});
+            assert.equal(await child.countDocuments({name: 'A002'}), 1);
+            await assert.rejects(db.createCollection('conflict', {viewOn: 'bilingual'}), {code: 167});
+            const joined = await names.aggregate([{$lookup: {
+                from: 'child', localField: 'name', foreignField: 'name', as: 'hits',
+            }}, {$sort: {_id: 1}}], {collation: english, batchSize: 1}).toArray();
+            assert.deepEqual(joined.map(row => row.hits.length), [1, 0]);
+            const legacy = await db.createCollection('legacy', {idIndex: {
+                key: {_id: 1}, name: 'custom', v: 1,
+            }});
+            assert.deepEqual(await legacy.listIndexes().toArray(), [{v: 1, key: {_id: 1}, name: '_id_'}]);
             await assert.rejects(rows.find({}).collation({locale: 1}).toArray(), {code: 14});
             await assert.rejects(rows.aggregate([], {collation: {locale: 'simple', strength: 6}}).toArray(), {code: 2});
         } finally {

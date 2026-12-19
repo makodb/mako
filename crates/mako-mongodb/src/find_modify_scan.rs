@@ -124,7 +124,7 @@ impl Prepared<'_> {
             self.request.strict,
             self.request.collation,
         )
-        .map_err(|error| self.plan_error(error))?;
+        .map_err(|error| self.plan_error(tx, error))?;
         if let Some(bound) = cursor.text_query() {
             // Rechecks after a concurrent change and positional updates need
             // the language, fields and weights of the selected text index.
@@ -317,7 +317,7 @@ impl Prepared<'_> {
             };
             let (index, mut scan) = tx
                 .text_index(database, collection, &mut self.query, &policy, options)
-                .map_err(|error| self.plan_error(error).before_execution())?;
+                .map_err(|error| self.plan_error(tx, error).before_execution())?;
             self.selection_indexes.push(index.id);
             self.selection_indexes.extend(scan.secondary_ids());
             self.query.prepare_expression_constants(true);
@@ -357,7 +357,7 @@ impl Prepared<'_> {
                     self.request.strict,
                     &policy,
                 )
-                .map_err(|error| self.plan_error(error))?
+                .map_err(|error| self.plan_error(tx, error))?
                 .expect("existing collection");
             self.selection_indexes.push(index.id);
             tx.index_access(database, index.id);
@@ -390,7 +390,7 @@ impl Prepared<'_> {
                     self.request.strict,
                     &self.query,
                 )
-                .map_err(|error| self.plan_error(error))?
+                .map_err(|error| self.plan_error(tx, error))?
             {
                 indexes.push(index);
             }
@@ -434,7 +434,7 @@ impl Prepared<'_> {
             self.select_secondary(tx, &indexes, &identity, &mut sorter, &mut selected)?;
         } else {
             hint.validate_collection(true)
-                .map_err(|error| self.plan_error(error))?;
+                .map_err(|error| self.plan_error(tx, error))?;
             let bounds = if policy.identifier() && natural.is_none() {
                 self.query.identifier_bounds()?
             } else {

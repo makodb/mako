@@ -41,7 +41,10 @@ impl Foreign {
                 *position += usize::from(value.is_some());
                 Ok(value)
             }
-            Self::Pipeline(execution) => execution.next(lookup, tx),
+            Self::Pipeline(execution) => {
+                let _physical = lookup.ordering.as_ref().map(|value| value.enter());
+                execution.next(lookup, tx)
+            }
         }
     }
 }
@@ -129,6 +132,10 @@ impl Lookup {
         streaming: bool,
     ) -> Result<Foreign> {
         crate::session_cache::check_interrupt()?;
+        if self.ordering.is_none() && self.documents.is_none() {
+            self.prepare(tx, database)?;
+        }
+        let _physical = self.ordering.as_ref().map(|value| value.enter());
         // A basic join resolves a missing foreign source at cursor creation,
         // including an empty initial batch. Later creates cannot supply rows.
         if self.foreign_plan.as_ref().is_some_and(plan::Plan::missing) {
@@ -185,7 +192,9 @@ impl Lookup {
                 let matches = plan.execute(tx, database, &self.collection, &query)?;
                 return Ok(Foreign::rows(Value::array(matches)));
             }
-            stages.insert(0, Bson::Document(doc! {"$match":query}));
+            // The join predicate sees the projected view, before the user
+            // supplied lookup pipeline executes.
+            stages.insert(self.view_stages, Bson::Document(doc! {"$match":query}));
         }
         let replaying = self.prefix_cache
             && self

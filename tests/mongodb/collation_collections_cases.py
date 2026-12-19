@@ -1,7 +1,5 @@
 """Collection default resolution, locale syntax and index inheritance."""
-from bson import Binary
-
-from aggregation_replay import capture_commands, capture_pipeline, compare_pipeline
+from aggregation_replay import capture_commands, capture_pipeline, compare_pipeline, normalize_collection_uuids
 from collation_indexes_cases import LOCALES, SIMPLE, WEAK, index
 from collation_options_cases import cases as read_options
 
@@ -50,14 +48,7 @@ def capture(address, client):
     try:
         records = capture_commands(address, client, DB, commands())
         results = capture_pipeline(address, client, DB, [], listings())
-        for row in results:
-            if "listCollections" in row["command"]:
-                row["normalizeCollectionUUID"] = True
-                for entry in row["expected"]["rows"]:
-                    uuid = entry["info"]["uuid"]
-                    assert isinstance(uuid, Binary) and uuid.subtype == 4 and len(uuid) == 16
-                    entry["info"]["uuid"] = Binary(bytes(16), 4)
-        return records + results
+        return records + normalize_collection_uuids(results)
     finally:
         with client(address) as conn:
             conn.drop_database(DB)

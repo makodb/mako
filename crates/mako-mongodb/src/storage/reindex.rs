@@ -79,6 +79,7 @@ impl DocumentTransaction<'_> {
             ));
         }
         replacement.identifier = ObjectId::new().bytes();
+        replacement.identifier_version = 2;
         self.queue_cleanup(&replacement.identifier)?;
         Tree::new(&mut self.inner, self.table, replacement.identifier, false).initialize(true)?;
         for index in &mut replacement.indexes {
@@ -281,14 +282,28 @@ mod tests {
         for publish in [false, true] {
             let abandoned = {
                 let store = Store::open(directory.path()).unwrap();
+                if !publish {
+                    let engine = crate::document::Engine::new(Arc::clone(&store));
+                    let mut context = crate::document::Context::new(engine).unwrap();
+                    let reply = context.execute(
+                        &doc! {
+                            "create":"rows", "idIndex":{"key":{"_id":1}, "name":"id", "v":1},
+                            "$db":"rebuild"
+                        },
+                        1,
+                    );
+                    assert_eq!(reply.get_f64("ok"), Ok(1.0), "{reply:?}");
+                }
                 let mut worker = store.attach_worker().unwrap();
                 if !publish {
                     seed(&store, &mut worker);
                 }
                 let old = metadata(&store, &mut worker);
+                assert_eq!(old.identifier_version, 1);
                 let partial = store
                     .transaction(&mut worker, |tx| tx.start_rebuild("rebuild", "rows"))
                     .unwrap();
+                assert_eq!(partial.identifier_version, 2);
                 let mut after = None;
                 loop {
                     after = store
@@ -317,8 +332,16 @@ mod tests {
             let mut worker = store.attach_worker().unwrap();
             reclaim(&store, &mut worker);
             empty_trees(&store, &mut worker, &abandoned);
+            assert_eq!(metadata(&store, &mut worker).identifier_version, 1);
             healthy(&store, &mut worker);
         }
+        let store = Store::open(directory.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .rebuild_indexes(&mut worker, "rebuild", "rows")
+            .unwrap();
+        assert_eq!(metadata(&store, &mut worker).identifier_version, 2);
+        healthy(&store, &mut worker);
     }
 
     #[test]

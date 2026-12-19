@@ -257,12 +257,12 @@ impl Source {
         self.index = tx
             .proximity_index(db, collection, &query, policy.hint(hint), strict, &policy)
             .map_err(|e| {
-                e.with_plan_context(|| {
+                e.with_plan_context(|attempted| {
                     PlanContext {
                         collation: Some(&crate::collation::description()),
                         ..PlanContext::new(db, collection, &query)
                     }
-                    .format()
+                    .format_indexed(tx, attempted)
                 })
             })?;
         self.filter = query;

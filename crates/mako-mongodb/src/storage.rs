@@ -676,7 +676,11 @@ impl DocumentTransaction<'_> {
         match self.lookup_collection(database, collection) {
             Ok(Some(metadata)) => metadata.ordering(),
             Ok(None) => Ok(Default::default()),
-            Err(error) if error.code == 166 => Ok(Default::default()),
+            Err(error) if error.code == 166 => self
+                .view_definition(database, collection)?
+                .map(|view| view.ordering())
+                .transpose()
+                .map(Option::unwrap_or_default),
             Err(error) => Err(error),
         }
     }

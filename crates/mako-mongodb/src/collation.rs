@@ -147,15 +147,9 @@ pub(crate) fn key(value: &Bson) -> Result<Vec<u8>> {
 }
 
 impl Collation {
-    pub(crate) fn validate_view(&self) -> Result<()> {
-        if self.spec().is_some() {
-            return Err(Error::new(
-                167,
-                "OptionNotSupportedOnView",
-                "Cannot override a view's default collation",
-            ));
-        }
-        Ok(())
+    pub(crate) fn with_identifier(mut self, physical: Self) -> Self {
+        self.identifier = physical.locale;
+        self
     }
 
     pub(crate) fn enter(&self) -> Scope {
@@ -321,6 +315,13 @@ fn invalid_option(field: &str, value: &str) -> Error {
 /// defaults already specified. In contrast, a query may inherit those
 /// options from the requested locale.
 pub(crate) fn creation_spec(document: &Document, path: &str) -> Result<Option<Document>> {
+    let normalized = creation_options(document, path)?;
+    Ok(Collation::parse(&normalized)?.spec().cloned())
+}
+
+/// The create command reports typed request defaults in conflicts, before
+/// the server adds its ICU version and any locale-specific options.
+pub(crate) fn creation_options(document: &Document, path: &str) -> Result<Document> {
     let (locale, version, options) = parse_idl(document, path)?;
     let mut normalized = bson::doc! {
         "locale":locale,
@@ -342,7 +343,7 @@ pub(crate) fn creation_spec(document: &Document, path: &str) -> Result<Option<Do
     if let Some(version) = version {
         normalized.insert("version", version);
     }
-    Ok(Collation::parse(&normalized)?.spec().cloned())
+    Ok(normalized)
 }
 
 pub(crate) fn binary(document: &Document) -> Result<()> {

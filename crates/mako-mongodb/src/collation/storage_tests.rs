@@ -13,6 +13,59 @@ fn command(ctx: &mut Context, mut request: Document) -> Document {
 }
 
 #[test]
+fn collated_view_keeps_its_own_order_and_dependencies_after_reopen() {
+    let path = tempfile::tempdir().unwrap();
+    let open = || Context::new(Engine::new(Store::open(path.path()).unwrap())).unwrap();
+    let en = doc! {"locale":"en","strength":1};
+    {
+        let mut ctx = open();
+        command(
+            &mut ctx,
+            doc! {"insert":"base","documents":[
+                {"_id":"A","word":"é"}, {"_id":"a","word":"E"}, {"_id":"z","word":"other"}
+            ]},
+        );
+        command(
+            &mut ctx,
+            doc! {"create":"selected","viewOn":"base","collation":&en,
+            "pipeline":[{"$match":{"word":"e"}}]},
+        );
+        command(
+            &mut ctx,
+            doc! {"create":"child","viewOn":"selected","collation":&en},
+        );
+        command(&mut ctx, doc! {"create":"binary","viewOn":"base"});
+    }
+    {
+        let mut ctx = open();
+        let count = ctx.execute(
+            &doc! {"count":"child","query":{"_id":"a"},"$db":"locale"},
+            1,
+        );
+        assert_eq!(count.get_i32("ok"), Ok(1));
+        assert_eq!(count.get_i32("n"), Ok(2));
+        let conflict = ctx.execute(
+            &doc! {"collMod":"selected","viewOn":"binary","$db":"locale"},
+            1,
+        );
+        assert_eq!(conflict.get_i32("code"), Ok(167));
+        let bad = ctx.execute(
+            &doc! {"find":"selected","collation":{"locale":"simple"},"$db":"locale"},
+            1,
+        );
+        assert_eq!(bad.get_i32("code"), Ok(167));
+    }
+    let mut ctx = open();
+    let found = command(
+        &mut ctx,
+        doc! {"find":"child","filter":{"_id":"a"},"hint":"_id_"},
+    );
+    assert_eq!(found["cursor"]["firstBatch"].as_array().unwrap().len(), 2);
+    let binary = command(&mut ctx, doc! {"count":"base","query":{"_id":"a"}});
+    assert_eq!(binary.get_i32("n"), Ok(1));
+}
+
+#[test]
 fn collated_partial_index_preserves_membership_and_unique_keys_after_reopen() {
     let path = tempfile::tempdir().unwrap();
     let open = || Context::new(Engine::new(Store::open(path.path()).unwrap())).unwrap();

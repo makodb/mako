@@ -13,6 +13,7 @@ pub(crate) struct Collection {
     // Legacy catalogs kept the _id tree under the record namespace. A
     // rebuild publishes a new tree without moving or rewriting records.
     pub identifier: [u8; 12],
+    pub identifier_version: i32,
     pub generation: [u8; 12],
     pub database_epoch: [u8; 12],
     pub uuid: Uuid,
@@ -252,6 +253,7 @@ impl Collection {
             id,
             sequence_keys: true,
             identifier: id,
+            identifier_version: 2,
             generation: ObjectId::new().bytes(),
             database_epoch: [0; 12],
             uuid: Uuid::new(),
@@ -272,6 +274,7 @@ impl Collection {
                 id,
                 sequence_keys: false,
                 identifier: id,
+                identifier_version: 2,
                 generation: id,
                 database_epoch: [0; 12],
                 uuid: Uuid::from_bytes(uuid),
@@ -361,8 +364,16 @@ impl Collection {
             }
             Document::new()
         };
+        // Only an explicit create.idIndex can select v1. It cannot carry
+        // a collation and older collection formats always used v2 here.
+        let identifier_version = match document.get("identifierVersion") {
+            None => 2,
+            Some(Bson::Int32(1)) if version == 5 && !options.contains_key("collation") => 1,
+            _ => return Err(invalid()),
+        };
         Ok(Self {
             options,
+            identifier_version,
             sequence_keys: version == 5,
             id,
             identifier,
@@ -390,6 +401,9 @@ impl Collection {
         "databaseEpoch": ObjectId::from_bytes(self.database_epoch) };
         if version >= 4 {
             value.insert("identifier", ObjectId::from_bytes(self.identifier));
+        }
+        if self.identifier_version != 2 {
+            value.insert("identifierVersion", self.identifier_version);
         }
         if version >= 3 {
             value.insert("options", self.options.clone());
@@ -450,6 +464,7 @@ impl Collection {
 
     pub(crate) fn identifier_spec(&self) -> Document {
         let mut spec = Self::identifier_index_spec();
+        spec.insert("v", self.identifier_version);
         if let Some(locale) = self.collation() {
             spec.insert("collation", locale);
         }

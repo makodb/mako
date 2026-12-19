@@ -90,6 +90,11 @@ const COLLATION_COLLECTIONS: &str = "collation_collections.hex";
 const COLLATION_DEFAULTS: &str = "collation_defaults.hex";
 const COLLATION_IDENTIFIERS: &str = "collation_identifiers.hex";
 const INSERT_RESERVATIONS: &str = "insert_reservations.hex";
+const IDENTIFIER_OPTIONS: &str = "identifier_options.hex";
+const COLLATION_VIEWS: &str = "collation_views.hex";
+const COLLATION_VIEW_READS: &str = "collation_view_reads.hex";
+const COLLATION_JOINS: &str = "collation_joins.hex";
+const MEMBERSHIP_HINTS: &str = "membership_hints.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -658,6 +663,87 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn membership_hints_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), MEMBERSHIP_HINTS, 2588));
+}
+
+#[test]
+fn membership_hints_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            MEMBERSHIP_HINTS,
+            2588,
+        );
+    });
+}
+
+#[test]
+fn collation_joins_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_JOINS, 1512));
+}
+
+#[test]
+fn collation_joins_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_JOINS,
+            1512,
+        );
+    });
+}
+
+#[test]
+fn collation_view_reads_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_VIEW_READS, 3780));
+}
+
+#[test]
+fn collation_view_reads_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_VIEW_READS,
+            3780,
+        );
+    });
+}
+
+#[test]
+fn collation_views_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_VIEWS, 296));
+}
+
+#[test]
+fn collation_views_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), COLLATION_VIEWS, 296);
+    });
+}
+
+#[test]
+fn identifier_options_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), IDENTIFIER_OPTIONS, 767));
+}
+
+#[test]
+fn identifier_options_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            IDENTIFIER_OPTIONS,
+            767,
+        );
     });
 }
 

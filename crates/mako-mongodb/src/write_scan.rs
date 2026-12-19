@@ -92,12 +92,12 @@ impl Cursor {
                     .text_index(database, collection, &mut query, &policy, options)
                     .map_err(|error| {
                         error
-                            .with_plan_context(|| {
+                            .with_plan_context(|attempted| {
                                 crate::query::PlanContext {
                                     collation: collation.filter(|spec| !spec.is_empty()),
                                     ..crate::query::PlanContext::new(database, collection, &query)
                                 }
-                                .format()
+                                .format_indexed(tx, attempted)
                             })
                             .before_execution()
                     })?;

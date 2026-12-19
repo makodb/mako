@@ -12,8 +12,9 @@ impl Request<'_> {
         command: &Document,
         context: &crate::expression::Context,
     ) -> Result<Vec<Bson>> {
-        self.ordering.validate_view()?;
+        let _ordering = self.ordering.enter();
         let (source, mut stages) = tx.resolve_view(database, view)?;
+        let _physical = tx.source_ordering(database, &source)?.enter();
         if let Ok(query) = command.get_document("query") {
             if !query.is_empty() {
                 stages.push(doc! {"$match":query}.into());
@@ -35,7 +36,9 @@ impl Request<'_> {
         pipeline
             .resolve_hint(tx, database, &source, &self.hint, generation.is_some())
             .map_err(|error| {
-                error.with_plan_context(|| pipeline.hint_diagnostic(database, &source))
+                error.with_plan_context(|attempted| {
+                    pipeline.hint_diagnostic(Some(tx), attempted, database, &source)
+                })
             })?;
         let mut values = Values::default();
         loop {

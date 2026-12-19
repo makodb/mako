@@ -1391,7 +1391,8 @@ impl Context {
         let context = aggregation_context.for_query();
         let (values, is_view) = self.engine.store.read_transaction(&mut self.worker, |tx| {
             if let crate::index_catalog::Target::Name(name) = &target {
-                if tx.view_definition(database, name)?.is_some() {
+                if let Some(view) = tx.view_definition(database, name)? {
+                    let _default = view.ordering()?.enter();
                     let request = crate::distinct::Request::parse(command, &context, raw)?;
                     if request.requires_text_index() {
                         tx.text_entry(database, name)?;
@@ -1449,7 +1450,8 @@ impl Context {
         let context = aggregation_context.for_query();
         let (count, is_view) = self.engine.store.read_transaction(&mut self.worker, |tx| {
             if let crate::index_catalog::Target::Name(name) = &target {
-                if tx.view_definition(database, name)?.is_some() {
+                if let Some(view) = tx.view_definition(database, name)? {
+                    let _default = view.ordering()?.enter();
                     let request = crate::count::Request::parse_view(command, &context)?;
                     return request
                         .execute_view(tx, database, name, command, &aggregation_context)
@@ -2430,6 +2432,11 @@ impl Context {
             None
         };
         if let Some((namespace, mut pipeline, input)) = document_source {
+            if !crate::view::Definition::pipeline_references(values).is_empty() {
+                self.engine.store.read_transaction(&mut self.worker, |tx| {
+                    tx.check_view_references(database, values)
+                })?;
+            }
             pipeline.set_api_strict(context.api_strict());
             let mut cursor = Cursor {
                 diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
@@ -2496,12 +2503,12 @@ impl Context {
         };
         let (batch, more) = self
             .aggregate_page(&mut cursor, batch_size, true, |cursor, tx| {
-                if !crate::collation::simple()
-                    && tx.view_definition(database, collection)?.is_some()
-                {
-                    crate::collation::current().validate_view()?;
-                }
                 let (source, mut expanded) = tx.resolve_view(database, collection)?;
+                tx.check_view_references(database, values)?;
+                if source != collection {
+                    cursor.collation = tx.source_ordering(database, &source)?;
+                }
+                let _physical = cursor.collation.enter();
                 let CursorSource::Aggregate {
                     pipeline,
                     collection: physical,
@@ -2521,20 +2528,20 @@ impl Context {
                 *physical = source;
                 let identity = tx.collection_scan_identity(database, physical)?;
                 cursor.generation = identity.map(|(generation, _)| generation);
-                pipeline.resolve_hint(
-                    tx,
-                    database,
-                    physical,
-                    &hint,
-                    cursor.generation.is_some(),
-                )?;
+                pipeline
+                    .resolve_hint(tx, database, physical, &hint, cursor.generation.is_some())
+                    .map_err(|error| {
+                        error.with_plan_context(|attempted| {
+                            pipeline.hint_diagnostic(Some(tx), attempted, database, physical)
+                        })
+                    })?;
                 if let Some(index) = identity.and_then(|(_, id)| pipeline.index_for_stats(id)) {
                     tx.index_access(database, index);
                 }
                 Ok(())
             })
             .map_err(|error| {
-                error.with_plan_context(|| {
+                error.with_plan_context(|attempted| {
                     let CursorSource::Aggregate {
                         pipeline,
                         collection: physical,
@@ -2543,7 +2550,7 @@ impl Context {
                     else {
                         unreachable!()
                     };
-                    pipeline.hint_diagnostic(database, physical)
+                    pipeline.hint_diagnostic(None, attempted, database, physical)
                 })
             })?;
         self.first_batch(cursor, batch, more)
@@ -2792,10 +2799,13 @@ impl Context {
         if !text
             && explain.is_none()
             && self.engine.store.read_transaction(&mut self.worker, |tx| {
-                Ok(tx.view_definition(database, collection)?.is_some())
+                let Some(view) = tx.view_definition(database, collection)? else {
+                    return Ok(false);
+                };
+                view.check_ordering(None)?;
+                Ok(true)
             })?
         {
-            crate::collation::current().validate_view()?;
             return self.find_view(command);
         }
         // These options are parsed for view conversion. Their ordinary find
@@ -3232,7 +3242,7 @@ impl Context {
                     }
                 })()
                 .map_err(|error| {
-                    error.with_plan_context(|| {
+                    error.with_plan_context(|attempted| {
                         crate::query::PlanContext {
                             batch_size: command
                                 .get("batchSize")
@@ -3249,7 +3259,7 @@ impl Context {
                                 cursor.diagnostic_query(),
                             )
                         }
-                        .format()
+                        .format_indexed(tx, attempted)
                     })
                 })?;
                 Ok((cursor, explanation, batch, more))

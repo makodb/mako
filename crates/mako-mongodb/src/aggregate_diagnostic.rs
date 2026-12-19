@@ -9,7 +9,13 @@ use bson::FieldPath;
 use bson::{Bson, Document};
 
 impl Pipeline {
-    pub fn hint_diagnostic(&mut self, database: &str, collection: &str) -> Result<Vec<u8>> {
+    pub fn hint_diagnostic(
+        &mut self,
+        tx: Option<&mut crate::storage::DocumentTransaction<'_>>,
+        attempted: Box<[bson::FieldName]>,
+        database: &str,
+        collection: &str,
+    ) -> Result<Vec<u8>> {
         let empty_query = Query::parse(&Document::new())?;
         let sort = self
             .source_sort
@@ -92,7 +98,7 @@ impl Pipeline {
             _ => &empty_query,
         };
         let collation = crate::collation::description();
-        PlanContext {
+        let context = PlanContext {
             skip,
             limit: end.map(|end| end.saturating_sub(skip)),
             sort: sort.as_ref(),
@@ -102,7 +108,10 @@ impl Pipeline {
                 .or_else(|| projection.as_ref().map(ProjectionSpec::Shared)),
             collation: Some(&collation),
             ..PlanContext::new(database, collection, query)
+        };
+        match tx {
+            Some(tx) => context.format_indexed(tx, attempted),
+            None => context.format(),
         }
-        .format()
     }
 }

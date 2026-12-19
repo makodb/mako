@@ -247,6 +247,7 @@ impl GraphLookup {
             search.enqueue(&start, &[])?;
         }
         let (source, view) = tx.resolve_view(database, &self.collection)?;
+        let _physical = tx.source_ordering(database, &source)?.enter();
         let generation = tx
             .collection_read_identity(database, &source)?
             .map(|id| id.0);

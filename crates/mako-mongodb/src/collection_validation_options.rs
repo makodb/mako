@@ -8,6 +8,7 @@ use bson::{Bson, Document};
 #[derive(Clone, Default)]
 pub(crate) struct Options {
     pub capped: crate::capped::Options,
+    pub identifier_version: Option<i32>,
     pub collation: Option<Document>,
     pub validator: Option<Document>,
     pub level: Option<String>,

@@ -6,6 +6,7 @@ use crate::text_search::catalog as text;
 use crate::wildcard;
 use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
+pub(crate) mod identifier;
 mod ordering;
 
 fn cannot_create(message: impl Into<String>) -> Error {
@@ -84,8 +85,15 @@ pub(crate) fn expiration(value: &Bson) -> Result<i32> {
     Ok(seconds)
 }
 
-fn key_pattern(pattern: &Document) -> Result<()> {
+fn key_pattern(pattern: &Document, identifier: bool) -> Result<()> {
     if pattern.is_empty() || crate::codec::encode(pattern)?.len() > 2048 {
+        if identifier {
+            return Err(cannot_create(if pattern.is_empty() {
+                "Index keys cannot be empty."
+            } else {
+                "Index key pattern too large."
+            }));
+        }
         return Err(cannot_create(
             "index key pattern is empty or exceeds 2048 bytes",
         ));
@@ -125,7 +133,7 @@ fn key_pattern(pattern: &Document) -> Result<()> {
     for (name, direction) in pattern {
         if let Bson::String(plugin) = direction {
             if !matches!(plugin.as_str(), "hashed" | "2d" | "2dsphere" | "text") {
-                if wildcard::field(name) && plugin != "columnstore" {
+                if identifier || wildcard::field(name) && plugin != "columnstore" {
                     return Err(cannot_create(format!("Unknown index plugin '{plugin}'")));
                 }
                 return Err(
@@ -139,7 +147,7 @@ fn key_pattern(pattern: &Document) -> Result<()> {
         }
         if direction.as_str().is_none() {
             if !numeric(direction) {
-                return Err(cannot_create(if plugin.is_some() {
+                return Err(cannot_create(if identifier || plugin.is_some() {
                     format!("Values in v:2 index key pattern cannot be of type {}. Only numbers > 0, numbers < 0, and strings are allowed.", crate::command::bson_type_name(direction))
                 } else {
                     "index direction must be nonzero numeric".to_owned()
@@ -149,7 +157,9 @@ fn key_pattern(pattern: &Document) -> Result<()> {
             // including underflowing Decimal128 values and signed zero.
             let as_double = number_double(direction);
             if as_double.is_nan() || as_double == 0.0 {
-                return Err(cannot_create(if plugin.is_some() && as_double == 0.0 {
+                return Err(cannot_create(if identifier && as_double.is_nan() {
+                    "Values in the index key pattern cannot be NaN."
+                } else if (identifier || plugin.is_some()) && as_double == 0.0 {
                     "Values in the index key pattern cannot be 0."
                 } else {
                     "index direction cannot be zero or NaN"
@@ -408,7 +418,38 @@ fn finish_ttl(input: &Document, mut output: Document, stored: bool) -> Result<Do
     Ok(output)
 }
 
-fn normalize_base(input: &Document) -> Result<Document> {
+fn identifier_fields(input: &Document, version: i32) -> Result<()> {
+    for field in input.keys() {
+        if !field
+            .as_str()
+            .is_some_and(|field| ["key", "name", "v", "ns", "_id", "collation"].contains(&field))
+        {
+            let mut spec = input.clone();
+            if field == "expireAfterSeconds" {
+                spec.insert(
+                    field,
+                    expiration(input.get(field).unwrap()).unwrap_or(i32::MAX),
+                );
+            }
+            if !spec.contains_key("v") {
+                spec.insert("v", version);
+            }
+            let mut message = format!(
+                "The field '{field}' is not valid for an _id index specification. Specification: "
+            )
+            .into_bytes();
+            crate::bson_diagnostic::document(&mut message, &spec)?;
+            return Err(Error::from_bytes(
+                197,
+                "InvalidIndexSpecificationOption",
+                message,
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_fields(input: &Document) -> Result<()> {
     const FIELDS: &[&str] = &[
         "key",
         "name",
@@ -446,12 +487,18 @@ fn normalize_base(input: &Document) -> Result<Document> {
             )
             .into_bytes();
             crate::bson_diagnostic::document(&mut message, input)?;
-            return Err(specification_context(
-                input,
-                Error::from_bytes(197, "InvalidIndexSpecificationOption", message),
+            return Err(Error::from_bytes(
+                197,
+                "InvalidIndexSpecificationOption",
+                message,
             ));
         }
     }
+    Ok(())
+}
+
+fn normalize_base(input: &Document) -> Result<Document> {
+    validate_fields(input).map_err(|error| specification_context(input, error))?;
     let mut pattern = None;
     let mut name = None;
     let mut version = 2;
@@ -462,7 +509,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
                 let value = value
                     .as_document()
                     .ok_or_else(|| wrong_type(field, "an object"))?;
-                key_pattern(value)?;
+                key_pattern(value, false)?;
                 pattern = Some(value);
                 options.insert(field, value.clone());
             }
@@ -623,33 +670,8 @@ fn normalize_base(input: &Document) -> Result<Document> {
         && !geo::geographic(input)
         && !text::is_text(input)
     {
-        for field in input.keys() {
-            if !field.as_str().is_some_and(|field| {
-                ["key", "name", "v", "ns", "_id", "collation"].contains(&field)
-            }) {
-                let mut spec = input.clone();
-                if field == "expireAfterSeconds" {
-                    spec.insert(
-                        field,
-                        expiration(input.get(field).unwrap()).unwrap_or(i32::MAX),
-                    );
-                }
-                if !spec.contains_key("v") {
-                    spec.insert("v", version);
-                }
-                let mut message = format!("The field '{field}' is not valid for an _id index specification. Specification: ").into_bytes();
-                crate::bson_diagnostic::document(&mut message, &spec)?;
-                return Err(Error::from_bytes(
-                    197,
-                    "InvalidIndexSpecificationOption",
-                    message,
-                ));
-            }
-        }
-        if crate::compare::compare(pattern.get("_id").unwrap(), &Bson::Int32(1))? != Ordering::Equal
-        {
-            return Err(Error::bad_value("_id index must have key {_id: 1}"));
-        }
+        identifier_fields(input, version)?;
+        identifier::key(pattern)?;
         return Ok(doc! {"v": version, "key": {"_id":1}, "name":"_id_"});
     }
     if matches!(name, "_id_" | "*") {
