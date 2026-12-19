@@ -69,6 +69,7 @@ def main():
                                              "toCollection": name, "size": 512, "temp": True})
                     assert events.database[name].options()["temp"]
                 events.database.command({"convertToCapped": "converted", "size": 1024})
+                events.database.command({"createRole": "observer", "roles": ["read"], "privileges": []})
                 events.database.command({"profile": 1, "filter": {"command.comment": "restart"}})
                 assert events.find_one({"_id": 1}, comment="restart")["_id"] == 1
                 connection.admin.command({"setClusterParameter": {"defaultMaxTimeMS": {
@@ -88,6 +89,8 @@ def main():
                 normalized = read["clusterParameters"][0]["readOperations"]
                 assert isinstance(normalized, Int64) and normalized == 2800
                 events = connection.storage_smoke.events
+                observer, = events.database.command({"rolesInfo": "observer"})["roles"]
+                assert observer["inheritedRoles"] == [{"role": "read", "db": "storage_smoke"}]
                 assert events.database.command({"profile": -1}) == {
                     "was": 0, "slowms": 100, "sampleRate": 1.0, "ok": 1.0}
                 history = events.database["system.profile"]

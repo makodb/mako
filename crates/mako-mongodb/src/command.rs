@@ -147,6 +147,10 @@ pub(crate) fn execute_with_raw(
         return crate::cluster_parameters::execute(command, raw, name, help, None)
             .unwrap_or_else(|error| error.response());
     }
+    if crate::authorization::COMMANDS.contains(&name) {
+        return crate::authorization::execute(command, raw, name, None)
+            .unwrap_or_else(|error| error.response());
+    }
     if let Some(entry) = crate::server_admin::lookup(name) {
         return entry
             .execute(command, raw, has_document_sequences, None)

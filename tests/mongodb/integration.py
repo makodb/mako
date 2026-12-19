@@ -332,6 +332,7 @@ from feature_commands_cases import feature_commands_cases
 from capped_collections_cases import capped_collections_cases
 from capped_conversion_cases import capped_conversion_cases
 from profiler_cases import profiler_cases
+from role_commands_cases import role_commands_cases
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
@@ -1187,6 +1188,7 @@ def main():
                     capped_collections_checks = capped_collections_cases(addresses, client)
                     capped_conversion_checks = capped_conversion_cases(addresses, client)
                     profiler_checks = profiler_cases(addresses, client)
+                    role_commands_checks = role_commands_cases(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
@@ -2210,6 +2212,7 @@ def main():
                               "python_capped_collections_cases": capped_collections_checks,
                               "python_capped_conversion_cases": capped_conversion_checks,
                               "python_profiler_cases": profiler_checks,
+                              "python_role_commands_cases": role_commands_checks,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

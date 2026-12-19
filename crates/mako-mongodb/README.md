@@ -486,6 +486,12 @@ not claim full API support.
   Git metadata. Release packagers can supply `MAKO_MONGODB_SOURCE_REVISION`.
   The response reports no JavaScript engine or TLS support. It does not claim
   that Mako was built from MongoDB's sources or uses WiredTiger.
+- Role administration supports create, update, drop, grant, revoke and
+  `rolesInfo`. Built-in privileges are derived from the 8.0.38 reference.
+  The private role catalog supports transactional inheritance checks and
+  reference cleanup. It is separate from ordinary collection documents.
+  Access checks on client commands remain open. Do not rely on stored role
+  definitions to restrict this development listener.
 - `connectionStatus` reports empty authenticated-user and role arrays on this
   unauthenticated endpoint, adding the privilege array when requested. Both
   diagnostic commands support help, generic/session validation and tested error

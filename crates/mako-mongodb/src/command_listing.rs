@@ -93,6 +93,9 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         for &(name,help) in crate::storage::capped_conversion::COMMANDS {
             catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         }
+        for name in crate::authorization::COMMANDS{
+            catalog.insert(*name,crate::authorization::descriptor(name));
+        }
         for entry in crate::server_admin::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }

@@ -69,6 +69,7 @@ from feature_commands_cases import feature_commands_cases
 from capped_collections_cases import capped_collections_cases
 from capped_conversion_cases import capped_conversion_cases
 from profiler_cases import profiler_cases
+from role_commands_cases import role_commands_cases
 from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
@@ -172,6 +173,7 @@ SUITES = {suite.__name__: suite for suite in (
     capped_collections_cases,
     capped_conversion_cases,
     profiler_cases,
+    role_commands_cases,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,

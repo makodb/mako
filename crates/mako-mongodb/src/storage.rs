@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use sto_rocksdb::MAX_KEY_BYTES;
 
+mod authorization;
 pub(crate) mod backend;
 pub use backend::Worker;
 use backend::{Database, Transaction};

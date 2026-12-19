@@ -45,10 +45,33 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         if (index===0) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 107 : 106);
+                listing.commands.refreshLogicalSessionCacheNow ? 117 : 116);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
+        const directory=client.db('node_role_admin');
+        const resource={db:directory.databaseName,collection:'events'};
+        const role={role:'editor',db:directory.databaseName};
+        try {
+            await directory.command({createRole:'editor',privileges:[{resource,actions:['find']}],roles:[]},{session});
+            await directory.command({grantPrivilegesToRole:'editor',
+                privileges:[{resource,actions:['update','find']}]},{session});
+            await directory.command({createRole:'supervisor',privileges:[],roles:[role]},{session});
+            await assert.rejects(directory.command({grantRolesToRole:'editor',roles:['supervisor']},{session}),
+                error=>error.code===49);
+            const info=await directory.command({rolesInfo:'supervisor',showPrivileges:true},{session});
+            assert.deepEqual(info.roles[0].inheritedPrivileges,[{resource,actions:['find','update']}]);
+            assert.deepEqual(info.roles[0].inheritedRoles,[role]);
+            result.push(info);
+            await directory.command({dropRole:'editor'},{session});
+            const after=await directory.command({rolesInfo:'supervisor',showPrivileges:true},{session});
+            assert.deepEqual(after.roles[0].roles,[]);
+            assert.deepEqual(after.roles[0].inheritedPrivileges,[]);
+            result.push(after);
+            await admin.command({invalidateUserCache:1});
+        } finally {
+            await directory.command({dropAllRolesFromDatabase:1});
+        }
         result.push(['setFeatureCompatibilityVersion','compactStructuredEncryptionData'].map(name=>listing.commands[name]));
         const features=await admin.command({getParameter:{showDetails:true},featureCompatibilityVersion:1},{session});
         assert.deepEqual(features.featureCompatibilityVersion,{

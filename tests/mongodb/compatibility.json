@@ -1597,8 +1597,27 @@
       ]
     },
     "createRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createrole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "createSearchIndexes": {
       "status": "partial",
@@ -2038,8 +2057,27 @@
       ]
     },
     "dropAllRolesFromDatabase": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropallrolesfromdatabase/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropAllRolesFromDatabase/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "dropAllUsersFromDatabase": {
       "status": "pending",
@@ -2161,8 +2199,27 @@
       ]
     },
     "dropRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/droprole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "dropSearchIndex": {
       "status": "partial",
@@ -3103,12 +3160,50 @@
       ]
     },
     "grantPrivilegesToRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantprivilegestorole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantPrivilegesToRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "grantRolesToRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantrolestorole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantRolesToRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "grantRolesToUser": {
       "status": "pending",
@@ -3291,8 +3386,27 @@
       ]
     },
     "invalidateUserCache": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/invalidateusercache/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/invalidateUserCache/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "The standalone consults the private catalog directly. Distributed cache invalidation, authenticated connection refresh and authorization are pending."
+      ]
     },
     "isdbgrid": {
       "status": "pending",
@@ -4219,20 +4333,77 @@
       ]
     },
     "revokePrivilegesFromRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokeprivilegesfromrole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokePrivilegesFromRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "revokeRolesFromRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokerolesfromrole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokeRolesFromRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "revokeRolesFromUser": {
       "status": "pending",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokerolesfromuser/"
     },
     "rolesInfo": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rolesinfo/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rolesInfo/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Multi-role ordering, resource and restriction inheritance, fragments, action sets, authorization and option/error precedence are partial."
+      ]
     },
     "rotateCertificates": {
       "status": "partial",
@@ -4893,8 +5064,27 @@
       ]
     },
     "updateRole": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updaterole/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updateRole/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/authorization/privilege.rs",
+        "crates/mako-mongodb/src/authorization/name.rs",
+        "crates/mako-mongodb/src/authorization/tests.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/role_commands.hex",
+        "tests/mongodb/role_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py",
+        "tests/mongodb/builtin_roles.py",
+        "crates/mako-mongodb/src/authorization/actions.txt",
+        "crates/mako-mongodb/src/authorization/builtin_roles.tsv"
+      ],
+      "gaps": [
+        "Privilege enforcement, user references, system collection visibility, multi-role ordering, advanced privileges and resources, authentication restrictions, option/error precedence and distributed semantics need additional coverage."
+      ]
     },
     "updateSearchIndex": {
       "status": "partial",

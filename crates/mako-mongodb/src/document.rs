@@ -908,6 +908,15 @@ impl Context {
             )
             .unwrap_or_else(|error| error.response());
         }
+        if crate::authorization::COMMANDS.contains(&name) {
+            return crate::authorization::execute(
+                command,
+                raw,
+                name,
+                Some((&self.engine.store, &mut self.worker)),
+            )
+            .unwrap_or_else(|error| error.response());
+        }
         if let Some(entry) = crate::server_admin::lookup(name) {
             return entry
                 .execute(

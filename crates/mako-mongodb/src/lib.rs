@@ -6,6 +6,7 @@ mod administrative;
 mod aggregate;
 mod aggregation_names;
 mod arithmetic;
+mod authorization;
 mod branch_rows;
 mod bson_diagnostic;
 mod capped;

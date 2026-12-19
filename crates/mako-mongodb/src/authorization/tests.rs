@@ -1,0 +1,119 @@
+use super::*;
+use crate::document::{Context, Engine};
+
+fn run(ctx: &mut Context, mut cmd: Document) -> Document {
+    if !cmd.contains_key("$db") {
+        cmd.insert("$db", "tenant");
+    }
+    let reply = ctx.execute(&cmd, 1);
+    assert_eq!(reply.get_f64("ok"), Ok(1.0), "{cmd:?} {reply:?}");
+    reply
+}
+
+#[test]
+fn long_inheritance_and_shared_ancestors_are_iterative() {
+    let store = Store::in_memory().unwrap();
+    {
+        let mut worker = store.attach_worker().unwrap();
+        store.transaction(&mut worker,|tx|{
+            for n in 0..1024{
+                let role=Name::new("tenant",&format!("r{n}"));
+                let parent=if n==0{"read".into()}else{format!("r{}",n-1)};
+                tx.save_role(&role,Some(&doc!{"role":&role.name,"db":"tenant","roles":[{"role":parent,"db":"tenant"}],"privileges":[],"authenticationRestrictions":[]}))?;
+            }
+            Ok(())
+        }).unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                let graph = Graph::load(tx)?;
+                let result =
+                    graph.resolve(&[Name::new("tenant", "r1023"), Name::new("tenant", "r65")])?;
+                assert_eq!(result.roles.len(), 1025);
+                assert_eq!(result.grants.len(), 2);
+                Ok(())
+            })
+            .unwrap();
+    }
+    let mut ctx = Context::new(Engine::new(store)).unwrap();
+    let err = ctx.execute(
+        &doc! {"grantRolesToRole":"r0","roles":["r1023"],"$db":"tenant"},
+        1,
+    );
+    assert_eq!(err.get_i32("code"), Ok(49));
+    let first = run(&mut ctx, doc! {"rolesInfo":"r0"});
+    assert_eq!(
+        first.get_array("roles").unwrap()[0]
+            .as_document()
+            .unwrap()
+            .get_array("roles")
+            .unwrap(),
+        &vec![Bson::Document(doc! {"role":"read","db":"tenant"})]
+    );
+}
+
+#[test]
+fn cross_database_role_cleanup_is_atomic_and_durable() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = Name::new("tenant", "user");
+    let parent = Name::new("admin", "shared");
+    {
+        let store = Store::open(dir.path()).unwrap();
+        {
+            let mut ctx = Context::new(Engine::new(store.clone())).unwrap();
+            run(
+                &mut ctx,
+                doc! {"createRole":"user","roles":["read"],"privileges":[]},
+            );
+            run(
+                &mut ctx,
+                doc! {"createRole":"shared","roles":[member.role()],"privileges":[],"$db":"admin"},
+            );
+        }
+        let mut worker = store.attach_worker().unwrap();
+        let rejected = store.transaction(&mut worker, |tx| -> Result<()> {
+            let graph = Graph::load(tx)?;
+            graph.apply(
+                tx,
+                "dropRole",
+                Change {
+                    name: member.clone(),
+                    roles: None,
+                    grants: None,
+                    restrictions: None,
+                },
+            )?;
+            Err(Error::bad_value(
+                "roll back the role and reference deletions",
+            ))
+        });
+        assert!(rejected.is_err());
+    }
+    {
+        let store = Store::open(dir.path()).unwrap();
+        let mut ctx = Context::new(Engine::new(store.clone())).unwrap();
+        let info = run(&mut ctx, doc! {"rolesInfo":parent.role()});
+        let found = info.get_array("roles").unwrap()[0].as_document().unwrap();
+        assert_eq!(found.get_array("roles").unwrap().len(), 1);
+        assert_eq!(found.get_array("inheritedRoles").unwrap().len(), 2);
+        run(&mut ctx, doc! {"dropAllRolesFromDatabase":1});
+    }
+    let mut ctx = Context::new(Engine::new(Store::open(dir.path()).unwrap())).unwrap();
+    let info = run(
+        &mut ctx,
+        doc! {"rolesInfo":[parent.role(),member.role()],"showPrivileges":true},
+    );
+    let roles = info.get_array("roles").unwrap();
+    assert_eq!(roles.len(), 1);
+    assert!(roles[0]
+        .as_document()
+        .unwrap()
+        .get_array("roles")
+        .unwrap()
+        .is_empty());
+    assert!(roles[0]
+        .as_document()
+        .unwrap()
+        .get_array("inheritedPrivileges")
+        .unwrap()
+        .is_empty());
+}

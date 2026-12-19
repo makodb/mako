@@ -51,7 +51,7 @@ or advertised wire version does not establish complete compatibility.
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. Aggregation command variables, ordinary query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
-| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
+| 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport plus standalone role administration and inheritance. Authentication, enforcement, TLS, configuration and full protocol and resource audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database profiling, checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
@@ -1708,6 +1708,30 @@ passed 20,360 live comparisons across 34 suites plus PyMongo and Node
 smoke with durable reopen. Live checks include application names, cursor
 continuation and failed operations. The inventory records 101 partial and
 59 pending commands, including 38 absent on the standalone reference.
+
+## Role and privilege administration
+
+The private role catalog uses record prefix 14. Ordinary CRUD and aggregation
+cannot supply or retrieve these records. Create, update, grant, revoke and
+drop use one transaction for graph validation, definition changes and removal
+of dangling role references. Iterative inheritance traversal deduplicates
+ancestors. `invalidateUserCache` acknowledges an uncached catalog.
+
+The built-in role table comes from `rolesInfo` on 8.0.38. Regenerate it with
+`tests/mongodb/builtin_roles.py <address> --write` against a disposable
+standalone. The action list follows the `restored-0` case in `role_commands`.
+The reference returns 169 action names after revoking one action from
+`anyAction` and granting it again. A wildcard remains separately represented.
+
+Both backends replayed 1,913 cases. Focused tests cover a 1,024-role chain,
+a cycle, shared ancestors, rollback and cross-database cleanup on reopen.
+Strict Clippy passed. Pinned fast binary
+`da2483384270dd27b6d204753b9d88c82b5bd1609697191a4cc3864f8c17aac8`
+passed 3,739 comparisons across six live suites and both driver smoke
+tests with restart. Role administration alone does not enforce access
+control. Authentication, user references, permission checks, distributed
+invalidation, system collection behavior and ordering of complex grants
+remain open.
 
 ## References
 
