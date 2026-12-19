@@ -94,7 +94,7 @@ fn single_secondary_explain_matches_reference_plans_and_work() {
     let mut differences = Vec::new();
     let mut affected = std::collections::BTreeMap::<String, usize>::new();
     let mut count = 0;
-    for line in include_str!("../tests/fixtures/secondary_explain.hex").lines() {
+    for line in crate::test_fixture("secondary_explain.hex").lines() {
         let row = crate::codec::decode(&unhex(line)).unwrap();
         for command in row.get_array("setup").unwrap() {
             let command = command.as_document().unwrap();

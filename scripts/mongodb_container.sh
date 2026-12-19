@@ -6,22 +6,57 @@ engine=${MAKO_CONTAINER_ENGINE:-docker}
 image=${MAKO_DOCKER_IMAGE:-mako-build:ubuntu24}
 target=${MAKO_MONGODB_TARGET_DIR:-$checkout/target-docker/mongodb}
 cargo_cache=${MAKO_MONGODB_CARGO_HOME:-$checkout/.cargo-docker}
-common_git=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)
+fast_target=${MAKO_MONGODB_FAST_TARGET_DIR:-}
 mkdir -p "$target" "$cargo_cache"
-mounts=(-v "$checkout:$checkout" -v "$target:/mako-target" -v "$cargo_cache:/mako-cargo")
-if [ -n "${MAKO_MONGODB_FAST_TARGET_DIR:-}" ]; then
-  mkdir -p "$MAKO_MONGODB_FAST_TARGET_DIR"
-  fast_target=$(cd "$MAKO_MONGODB_FAST_TARGET_DIR" && pwd -P)
+mounts=(-v "$cargo_cache:/mako-cargo")
+if [ "${1:-}" = --staged ]; then
+  shift
+  # Freeze the index before starting a long run. The isolated mount includes
+  # the Cargo workspace's path dependencies and the pinned Lion gitlink.
+  tree=$(git -C "$checkout" write-tree)
+  snapshot=$(mktemp -d "${TMPDIR:-/tmp}/mako-mongodb.XXXXXXXX")
+  trap 'rm -rf -- "$snapshot"' EXIT
+  printf 'Testing staged tree %s\n' "$tree"
+  git -C "$checkout" archive "$tree" -- crates scripts tests/mongodb third-party \
+    src/cluster src/deptran/raft src/srpc | tar -xf - -C "$snapshot"
+  lion=src/srpc/third-party/lion
+  revision=$(git -C "$checkout" rev-parse "$tree:$lion")
+  git -C "$checkout/$lion" archive "$revision" | tar -xf - -C "$snapshot/$lion"
+  # Keep the binary and Cargo fingerprints separate from ongoing edits.
+  # Provisioned tools, PCRE2 and recorded traces retain their container paths.
+  mkdir -p "$target/staged"
+  mounts+=(-v "$snapshot:$checkout:ro" -v "$target/staged:/mako-target"
+           -e PYTHONDONTWRITEBYTECODE=1 -e "MAKO_MONGODB_SOURCE_REVISION=tree-$tree")
+  for shared in mongo-tools mongo-native mongodb-captures; do
+    mkdir -p "$target/$shared"
+    mounts+=(-v "$target/$shared:/mako-target/$shared")
+  done
+  if [ -n "$fast_target" ]; then
+    fast_target=$fast_target/staged
+  fi
+else
+  mounts+=(-v "$checkout:$checkout" -v "$target:/mako-target")
+  common_git=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)
+  case "$common_git" in
+    "$checkout"/*) ;;
+    *) mounts+=(-v "$common_git:$common_git:ro") ;;
+  esac
+fi
+if [ -n "$fast_target" ]; then
+  mkdir -p "$fast_target"
+  fast_target=$(cd "$fast_target" && pwd -P)
   mounts+=(-v "$fast_target:/mako-fast" -e MAKO_MONGODB_FAST_TARGET_DIR=/mako-fast)
 fi
-case "$common_git" in
-  "$checkout"/*) ;;
-  *) mounts+=(-v "$common_git:$common_git:ro") ;;
-esac
 if [ "$#" -eq 0 ]; then
   set -- bash scripts/test_mongodb.sh
 fi
-exec "$engine" run --rm "${mounts[@]}" -w "$checkout" \
+command=("$engine" run --rm "${mounts[@]}" -w "$checkout" \
   -e CARGO_HOME=/mako-cargo -e CARGO_TARGET_DIR=/mako-target \
   -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" \
-  "$image" bash scripts/mongodb_in_container.sh "$@"
+  "$image" bash scripts/mongodb_in_container.sh "$@")
+if [ -n "${snapshot:-}" ]; then
+  # Return to this shell to clean up the temporary directory.
+  "${command[@]}"
+else
+  exec "${command[@]}"
+fi

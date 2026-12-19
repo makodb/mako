@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn positions_match_captured_bson_and_unicode_boundaries() {
-        for line in include_str!("../tests/fixtures/string_positions.tsv")
+        for line in crate::test_fixture("string_positions.tsv")
             .lines()
             .filter(|line| !line.starts_with('#'))
         {

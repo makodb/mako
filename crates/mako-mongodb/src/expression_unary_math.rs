@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn square_roots_match_captured_bson_and_bindings() {
-        for (index, line) in include_str!("../tests/fixtures/expression_sqrt.tsv")
+        for (index, line) in crate::test_fixture("expression_sqrt.tsv")
             .lines()
             .filter(|line| !line.starts_with('#'))
             .enumerate()

@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn trim_matches_captured_whitespace_and_bson() {
-        for line in include_str!("../tests/fixtures/trim.tsv")
+        for line in crate::test_fixture("trim.tsv")
             .lines()
             .filter(|line| !line.starts_with('#'))
         {

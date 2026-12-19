@@ -29,7 +29,6 @@ fn build_metadata() {
     println!("cargo:rerun-if-env-changed=RUSTC");
     for path in [
         "src",
-        "tests",
         "build.rs",
         "Cargo.toml",
         "../Cargo.toml",

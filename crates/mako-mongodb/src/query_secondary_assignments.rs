@@ -455,7 +455,7 @@ mod tests {
         let store = Store::open(directory.path()).unwrap();
         let mut worker = store.attach_worker().unwrap();
         let mut previous = None;
-        for (number, line) in include_str!("../tests/fixtures/secondary_assignments.hex")
+        for (number, line) in crate::test_fixture("secondary_assignments.hex")
             .lines()
             .filter(|line| !line.starts_with('#'))
             .enumerate()

@@ -2051,6 +2051,24 @@ Remaining work includes exact historical record numbers after conversion
 and upgrades, ordinary and metadata projections, byte-limit boundaries,
 oplog behavior and disconnect handling.
 
+## Faster iteration and isolated checkpoints
+
+Use `replay tailable map_reduce js_accumulator` to load checked-in
+fixtures by name. Command, cursor and wire traces and the largest tabular
+fixtures are loaded by the tests that consume them. The same incremental
+library profile produced a 78 MiB test executable here, down from 240 MiB.
+A warm run of those 1,516 cases took 3.83 seconds inside the container.
+All 52,803 stored replay cases passed on the smaller test executable.
+These are measurements from this checkout and depend on system load.
+
+The container wrapper's `--staged` option captures the Git index and the
+recorded Lion revision before the test run, with an isolated Cargo target
+and a read-only source mount. This lets the next change proceed while a
+single build goes through `checkpoint SUITE...`. The first such checkpoint
+passed all 676 native tests, formatting, strict Clippy, 4,903 comparisons
+in 10 live suites, both driver smoke suites with restart and all 625 security
+and settings checks. The long live matrix remains a separate milestone.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

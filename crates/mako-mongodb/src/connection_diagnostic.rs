@@ -159,7 +159,7 @@ mod tests {
     fn diagnostic_contracts_match_reference() {
         let mut differences = Vec::new();
         let mut count = 0;
-        for line in include_str!("../tests/fixtures/connection_diagnostics.tsv")
+        for line in crate::test_fixture("connection_diagnostics.tsv")
             .lines()
             .filter(|line| !line.starts_with('#'))
         {

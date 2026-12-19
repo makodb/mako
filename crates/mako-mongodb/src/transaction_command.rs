@@ -131,12 +131,10 @@ mod tests {
     fn captured_standalone_contracts_preserve_full_replies() {
         let mut differences = Vec::new();
         let mut count = 0;
-        for line in concat!(
-            include_str!("../tests/fixtures/transaction_commands.tsv"),
-            include_str!("../tests/fixtures/transaction_commands_raw.tsv")
-        )
-        .lines()
-        .filter(|line| !line.starts_with('#'))
+        for line in crate::test_fixture("transaction_commands.tsv")
+            .lines()
+            .chain(crate::test_fixture("transaction_commands_raw.tsv").lines())
+            .filter(|line| !line.starts_with('#'))
         {
             let (request, expected) = line.split_once('\t').unwrap();
             let request = crate::codec::decode(&unhex(request)).unwrap();

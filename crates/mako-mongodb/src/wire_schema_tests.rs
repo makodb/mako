@@ -2,7 +2,7 @@
 fn captured_duplicate_schemas_reach_command_parsers() {
     let mut count = 0;
     let mut sequences = 0;
-    for (index, line) in include_str!("../tests/fixtures/schema_duplicate_context_frames.hex")
+    for (index, line) in crate::test_fixture("schema_duplicate_context_frames.hex")
         .lines()
         .enumerate()
     {

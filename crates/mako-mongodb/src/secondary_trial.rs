@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn secondary_predicate_trials_match_reference_work_and_winners() {
-        run_fixture(include_str!("../tests/fixtures/secondary_predicates.hex"));
+        run_fixture(&crate::test_fixture("secondary_predicates.hex"));
     }
 
     #[test]

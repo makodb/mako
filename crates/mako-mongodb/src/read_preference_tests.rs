@@ -34,11 +34,7 @@ fn compare(fixture: &str, count: usize, raw: bool) {
 
 #[test]
 fn collection_read_preferences_match_reference_bson() {
-    compare(
-        include_str!("../tests/fixtures/read_preference.tsv"),
-        2546,
-        false,
-    );
+    compare(&crate::test_fixture("read_preference.tsv"), 2546, false);
 }
 
 #[test]

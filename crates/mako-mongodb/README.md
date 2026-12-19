@@ -170,6 +170,9 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh record cluster_paramet
 # Repeat a captured trace without starting a database server.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay /mako-target/mongodb-captures/window.hex
 
+# Replay checked-in traces by suite name using the in-memory backend.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay tailable map_reduce js_accumulator
+
 # Compare selected driver suites against the pinned MongoDB and Mako servers.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
 
@@ -184,6 +187,9 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh smoke
 
 # Exercise role checks, isolation, TLS, certificate rotation and durable restart.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh security
+
+# Stage the changes to test first. Keep editing during the checkpoint.
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh checkpoint tailable_cases tailable_runtime node_tailable
 
 # At a compatibility milestone: include live differential and driver suites.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh full
@@ -210,6 +216,20 @@ These builds omit debug symbols and retain debug assertions. The primary
 target still holds captured traces, drivers and the reference server.
 `native`, `compare`, `smoke`, `security` and `full` use the regular Cargo settings.
 
+Use `--staged` on the wrapper to run against a read-only copy of the Git
+index, including its recorded Lion revision. Stage new tests and fixtures
+along with the code. The wrapper prints the tree ID and embeds it in the
+server build. Unstaged and untracked edits stay outside the snapshot.
+The snapshot is removed on exit. Staged builds, logs and results go under
+`staged/` in the corresponding target directory. Staged and ordinary runs
+share provisioned tools, PCRE2 and the capture directory. Avoid recording
+the same suite concurrently.
+
+With drivers and MongoDB provisioned, `checkpoint SUITE...` runs formatting,
+native tests, strict Clippy, a single server build, the named live suites,
+both driver smoke tests, security checks and the gap report. Run `full` for
+the complete live matrix.
+
 For pipeline, command and wire suites, `capture NAME...` calls `capture` from each
 `tests/mongodb/NAME_cases.py` twice on a disposable reference server.
 It checks the pinned server version and rejects empty or changing results.
@@ -227,9 +247,10 @@ and ordered BSON body. Capture and live comparison also send a second request
 to check connection reuse after each command. Use `capture deployment_wire`
 to record duplicate fields and other requests that a driver would rewrite.
 
-`replay FILE...` reads these traces at runtime. It also works with
-checked-in files such as `crates/mako-mongodb/tests/fixtures/window.hex`.
-Changes to externally captured cases can reuse a compiled Rust test binary.
+`replay FILE...` reads these traces at runtime. A bare suite name such as
+`window` resolves to `crates/mako-mongodb/tests/fixtures/window.hex`.
+The library tests also read large fixtures on demand. Edits to these
+files can reuse the compiled test binary.
 Use `focused window_reference` to check the committed window cases on both
 the in-memory and native backends.
 

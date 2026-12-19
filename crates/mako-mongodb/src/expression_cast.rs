@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn conversions_match_captured_bson_and_error_phases() {
-        for (index, line) in include_str!("../tests/fixtures/expression_cast.tsv")
+        for (index, line) in crate::test_fixture("expression_cast.tsv")
             .lines()
             .filter(|line| !line.starts_with('#'))
             .enumerate()

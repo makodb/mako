@@ -683,7 +683,7 @@ mod tests {
     fn partial_validation_matches_collection_state_and_ttl_normalization() {
         let mut failures = Vec::new();
         let mut count = 0;
-        for line in include_str!("../tests/fixtures/index_partial_phases.tsv").lines() {
+        for line in crate::test_fixture("index_partial_phases.tsv").lines() {
             let fields: Vec<_> = line.split('\t').collect();
             let input = crate::codec::decode(&unhex(fields[2])).unwrap();
             let actual = match CommandSpec::parse(&input)

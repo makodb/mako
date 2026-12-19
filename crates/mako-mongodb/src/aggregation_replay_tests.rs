@@ -1,76 +1,76 @@
 use super::*;
 
-const UNION: &str = include_str!("../tests/fixtures/union_with.hex");
-const REDACT: &str = include_str!("../tests/fixtures/redact.hex");
-const SAMPLE: &str = include_str!("../tests/fixtures/sample.hex");
-const METADATA: &str = include_str!("../tests/fixtures/metadata.hex");
-const STATS: &str = include_str!("../tests/fixtures/coll_stats_stage.hex");
-const GRAPH: &str = include_str!("../tests/fixtures/graph_lookup.hex");
-const OUT: &str = include_str!("../tests/fixtures/out.hex");
-const MERGE: &str = include_str!("../tests/fixtures/merge.hex");
-const BUCKET_AUTO: &str = include_str!("../tests/fixtures/bucket_auto.hex");
-const FILL: &str = include_str!("../tests/fixtures/fill.hex");
-const WINDOW: &str = include_str!("../tests/fixtures/window.hex");
-const SHIFT: &str = include_str!("../tests/fixtures/shift.hex");
-const MOVING_AVERAGE: &str = include_str!("../tests/fixtures/moving_average.hex");
-const WINDOW_SELECTION: &str = include_str!("../tests/fixtures/window_selection.hex");
-const RANGE_WINDOW: &str = include_str!("../tests/fixtures/range_window.hex");
-const WINDOW_STATISTICS: &str = include_str!("../tests/fixtures/window_statistics.hex");
-const WINDOW_COVARIANCE: &str = include_str!("../tests/fixtures/window_covariance.hex");
-const WINDOW_CALCULUS: &str = include_str!("../tests/fixtures/window_calculus.hex");
-const WINDOW_RANKED: &str = include_str!("../tests/fixtures/window_ranked.hex");
-const SORT_TIES: &str = include_str!("../tests/fixtures/sort_ties.hex");
-const CONVERSION_TYPES: &str = include_str!("../tests/fixtures/conversion_types.hex");
-const CONVERSION_ERRORS: &str = include_str!("../tests/fixtures/conversion_errors.hex");
-const DENSIFY: &str = include_str!("../tests/fixtures/densify.hex");
-const VALIDATE_METADATA: &str = include_str!("../tests/fixtures/validate_metadata.hex");
-const VALIDATE: &str = include_str!("../tests/fixtures/validate.hex");
-const CATALOG_STAGE: &str = include_str!("../tests/fixtures/catalog_stage.hex");
-const INDEX_STATS: &str = include_str!("../tests/fixtures/index_stats.hex");
-const PLAN_CACHE_STATS: &str = include_str!("../tests/fixtures/plan_cache_stats.hex");
-const PLAN_CACHE_FILTERS: &str = include_str!("../tests/fixtures/plan_cache_filters.hex");
-const QUERY_SOURCES: &str = include_str!("../tests/fixtures/query_sources.hex");
-const QUERY_CONTROLS: &str = include_str!("../tests/fixtures/query_controls.hex");
-const DEPLOYMENT_STAGES: &str = include_str!("../tests/fixtures/deployment_stages.hex");
-const SEARCH_INDEXES: &str = include_str!("../tests/fixtures/search_indexes.hex");
-const GEO_PREDICATES: &str = include_str!("../tests/fixtures/geo_predicates.hex");
-const GEO_INDEXES: &str = include_str!("../tests/fixtures/geo_indexes.hex");
-const NEAR_FIND: &str = include_str!("../tests/fixtures/near_find.hex");
-const GEO_NEAR: &str = include_str!("../tests/fixtures/geo_near.hex");
-const NEAR_COMMANDS: &str = include_str!("../tests/fixtures/near_commands.hex");
-const NEAR_OPTIONS: &str = include_str!("../tests/fixtures/near_options.hex");
-const TEXT_INDEXES: &str = include_str!("../tests/fixtures/text_indexes.hex");
-const TEXT_CATALOG: &str = include_str!("../tests/fixtures/text_catalog.hex");
-const TEXT_QUERY: &str = include_str!("../tests/fixtures/text_query.hex");
-const TEXT_LANGUAGES: &str = include_str!("../tests/fixtures/text_languages.hex");
-const TEXT_OPTIONS: &str = include_str!("../tests/fixtures/text_options.hex");
-const TEXT_AGGREGATE: &str = include_str!("../tests/fixtures/text_aggregate.hex");
-const TEXT_COMMANDS: &str = include_str!("../tests/fixtures/text_commands.hex");
-const TEXT_EXPLAIN: &str = include_str!("../tests/fixtures/text_explain.hex");
-const REPLICA_COMMANDS: &str = include_str!("../tests/fixtures/replica_commands.hex");
-const ROUTER_COMMANDS: &str = include_str!("../tests/fixtures/router_commands.hex");
-const DEPLOYMENT_WIRE: &str = include_str!("../tests/fixtures/deployment_wire.hex");
-const SHARDING_COMMANDS: &str = include_str!("../tests/fixtures/sharding_commands.hex");
-const COMMIT_QUORUM: &str = include_str!("../tests/fixtures/commit_quorum.hex");
-const REINDEX: &str = include_str!("../tests/fixtures/reindex.hex");
-const COMPACTION: &str = include_str!("../tests/fixtures/compaction.hex");
-const BACKUP_COMMANDS: &str = include_str!("../tests/fixtures/backup_commands.hex");
-const SERVER_ADMIN: &str = include_str!("../tests/fixtures/server_admin.hex");
-const SERVER_STATUS: &str = include_str!("../tests/fixtures/server_status.hex");
-const CLUSTER_PARAMETERS: &str = include_str!("../tests/fixtures/cluster_parameters.hex");
-const FEATURE_COMMANDS: &str = include_str!("../tests/fixtures/feature_commands.hex");
-const CAPPED_COLLECTIONS: &str = include_str!("../tests/fixtures/capped_collections.hex");
-const CAPPED_CONVERSION: &str = include_str!("../tests/fixtures/capped_conversion.hex");
-const PROFILER: &str = include_str!("../tests/fixtures/profiler.hex");
-const ROLE_COMMANDS: &str = include_str!("../tests/fixtures/role_commands.hex");
-const USER_COMMANDS: &str = include_str!("../tests/fixtures/user_commands.hex");
-const AUTHENTICATION: &str = include_str!("../tests/fixtures/authentication.hex");
-const APPLY_OPS: &str = include_str!("../tests/fixtures/apply_ops.hex");
-const JAVASCRIPT: &str = include_str!("../tests/fixtures/javascript.hex");
-const JS_ACCUMULATOR: &str = include_str!("../tests/fixtures/js_accumulator.hex");
-const MAP_REDUCE: &str = include_str!("../tests/fixtures/map_reduce.hex");
-const TAILABLE: &str = include_str!("../tests/fixtures/tailable.hex");
-const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
+const UNION: &str = "union_with.hex";
+const REDACT: &str = "redact.hex";
+const SAMPLE: &str = "sample.hex";
+const METADATA: &str = "metadata.hex";
+const STATS: &str = "coll_stats_stage.hex";
+const GRAPH: &str = "graph_lookup.hex";
+const OUT: &str = "out.hex";
+const MERGE: &str = "merge.hex";
+const BUCKET_AUTO: &str = "bucket_auto.hex";
+const FILL: &str = "fill.hex";
+const WINDOW: &str = "window.hex";
+const SHIFT: &str = "shift.hex";
+const MOVING_AVERAGE: &str = "moving_average.hex";
+const WINDOW_SELECTION: &str = "window_selection.hex";
+const RANGE_WINDOW: &str = "range_window.hex";
+const WINDOW_STATISTICS: &str = "window_statistics.hex";
+const WINDOW_COVARIANCE: &str = "window_covariance.hex";
+const WINDOW_CALCULUS: &str = "window_calculus.hex";
+const WINDOW_RANKED: &str = "window_ranked.hex";
+const SORT_TIES: &str = "sort_ties.hex";
+const CONVERSION_TYPES: &str = "conversion_types.hex";
+const CONVERSION_ERRORS: &str = "conversion_errors.hex";
+const DENSIFY: &str = "densify.hex";
+const VALIDATE_METADATA: &str = "validate_metadata.hex";
+const VALIDATE: &str = "validate.hex";
+const CATALOG_STAGE: &str = "catalog_stage.hex";
+const INDEX_STATS: &str = "index_stats.hex";
+const PLAN_CACHE_STATS: &str = "plan_cache_stats.hex";
+const PLAN_CACHE_FILTERS: &str = "plan_cache_filters.hex";
+const QUERY_SOURCES: &str = "query_sources.hex";
+const QUERY_CONTROLS: &str = "query_controls.hex";
+const DEPLOYMENT_STAGES: &str = "deployment_stages.hex";
+const SEARCH_INDEXES: &str = "search_indexes.hex";
+const GEO_PREDICATES: &str = "geo_predicates.hex";
+const GEO_INDEXES: &str = "geo_indexes.hex";
+const NEAR_FIND: &str = "near_find.hex";
+const GEO_NEAR: &str = "geo_near.hex";
+const NEAR_COMMANDS: &str = "near_commands.hex";
+const NEAR_OPTIONS: &str = "near_options.hex";
+const TEXT_INDEXES: &str = "text_indexes.hex";
+const TEXT_CATALOG: &str = "text_catalog.hex";
+const TEXT_QUERY: &str = "text_query.hex";
+const TEXT_LANGUAGES: &str = "text_languages.hex";
+const TEXT_OPTIONS: &str = "text_options.hex";
+const TEXT_AGGREGATE: &str = "text_aggregate.hex";
+const TEXT_COMMANDS: &str = "text_commands.hex";
+const TEXT_EXPLAIN: &str = "text_explain.hex";
+const REPLICA_COMMANDS: &str = "replica_commands.hex";
+const ROUTER_COMMANDS: &str = "router_commands.hex";
+const DEPLOYMENT_WIRE: &str = "deployment_wire.hex";
+const SHARDING_COMMANDS: &str = "sharding_commands.hex";
+const COMMIT_QUORUM: &str = "commit_quorum.hex";
+const REINDEX: &str = "reindex.hex";
+const COMPACTION: &str = "compaction.hex";
+const BACKUP_COMMANDS: &str = "backup_commands.hex";
+const SERVER_ADMIN: &str = "server_admin.hex";
+const SERVER_STATUS: &str = "server_status.hex";
+const CLUSTER_PARAMETERS: &str = "cluster_parameters.hex";
+const FEATURE_COMMANDS: &str = "feature_commands.hex";
+const CAPPED_COLLECTIONS: &str = "capped_collections.hex";
+const CAPPED_CONVERSION: &str = "capped_conversion.hex";
+const PROFILER: &str = "profiler.hex";
+const ROLE_COMMANDS: &str = "role_commands.hex";
+const USER_COMMANDS: &str = "user_commands.hex";
+const AUTHENTICATION: &str = "authentication.hex";
+const APPLY_OPS: &str = "apply_ops.hex";
+const JAVASCRIPT: &str = "javascript.hex";
+const JS_ACCUMULATOR: &str = "js_accumulator.hex";
+const MAP_REDUCE: &str = "map_reduce.hex";
+const TAILABLE: &str = "tailable.hex";
+const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
 // BSON number types, term lists and all key, document and rejection counts.
@@ -275,7 +275,11 @@ fn observe(context: &mut Context, row: &Document) -> Document {
     actual
 }
 
-fn replay(store: Arc<Store>, fixture: &str, count: usize) {
+fn replay(store: Arc<Store>, filename: &str, count: usize) {
+    replay_rows(store, &crate::test_fixture(filename), count);
+}
+
+fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) {
     let engine = Engine::new(store);
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
@@ -525,7 +529,7 @@ fn captured_files_in_memory() {
             let count = fixture.lines().count();
             assert!(count > 0, "empty capture");
             println!("Replaying {count} cases from {}", path.display());
-            replay(Store::in_memory().unwrap(), &fixture, count);
+            replay_rows(Store::in_memory().unwrap(), &fixture, count);
         }
     });
 }

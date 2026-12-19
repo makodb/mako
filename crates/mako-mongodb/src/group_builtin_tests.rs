@@ -17,7 +17,7 @@ fn group_builtin_preparation_matches_reference() {
     let mut previous = None;
     let mut warmed = false;
     let mut count = 0;
-    for row in include_str!("../tests/fixtures/group_builtins.tsv").lines() {
+    for row in crate::test_fixture("group_builtins.tsv").lines() {
         let fields: Vec<_> = row.split('\t').collect();
         assert_eq!(fields.len(), 3);
         let case: Vec<_> = fields[0]

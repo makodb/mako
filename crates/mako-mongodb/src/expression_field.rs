@@ -182,7 +182,7 @@ mod tests {
     }
     #[test]
     fn field_mutation_layout_values_and_storage_match_reference() {
-        for line in include_str!("../tests/fixtures/field_expression_memory.tsv")
+        for line in crate::test_fixture("field_expression_memory.tsv")
             .lines()
             .filter(|l| !l.starts_with('#'))
         {

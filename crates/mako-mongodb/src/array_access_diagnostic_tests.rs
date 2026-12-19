@@ -80,16 +80,10 @@ fn replay(fixture: &str, explain: bool) {
 
 #[test]
 fn array_access_errors_match_reference_types_indices_and_precedence() {
-    replay(
-        include_str!("../tests/fixtures/array_access_diagnostic.hex"),
-        false,
-    );
+    replay(&crate::test_fixture("array_access_diagnostic.hex"), false);
 }
 
 #[test]
 fn secondary_explain_failures_match_reference_work_and_diagnostics() {
-    replay(
-        include_str!("../tests/fixtures/secondary_explain_error.hex"),
-        true,
-    );
+    replay(&crate::test_fixture("secondary_explain_error.hex"), true);
 }

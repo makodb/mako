@@ -2,6 +2,16 @@
 //! implemented behavior; this crate does not yet implement the complete API.
 #![forbid(unsafe_code)]
 
+// Load large traces only in the tests that use them. Embedding the corpus
+// forced even a single filtered test to link every reference response.
+#[cfg(test)]
+fn test_fixture(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
 mod administrative;
 mod aggregate;
 mod aggregation_names;

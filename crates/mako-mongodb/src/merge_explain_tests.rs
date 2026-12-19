@@ -88,36 +88,20 @@ fn replay(fixture: &str, explain: bool, memory: bool) {
 
 #[test]
 fn merged_find_preserves_reference_branch_ties_and_pagination() {
-    replay(
-        include_str!("../tests/fixtures/merge_explain.hex"),
-        false,
-        false,
-    );
+    replay(&crate::test_fixture("merge_explain.hex"), false, false);
 }
 
 #[test]
 fn merged_explain_matches_reference_plans_and_branch_work() {
-    replay(
-        include_str!("../tests/fixtures/merge_explain.hex"),
-        true,
-        false,
-    );
+    replay(&crate::test_fixture("merge_explain.hex"), true, false);
 }
 
 #[test]
 fn merged_find_in_memory_matches_reference() {
-    replay(
-        include_str!("../tests/fixtures/merge_explain.hex"),
-        false,
-        true,
-    );
+    replay(&crate::test_fixture("merge_explain.hex"), false, true);
 }
 
 #[test]
 fn merged_explain_in_memory_matches_reference() {
-    replay(
-        include_str!("../tests/fixtures/merge_explain.hex"),
-        true,
-        true,
-    );
+    replay(&crate::test_fixture("merge_explain.hex"), true, true);
 }

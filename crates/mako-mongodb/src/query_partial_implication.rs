@@ -245,7 +245,7 @@ mod tests {
         for line in include_str!("../tests/fixtures/index_partial_implication.tsv")
             .lines()
             .chain(include_str!("../tests/fixtures/index_partial_implication_paths.tsv").lines())
-            .chain(include_str!("../tests/fixtures/index_partial_implication_values.tsv").lines())
+            .chain(crate::test_fixture("index_partial_implication_values.tsv").lines())
             .chain(include_str!("../tests/fixtures/index_partial_implication_logic.tsv").lines())
         {
             let fields: Vec<_> = line.split('\t').collect();

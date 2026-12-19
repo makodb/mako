@@ -43,7 +43,7 @@ fn captured_schema_failure_details() {
     let mut differences = Vec::new();
     let mut first = Vec::new();
     let mut count = 0;
-    for (index, line) in include_str!("../tests/fixtures/schema_keyword_values.hex")
+    for (index, line) in crate::test_fixture("schema_keyword_values.hex")
         .lines()
         .enumerate()
     {
@@ -162,7 +162,7 @@ fn captured_schema_edge_responses() {
 fn captured_schema_parser_precedence() {
     let mut differences = Vec::new();
     let mut count = 0;
-    for (index, line) in include_str!("../tests/fixtures/schema_precedence.hex")
+    for (index, line) in crate::test_fixture("schema_precedence.hex")
         .lines()
         .enumerate()
     {

@@ -3,11 +3,12 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME... | capture NAME... | compare SUITE... | native | smoke | security | checkpoint SUITE... | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
-  replay FILE     Run command and cursor traces in memory without either server.
+  replay FILE     Run traces in memory without either server. A suite name
+                  selects the checked-in .hex trace, e.g. replay tailable.
   record NAME     Record stable reference traces without building or running Mako.
                   Requires the pinned reference server and drivers.
   capture NAME    Capture command or cursor cases twice on the pinned reference
@@ -19,6 +20,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
                   Requires drivers already provisioned by the full suite.
   security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.
+  checkpoint      Run native, selected live suites, driver smoke tests and security
+                  with one build. Requires the provisioned server and drivers.
   full            Also run the live differential and driver suites (default).
 
 Run through scripts/mongodb_container.sh. Use focused mode while editing;
@@ -37,7 +40,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  compare|record|capture|replay)
+  compare|checkpoint|record|capture|replay)
     if [ "$#" -lt 2 ]; then
       usage >&2
       exit 2
@@ -71,8 +74,11 @@ if [ "$mode" = focused ] || [ "$mode" = replay ]; then
     shift
     fixtures=()
     for file in "$@"; do
+      if [[ ! -e "$file" && "$file" =~ ^[a-zA-Z0-9_]+$ ]]; then
+        file=crates/mako-mongodb/tests/fixtures/"$file".hex
+      fi
       if [[ ! -f "$file" || ! -s "$file" || "$file" == *:* ]]; then
-        echo "Invalid aggregation fixture: $file" >&2
+        echo "Invalid replay fixture: $file" >&2
         exit 2
       fi
       fixtures+=("$(realpath -- "$file")")
@@ -127,6 +133,13 @@ cargo clippy --manifest-path crates/Cargo.toml -p mako-mongodb -p mako-mongodb-d
 cargo build --manifest-path crates/Cargo.toml -p mako-mongodb --bin mako-mongodb --locked
 if [ "$mode" = native ]; then
   exit 0
+fi
+if [ "$mode" = checkpoint ]; then
+  shift
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/compare.py -- "$@"
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/smoke.py
+  security_tests
+  exec python3 tests/mongodb/report.py
 fi
 python3 tests/mongodb/provision.py
 security_tests

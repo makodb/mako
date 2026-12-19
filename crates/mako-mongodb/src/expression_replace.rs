@@ -242,12 +242,12 @@ mod tests {
 
     #[test]
     fn replacement_matches_captured_bson_and_bindings() {
-        check_captured(include_str!("../tests/fixtures/replace_one.tsv"));
+        check_captured(&crate::test_fixture("replace_one.tsv"));
     }
 
     #[test]
     fn all_replacement_matches_captured_bson_and_bindings() {
-        check_captured(include_str!("../tests/fixtures/replace_all.tsv"));
+        check_captured(&crate::test_fixture("replace_all.tsv"));
     }
 
     fn check_captured(fixtures: &str) {

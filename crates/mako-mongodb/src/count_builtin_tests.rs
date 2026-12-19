@@ -17,7 +17,7 @@ fn count_builtins_before_and_after_timestamp_writes_match_reference() {
     let mut previous = None;
     let mut warmed = false;
     let mut count = 0;
-    for row in include_str!("../tests/fixtures/count_builtin_plans.tsv").lines() {
+    for row in crate::test_fixture("count_builtin_plans.tsv").lines() {
         let fields: Vec<_> = row.split('\t').collect();
         assert_eq!(fields.len(), 3);
         let case: Vec<_> = fields[0]
