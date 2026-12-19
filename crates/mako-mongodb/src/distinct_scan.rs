@@ -162,18 +162,20 @@ impl Request<'_> {
         }
         hint.validate_collection(true)
             .map_err(|error| self.plan_error(tx, error, database, collection))?;
+        let bound = tx.clustered_predicate(database, collection, &self.query)?;
+        let query = bound.as_ref().unwrap_or(&self.query);
         let natural = if policy.identifier() {
             hint.natural_direction()?
         } else {
             Some(false)
         };
         let bounds = if natural.is_none() {
-            self.query.identifier_bounds()?
+            query.identifier_bounds()?
         } else {
             None
         };
         let mut branches = if natural.is_none() {
-            self.query.identifier_branches()?.map(|plans| {
+            query.identifier_branches()?.map(|plans| {
                 crate::index_branches::Cursor::new(plans, crate::index_branches::Order::Sequential)
             })
         } else {
@@ -187,7 +189,7 @@ impl Request<'_> {
         } else {
             ScanOrder::Natural(natural.unwrap_or(false))
         };
-        if !self.query.trivially_false()
+        if !query.trivially_false()
             && (matches!(order, ScanOrder::Identifier(_)) || branches.is_some())
         {
             tx.identifier_access(database, collection)?;
@@ -203,7 +205,7 @@ impl Request<'_> {
             },
             |_, document| {
                 self.check_deadline()?;
-                if self.query.matches(&document)? {
+                if query.matches(&document)? {
                     values.document(&document, &self.path)?;
                 }
                 Ok(true)

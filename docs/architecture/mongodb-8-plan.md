@@ -2537,6 +2537,71 @@ authentication settings, scripting and TLS checks passed as well. The
 executable SHA-256 was
 `b48df424c2bfcc5f12f2b3081fee28798ef80db63c3dd6515be57c9941735e2d`.
 
+## Clustered scans, explain statistics and database metrics
+
+[Find explain](https://www.mongodb.com/docs/v8.0/reference/command/explain/) now reports a clustered point
+lookup, a bounded record scan or a collection scan. The scan starts at
+a physical seek key and checks the opposite endpoint as records arrive.
+[Execution statistics](https://www.mongodb.com/docs/v8.0/reference/explain-results/) include the first record
+past that endpoint and preserve the difference between reaching EOF and
+stopping at a limit. Filter placement, direction, sort, projection,
+skip, spill and return-key behavior have standalone tests.
+
+A direct clustered comparison consumes BSON record bounds. In numeric
+order a clustered range can include NaN where a residual matcher would
+reject it. Clustered reads, count, distinct and writes handle the same
+comparison, keeping the original expression for planner diagnostics.
+The replay caught 12 changed error messages from invalid hints before
+this separation.
+
+[dbHash](https://www.mongodb.com/docs/v8.0/reference/command/dbHash/) reads capped collections in natural
+order. Uncapped collections use the identifier index. Each comparison
+checks the local catalog UUIDs before comparing individual hashes,
+the capped list and the overall digest. [dbStats](https://www.mongodb.com/docs/v8.0/reference/command/dbStats/)
+and [collStats](https://www.mongodb.com/docs/v8.0/reference/command/collStats/) checks preserve logical counters
+and the names of separately stored indexes. Live tests validate local
+physical sizes. The memory adapter reports filesystem figures as
+unavailable.
+
+[dataSize](https://www.mongodb.com/docs/v8.0/reference/command/dataSize/) uses ascending record order for
+numeric clustered identifier patterns and preserves that order when
+stopping at a size or object limit. The isolated 8.0.38 reference process
+stopped on an internal assertion during a bounded read with a non-simple
+default cluster collation. That combination is excluded from differential
+runs. A Mako-only regression checks error 96 when no compatible index
+exists, then confirms the full size and a collated lookup.
+
+The nonblocking `$collStats` driver check may see a busy namespace with
+no storage counters. Only that precise result is retried, up to twice
+before comparing the complete idle response. Native lock tests continue
+to assert the busy response.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| clustered_explain | 1,520 | `832bc7a2fe48e0cac457d0e429467b3213475651d5e30ce7744f7d5275bcd03a` |
+| clustered_bounds | 1,560 | `4e066706d11b506f9527842879d1f32c73aa5cd371681d678cee26b333678347` |
+| clustered_metrics | 1,304 | `ab8301d78f6a32e3103faf3dce72a69f3d02a478938351af6bb424a87e089247` |
+
+All 99,985 cases in 110 recorded traces passed on four workers in
+112.21 seconds. Further work includes mixed index competition, collated
+scan bounds, large keys and interruption under concurrent catalog changes,
+cache details, all work counters and other explained commands.
+
+The first native run passed 773 tests. A live comparison then found
+a multi-delete that removed six of seven matching records after
+yielding. Rechecking the remaining rows had lost the original clustered
+bounds. Forcing a yield after every deletion reproduced the failure
+in memory in 0.01 seconds. The cursor now retains the selected record
+comparisons for its recheck, and the regression verifies the surviving
+document as well as the count.
+
+The corrected tree `c8f6c07c84ceed4e3ad48067c514543abc74a8c5`
+passed formatting, strict Clippy, 774 native tests, 80,158 comparisons
+in 63 live suites, PyMongo and Node durable restart tests and 655
+security checks in 23 minutes 19 seconds. The binary SHA-256 was
+`34b4580f8a86376f8a2558ce3af950c4ebe371a92ee2babcd4b35ec218aa0faf`.
+The compatibility inventory continues to report incomplete support.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

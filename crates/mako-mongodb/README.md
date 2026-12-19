@@ -715,6 +715,11 @@ and exact syntax and stack diagnostics remain open.
   maintains a local identifier tree for lookup and cursor continuation.
   Clustered record storage uses catalog version 6. The existing layouts
   for ordinary, capped and legacy collections remain readable.
+- `explain` on a clustered `find` reports identifier point lookups,
+  clustered ranges, scan direction, residual predicates and blocking
+  sorts. Execution statistics count the records visited by the scan,
+  including a record that ends a bounded scan. Competing plans, cache
+  diagnostics and the complete set of execution counters remain partial.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate
@@ -1397,10 +1402,11 @@ Physical byte counts naturally differ from MongoDB's storage engine.
 
 `dbHash` and its alias `dbhash` calculate collection and database checksums.
 Pass `collections` to select names. Each request reads one committed snapshot
-of the catalog and the stored BSON in `_id` order. Concurrent writes can
-continue. The result includes the local collection UUIDs. For views the
-checksum covers the physical `system.views` collection. Capped and clustered
-collections remain unsupported. Use these MD5 values only for compatibility.
+of the catalog and the stored BSON. Capped collections use natural record
+order. Other collections use the order of the `_id` index. Both orders
+coincide for clustered collections. Concurrent writes can continue. The
+result includes local collection UUIDs. For views the checksum covers the
+physical `system.views` collection. Use MD5 values only for compatibility.
 
 `dbStats` and its `dbstats` alias stream active collections and stored BSON to
 report collection, object and index counts, exact logical data size and average
@@ -1445,6 +1451,12 @@ integer average size for bounded ranges; whole-collection estimates return the
 full logical byte size and ignore stopping limits. Exact scans and bounded
 estimates stop after exceeding `maxSize` or `maxObjects`, retaining the crossing
 record and setting `maxReached`. Missing and empty collections omit `estimate`.
+
+For a clustered `_id` range, numeric directions in `keyPattern` select
+the natural ascending cluster key. If the default cluster collation is
+non-simple and there is no compatible index, Mako returns `OperationFailed`
+(96). A disposable MongoDB 8.0.38 standalone stopped on an internal
+assertion in this case. The regression runs only against Mako.
 
 The read-only executor measures raw record bytes and retains no per-document
 read set. Indexed measurements fetch raw records only when needed; estimates

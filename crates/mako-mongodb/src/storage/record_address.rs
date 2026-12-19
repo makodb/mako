@@ -168,6 +168,25 @@ impl DocumentTransaction<'_> {
             .unwrap_or_default())
     }
 
+    // Only derive a new matcher for a selected primary or natural scan.
+    // Preserve the original query for diagnostics and index selection.
+    pub(crate) fn clustered_predicate(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &Query,
+    ) -> Result<Option<Query>> {
+        if !self.has_clustered.load(AtomicOrdering::Acquire)
+            || !query.needs_record_comparison()
+            || !self.record_layout(database, collection)?.1
+        {
+            return Ok(None);
+        }
+        let mut bound = query.clone();
+        bound.bind_record_comparisons()?;
+        Ok(Some(bound))
+    }
+
     pub(crate) fn clustered_hint(
         &mut self,
         database: &str,

@@ -1,4 +1,5 @@
 """Native text plans and execution counters, compared independently of timing and server identity."""
+from bson import BSON
 from aggregation_replay import capture_commands, capture_pipeline, compare_pipeline
 from text_indexes_cases import KEY, TEXT, index
 from text_options_cases import rows
@@ -12,11 +13,12 @@ def normalize(db, command, reply):
         return
     assert reply["explainVersion"] == "1" and reply["ok"] == 1
     planner = reply["queryPlanner"]
-    assert planner["namespace"] == f"{DB}.{command['explain']['find']}"
+    assert planner["namespace"] == f"{db.name}.{command['explain']['find']}"
     assert planner["indexFilterSet"] is False and planner["rejectedPlans"] == []
     assert planner["winningPlan"]["isCached"] is False
     assert isinstance(planner["optimizationTimeMillis"], int) and planner["optimizationTimeMillis"] >= 0
-    assert reply["command"] == {**command["explain"], "$db": DB}
+    expected = {**command["explain"], "$db": db.name}
+    assert BSON.encode(reply["command"]) == BSON.encode(expected), (reply["command"], expected)
 
     def stage(node):
         result = {}

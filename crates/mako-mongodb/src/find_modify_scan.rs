@@ -259,9 +259,7 @@ impl Prepared<'_> {
         one: bool,
     ) -> Result<crate::storage::DeleteCursor> {
         let _collation = self.ordering.enter();
-        let mut query = self.query.clone();
-        query.optimize()?;
-        crate::storage::DeleteCursor::with_plan(query, plan, one)
+        crate::storage::DeleteCursor::with_plan(plan, one)
     }
 
     fn select(&mut self, tx: &mut DocumentTransaction<'_>) -> Result<Option<Document>> {
@@ -441,13 +439,15 @@ impl Prepared<'_> {
             {
                 sorter = None;
             }
+            let mut bound = tx.clustered_predicate(database, collection, &self.query)?;
+            let query = bound.as_mut().unwrap_or(&mut self.query);
             let bounds = if policy.identifier() && natural.is_none() {
-                self.query.identifier_bounds()?
+                query.identifier_bounds()?
             } else {
                 None
             };
             let mut branches = if policy.identifier() && natural.is_none() {
-                self.query.identifier_branches()?.map(|plans| {
+                query.identifier_branches()?.map(|plans| {
                     crate::index_branches::Cursor::new(
                         plans,
                         crate::index_branches::Order::Sequential,
@@ -456,19 +456,20 @@ impl Prepared<'_> {
             } else {
                 None
             };
-            if self.query.uses_expression() {
-                self.query.prepare_expression_constants(bounds.is_some());
+            if query.uses_expression() {
+                query.prepare_expression_constants(bounds.is_some());
             }
             let order = if natural.is_none() && (hint.index() || bounds.is_some()) {
                 ScanOrder::Identifier(false)
             } else {
                 ScanOrder::Natural(natural.unwrap_or(false))
             };
-            if !self.query.trivially_false()
+            if !query.trivially_false()
                 && (matches!(order, ScanOrder::Identifier(_)) || branches.is_some())
             {
                 tx.index_access(database, identifier);
             }
+            let query = bound.as_ref().unwrap_or(&self.query);
             tx.visit_documents_after(
                 database,
                 collection,
@@ -480,7 +481,7 @@ impl Prepared<'_> {
                 },
                 |_, document| {
                     self.check_deadline()?;
-                    if !self.query.matches(&document)? {
+                    if !query.matches(&document)? {
                         return Ok(true);
                     }
                     accept(document, &identity, &mut sorter, &mut selected)

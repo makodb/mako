@@ -11,6 +11,13 @@ import tempfile
 
 from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
                          client, coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
+                         collection_stats_lifecycle, collection_stats_phases, database_stats,
+                         database_stats_lifecycle, database_stats_phases,
+                         explain_envelopes, explain_find, explain_wire, explain_nested_find,
+                         explain_sort, explain_sort_options, explain_sort_paths, explain_sort_bounds,
+                         explain_point_forms, explain_point_values, explain_index_points,
+                         explain_identifier_ranges, explain_identifier_values, index_secondary_explain,
+                         index_multikey_explain, index_secondary_explain_error,
                          documents_source_cases, facet_stage_cases, filemd5_cases, fill_cases, graph_lookup,
                          gridfs_cases, index_merge_explain, kill_all_sessions, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
@@ -116,6 +123,9 @@ from clustered_record_ids_cases import clustered_record_ids_cases
 from clustered_conversion_cases import clustered_conversion_cases
 from clustered_writes_cases import clustered_writes_cases
 from clustered_tailable_cases import clustered_tailable_cases
+from clustered_explain_cases import clustered_explain_cases
+from clustered_bounds_cases import clustered_bounds_cases
+from clustered_metrics_cases import clustered_metrics_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -222,6 +232,13 @@ def node_write_reply(addresses, client):
 SUITES = {suite.__name__: suite for suite in (
     aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases, coll_stats_stage_cases,
     collection_stats, database_hash_cases, data_size, documents_source_cases,
+    collection_stats_lifecycle, collection_stats_phases, database_stats,
+    database_stats_lifecycle, database_stats_phases,
+    explain_envelopes, explain_find, explain_wire, explain_nested_find,
+    explain_sort, explain_sort_options, explain_sort_paths, explain_sort_bounds,
+    explain_point_forms, explain_point_values, explain_index_points,
+    explain_identifier_ranges, explain_identifier_values, index_secondary_explain,
+    index_multikey_explain, index_secondary_explain_error,
     densify_cases, densify_resources,
     validate_metadata_cases,
     validate_cases,
@@ -309,6 +326,9 @@ SUITES = {suite.__name__: suite for suite in (
     clustered_conversion_cases,
     clustered_writes_cases,
     clustered_tailable_cases,
+    clustered_explain_cases,
+    clustered_bounds_cases,
+    clustered_metrics_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

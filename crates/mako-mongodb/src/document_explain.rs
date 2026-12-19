@@ -1,6 +1,8 @@
 //! Explain consumes a prepared find cursor without registering a client cursor.
 use super::*;
 use crate::explain::{Request, Verbosity};
+#[path = "document_explain_clustered.rs"]
+mod clustered;
 
 #[cfg(test)]
 #[path = "explain_tests.rs"]
@@ -55,6 +57,11 @@ impl Cursor {
         request: &Request,
     ) -> Result<Document> {
         if self.generation.is_some() {
+            if matches!(self.source, CursorSource::Data { .. })
+                && tx.record_layout(&self.database, &self.collection)?.1
+            {
+                return self.explain_clustered(tx, request);
+            }
             if let CursorSource::Secondary(source) = &mut self.source {
                 return source.explain(
                     tx,

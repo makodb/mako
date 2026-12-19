@@ -376,6 +376,9 @@ from clustered_record_ids_cases import clustered_record_ids_cases
 from clustered_conversion_cases import clustered_conversion_cases
 from clustered_writes_cases import clustered_writes_cases
 from clustered_tailable_cases import clustered_tailable_cases
+from clustered_explain_cases import clustered_explain_cases
+from clustered_bounds_cases import clustered_bounds_cases
+from clustered_metrics_cases import clustered_metrics_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1276,6 +1279,9 @@ def main():
                     clustered_conversion_checks = clustered_conversion_cases(addresses, client)
                     clustered_writes_checks = clustered_writes_cases(addresses, client)
                     clustered_tailable_checks = clustered_tailable_cases(addresses, client)
+                    clustered_explain_checks = clustered_explain_cases(addresses, client)
+                    clustered_bounds_checks = clustered_bounds_cases(addresses, client)
+                    clustered_metrics_checks = clustered_metrics_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2344,6 +2350,9 @@ def main():
                               "python_clustered_conversion_cases": clustered_conversion_checks,
                               "python_clustered_writes_cases": clustered_writes_checks,
                               "python_clustered_tailable_cases": clustered_tailable_checks,
+                              "python_clustered_explain_cases": clustered_explain_checks,
+                              "python_clustered_bounds_cases": clustered_bounds_checks,
+                              "python_clustered_metrics_cases": clustered_metrics_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

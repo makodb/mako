@@ -69,7 +69,15 @@ impl DeleteCursor {
         })
     }
 
-    pub fn with_plan(query: Query, plan: crate::write_scan::Cursor, one: bool) -> Result<Self> {
+    pub fn with_plan(plan: crate::write_scan::Cursor, one: bool) -> Result<Self> {
+        // Rechecks after yielding or retrying a write must preserve the exact
+        // predicate selected by the scan, including clustered type brackets.
+        let mut query = plan.recheck_query().clone();
+        if plan.generation().is_none() {
+            // Missing collections skip access planning but still validate
+            // constant expressions when opening a delete cursor.
+            query.optimize()?;
+        }
         let mut cursor = Self::new(query, plan.generation(), one)?;
         cursor.planned = Some(plan);
         Ok(cursor)
@@ -601,6 +609,56 @@ mod tests {
         fn position(&self) -> u64 {
             self.store.database.applied().unwrap().index
         }
+    }
+
+    #[test]
+    fn yielded_clustered_deletes_keep_the_selected_record_bounds() {
+        use crate::{
+            document::{Context, Engine},
+            hint::Hint,
+            write_scan,
+        };
+        let store = Store::in_memory().unwrap();
+        let mut cx = Context::new(Engine::new(Arc::clone(&store))).unwrap();
+        let created = cx.execute(
+            &doc! {"create":"rows","clusteredIndex":{"key":{"_id":1},
+            "name":"tenant","unique":true},"$db":"test"},
+            1,
+        );
+        assert_eq!(created.get_f64("ok"), Ok(1.0), "{created:?}");
+        drop(cx);
+        let mut worker = store.attach_worker().unwrap();
+        let predicate = doc! {"_id":{"$lt":f64::INFINITY}};
+        let query = Query::parse(&predicate).unwrap();
+        let hint = Hint::Index("tenant".into());
+        let plan = store
+            .transaction(&mut worker, |tx| {
+                for id in [f64::NAN, 1.0, f64::INFINITY] {
+                    tx.insert("test", "rows", &doc! {"_id":id})?;
+                }
+                write_scan::Cursor::new(tx, "test", "rows", query.clone(), &hint, false, None)
+            })
+            .unwrap();
+        let mut cursor = DeleteCursor::with_plan(plan, false).unwrap();
+        cursor.yield_period = Some(Duration::ZERO);
+        cursor.batch_period = None;
+        let mut deleted = 0;
+        let mut yielded = false;
+        loop {
+            let progress = cursor.advance(&store, &mut worker, "test", "rows").unwrap();
+            yielded |= !cursor.staged.is_empty() && !progress.done;
+            deleted += progress.deleted;
+            if progress.done {
+                break;
+            }
+        }
+        assert!(yielded);
+        assert_eq!(deleted, 2);
+        let rows = store
+            .read_transaction(&mut worker, |tx| tx.scan("test", "rows", None, 100))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.get_f64("_id"), Ok(f64::INFINITY));
     }
 
     #[test]

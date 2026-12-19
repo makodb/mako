@@ -1,7 +1,7 @@
 """Compare portable $collStats fields and validate each server's own counters."""
 from itertools import product
 
-from aggregation_replay import aggregate, capture_pipeline, compare_pipeline
+from aggregation_replay import aggregate, capture_pipeline, compare_pipeline, run
 
 
 DATABASE = "stats_stage_probe"
@@ -59,6 +59,21 @@ def cases():
     yield "later-drop", aggregate([stats(COUNT), PORTABLE], 0), [{"drop": "left"}]
 
 
+def read_stats(db, command, between):
+    result = run(db, command, between)
+    if between or command["pipeline"][0] != stats({"storageStats": {"waitForLock": False}}):
+        return result
+    # Both servers may omit storage statistics on a busy nonblocking read.
+    # Retry only this exact response so we still compare the full idle result.
+    busy = {"ok": 1.0, "batches": [1, 0], "rows": [
+        {"ns": f"{DATABASE}.left", "hostType": "string", "clockType": "date"}]}
+    for _ in range(2):
+        if result != busy:
+            break
+        result = run(db, command, between)
+    return result
+
+
 def capture(address, client):
     setup = [
         {"dropDatabase": 1},
@@ -67,7 +82,7 @@ def capture(address, client):
         {"create": "empty"},
         {"create": "view", "viewOn": "empty", "pipeline": []},
     ]
-    return capture_pipeline(address, client, DATABASE, setup, cases())
+    return capture_pipeline(address, client, DATABASE, setup, cases(), execute=read_stats)
 
 
 def coll_stats_stage_cases(addresses, client):

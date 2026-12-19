@@ -2971,6 +2971,14 @@ impl Context {
                     || geographic.is_some()
                     || bounded_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
+                let mut original = None;
+                if !secondary && explain.is_none() {
+                    if let Some(bound) = tx.clustered_predicate(database, collection, &query)? {
+                        // Matcher changes for record boundaries must never be
+                        // exposed in a hint or tailable diagnostic.
+                        original = Some(Box::new(std::mem::replace(&mut query, bound)));
+                    }
+                }
                 let natural_clustered_sort = !secondary
                     && policy.forward_clustered_sort
                     && direction.is_some_and(|rev| rev != sort.as_ref().unwrap().fields[0].1);
@@ -3127,7 +3135,9 @@ impl Context {
                                 ..crate::query::PlanContext::new(
                                     database,
                                     collection,
-                                    cursor.diagnostic_query(),
+                                    original
+                                        .as_deref()
+                                        .unwrap_or_else(|| cursor.diagnostic_query()),
                                 )
                             }
                             .with_message(b"tailable cursor requested on non capped collection")?;
@@ -3295,7 +3305,9 @@ impl Context {
                             ..crate::query::PlanContext::new(
                                 database,
                                 collection,
-                                cursor.diagnostic_query(),
+                                original
+                                    .as_deref()
+                                    .unwrap_or_else(|| cursor.diagnostic_query()),
                             )
                         }
                         .format_indexed(tx, attempted)

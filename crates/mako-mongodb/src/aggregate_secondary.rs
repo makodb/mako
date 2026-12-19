@@ -538,6 +538,17 @@ impl Pipeline {
             }
         }
         if competition.is_none() && index.is_none() {
+            if self.source_end != 0 && self.source_trial.is_none() && self.source_branches.is_none()
+            {
+                if let Some(Stage::Match(first)) = self.stages.first_mut() {
+                    if let Some(bound) = tx.clustered_predicate(database, collection, first)? {
+                        if self.source_order.identifier() {
+                            self.source_bounds = bound.identifier_bounds()?.map(Arc::new);
+                        }
+                        *first = bound;
+                    }
+                }
+            }
             return hint.validate_collection(exists);
         }
         if let Some(index) = &index {

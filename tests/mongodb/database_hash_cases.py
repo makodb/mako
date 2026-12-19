@@ -54,6 +54,10 @@ def checked(db, command, catalog):
         reply = db.command(command)
     except OperationFailure as error:
         return {key: error.details[key] for key in ("ok", "errmsg", "code", "codeName")}
+    return normalize(reply, catalog)
+
+
+def normalize(reply, catalog):
     if "collections" in reply:
         assert list(reply) == ["host", "collections", "capped", "uuids", "md5", "timeMillis", "ok"]
         assert reply["host"] and ":" in reply["host"]

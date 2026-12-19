@@ -1,4 +1,4 @@
-//! Standalone dbHash. Read the catalog and all _id trees at the same
+//! Standalone dbHash. Read the catalog and the records at the same
 //! committed position, including the collection UUIDs used in the reply.
 use super::{Store, Tree, Worker};
 use crate::{
@@ -60,16 +60,28 @@ impl Store {
                 {
                     return Ok(());
                 }
-                let mut tree = Tree::primary(&mut tx.inner, tx.table, &metadata, true)?;
                 if metadata.capped() {
                     capped.push(Bson::String(name.to_owned()));
                 }
                 let mut hash = Md5::new();
-                tree.visit_records(&Bounds::all(), true, |bytes| {
-                    read_metadata::check_deadline(deadline)?;
-                    hash.update(bytes.expect("requested the full record"));
-                    Ok(true)
-                })?;
+                if metadata.capped() {
+                    // Capped hashes follow the record store, including after
+                    // wraparound. A clustered store already orders by _id.
+                    let mut progress = Ok(());
+                    tx.visit_natural(&metadata, None, false, |_, bytes| {
+                        progress = read_metadata::check_deadline(deadline);
+                        hash.update(bytes);
+                        progress.is_ok()
+                    })?;
+                    progress?;
+                } else {
+                    let mut tree = Tree::primary(&mut tx.inner, tx.table, &metadata, true)?;
+                    tree.visit_records(&Bounds::all(), true, |bytes| {
+                        read_metadata::check_deadline(deadline)?;
+                        hash.update(bytes.expect("requested the full record"));
+                        Ok(true)
+                    })?;
+                }
                 // Catalog iteration is in collection name order. MongoDB hashes
                 // the sequence of lowercase hex strings for the database.
                 let hex = hash.hex();

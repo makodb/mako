@@ -54,7 +54,7 @@ impl Store {
             return Ok(result.reply(started, None));
         };
         let mut total = Size::default();
-        records(transaction, self.table, &metadata.id, request, |size| {
+        records(transaction, self.table, &metadata, request, |size| {
             total.add(size)?;
             Ok(request.estimate)
         })?;
@@ -73,7 +73,7 @@ impl Store {
             0
         };
         if request.min.is_empty() {
-            records(transaction, self.table, &metadata.id, request, |size| {
+            records(transaction, self.table, &metadata, request, |size| {
                 result.next(size, request)
             })
             .map_err(executor_error)?;
@@ -142,11 +142,23 @@ impl Size {
 fn records(
     transaction: &mut Transaction<'_>,
     table: u64,
-    id: &[u8; 12],
+    metadata: &Collection,
     request: &Request,
     mut visitor: impl FnMut(i64) -> Result<bool>,
 ) -> Result<()> {
-    let prefix = identifier_index::prefix(1, id);
+    // A limited scan must visit even overflow identifiers in cluster order.
+    if metadata.clustered() && (request.max_objects != 0 || request.max_size != 0) {
+        Tree::primary(transaction, table, metadata, true)?.visit_records(
+            &crate::index_bounds::Bounds::all(),
+            true,
+            |bytes| {
+                request.check_deadline()?;
+                visitor(bytes.expect("requested the full record").len() as i64)
+            },
+        )?;
+        return Ok(());
+    }
+    let prefix = identifier_index::prefix(1, &metadata.id);
     let mut failure = None;
     transaction.visit_read_only(
         table,
@@ -214,8 +226,17 @@ fn select_index(
         }
         let mut matches = true;
         for ((a_name, a_value), (b_name, b_value)) in pattern.iter().zip(key) {
+            // The clustered key uses the record-store ordering for every
+            // numeric direction. Secondary indexes require a matching prefix.
+            let cluster_key = primary
+                && metadata.clustered()
+                && matches!(
+                    a_value,
+                    Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_)
+                );
             if a_name != b_name
-                || crate::compare::compare(a_value, b_value)? != std::cmp::Ordering::Equal
+                || (!cluster_key
+                    && crate::compare::compare(a_value, b_value)? != std::cmp::Ordering::Equal)
             {
                 matches = false;
                 break;
@@ -266,6 +287,37 @@ mod tests {
         let mut command = doc! {"dataSize": "sizes.rows", "$db": "admin"};
         command.extend(extra);
         Request::parse(&command).unwrap()
+    }
+
+    #[test]
+    fn collated_cluster_rejects_incompatible_data_size_bounds_without_losing_records() {
+        use crate::document::{Context, Engine};
+        let home = tempfile::tempdir().unwrap();
+        let mut cx = Context::new(Engine::new(Store::open(home.path()).unwrap())).unwrap();
+        let mut run = |mut body: Document| {
+            body.insert("$db", "sizes");
+            cx.execute(&body, 1)
+        };
+        let made = run(
+            doc! {"create":"rows","clusteredIndex":{"key":{"_id":1},"unique":true},
+            "collation":{"locale":"en","strength":1}},
+        );
+        assert_eq!(made.get_f64("ok"), Ok(1.0), "{made:?}");
+        let ins = run(doc! {"insert":"rows","documents":[{"_id":5},{"_id":"Alpha"}]});
+        assert_eq!(ins.get_i32("n"), Ok(2), "{ins:?}");
+        let bounded = run(doc! {"dataSize":"sizes.rows","min":{"_id":1},"max":{"_id":10}});
+        assert_eq!(bounded.get_i32("code"), Ok(96), "{bounded:?}");
+        let all = run(doc! {"dataSize":"sizes.rows"});
+        assert_eq!(all.get_i64("numObjects"), Ok(2), "{all:?}");
+        let lookup = run(doc! {"find":"rows","filter":{"_id":"alpha"}});
+        assert_eq!(
+            lookup
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap(),
+            &[Bson::Document(doc! {"_id":"Alpha"})]
+        );
     }
 
     #[test]

@@ -110,7 +110,8 @@
         "The internal $listCatalog stage has reference coverage for named collections and global reads. Storage-specific catalog fields, concurrent changes, additional system namespaces and version-specific behavior remain open.",
         "Clustered natural scans, named hints and secondary ties are covered. Mixed index competition, bound selection, oversized keys under concurrent writes and cursor invalidation need more testing.",
         "Clustered record metadata includes binary RecordIds. Remaining work includes noncanonical numeric encodings, very deep values, all payload limits and concurrent cursor invalidation.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -738,7 +739,13 @@
         "crates/mako-mongodb/src/query_clustered.rs",
         "crates/mako-mongodb/src/identifier_index/unique.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
-        "tests/mongodb/clustered_writes_cases.py"
+        "tests/mongodb/clustered_writes_cases.py",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1320,7 +1327,8 @@
         "storageSize and indexSizes are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables excluded",
         "engine-specific wiredTiger output is absent and indexDetails is empty; verbose/numericOnly apply only to optional engine custom statistics",
         "immutable SSTs reserve no reusable space per namespace; freeStorageSize is zero",
-        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing."
+        "Clustered index declarations and secondary index accounting have standalone coverage. More concurrent builds, unusual index combinations, physical storage counters and distributed catalogs need auditing.",
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/collection_stats.rs",
@@ -1352,7 +1360,14 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_indexes.hex",
         "tests/mongodb/clustered_indexes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/storage/database_hash.rs",
+        "crates/mako-mongodb/src/storage/data_size.rs",
+        "crates/mako-mongodb/src/storage/database_stats.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_metrics.hex",
+        "tests/mongodb/clustered_metrics_cases.py",
+        "tests/mongodb/database_hash_cases.py",
+        "tests/mongodb/database_stats_cases.py"
       ]
     },
     "commitReshardCollection": {
@@ -1576,7 +1591,8 @@
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1771,7 +1787,13 @@
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "create": {
@@ -2214,10 +2236,11 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/datasize/",
       "gaps": [
         "authorization, sessions, replication/sharding and distributed range statistics",
-        "views, clustered/time-series/capped and other specialized collections and index families, nonbinary collation",
+        "views, time series and other specialized collections and index families, nonbinary collation",
         "remaining generic/internal options, raw BSON namespaces and complete validation-order/error-context audit",
         "full concurrent index-build/drop, interruption, legacy-catalog, large-data and resource audit",
-        "limited unbounded scans use the native physical record order, which need not agree between storage engines; each result must match its own natural scan"
+        "limited unbounded scans use the native physical record order, which need not agree between storage engines; each result must match its own natural scan",
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/data_size.rs",
@@ -2244,7 +2267,16 @@
         "tests/mongodb/view_catalog_cases.py",
         "tests/mongodb/view_driver.mjs",
         "crates/mako-mongodb/src/storage/views.rs",
-        "crates/mako-mongodb/src/storage/reindex.rs"
+        "crates/mako-mongodb/src/storage/reindex.rs",
+        "crates/mako-mongodb/src/storage/database_hash.rs",
+        "crates/mako-mongodb/src/storage/collection_stats.rs",
+        "crates/mako-mongodb/src/storage/database_stats.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_metrics.hex",
+        "tests/mongodb/clustered_metrics_cases.py",
+        "tests/mongodb/database_hash_cases.py",
+        "tests/mongodb/collection_stats_cases.py",
+        "tests/mongodb/database_stats_cases.py"
       ]
     },
     "dbHash": {
@@ -2261,11 +2293,20 @@
         "crates/mako-mongodb/src/storage/reindex.rs",
         "crates/mako-mongodb/src/storage/capped.rs",
         "crates/mako-mongodb/tests/fixtures/capped_collections.hex",
-        "tests/mongodb/capped_collections_cases.py"
+        "tests/mongodb/capped_collections_cases.py",
+        "crates/mako-mongodb/src/storage/data_size.rs",
+        "crates/mako-mongodb/src/storage/collection_stats.rs",
+        "crates/mako-mongodb/src/storage/database_stats.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_metrics.hex",
+        "tests/mongodb/clustered_metrics_cases.py",
+        "tests/mongodb/collection_stats_cases.py",
+        "tests/mongodb/database_stats_cases.py"
       ],
       "gaps": [
         "One committed snapshot per request. Concurrent writes can continue during hashing and lock behavior differs.",
-        "Capped, clustered, temporary and unreplicated system collections, full raw metadata validation, cancellation races and replicated deployments."
+        "Temporary and unreplicated system collections, full raw metadata validation, cancellation races and replicated deployments.",
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
       ]
     },
     "dbStats": {
@@ -2277,7 +2318,8 @@
         "remaining generic/internal read options, raw BSON database names and complete validation-order audit",
         "complete concurrency, interruption, large-catalog and resource audit",
         "storageSize/indexSize are current RocksDB SST estimates including record/index support metadata and STO versions; shared catalog/WAL/memtables are excluded",
-        "SST files have no reusable allocation reserved to individual collections/indexes, so freeStorage fields are zero; compaction returns obsolete space to the shared filesystem"
+        "SST files have no reusable allocation reserved to individual collections/indexes, so freeStorage fields are zero; compaction returns obsolete space to the shared filesystem",
+        "Capped and clustered metrics cover raw BSON order, named indexes, conversions and logical sizes. Physical sizes are local. Additional collation, interrupted scans, concurrent conversions and system namespaces need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/database_stats.rs",
@@ -2307,7 +2349,15 @@
         "crates/mako-mongodb/src/view.rs",
         "crates/mako-mongodb/src/storage/views.rs",
         "crates/mako-mongodb/src/document_views.rs",
-        "crates/mako-mongodb/src/storage/reindex.rs"
+        "crates/mako-mongodb/src/storage/reindex.rs",
+        "crates/mako-mongodb/src/storage/database_hash.rs",
+        "crates/mako-mongodb/src/storage/data_size.rs",
+        "crates/mako-mongodb/src/storage/collection_stats.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_metrics.hex",
+        "tests/mongodb/clustered_metrics_cases.py",
+        "tests/mongodb/database_hash_cases.py",
+        "tests/mongodb/collection_stats_cases.py"
       ]
     },
     "delete": {
@@ -2323,7 +2373,8 @@
         "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and the full collection validation audit remain open; namespace, statement-ID and generic-option audits remain open",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -2488,7 +2539,14 @@
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "distinct": {
@@ -2505,7 +2563,8 @@
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -2681,7 +2740,13 @@
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "drop": {
@@ -3097,7 +3162,20 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/text_explain.hex",
         "tests/mongodb/text_explain_cases.py",
-        "tests/mongodb/text_driver.mjs"
+        "tests/mongodb/text_driver.mjs",
+        "crates/mako-mongodb/src/document_explain_clustered.rs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_explain.hex",
+        "tests/mongodb/clustered_explain_cases.py",
+        "crates/mako-mongodb/src/query_clustered.rs",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/find_modify_scan.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py"
       ],
       "gaps": [
         "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, trial plans and merge shapes beyond the verified hinted point-prefix products",
@@ -3106,7 +3184,9 @@
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
         "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar, multikey and hinted merged secondary scans, security and distributed execution",
         "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics",
-        "Text plans with alternate OR branches, larger resource and failure cases, precise work counters, and complete plan-cache metadata."
+        "Text plans with alternate OR branches, larger resource and failure cases, precise work counters, and complete plan-cache metadata.",
+        "Clustered find explain includes real visits, direction, projection, sorts and stopping limits. More trial plans, cache details, conflicting collations and exact work counters remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ]
     },
     "filemd5": {
@@ -3167,7 +3247,9 @@
         "Clustered natural scans, named hints and secondary ties are covered. Mixed index competition, bound selection, oversized keys under concurrent writes and cursor invalidation need more testing.",
         "Clustered record metadata includes binary RecordIds. Remaining work includes noncanonical numeric encodings, very deep values, all payload limits and concurrent cursor invalidation.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
-        "Clustered tailable cursors check majority read concern and restore binary positions. Replicated majority visibility, awaitData under sustained DDL, more compound ranges and concurrent expiry remain open."
+        "Clustered tailable cursors check majority read concern and restore binary positions. Replicated majority visibility, awaitData under sustained DDL, more compound ranges and concurrent expiry remain open.",
+        "Clustered find explain includes real visits, direction, projection, sorts and stopping limits. More trial plans, cache details, conflicting collations and exact work counters remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3747,7 +3829,18 @@
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
         "crates/mako-mongodb/tests/fixtures/clustered_tailable.hex",
-        "tests/mongodb/clustered_tailable_cases.py"
+        "tests/mongodb/clustered_tailable_cases.py",
+        "crates/mako-mongodb/src/document_explain_clustered.rs",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/explain_find_fields.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_explain.hex",
+        "tests/mongodb/clustered_explain_cases.py",
+        "tests/mongodb/text_explain_cases.py",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py"
       ]
     },
     "findAndModify": {
@@ -3764,7 +3857,8 @@
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -3919,7 +4013,14 @@
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "flushRouterConfig": {
@@ -6132,7 +6233,8 @@
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
         "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
-        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open."
+        "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
+        "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing."
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -6503,7 +6605,14 @@
         "crates/mako-mongodb/src/secondary_competition.rs",
         "crates/mako-mongodb/tests/fixtures/clustered_writes.hex",
         "tests/mongodb/clustered_writes_cases.py",
-        "tests/mongodb/clustered_driver.mjs"
+        "tests/mongodb/clustered_driver.mjs",
+        "crates/mako-mongodb/src/clustered/scan.rs",
+        "crates/mako-mongodb/src/count.rs",
+        "crates/mako-mongodb/src/distinct_scan.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/tests/fixtures/clustered_bounds.hex",
+        "tests/mongodb/clustered_bounds_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "updateRole": {
@@ -12389,6 +12498,15 @@
     }
   },
   "known_reference_defects": [
+    {
+      "reference_version": "8.0.38",
+      "case": "Bounded dataSize on a clustered collection with a non-simple default collation.",
+      "reference_behavior": "The disposable standalone process stopped on an internal assertion. Differential tests omit this combination.",
+      "mako_behavior": "Return OperationFailed (96) when no compatible index exists. Preserve both unbounded reads and collated lookups.",
+      "evidence": [
+        "crates/mako-mongodb/src/storage/data_size.rs"
+      ]
+    },
     {
       "reference_version": "8.0.38",
       "case": "Changing capped limits on a view during a standalone catalog test.",

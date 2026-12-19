@@ -54,7 +54,7 @@ pub(super) fn validate(fields: &Fields<'_>) -> Result<()> {
                     return Err(wrong_types(&path, value, "double, long, decimal, int"));
                 }
             }
-            Some("singleBatch" | "allowDiskUse" | "returnKey") => {
+            Some("singleBatch" | "allowDiskUse" | "returnKey" | "showRecordId") => {
                 if !matches!(value, Bson::Boolean(_)) {
                     return Err(Error::new(
                         14,

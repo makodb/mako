@@ -106,11 +106,14 @@ const CLUSTERED_RECORD_IDS: &str = "clustered_record_ids.hex";
 const CLUSTERED_CONVERSION: &str = "clustered_conversion.hex";
 const CLUSTERED_WRITES: &str = "clustered_writes.hex";
 const CLUSTERED_TAILABLE: &str = "clustered_tailable.hex";
+const CLUSTERED_EXPLAIN: &str = "clustered_explain.hex";
+const CLUSTERED_BOUNDS: &str = "clustered_bounds.hex";
+const CLUSTERED_METRICS: &str = "clustered_metrics.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
-// Mirror the portable plan fields in text_explain_cases.py. Preserve order,
+// Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
 // BSON number types, term lists and all key, document and rejection counts.
-fn text_explain_result(reply: &Document) -> Document {
+fn explain_result(reply: &Document) -> Document {
     fn stage(node: &Document) -> Bson {
         let mut output = Document::new();
         for (key, value) in node {
@@ -235,6 +238,94 @@ fn observe_steps(
     bson::doc! {"replies":replies}
 }
 
+// Keep the BSON types and field order used by clustered_metrics_cases.py.
+// Physical storage and the clock are local. Validate UUIDs against this
+// engine's catalog before removing them from the portable comparison.
+fn normalize_metrics(context: &mut Context, command: &Document, reply: &mut Document) {
+    if reply.get_f64("ok") != Ok(1.0) {
+        return;
+    }
+    if reply.contains_key("uuids") {
+        assert!(!reply.get_str("host").unwrap().is_empty());
+        assert!(reply.get_i32("timeMillis").unwrap() >= 0);
+        let list = context.execute(
+            &bson::doc! {"listCollections":1,"$db":command.get_str("$db").unwrap()},
+            1,
+        );
+        let entries = list
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap();
+        let identifiers = reply.get_document("uuids").unwrap();
+        assert!(identifiers
+            .keys()
+            .eq(reply.get_document("collections").unwrap().keys()));
+        let mut checked = Document::new();
+        for (name, uuid) in identifiers {
+            let _: bson::Uuid = bson::from_bson(uuid.clone()).unwrap();
+            let row = entries
+                .iter()
+                .filter_map(Bson::as_document)
+                .find(|row| row.get_str("name").ok() == name.as_str())
+                .unwrap();
+            assert_eq!(Some(uuid), row.get_document("info").unwrap().get("uuid"));
+            checked.insert(name, true);
+        }
+        reply.insert("uuids", checked);
+        reply.insert("host", "<host>");
+        reply.insert("timeMillis", 0);
+    } else if reply.contains_key("numObjects") {
+        assert!(reply.get_i64("millis").unwrap() >= 0);
+        reply.insert("millis", 0i64);
+    } else if reply.contains_key("db") {
+        // The in-memory adapter has no filesystem and reports the two
+        // unavailable values together. Driver comparisons check disk totals.
+        let no_filesystem =
+            reply.get_f64("fsUsedSize") == Ok(-1.0) && reply.get_f64("fsTotalSize") == Ok(-1.0);
+        for key in [
+            "storageSize",
+            "freeStorageSize",
+            "indexSize",
+            "indexFreeStorageSize",
+            "totalSize",
+            "totalFreeStorageSize",
+            "fsUsedSize",
+            "fsTotalSize",
+        ] {
+            if reply.contains_key(key) {
+                let value = reply.get_f64(key).unwrap();
+                assert!(
+                    (no_filesystem && matches!(key, "fsUsedSize" | "fsTotalSize"))
+                        || (value.is_finite() && value >= 0.0)
+                );
+                reply.insert(key, 0.0);
+            }
+        }
+    } else if reply.contains_key("indexSizes") {
+        reply.remove("wiredTiger");
+        assert!(reply.get_document("indexDetails").is_ok());
+        reply.insert("indexDetails", Document::new());
+        let mut indexes = Document::new();
+        for (name, value) in reply.get_document("indexSizes").unwrap() {
+            assert!(matches!(value, Bson::Int32(0..) | Bson::Int64(0..)));
+            indexes.insert(name, 0);
+        }
+        reply.insert("indexSizes", indexes);
+        for key in [
+            "storageSize",
+            "freeStorageSize",
+            "totalIndexSize",
+            "totalSize",
+        ] {
+            if let Some(value) = reply.get(key) {
+                assert!(matches!(value, Bson::Int32(0..) | Bson::Int64(0..)));
+                reply.insert(key, 0);
+            }
+        }
+    }
+}
+
 fn observe(context: &mut Context, row: &Document) -> Document {
     if let Ok(frame) = row.get_binary_generic("frame") {
         return observe_frame(context, frame);
@@ -245,12 +336,15 @@ fn observe(context: &mut Context, row: &Document) -> Document {
         return observe_steps(context, command, steps, reply);
     }
     if row.get_bool("reply") == Ok(true) {
+        if row.get_bool("normalizeMetrics") == Ok(true) {
+            normalize_metrics(context, command, &mut reply);
+        }
         if reply.contains_key("queryPlanner")
             && row
                 .get_document("expected")
                 .is_ok_and(|expected| expected.contains_key("winningPlan"))
         {
-            return text_explain_result(&reply);
+            return explain_result(&reply);
         }
         if let (Ok(name), Some(uuid)) = (command.get_str("validate"), reply.get("uuid")) {
             let list = context.execute(
@@ -699,6 +793,57 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn clustered_metrics_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_METRICS, 1304));
+}
+
+#[test]
+fn clustered_metrics_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_METRICS,
+            1304,
+        );
+    });
+}
+
+#[test]
+fn clustered_bounds_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_BOUNDS, 1560));
+}
+
+#[test]
+fn clustered_bounds_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_BOUNDS,
+            1560,
+        );
+    });
+}
+
+#[test]
+fn clustered_explain_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_EXPLAIN, 1520));
+}
+
+#[test]
+fn clustered_explain_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_EXPLAIN,
+            1520,
+        );
     });
 }
 

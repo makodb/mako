@@ -350,23 +350,22 @@ impl<'a> Request<'a> {
                 .format_count(tx, attempted)
             })
         })?;
+        let bound = tx.clustered_predicate(database, collection, &self.query)?;
+        let query = bound.as_ref().unwrap_or(&self.query);
         let natural = if policy.identifier() {
             hint.natural_direction()?
         } else {
             Some(false)
         };
         let bounds = if natural.is_none() {
-            self.query.identifier_bounds()?
+            query.identifier_bounds()?
         } else {
             None
         };
-        if natural.is_none() && !self.query.trivially_false() && (hint.index() || bounds.is_some())
-        {
+        if natural.is_none() && !query.trivially_false() && (hint.index() || bounds.is_some()) {
             tx.identifier_access(database, collection)?;
         }
-        if natural.is_none()
-            && (hint.index() || bounds.is_some())
-            && self.query.count_identifier_exact()
+        if natural.is_none() && (hint.index() || bounds.is_some()) && query.count_identifier_exact()
         {
             let bounds = bounds.clone().unwrap_or_else(Bounds::all);
             if bounds.intervals.len() <= 1 {
@@ -376,7 +375,7 @@ impl<'a> Request<'a> {
             }
         }
         if natural.is_none() {
-            if let Some(plans) = self.query.count_identifier_trials()? {
+            if let Some(plans) = query.count_identifier_trials()? {
                 let mut trial =
                     crate::plan_trial::Executor::with_output(plans, None, output(), Vec::new());
                 trial.prepare(tx, database, collection)?;
@@ -389,7 +388,7 @@ impl<'a> Request<'a> {
             }
         }
         let mut branches = if natural.is_none() {
-            self.query.identifier_branches()?.map(|plans| {
+            query.identifier_branches()?.map(|plans| {
                 crate::index_branches::Cursor::new(plans, crate::index_branches::Order::Sequential)
             })
         } else {
@@ -401,7 +400,7 @@ impl<'a> Request<'a> {
                 match scan.work(tx, database, collection, false)? {
                     crate::index_scan::Step::Advanced((_, record)) => {
                         if let Some(document) = tx.fetch_reference(&record)? {
-                            if self.query.matches(&document)? && !counter.accept() {
+                            if query.matches(&document)? && !counter.accept() {
                                 break;
                             }
                         }
@@ -426,7 +425,7 @@ impl<'a> Request<'a> {
                 bounds: bounds.as_ref(),
                 branches: branches.as_mut(),
             },
-            |_, document| Ok(!self.query.matches(&document)? || counter.accept()),
+            |_, document| Ok(!query.matches(&document)? || counter.accept()),
         )?;
         Ok(counter.count)
     }

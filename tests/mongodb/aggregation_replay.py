@@ -47,14 +47,14 @@ def normalize_collection_uuids(records):
     return records
 
 
-def capture_pipeline(address, client, database, setup, cases):
+def capture_pipeline(address, client, database, setup, cases, *, execute=run):
     records = []
     with client(address) as connection:
         db = connection[database]
         for command in setup:
             db.command(command)
         for name, command, between in cases:
-            expected = run(db, command, between)
+            expected = execute(db, command, between)
             # A generator may reuse and modify nested stages for its next case.
             # Keep the exact request that produced this reply.
             request = {

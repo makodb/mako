@@ -153,6 +153,9 @@ impl Cursor {
             }
             plan = if indexes.is_empty() {
                 hint.validate_collection(true)?;
+                if let Some(bound) = tx.clustered_predicate(database, collection, &query)? {
+                    query = bound;
+                }
                 let bounds = if policy.identifier() && natural.is_none() {
                     query.identifier_bounds()?
                 } else {
@@ -233,6 +236,10 @@ impl Cursor {
 
     pub fn generation(&self) -> Option<[u8; 12]> {
         self.generation
+    }
+
+    pub(crate) fn recheck_query(&self) -> &Query {
+        &self.query
     }
 
     pub(crate) fn text_query(&self) -> Option<&Query> {

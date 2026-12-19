@@ -7,6 +7,7 @@ use crate::{
 };
 use bson::{doc, Bson, Document, FieldName};
 pub(crate) mod record_id;
+pub(crate) mod scan;
 
 #[derive(Clone, Default)]
 pub(crate) struct Options {
