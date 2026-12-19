@@ -18,6 +18,8 @@ use accumulator::{Spec, State};
 
 #[path = "aggregate_bucket_auto.rs"]
 pub(super) mod bucket_auto;
+#[path = "aggregate_window_frame.rs"]
+pub(super) mod frame;
 
 const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 const SPILL_BYTES: usize = 32 * 1024 * 1024;

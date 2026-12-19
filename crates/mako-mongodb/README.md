@@ -50,6 +50,15 @@ Partition boundaries reset the observations. A value-only fill preserves
 the incoming order. Sorts can spill to disk, but rows awaiting an
 interpolation endpoint have a 100 MiB memory limit.
 
+`$setWindowFields` supports `$rank`, `$denseRank`, `$documentNumber`, `$locf`
+and `$linearFill`. For document windows use `$sum`, `$count`, `$avg`, `$min`,
+`$max`, `$first`, `$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. Omit
+`window` for a whole partition. With a sort key, use
+`window: {documents: ["unbounded", "current"]}` for running totals.
+Other document offsets can buffer the whole partition and rescan inputs
+for each output. The window buffer is limited to 100 MiB. Range and time
+windows are pending.
+
 A terminal `$out` replaces an ordinary collection in the same or another
 database. The source is read into an anonymous BSON file. The destination's
 indexes and validation options apply to the replacement. Publication uses

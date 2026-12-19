@@ -28,6 +28,19 @@ for (const stable of [false, true]) {
       { $project: { _id: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(combined.map(row => row._id).sort(), [1, 2, 2]);
+    const ranked = await collection.aggregate([
+      { $setWindowFields: { sortBy: { _id: -1 }, output: {
+        rank: { $rank: {} }, dense: { $denseRank: {} }, pos: { $documentNumber: {} },
+        seen: { $locf: '$k' }, amount: { $linearFill: '$n' },
+        total: { $sum: '$n' }, running: { $sum: '$n', window: { documents: ['unbounded', 'current'] } },
+        next: { $first: '$k', window: { documents: [1, 1] } },
+      } } },
+      { $project: { _id: 1, rank: 1, dense: 1, pos: 1, seen: 1, amount: 1, total: 1, running: 1, next: 1 } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(ranked, [
+      { _id: 2, rank: 1, dense: 1, pos: 1, seen: 'b', amount: 3, total: 6, running: 3, next: 'a' },
+      { _id: 1, rank: 2, dense: 2, pos: 2, seen: 'a', amount: 3, total: 6, running: 6, next: null },
+    ]);
     const fill = collection.aggregate([
       { $fill: { sortBy: { _id: 1 }, output: { wide: { method: 'locf' }, filled: { value: '$k' } } } },
       { $project: { _id: 0, wide: 1, filled: 1 } },

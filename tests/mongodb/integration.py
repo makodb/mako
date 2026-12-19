@@ -280,6 +280,7 @@ from lookup_trial_stream_cases import lookup_trial_stream
 from bucket_stage_cases import bucket_stage_cases
 from bucket_auto_cases import bucket_auto_cases
 from fill_cases import fill_cases
+from window_cases import window_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1081,6 +1082,7 @@ def main():
                     merge_checks = merge_cases(addresses, client)
                     auto_checks = bucket_auto_cases(addresses, client)
                     fill_checks = fill_cases(addresses, client)
+                    window_checks = window_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2050,6 +2052,7 @@ def main():
                               "python_merge_cases": merge_checks,
                               "python_bucket_auto_cases": auto_checks,
                               "python_fill_cases": fill_checks,
+                              "python_window_cases": window_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

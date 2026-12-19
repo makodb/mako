@@ -126,8 +126,8 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 bucket.dependencies(dependencies);
                 true
             }
-            Stage::Fill(fill) => {
-                fill.dependencies(dependencies);
+            Stage::Window(window) => {
+                window.dependencies(dependencies);
                 false
             }
             Stage::Sort(sort) => {

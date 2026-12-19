@@ -86,6 +86,21 @@ pub(super) enum State {
 
 impl Spec {
     pub fn parse(name: &bson::FieldName, value: &Bson, context: &Context) -> Result<Self> {
+        Self::parse_spec(name, value, context, false)
+    }
+
+    pub fn window(value: &Bson, context: &Context) -> Result<Self> {
+        let mut spec = Self::parse_spec(&"value".into(), value, context, true)?;
+        spec.classic = true;
+        Ok(spec)
+    }
+
+    fn parse_spec(
+        name: &bson::FieldName,
+        value: &Bson,
+        context: &Context,
+        window: bool,
+    ) -> Result<Self> {
         let object = value
             .as_document()
             .filter(|object| object.keys().next().is_some_and(|key| key.starts_with('$')))
@@ -160,7 +175,7 @@ impl Spec {
                 ))
             }
         };
-        if matches!(operand, Bson::Array(_)) {
+        if !window && matches!(operand, Bson::Array(_)) {
             return Err(error(
                 40237,
                 &format!("The {operator} accumulator is a unary operator"),

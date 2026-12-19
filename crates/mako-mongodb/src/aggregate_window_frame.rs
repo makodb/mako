@@ -1,0 +1,272 @@
+//! Document frames share $group's BSON arithmetic and selection rules.
+//! Running totals and whole partitions use one accumulator. Other frames
+//! retain evaluated inputs so an expression only runs once per document.
+use super::accumulator::{Spec, State};
+use crate::{
+    error::{Error, Result},
+    expression::{Context, Expression},
+    expression_value::Value,
+    session_cache::check_interrupt,
+};
+use bson::{Bson, Document, FieldName};
+
+#[path = "aggregate_window_deviation.rs"]
+mod deviation;
+use deviation::MovingDeviation;
+
+#[derive(Clone, Copy)]
+enum Bounds {
+    All,
+    Running,
+    Current,
+    Slice(Option<i64>, Option<i64>),
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new(9, "FailedToParse", message)
+}
+
+fn offset(value: &Bson) -> Result<Option<i64>> {
+    match value {
+        Bson::String(s) if s == "unbounded" => Ok(None),
+        Bson::String(s) if s == "current" => Ok(Some(0)),
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_) | Bson::Decimal128(_) => {
+            crate::key::numeric_integer(value)?
+                .map(Some)
+                .ok_or_else(|| invalid("Numeric document-based bounds must be an integer"))
+        }
+        _ => Err(invalid(
+            "Window bounds must be 'unbounded', 'current', or a number.",
+        )),
+    }
+}
+
+impl Bounds {
+    fn parse(spec: &Document, sort: Option<&Document>) -> Result<Self> {
+        let Some(window) = spec.get("window") else {
+            return Ok(Self::All);
+        };
+        let window = window
+            .as_document()
+            .ok_or_else(|| invalid("'window' field must be an object"))?;
+        if window.is_empty() {
+            return Ok(Self::All);
+        }
+        if window.contains_key("range") {
+            if window.contains_key("documents") {
+                return Err(invalid(
+                    "Window bounds can specify either 'documents' or 'unit', not both.",
+                ));
+            }
+            if sort.is_none_or(|by| by.len() != 1) {
+                return Err(Error::new(
+                    5339902,
+                    "Location5339902",
+                    "Range-based bounds require sortBy a single field",
+                ));
+            }
+            return Err(Error::unsupported("range windows are not implemented"));
+        }
+        if window.contains_key("unit") && window.contains_key("documents") {
+            return Err(invalid(
+                "Window bounds can only specify 'unit' with range-based bounds.",
+            ));
+        }
+        let Some(documents) = window.get("documents").filter(|_| window.len() == 1) else {
+            return Err(invalid("'window' field can only contain 'documents' as the only argument or 'range' with an optional 'unit' field"));
+        };
+        let Some(pair) = documents.as_array().filter(|pair| pair.len() == 2) else {
+            let mut error = b"Window bounds must be a 2-element array: documents: ".to_vec();
+            crate::bson_diagnostic::value(&mut error, documents)?;
+            return Err(Error::from_bytes(9, "FailedToParse", error));
+        };
+        let lo = offset(&pair[0])?;
+        let hi = offset(&pair[1])?;
+        if let (Some(a), Some(b)) = (lo, hi) {
+            if a > b {
+                return Err(Error::new(
+                    5339900,
+                    "Location5339900",
+                    format!("Lower bound must not exceed upper bound: [{a}, {b}]"),
+                ));
+            }
+        }
+        if lo.is_none() && hi.is_none() {
+            return Ok(Self::All);
+        }
+        if sort.is_none_or(Document::is_empty) {
+            return Err(Error::new(
+                5339901,
+                "Location5339901",
+                "Document-based bounds require a sortBy",
+            ));
+        }
+        Ok(match (lo, hi) {
+            (None, Some(0)) => Self::Running,
+            (Some(0), Some(0)) => Self::Current,
+            _ => Self::Slice(lo, hi),
+        })
+    }
+}
+
+pub(in crate::aggregate) struct Frame {
+    spec: Spec,
+    bounds: Bounds,
+    deviation: Option<bool>,
+    state: Option<State>,
+    inputs: Vec<Option<Value>>,
+}
+
+impl Frame {
+    pub fn parse(
+        spec: &Document,
+        key: &FieldName,
+        operand: &Bson,
+        sort: Option<&Document>,
+        context: &Context,
+    ) -> Result<Self> {
+        for field in spec.keys() {
+            if field == key || field == "window" {
+                continue;
+            }
+            if field.starts_with('$') {
+                return Err(invalid(
+                    "Cannot specify two functions in window function spec",
+                ));
+            }
+            return Err(invalid(format!(
+                "Window function found an unknown argument: {field}"
+            )));
+        }
+        if key == "$count" && !operand.as_document().is_some_and(Document::is_empty) {
+            return Err(invalid("$count only accepts an empty object as input"));
+        }
+        let bounds = Bounds::parse(spec, sort)?;
+        let mut operation = Document::new();
+        operation.insert(key.clone(), operand.clone());
+        let spec = Spec::window(&Bson::Document(operation), context)?;
+        Ok(Self {
+            spec,
+            bounds,
+            deviation: match key.as_str() {
+                Some("$stdDevPop") => Some(false),
+                Some("$stdDevSamp") => Some(true),
+                _ => None,
+            },
+            state: None,
+            inputs: Vec::new(),
+        })
+    }
+
+    pub fn expression(&mut self) -> &mut Expression {
+        &mut self.spec.expression
+    }
+
+    pub fn push(&mut self, row: &Value) -> Result<(Option<Value>, usize)> {
+        if let (Bounds::Current, Some(sample)) = (self.bounds, self.deviation) {
+            let input = self.spec.expression.evaluate(row, None)?;
+            let result = MovingDeviation::new().advance(&[input], 0, 1, sample);
+            return Ok((Some(Value::from_bson(result)?), 0));
+        }
+        if matches!(self.bounds, Bounds::Slice(..)) {
+            let input = self.spec.expression.evaluate(row, None)?;
+            let bytes = std::mem::size_of::<Option<Value>>()
+                .saturating_add(input.as_ref().map_or(0, Value::memory));
+            self.inputs.push(input);
+            return Ok((None, bytes));
+        }
+        if self.state.is_none() {
+            self.state = Some(State::new(&self.spec, &Value::null(), false)?);
+        }
+        let state = self.state.as_mut().unwrap();
+        state.add_row(row, &self.spec)?;
+        let result = match self.bounds {
+            Bounds::Running => running_value(state)?,
+            Bounds::Current => self.state.take().unwrap().value()?,
+            Bounds::All => return Ok((None, 0)),
+            Bounds::Slice(..) => unreachable!(),
+        };
+        Ok((Some(result), 0))
+    }
+
+    pub fn finish(
+        &mut self,
+        len: usize,
+        mut emit: impl FnMut(usize, Value, usize) -> Result<()>,
+    ) -> Result<()> {
+        let state = self.state.take();
+        match self.bounds {
+            Bounds::All => {
+                if let Some(state) = state {
+                    let output = state.value()?;
+                    for i in 0..len {
+                        check_interrupt()?;
+                        // The immutable result is shared by every row. Charge it
+                        // to the row that will release the final reference.
+                        let bytes = if i + 1 == len { output.memory() } else { 0 };
+                        emit(i, output.clone(), bytes)?;
+                    }
+                }
+            }
+            Bounds::Slice(lo, hi) => {
+                let inputs = std::mem::take(&mut self.inputs);
+                debug_assert_eq!(inputs.len(), len);
+                let mut deviation = MovingDeviation::new();
+                let mut prefix = State::new(&self.spec, &Value::null(), false)?;
+                let mut through = 0;
+                for i in 0..len {
+                    check_interrupt()?;
+                    let clamp = |offset: i64, inclusive: bool| {
+                        (i as i64)
+                            .saturating_add(offset)
+                            .saturating_add(i64::from(inclusive))
+                            .clamp(0, len as i64) as usize
+                    };
+                    let start = lo.map_or(0, |x| clamp(x, false));
+                    let end = hi.map_or(len, |x| clamp(x, true));
+                    let result = if lo.is_none() {
+                        add_inputs(&mut prefix, &self.spec, &inputs[through..end])?;
+                        through = end;
+                        running_value(&prefix)?
+                    } else if let Some(sample) = self.deviation {
+                        Value::from_bson(deviation.advance(&inputs, start, end, sample))?
+                    } else {
+                        let mut state = State::new(&self.spec, &Value::null(), false)?;
+                        add_inputs(&mut state, &self.spec, &inputs[start..end])?;
+                        state.value()?
+                    };
+                    let bytes = result.memory();
+                    emit(i, result, bytes)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn add_inputs(state: &mut State, spec: &Spec, inputs: &[Option<Value>]) -> Result<()> {
+    for input in inputs {
+        check_interrupt()?;
+        if !state.needs_input(spec) {
+            break;
+        }
+        state.add(input.clone(), spec)?;
+    }
+    Ok(())
+}
+
+fn running_value(state: &State) -> Result<Value> {
+    match state {
+        State::Sum(sum) => Value::from_bson(sum.value()),
+        State::Average {
+            sum,
+            count,
+            classic,
+        } => Value::from_bson(sum.average(*count, *classic)),
+        State::Deviation { moments, sample } => Value::from_bson(moments.value(*sample)),
+        State::Selected(value) => Ok(value.clone().unwrap_or_else(Value::null)),
+        State::Values { values, .. } => Ok(Value::array(values.clone())),
+        _ => unreachable!("unsupported running accumulator"),
+    }
+}
