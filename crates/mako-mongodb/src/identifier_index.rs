@@ -11,6 +11,7 @@ use bson::{doc, oid::ObjectId, Bson, Document};
 use std::cmp::Ordering;
 
 mod unique;
+mod validate;
 
 type Id = [u8; 12];
 const NIL: Id = [0; 12];
@@ -49,8 +50,14 @@ pub(crate) struct Tree<'borrow, 'worker> {
     pattern: Option<crate::index_key::Pattern>,
 }
 
+const INVALID_INDEX: &str = "invalid ordered index";
+
 fn invalid() -> Error {
-    Error::new(1, "InternalError", "invalid ordered index")
+    Error::new(1, "InternalError", INVALID_INDEX)
+}
+
+pub(crate) fn is_invalid(error: &Error) -> bool {
+    error.code == 1 && error.message == INVALID_INDEX.as_bytes()
 }
 
 pub(crate) fn prefix(kind: u8, namespace: &Id) -> Vec<u8> {
@@ -220,7 +227,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         let Some(bytes) = self.get(&self.key(MULTIKEY_KIND, None))? else {
             return Ok(None);
         };
-        let value = crate::codec::decode(&bytes)?;
+        let value = crate::codec::decode(&bytes).map_err(|_| invalid())?;
         if value.len() != 2 || value.get_i32("v") != Ok(1) {
             return Err(invalid());
         }

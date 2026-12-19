@@ -99,6 +99,7 @@ mod update;
 mod update_array;
 mod update_pipeline;
 mod update_value;
+mod validate;
 mod value_view;
 mod view;
 pub mod wire;

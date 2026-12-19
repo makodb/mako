@@ -49,10 +49,11 @@ mod sessions;
 #[cfg(test)]
 mod snapshot_read;
 pub(crate) mod ttl;
+mod validate;
 mod views;
 
 const RECORD_GENERATION_KIND: u8 = 7;
-const RECORD_LOCATOR_ID_KIND: u8 = 8;
+pub(crate) const RECORD_LOCATOR_ID_KIND: u8 = 8;
 pub(crate) const RECORD_LOCATOR_KIND: u8 = 9;
 const COLLECTION_REVISION_KIND: u8 = 11;
 
@@ -1949,7 +1950,7 @@ fn scan_direction_range(
     }
 }
 
-fn prefix_successor(prefix: &[u8]) -> Vec<u8> {
+pub(crate) fn prefix_successor(prefix: &[u8]) -> Vec<u8> {
     let mut upper = prefix.to_vec();
     // All record keys start with a kind byte below 255, so a successor exists.
     while upper.last() == Some(&255) {

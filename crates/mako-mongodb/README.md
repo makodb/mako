@@ -355,6 +355,13 @@ not claim full API support.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.
+- `validate` scans a committed collection snapshot. It checks BSON, collection
+  validators, index order, key counts, record references and multikey metadata.
+  Use `metadata: true` to check catalog and index headers without reading data.
+  Full validation also counts physical index nodes and entries. Mako has no
+  separate fast count. A healthy collection returns `repaired: false` even
+  with `repair: true`. Repair of damaged collections returns an error and
+  leaves records untouched. Corruption details and BSON checks are partial.
 - `validateDBMetadata` checks a catalog snapshot for Stable API v1 compatibility.
   Use `apiParameters: {version: "1", strict: true, deprecationErrors: true}`
   and optionally select `db` and `collection`. Sparse indexes appear in

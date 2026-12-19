@@ -3960,8 +3960,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/usersinfo/"
     },
     "validate": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/validate/",
+      "evidence": [
+        "crates/mako-mongodb/src/validate.rs",
+        "crates/mako-mongodb/src/storage/validate.rs",
+        "crates/mako-mongodb/src/identifier_index/validate.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/validate.hex",
+        "tests/mongodb/validate_cases.py",
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Repair of damaged collections, complete corruption diagnostics, index entry and record details, metadata coverage and exact BSON conformance checks.",
+        "Mako uses snapshot scans and has no separate fast count or WiredTiger table verification. Background validation on replica sets, time series, unsupported indexes, authorization and concurrency remain open."
+      ]
     },
     "validateDBMetadata": {
       "status": "partial",

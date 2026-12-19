@@ -300,7 +300,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 48);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 49);
                     assert_eq!(actual.len(), 2);
                 }
             } else {
@@ -320,6 +320,7 @@ mod tests {
         let mut testing = execute(&request, None, false, "listCommands", &parameters).unwrap();
         let commands = testing.get_document_mut("commands").unwrap();
         assert!(commands.contains_key("dbHash"));
+        assert!(commands.contains_key("validate"));
         assert!(commands.contains_key("validateDBMetadata"));
         assert!(commands.remove("refreshLogicalSessionCacheNow").is_some());
         assert_eq!(ordinary, testing);

@@ -46,10 +46,11 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 49 : 48);
+                listing.commands.refreshLogicalSessionCacheNow ? 50 : 49);
         }
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
+        result.push(listing.commands.validate);
         result.push(listing.commands.validateDBMetadata);
         const local=await client.db('admin').aggregate([
             {$listLocalSessions:{allUsers:true}},{$match:{'_id.id':session.id.id}},
@@ -75,6 +76,10 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             const metadata=await checkMetadata();
             assert.equal(metadata.apiVersionErrors[0].code,323);
             result.push(metadata);
+            const checked=await db.command({validate:'rows'},{session});
+            assert.deepEqual(checked.uuid,catalog.info.uuid);
+            delete checked.uuid;
+            result.push(checked);
             await rows.dropIndex('optional',{session});
             assert.deepEqual((await checkMetadata()).apiVersionErrors,[]);
             for (const name of ['dbHash','dbhash']) {

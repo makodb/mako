@@ -24,12 +24,30 @@ const CONVERSION_TYPES: &str = include_str!("../tests/fixtures/conversion_types.
 const CONVERSION_ERRORS: &str = include_str!("../tests/fixtures/conversion_errors.hex");
 const DENSIFY: &str = include_str!("../tests/fixtures/densify.hex");
 const VALIDATE_METADATA: &str = include_str!("../tests/fixtures/validate_metadata.hex");
+const VALIDATE: &str = include_str!("../tests/fixtures/validate.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
     let command = row.get_document("command").unwrap();
     let mut reply = context.execute(command, 1);
     if row.get_bool("reply") == Ok(true) {
+        if let (Ok(name), Some(uuid)) = (command.get_str("validate"), reply.get("uuid")) {
+            let list = context.execute(
+                &bson::doc! {
+                    "listCollections":1,"filter":{"name":name},"$db":command.get_str("$db").unwrap()
+                },
+                1,
+            );
+            let row = list
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap()[0]
+                .as_document()
+                .unwrap();
+            assert_eq!(Some(uuid), row.get_document("info").unwrap().get("uuid"));
+            reply.insert("uuid", bson::Uuid::from_bytes([0; 16]));
+        }
         return reply;
     }
     let mut rows = Vec::new();
@@ -146,6 +164,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn validate_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), VALIDATE, 254));
+}
+
+#[test]
+fn validate_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), VALIDATE, 254);
     });
 }
 

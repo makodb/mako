@@ -50,7 +50,7 @@ def capture_pipeline(address, client, database, setup, cases):
     return records
 
 
-def capture_commands(address, client, database, cases):
+def capture_commands(address, client, database, cases, normalize=None):
     """Record complete non-cursor replies and the changes that precede each request."""
     records = []
     with client(address) as connection:
@@ -71,6 +71,8 @@ def capture_commands(address, client, database, cases):
             except OperationFailure as error:
                 reply = error.details
             assert "cursor" not in reply, name
+            if normalize is not None:
+                normalize(connection[request["$db"]], request, reply)
             records.append(deepcopy({"case": name, "setup": setup, "command": request,
                                      "reply": True, "expected": reply}))
     return records

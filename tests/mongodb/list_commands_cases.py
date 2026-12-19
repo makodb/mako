@@ -14,7 +14,7 @@ NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'coll
     'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
     'listCollections', 'listCommands', 'listDatabases',
     'listIndexes', 'ping', 'planCacheClear', 'refreshSessions', 'renameCollection',
-    'getParameter', 'setParameter', 'startSession', 'update', 'validateDBMetadata', 'whatsmyuri'])
+    'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])
 
 
 def normalize(encoded, reference, test_commands=False):

@@ -750,6 +750,7 @@ impl Context {
                 | "delete"
                 | "listCollections"
                 | "listDatabases"
+                | "validate"
                 | "validateDBMetadata"
                 | "dbHash"
                 | "dbhash"
@@ -774,7 +775,10 @@ impl Context {
             name,
             "find" | "aggregate" | "count" | "distinct" | "getMore"
         );
-        let legacy_read = matches!(name, "planCacheClear" | "filemd5" | "dbHash" | "dbhash");
+        let legacy_read = matches!(
+            name,
+            "planCacheClear" | "filemd5" | "dbHash" | "dbhash" | "validate"
+        );
         let prepared_metadata = collection_read || legacy_read || name == "validateDBMetadata";
         let prepared = if prepared_metadata {
             let parse = || {
@@ -938,6 +942,7 @@ impl Context {
                     self.engine.store.list_databases(&mut self.worker, &request)
                 }
             }
+            "validate" => self.engine.store.validate(&mut self.worker, command, raw),
             "validateDBMetadata" => {
                 self.engine
                     .store
