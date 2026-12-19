@@ -536,9 +536,11 @@ connection's SQL and C settings. All 337 observations in 24 histories match
 SQLite on the mock, RocksDB and Masstree, including schema text, live
 dependencies, rollback and reopen.
 
-Next, test legacy table renames on two storage owners with loss of the
-attached owner before prepare and after durable commit. Verify the stored
-SQL, rows, index probes and original transaction ID from both owners.
+[Two-owner rename recovery](../testing/turso-sql/legacy-alter.md#two-owner-recovery)
+passes before prepare and after durable commit on both engines.
+Next, correct modern table renames when TEMP, main and an attachment
+have tables of the same name. Check stored and live TEMP views and
+triggers against SQLite in both modes, including savepoint undo.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

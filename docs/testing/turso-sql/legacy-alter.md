@@ -55,3 +55,32 @@ controls and the final checks for patched Turso tree
 This covers the tested table renames. Other database configuration
 options, complex name resolution across attached catalogs and TEMP
 shadowing still need separate qualification.
+
+## Two-owner recovery
+
+The [distributed cases](../../../sql/mako-sql/tests/support/attached_recovery.rs)
+put main on owner zero and aux on owner one. Each has a view that reads
+`t`. A single legacy-mode transaction renames both tables and creates
+replacement tables named `t` with distinct rows. The SQLite and KV model
+controls confirm that a legacy view sees its replacement while a modern
+view follows the renamed table.
+
+The remote owner crashes either before prepare or after owner zero has
+durably committed with the remote participant still prepared. Both runs
+return an unknown commit with the original transaction ID. After restart,
+resolving that ID aborts the first transaction and commits the second.
+The original connection stays fenced. Fresh readers at both owners check
+view SQL and results, index ownership, indexed and unindexed rows, integrity
+and the default rename setting. Another write and a second resolution of
+the original ID check that recovery does not replay the rename.
+
+All six attached recovery cases and strict Clippy for the native and
+distributed test targets passed on RocksDB and Masstree. To repeat, run
+`scripts/run_native_rust_tests.py` with `--manifest sql/Cargo.toml
+--package mako-sql --features test-hooks,masstree-engine --test distributed
+--case attached_recovery` in each prepared native environment.
+
+The [recovery evidence](legacy-recovery-logs.sha256) also records a separate
+TEMP shadowing probe. With same-named tables in all three catalogs, the
+legacy control matched SQLite. In modern mode a TEMP view kept a stale
+qualified main reference and TEMP trigger bodies read the wrong table.

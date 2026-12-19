@@ -24,10 +24,21 @@ fn sql_attached_journal_owner_loss_after_commit_recovers_both_headers() {
     recover(Outcome::Commit, Change::Journal);
 }
 
+#[test]
+fn sql_attached_legacy_rename_owner_loss_before_prepare_restores_both_names() {
+    recover(Outcome::Abort, Change::LegacyRename);
+}
+
+#[test]
+fn sql_attached_legacy_rename_owner_loss_after_commit_recovers_both_views() {
+    recover(Outcome::Commit, Change::LegacyRename);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Change {
     Tables,
     Journal,
+    LegacyRename,
 }
 
 fn recover(expected: Outcome, change: Change) {
@@ -55,6 +66,15 @@ fn recover(expected: Outcome, change: Change) {
         INSERT INTO aux.t VALUES(1,'old-aux',20); COMMIT",
     )
     .unwrap();
+    if change == Change::LegacyRename {
+        seed.execute(
+            "BEGIN;
+             CREATE VIEW main.lookup AS SELECT k FROM t;
+             CREATE VIEW aux.lookup AS SELECT k FROM t;
+             COMMIT",
+        )
+        .unwrap();
+    }
     drop(seed);
 
     let prefix = |namespace| mako_sql_storage::Database::new(namespace).scope_prefix();
@@ -76,6 +96,21 @@ fn recover(expected: Outcome, change: Change) {
         UPDATE aux.t SET k='new-aux',v=v+1 WHERE id=1;
         CREATE TABLE main.marker(v); INSERT INTO main.marker VALUES(1);
         CREATE TABLE aux.marker(v); INSERT INTO aux.marker VALUES(2)",
+                )
+                .unwrap();
+            None
+        }
+        Change::LegacyRename => {
+            // Reuse the old names so a rewritten view returns the wrong row.
+            writer
+                .execute(
+                    "PRAGMA legacy_alter_table=ON; BEGIN EXCLUSIVE;
+                     ALTER TABLE main.t RENAME TO renamed;
+                     ALTER TABLE aux.t RENAME TO renamed;
+                     CREATE TABLE main.t(k TEXT);
+                     INSERT INTO main.t VALUES('replacement-main');
+                     CREATE TABLE aux.t(k TEXT);
+                     INSERT INTO aux.t VALUES('replacement-aux')",
                 )
                 .unwrap();
             None
@@ -165,6 +200,11 @@ fn recover(expected: Outcome, change: Change) {
         );
     };
     let tables_changed = change == Change::Tables && expected == Outcome::Commit;
+    let renamed = change == Change::LegacyRename && expected == Outcome::Commit;
+    let table = if renamed { "renamed" } else { "t" };
+    if change == Change::LegacyRename {
+        verify("PRAGMA legacy_alter_table", json!([[0]]));
+    }
     let mode = if change == Change::Journal && expected == Outcome::Commit {
         "wal"
     } else {
@@ -176,8 +216,31 @@ fn recover(expected: Outcome, change: Change) {
         let row = json!([[1, key, value + i32::from(tables_changed)]]);
         for index in ["INDEXED BY by_k", "NOT INDEXED"] {
             verify(
-                &format!("SELECT id,k,v FROM {schema}.t {index} ORDER BY k"),
+                &format!("SELECT id,k,v FROM {schema}.{table} {index} ORDER BY k"),
                 row.clone(),
+            );
+        }
+        if change == Change::LegacyRename {
+            let visible = if renamed {
+                format!("replacement-{schema}")
+            } else {
+                key
+            };
+            verify(
+                &format!("SELECT k FROM {schema}.lookup"),
+                json!([[visible]]),
+            );
+            verify(
+                &format!("SELECT sql FROM {schema}.sqlite_schema WHERE name='lookup'"),
+                json!([["CREATE VIEW lookup AS SELECT k FROM t"]]),
+            );
+            verify(
+                &format!("SELECT tbl_name FROM {schema}.sqlite_schema WHERE name='by_k'"),
+                json!([[table]]),
+            );
+            verify(
+                &format!("SELECT count(*) FROM {schema}.sqlite_schema WHERE name='renamed'"),
+                json!([[i32::from(renamed)]]),
             );
         }
         verify(&format!("PRAGMA {schema}.integrity_check"), json!([["ok"]]));
@@ -190,12 +253,14 @@ fn recover(expected: Outcome, change: Change) {
         }
     }
     fresh
-        .execute("BEGIN EXCLUSIVE; UPDATE main.t SET v=v+2; UPDATE aux.t SET v=v+2; COMMIT")
+        .execute(format!(
+            "BEGIN EXCLUSIVE; UPDATE main.{table} SET v=v+2; UPDATE aux.{table} SET v=v+2; COMMIT"
+        ))
         .unwrap();
     resolve_original(&db, id, expected);
     let delta = i32::from(tables_changed) + 2;
     verify(
-        "SELECT main.t.v,aux.t.v FROM main.t JOIN aux.t USING(id)",
+        &format!("SELECT a.v,b.v FROM main.{table} AS a JOIN aux.{table} AS b USING(id)"),
         json!([[10 + delta, 20 + delta]]),
     );
 }
