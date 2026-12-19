@@ -402,6 +402,14 @@ transaction checks on each provider. [Dynamic strings and variadic formatting](.
 in patch 0176 add 13 functions. Both native libraries matched all 411
 observations in 13 C cases. The installed model passed 39 of 40 cases.
 The previous library reproduced the remaining instruction-limit failure.
+[Instruction limits](../testing/turso-sql/instruction-limit.md) in patch
+0177 fix that failure and enforce a separate budget on each compiled
+program. The model passed 213 cases and each native engine passed 31.
+SQLite's default lookaside pool changed 21 of 512 thresholds in a separate
+width sweep. Persistent prepares matched all 512. Keep the allocator and
+plan differences open. The next preparation checks cover legacy
+`sqlite3_prepare` and `sqlite3_prepare16` error timing, schema invalidation,
+and the interaction between step, reset and finalize.
 Both libraries export 188 shared functions. The C inventory lacks 90
 functions and three public globals.
 The wider corpus and recovery checks remain open.

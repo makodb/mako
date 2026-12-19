@@ -445,6 +445,20 @@
     "void": false
   },
   {
+    "name": "instruction-limit",
+    "file": "sqlite3_instruction_limit_tests.c",
+    "modes": {
+      "boundary": 8,
+      "growth": 8,
+      "schema": 6,
+      "prepared": 5,
+      "nested": 11
+    },
+    "guard": "INSTRUCTION_LIMIT_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "runtime-limits",
     "file": "sqlite3_runtime_limit_tests.c",
     "modes": {

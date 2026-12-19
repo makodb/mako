@@ -4,9 +4,10 @@ The maintained 115-patch frontend series includes connection-owned runtime
 limits, value and callback ownership fixes, and additional result and binding
 APIs. Its verified tree is `0a83f22b6078b5b31b6847f94523fd5f5190e3e6`.
 The sections below retain the development checkpoints and their evidence.
-Instruction allocation limits, several diagnostic differences, and recorded
-native initialization failures remain open; integration does not establish full
-SQLite compatibility.
+[Patch 0177](instruction-limit.md) enforces instruction allocation limits
+on Turso programs and passes the original instruction fixture. Differences
+in lookaside allocation and generated plans, several diagnostic differences
+and recorded native initialization failures remain open.
 
 The C fixture wrapper now prints the failing operation's function and line,
 storage error kind, and transaction identity when available. Strict C11 builds
@@ -281,8 +282,9 @@ The parser currently caps expression depth at 100 to protect the recursive
 translator's stack. SQLite's default is 1,000. Raising that cap requires stack
 safety work and boundary tests. The existing `stacker` feature measures stack
 usage; enabling it alone does not grow the parser or translator's stack.
-The instruction budget also needs a defined relationship to Turso's own program
-representation; matching a reported value does not establish a memory bound.
+The later [instruction budget](instruction-limit.md) applies SQLite's
+ordinary heap growth thresholds to emitted Turso instructions. Total
+compiler memory remains outside that bound.
 
 Prepared statements, schema refresh, views/triggers, callback changes and
 default-limit boundaries need additional cases before integration. No full

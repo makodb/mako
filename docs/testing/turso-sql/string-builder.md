@@ -61,7 +61,8 @@ The previous library produced the same output. Both accepted
 `SELECT 1` with instruction limits of 1 and 40. The pinned reference
 returns SQLITE_NOMEM until the limit reaches 42. The
 [runtime-limit history](runtime-limits.md) records differences between
-reference builds. This case remains in the suite.
+reference builds. This case remains in the suite and passes with
+[patch 0177](instruction-limit.md).
 
 The binding passed 23 tests, SQL components passed 156 and Turso core
 passed 1,905 with nine ignored. Strict binding and owned Clippy checks,
