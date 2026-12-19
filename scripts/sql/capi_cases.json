@@ -575,7 +575,10 @@
       "schema": 5,
       "limits": 6,
       "peer": 3,
-      "stored": 2
+      "stored": 2,
+      "positions": 284,
+      "group-keys": 120,
+      "position-rows": 16
     },
     "guard": "ERROR_OFFSET_STANDALONE",
     "paths": 1,

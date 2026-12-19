@@ -1,0 +1,1311 @@
+From 28107060da9e02d87ef5ca93656be10aa0f8bb8e Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 08:41:32 +0000
+Subject: [PATCH] sqlite: resolve positional sort and grouping terms in SQLite
+ order
+
+---
+ ast/lib.rs                                    |  18 +
+ bindings/c/tests/sqlite3_error_offset_tests.c | 257 ++++++++++
+ core/translate/display.rs                     |   3 +
+ core/translate/index.rs                       |   1 +
+ core/translate/planner.rs                     |   2 +
+ core/translate/select.rs                      | 480 ++++++++++++------
+ postgres/parser/translator.rs                 |  24 +-
+ sql_generation/model/query/select.rs          |   1 +
+ sqlite/parser/src/parser.rs                   |  53 +-
+ testing/simulator/model/lateral.rs            |   1 +
+ 10 files changed, 677 insertions(+), 163 deletions(-)
+
+diff --git a/ast/lib.rs b/ast/lib.rs
+index 73ded3d2d..96d46893f 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -1398,10 +1398,25 @@ pub enum JoinConstraint {
+     Using(Vec<Name>),
+ }
+ 
++/// Source coordinates for diagnostics only. Parsed and synthesized
++/// expressions compare equal regardless of the input buffer.
++#[derive(Clone, Debug, Default)]
++pub struct SourceLocation<T>(pub T);
++
++impl<T> PartialEq for SourceLocation<T> {
++    fn eq(&self, _: &Self) -> bool {
++        true
++    }
++}
++impl<T> Eq for SourceLocation<T> {}
++
+ /// `GROUP BY`
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+ pub struct GroupBy {
++    /// UTF-8 offsets of numeric tokens, used for positional terms.
++    #[cfg_attr(feature = "serde", serde(skip))]
++    pub integer_offsets: SourceLocation<Vec<Option<usize>>>,
+     /// expressions
+     pub exprs: Vec<Box<Expr>>,
+     /// `HAVING`
+@@ -2350,6 +2365,9 @@ pub enum Indexed {
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+ pub struct SortedColumn {
++    /// UTF-8 offset of the numeric token in a positional term.
++    #[cfg_attr(feature = "serde", serde(skip))]
++    pub integer_offset: SourceLocation<Option<usize>>,
+     /// expression
+     pub expr: Box<Expr>,
+     /// `ASC` / `DESC`
+diff --git a/bindings/c/tests/sqlite3_error_offset_tests.c b/bindings/c/tests/sqlite3_error_offset_tests.c
+index 47c78cd7d..a72d2d410 100644
+--- a/bindings/c/tests/sqlite3_error_offset_tests.c
++++ b/bindings/c/tests/sqlite3_error_offset_tests.c
+@@ -121,6 +121,263 @@ int main(int argc, char **argv) {
+             check("trigger", "INSERT INTO t VALUES(2)");
+             assert(!sqlite3_exec(db, "CREATE VIEW v AS SELECT missing_fn(x) FROM t", NULL, NULL, NULL));
+             check("view-function", "SELECT * FROM v");
++        } else if (!strcmp(mode, "positions")) {
++            static const char *const terms[] = {
++                "2",
++                "1, 2",
++                "1, 1, 2",
++                "2 COLLATE cc",
++                "(2)",
++                "((2)) COLLATE cc",
++                "+2",
++                "-2",
++                "0",
++                "1, -1",
++                "+1",
++                "(+1)",
++                "(1)",
++                "0x2",
++                "0x1",
++                "2.0",
++                "2147483648",
++                "-2147483648",
++                "1, /*é*/ 2",
++                "1, 1, 1, 0 DESC",
++                "2 COLLATE BINARY DESC",
++                "1 COLLATE cc,2",
++                "(2 COLLATE cc)",
++                "1,2 COLLATE cc",
++                "65535",
++                "65536",
++                "0xffff",
++                "0x10000",
++                "2147483647",
++                "-2147483647",
++                "-2147483649",
++                "-0",
++                "0002",
++                "((+2))",
++                "- 2",
++                "1, 65536",
++                "( 0 ) COLLATE BINARY",
++                "1, /*é*/ +65536",
++                "1_0",
++                "--note\n -2",
++                "0xFFFFFFFF",
++                "0xFFFFFFFFFFFFFFFF",
++                "1, 1, - 0 DESC",
++                "1 COLLATE aa, -2",
++                "1, 2, -3",
++                "2, missing",
++                "2, 0",
++                "(+ (1))",
++                "-( -1 )",
++                "-(2 COLLATE BINARY)",
++                "(- 0)",
++                "likely(1)",
++                "unlikely(2)",
++                "likelihood(2,0.25)",
++                "1+1",
++                "CAST(2 AS REAL)",
++                "1.0e0",
++                "0X00_02",
++                "0x80000000",
++                "0000000000000000000002",
++                "0X7fffffff",
++                "0x000000000000001",
++                "1e0",
++                "(1 COLLATE BINARY)",
++                "(2) COLLATE cc",
++                "+(0x2)",
++                "+(2 COLLATE BINARY)",
++                "0, -1",
++                "2, length()",
++                "1,1,1,1,1,1,1,1,1,1,2",
++                "1,1,1,1,1,1,1,1,1,1,1,2",
++            };
++            static const char *const clauses[] = {
++                "SELECT x FROM t ORDER BY ",
++                "SELECT x FROM t GROUP BY ",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY ",
++                "SELECT x FROM t UNION ALL SELECT x FROM u ORDER BY ",
++            };
++            assert(!sqlite3_exec(db, "CREATE TABLE u(x)", NULL, NULL, NULL));
++            for (size_t c = 0; c < sizeof clauses / sizeof *clauses; ++c) {
++                for (size_t i = 0; i < sizeof terms / sizeof *terms; ++i) {
++                    char sql[256], op[40];
++                    int len = snprintf(sql, sizeof sql, "%s%s", clauses[c], terms[i]);
++                    assert(len > 0 && (size_t)len < sizeof sql);
++                    len = snprintf(op, sizeof op, "clause-%zu-term-%zu", c, i);
++                    assert(len > 0 && (size_t)len < sizeof op);
++                    check(op, sql);
++                }
++            }
++        } else if (!strcmp(mode, "group-keys")) {
++            static const char *const queries[] = {
++                "SELECT x FROM t ORDER BY 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2",
++                "SELECT x, x FROM t ORDER BY 1, 2, (0x3)",
++                "SELECT x, 1 FROM t UNION ALL SELECT x, 1 FROM u ORDER BY 1, 2, (0x3)",
++                "WITH c AS (SELECT x FROM t ORDER BY /* x */ -1) SELECT * FROM c",
++                "SELECT (SELECT x FROM t GROUP BY ((-1)))",
++                "SELECT (SELECT x FROM t UNION SELECT x FROM u ORDER BY +2)",
++                "SELECT * FROM (SELECT x FROM t UNION SELECT x FROM u ORDER BY +2)",
++                "SELECT x FROM t WHERE x IN (SELECT x FROM u GROUP BY 1, 1, -1)",
++                "SELECT 'β' AS z, 2 UNION SELECT 'µ', 3 ORDER BY 1, 0x3",
++                "SELECT x, length(x) FROM t ORDER BY 2, (/*2*/0)",
++                "SELECT x, x FROM t GROUP BY x, - ( /*0*/ 2) ORDER BY x",
++                "SELECT x AS k FROM t UNION SELECT x FROM u ORDER BY (k)",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (x)",
++                "SELECT x, x FROM t UNION SELECT x, x FROM u ORDER BY (1) COLLATE BINARY,2",
++                "SELECT x, x FROM t UNION SELECT x, x FROM u ORDER BY (1 COLLATE BINARY),2",
++                "SELECT x FROM t GROUP BY 0 ORDER BY 2",
++                "SELECT x FROM t GROUP BY 2 ORDER BY 0",
++                "SELECT x FROM t GROUP BY 2 ORDER BY 3",
++                "SELECT x FROM t GROUP BY missing ORDER BY -1",
++                "SELECT x FROM t ORDER BY 0, missing",
++                "SELECT x FROM t GROUP BY 1, 1, 1, -65536",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY foo,2",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY 1, - -2",
++                "SELECT x, count(*) FROM t GROUP BY +2",
++                "SELECT x, count(*) FROM t GROUP BY 0x2",
++                "SELECT x FROM t ORDER BY '2'",
++                "SELECT 'α' AS n UNION SELECT 'β' ORDER BY n, (0x2) COLLATE cc",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY -2147483648",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY 2147483647",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY 0X0000_0002",
++                "SELECT x FROM t GROUP BY 1, x, (+65536)",
++                "SELECT x FROM t ORDER BY 1, 1, 1, 1, + 0x0000",
++                "SELECT x, count(*) AS C FROM t GROUP BY count(*)",
++                "SELECT x, count(*) AS C FROM t GROUP BY count(x)",
++                "SELECT x, count(*) AS C FROM t GROUP BY sum(x)",
++                "SELECT x, count(*) AS C FROM t GROUP BY C",
++                "SELECT x, count(*) AS C FROM t GROUP BY 1",
++                "SELECT x, count(*) AS C FROM t GROUP BY 2",
++                "SELECT x, count(*) AS C FROM t GROUP BY +2",
++                "SELECT x, count(*) AS C FROM t GROUP BY (2)",
++                "SELECT x, count(*) AS C FROM t GROUP BY 0x2",
++                "SELECT x, count(*) AS C FROM t GROUP BY 2 COLLATE BINARY",
++                "SELECT x, count(*) AS C FROM t GROUP BY 2,0",
++                "SELECT x, count(*) AS C FROM t GROUP BY 2,missing",
++                "SELECT x, count(*) AS C FROM t GROUP BY 3,2",
++                "SELECT x, count(*) AS C FROM t GROUP BY 1, 2",
++                "SELECT x, count(*) AS C FROM t GROUP BY x, C",
++                "SELECT x, count(*) AS C FROM t GROUP BY sum(x)+1",
++                "SELECT x, count(*) AS C FROM t GROUP BY min(x)",
++                "SELECT x, count(*) AS C FROM t GROUP BY (SELECT max(x) FROM u)",
++                "SELECT x, count(*) AS C FROM t GROUP BY likely(C)",
++                "SELECT x, count(*) AS C FROM t GROUP BY 1, 1, 1, 1, 2",
++                "SELECT x, count(*) FROM t GROUP BY 2 ORDER BY 3",
++                "SELECT x, sum(x)+1 FROM t GROUP BY 2",
++                "SELECT x, length(x) FROM t GROUP BY 2",
++                "SELECT x, max(x,2) FROM t GROUP BY 2",
++                "SELECT x, min(x) OVER () FROM t GROUP BY 2",
++                "SELECT x, (SELECT count(*) FROM u) FROM t GROUP BY 2",
++                "SELECT x, count(*) FROM t GROUP BY 3 ORDER BY missing",
++                "SELECT x FROM t GROUP BY missing ORDER BY missing2",
++                "SELECT x FROM t GROUP BY 2 ORDER BY missing",
++                "SELECT x FROM t GROUP BY x HAVING missing ORDER BY 2",
++                "SELECT x FROM t GROUP BY 2 HAVING missing ORDER BY 0",
++                "SELECT x FROM t HAVING 1 ORDER BY -1",
++                "SELECT x,count(*) AS C FROM t GROUP BY C COLLATE BINARY",
++                "SELECT x,count(*) AS C FROM t GROUP BY C+1",
++                "SELECT x,count(*) AS C FROM t GROUP BY (C)",
++                "SELECT x,count(*) AS C FROM t GROUP BY (2)",
++                "SELECT x,count(*) AS C FROM t GROUP BY (2 COLLATE BINARY)",
++                "SELECT x,count(*) AS C FROM t GROUP BY (count(*))",
++                "SELECT x,count(*) AS C FROM t GROUP BY (count(*) COLLATE BINARY)",
++                "SELECT x,count(*) AS C FROM t GROUP BY sum(x) COLLATE BINARY",
++                "SELECT x,count(*) AS C FROM t GROUP BY likely(count(*))",
++                "SELECT x,count(*) AS C FROM t GROUP BY +(C)",
++                "SELECT x,count(*) AS C FROM t GROUP BY 2 COLLATE aa",
++                "SELECT x,count(*) AS C FROM t GROUP BY 1, C COLLATE BINARY",
++                "SELECT x,count(*) AS C FROM t GROUP BY 2 COLLATE BINARY, C",
++                "SELECT x,count(*) AS C FROM t GROUP BY abs(C)",
++                "SELECT x,count(*) AS C FROM t GROUP BY -C",
++                "SELECT x, row_number() OVER () as n FROM t GROUP BY 2",
++                "SELECT x, row_number() OVER () as n FROM t GROUP BY n",
++                "SELECT x FROM t GROUP BY row_number() OVER ()",
++                "SELECT x, sum(x) OVER () FROM t GROUP BY 2",
++                "SELECT x, sum(x) OVER () AS n FROM t GROUP BY n+1",
++                "SELECT x, count(x) AS n FROM t GROUP BY n",
++                "SELECT x, sum(x) + 1 AS n FROM t GROUP BY n+1",
++                "SELECT x, count(x) + 1 AS n FROM t GROUP BY n COLLATE BINARY",
++                "SELECT x, count(x) AS n FROM t GROUP BY 2, 4",
++                "SELECT x, count(x) AS n FROM t GROUP BY 2 ORDER BY missing",
++                "SELECT x FROM t GROUP BY 2 ORDER BY 1",
++                "SELECT x FROM t GROUP BY 0 ORDER BY 1,2",
++                "SELECT x FROM t GROUP BY 1 HAVING 1 ORDER BY 1,2",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY missing,missing2",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (missing),2",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY 2,0",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY 2,missing",
++                "SELECT x, row_number() OVER () AS rn FROM t GROUP BY 2",
++                "SELECT x, row_number() OVER () AS rn FROM t GROUP BY rn",
++                "SELECT x, row_number() OVER () AS rn FROM t GROUP BY (rn)",
++                "SELECT x, row_number() OVER () AS rn FROM t GROUP BY rn+1",
++                "SELECT x, sum(x) OVER () AS rn FROM t GROUP BY 2",
++                "SELECT x, sum(x) OVER () AS rn FROM t GROUP BY 2 COLLATE BINARY",
++                "SELECT x, (sum(x)) s FROM t GROUP BY 2 COLLATE BINARY",
++                "SELECT x, count(*) c FROM t GROUP BY c, 2 COLLATE aa",
++                "SELECT x, count(*) c FROM t GROUP BY 2 COLLATE aa, c",
++                "SELECT x, count(*) c FROM t GROUP BY c+1,missing",
++                "SELECT x, count(*) c FROM t GROUP BY c+1,0",
++                "SELECT x, count(*) c FROM t GROUP BY (2) COLLATE BINARY",
++                "SELECT x, sum(x) c FROM t GROUP BY 2, missing",
++                "SELECT x, sum(x) c FROM t GROUP BY (c) COLLATE NOCASE",
++                "SELECT x, count(*) c FROM t GROUP BY abs(c), c",
++                "SELECT x, count(*) AS c FROM t GROUP BY (c)",
++                "SELECT x, count(*) AS c FROM t GROUP BY count(*) COLLATE aa",
++                "SELECT x, count(*) AS c FROM t GROUP BY count(*) COLLATE BINARY",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (1 COLLATE cc)",
++                "SELECT x FROM t UNION ALL SELECT x FROM u ORDER BY (1 COLLATE cc)",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY ((1) COLLATE cc)",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (x) COLLATE cc",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (x COLLATE cc)",
++                "SELECT x, count(*) FROM t GROUP BY 2 ORDER BY 1 COLLATE cc",
++            };
++            assert(!sqlite3_exec(db, "CREATE TABLE u(x)", NULL, NULL, NULL));
++            for (size_t i = 0; i < sizeof queries / sizeof *queries; ++i) {
++                char op[40];
++                int len = snprintf(op, sizeof op, "key-%zu", i);
++                assert(len > 0 && (size_t)len < sizeof op);
++                check(op, queries[i]);
++            }
++        } else if (!strcmp(mode, "position-rows")) {
++            static const char *const queries[] = {
++                "SELECT x FROM t ORDER BY 0x1",
++                "SELECT x FROM t ORDER BY (-(-1)) DESC",
++                "SELECT x, count(*) FROM t GROUP BY 0x1 ORDER BY 2 DESC,1",
++                "SELECT x, count(*) FROM t GROUP BY (+1) ORDER BY +2 DESC, +1",
++                "SELECT -x, x FROM t ORDER BY (0x2) DESC",
++                "SELECT x FROM t UNION ALL SELECT x FROM u ORDER BY +1",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (+1) DESC",
++                "SELECT x FROM t INTERSECT SELECT x FROM u ORDER BY (1)",
++                "SELECT x FROM t EXCEPT SELECT x FROM u ORDER BY 0x1 DESC",
++                "SELECT x, -x FROM t UNION ALL SELECT x, -x FROM u ORDER BY +(2),1",
++                "SELECT x, count(*) FROM t GROUP BY (1) ORDER BY +1 DESC",
++                "SELECT x FROM t UNION ALL SELECT x FROM u ORDER BY 0x1 LIMIT 4 OFFSET 1",
++                "SELECT x FROM t UNION SELECT x FROM u ORDER BY (1 COLLATE BINARY) DESC",
++                "SELECT x FROM t ORDER BY +1 LIMIT 3",
++                "SELECT x, -x FROM t ORDER BY (2),1",
++                "SELECT x FROM t ORDER BY 0x1, 1",
++            };
++            assert(!sqlite3_exec(db, "INSERT INTO t VALUES(3),(2),(3),(-1);"
++                "CREATE TABLE u(x); INSERT INTO u VALUES(3),(0),(2)", NULL, NULL, NULL));
++            for (size_t i = 0; i < sizeof queries / sizeof *queries; ++i) {
++                sqlite3_stmt *s = NULL;
++                int rc = sqlite3_prepare_v2(db, queries[i], -1, &s, NULL);
++                printf("{\"id\":%zu,\"rc\":%d,\"rows\":\"", i, rc);
++                if (rc == SQLITE_OK) {
++                    while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++                        putchar('|');
++                        for (int j = 0; j < sqlite3_column_count(s); ++j) {
++                            assert(sqlite3_column_type(s, j) == SQLITE_INTEGER);
++                            printf("/%d", sqlite3_column_int(s, j));
++                        }
++                    }
++                }
++                printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++            }
+         } else if (!strcmp(mode, "names")) {
+             check("missing-table", "SELECT * FROM absent");
+             check("nested", "SELECT (x+bad)*3 FROM t");
+diff --git a/core/translate/display.rs b/core/translate/display.rs
+index 2894e95a8..5ea580a82 100644
+--- a/core/translate/display.rs
++++ b/core/translate/display.rs
+@@ -557,6 +557,7 @@ impl WriteSql for Plan {
+                         order_by
+                             .iter()
+                             .map(|(col_idx, order, nulls, _)| ast::SortedColumn {
++                                integer_offset: Default::default(),
+                                 expr: Box::new(ast::Expr::Literal(ast::Literal::Numeric(
+                                     (col_idx + 1).to_string(),
+                                 ))),
+@@ -722,6 +723,7 @@ impl WriteSql for SelectPlan {
+                             .order_by
+                             .iter()
+                             .map(|(expr, order, nulls)| ast::SortedColumn {
++                                integer_offset: Default::default(),
+                                 expr: Box::new(expr.clone()),
+                                 order: Some(*order),
+                                 nulls: *nulls,
+@@ -742,6 +744,7 @@ impl WriteSql for SelectPlan {
+                 self.order_by
+                     .iter()
+                     .map(|(expr, order, nulls)| ast::SortedColumn {
++                        integer_offset: Default::default(),
+                         expr: expr.clone(),
+                         order: Some(*order),
+                         nulls: *nulls,
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index d2d8e980a..d8f38f7c8 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -1672,6 +1672,7 @@ mod tests {
+             tbl_name: name("t1"),
+             using: None,
+             columns: vec![ast::SortedColumn {
++                integer_offset: Default::default(),
+                 expr: Box::new(ast::Expr::Id(name("name"))),
+                 order: None,
+                 nulls: None,
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index 41e9ee216..4f12d152e 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -1118,6 +1118,7 @@ pub(super) fn expand_named_window_references(
+                         .order_by
+                         .iter()
+                         .map(|(expr, order, nulls)| ast::SortedColumn {
++                            integer_offset: Default::default(),
+                             expr: Box::new(expr.clone()),
+                             order: Some(*order),
+                             nulls: *nulls,
+@@ -1194,6 +1195,7 @@ fn chain_inline_window_base(
+         merged.order_by = base_order
+             .into_iter()
+             .map(|(expr, order, nulls)| ast::SortedColumn {
++                integer_offset: Default::default(),
+                 expr: Box::new(expr),
+                 order: Some(order),
+                 nulls,
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index cc69e7e71..f99ab814b 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -1089,42 +1089,76 @@ fn finish_select_plan(
+         add_vtab_predicates_to_where_clause(&mut vtab_predicates, &mut plan, resolver)?;
+     }
+ 
++    let mut group_by = group_by;
++    let having_predicates = if let Some(group_by) = &mut group_by {
++        // An aggregate used only by HAVING cannot make a simple SELECT
++        // aggregate. Reject the clause before binding its expression.
++        if resolver.catalog.dialect.name() == "sqlite"
++            && group_by.having.is_some()
++            && group_by.exprs.is_empty()
++            && aggregate_expressions.is_empty()
++        {
++            crate::bail_parse_error!("HAVING clause on a non-aggregate query");
++        }
++        // Process HAVING clause if present
++        if let Some(having) = group_by.having.take() {
++            Some(process_having_clause(
++                *having,
++                &mut plan.table_references,
++                &plan.result_columns,
++                resolver,
++                &mut aggregate_expressions,
++            )?)
++        } else {
++            None
++        }
++    } else {
++        None
++    };
++
++    // Resolve HAVING, ORDER BY, then GROUP BY. An invalid ORDER BY
++    // position can therefore take priority over an unknown grouping key.
++    let mut key = Vec::new();
++    let mut key_heights = Vec::new();
++    let mut positions = SimplePositions::new("ORDER BY", resolver);
++    for (i, mut o) in order_by.into_iter().enumerate() {
++        positions.replace(&mut o.expr, &plan.result_columns, i + 1, o.integer_offset.0)?;
++
++        check_sort_name_is_one_output_column(&o.expr, "ORDER BY", &plan, resolver)?;
++        let binding = sort_expr_binding(&o.expr, resolver);
++        key_heights.push(super::sqlite_codegen_depth::order_root_height(
++            &o.expr,
++            resolver.catalog.expression_depth_origin.get(),
++        ));
++        bind_select_expression(
++            &mut o.expr,
++            &mut plan.table_references,
++            Some(&plan.result_columns),
++            resolver,
++            binding,
++            program,
++            connection,
++        )?;
++        key.push((o.expr, o.order.unwrap_or(ast::SortOrder::Asc), o.nulls));
++    }
++    positions.finish(plan.result_columns.len())?;
+     {
+         trace_stack!("process_group_by");
+         if let Some(mut group_by) = group_by {
+             if group_by.exprs.len() > connection.limit(crate::limits::Limit::Column) {
+                 crate::bail_parse_error!("too many terms in GROUP BY clause");
+             }
+-            // An aggregate used only by HAVING cannot make a simple SELECT
+-            // aggregate. Reject the clause before binding its expression.
+-            if resolver.catalog.dialect.name() == "sqlite"
+-                && group_by.having.is_some()
+-                && group_by.exprs.is_empty()
+-                && aggregate_expressions.is_empty()
+-            {
+-                crate::bail_parse_error!("HAVING clause on a non-aggregate query");
+-            }
+-            // Process HAVING clause if present
+-            let having_predicates = if let Some(having) = group_by.having {
+-                Some(process_having_clause(
+-                    *having,
+-                    &mut plan.table_references,
+-                    &plan.result_columns,
+-                    resolver,
+-                    &mut aggregate_expressions,
+-                )?)
+-            } else {
+-                None
+-            };
+-
+             if !group_by.exprs.is_empty() {
+                 // Normal GROUP BY with expressions
+-                for expr in group_by.exprs.iter_mut() {
+-                    replace_column_number_with_copy_of_column_expr(
++                let mut positions = SimplePositions::new("GROUP BY", resolver);
++                let mut positional = Vec::with_capacity(group_by.exprs.len());
++                for (i, expr) in group_by.exprs.iter_mut().enumerate() {
++                    positional.push(positions.replace(
+                         expr,
+                         &plan.result_columns,
+-                        "GROUP BY",
+-                    )?;
++                        i + 1,
++                        group_by.integer_offsets.0.get(i).copied().flatten(),
++                    )?);
+                     super::expr::bind_select_expr(
+                         expr,
+                         Some(&mut plan.table_references),
+@@ -1134,6 +1168,15 @@ fn finish_select_plan(
+                     )?;
+                 }
+ 
++                positions.finish(plan.result_columns.len())?;
++                if resolver.catalog.dialect.name() == "sqlite" {
++                    validate_group_keys(
++                        &group_by.exprs,
++                        &positional,
++                        &plan.result_columns,
++                        resolver,
++                    )?;
++                }
+                 let exprs: Vec<ast::Expr> = group_by.exprs.into_iter().map(|expr| *expr).collect();
+                 let having = match having_predicates {
+                     Some(having) => Some(move_group_by_only_having_terms_to_where(
+@@ -1190,39 +1233,12 @@ fn finish_select_plan(
+         }
+     }
+ 
+-    // Parse the ORDER BY clause
+-    let mut key = Vec::new();
+-    let mut key_heights = Vec::new();
+     let agg_count_before_order_by = plan.aggregates.len();
+     let has_group_by = plan
+         .group_by
+         .as_ref()
+         .is_some_and(|gb| !gb.exprs.is_empty());
+ 
+-    for mut o in order_by {
+-        replace_column_number_with_copy_of_column_expr(
+-            &mut o.expr,
+-            &plan.result_columns,
+-            "ORDER BY",
+-        )?;
+-
+-        check_sort_name_is_one_output_column(&o.expr, "ORDER BY", &plan, resolver)?;
+-        let binding = sort_expr_binding(&o.expr, resolver);
+-        key_heights.push(super::sqlite_codegen_depth::order_root_height(
+-            &o.expr,
+-            resolver.catalog.expression_depth_origin.get(),
+-        ));
+-        bind_select_expression(
+-            &mut o.expr,
+-            &mut plan.table_references,
+-            Some(&plan.result_columns),
+-            resolver,
+-            binding,
+-            program,
+-            connection,
+-        )?;
+-        key.push((o.expr, o.order.unwrap_or(ast::SortOrder::Asc), o.nulls));
+-    }
+     if matches!(distinctness, Some(ast::SelectDistinctness::Distinct)) {
+         check_order_by_of_distinct_is_in_select_list(&key, &plan, resolver)?;
+     }
+@@ -1859,12 +1875,9 @@ fn sort_by_distinct_on_exprs(
+     resolver: &Resolver,
+ ) -> Result<usize> {
+     let mut distinct_exprs: Vec<Box<ast::Expr>> = Vec::with_capacity(distinct_on.len());
+-    for mut expr in distinct_on {
+-        replace_column_number_with_copy_of_column_expr(
+-            &mut expr,
+-            &plan.result_columns,
+-            "DISTINCT ON",
+-        )?;
++    let mut positions = SimplePositions::new("DISTINCT ON", resolver);
++    for (i, mut expr) in distinct_on.into_iter().enumerate() {
++        positions.replace(&mut expr, &plan.result_columns, i + 1, None)?;
+         check_sort_name_is_one_output_column(&expr, "DISTINCT ON", plan, resolver)?;
+         let binding = sort_expr_binding(&expr, resolver);
+         bind_and_rewrite_expr(
+@@ -1882,6 +1895,7 @@ fn sort_by_distinct_on_exprs(
+         }
+     }
+ 
++    positions.finish(plan.result_columns.len())?;
+     let is_distinct_expr = |expr: &ast::Expr| {
+         distinct_exprs
+             .iter()
+@@ -2033,78 +2047,230 @@ fn bare_name(expr: &ast::Expr) -> Option<&ast::Name> {
+     }
+ }
+ 
+-/// Replaces a column number in an ORDER BY or GROUP BY expression with a copy of the column expression.
+-/// For example, in SELECT u.first_name, count(1) FROM users u GROUP BY 1 ORDER BY 2,
+-/// the column number 1 is replaced with u.first_name and the column number 2 is replaced with count(1).
+-///
+-/// Per SQLite documentation, only constant integers are treated as column references.
+-/// Non-integer numeric literals (floats) are treated as constant expressions.
+-fn replace_column_number_with_copy_of_column_expr(
+-    order_by_or_group_by_expr: &mut ast::Expr,
+-    columns: &[ResultSetColumn],
+-    clause_name: &str,
+-) -> Result<()> {
+-    match order_by_or_group_by_expr {
+-        ast::Expr::Collate(inner, _) => {
+-            return replace_column_number_with_copy_of_column_expr(inner, columns, clause_name);
++fn without_parens(mut expr: &Expr) -> &Expr {
++    while let Expr::Parenthesized(items) = expr {
++        if items.len() != 1 {
++            break;
+         }
+-        ast::Expr::Parenthesized(exprs) if exprs.len() == 1 => {
+-            return replace_column_number_with_copy_of_column_expr(
+-                exprs[0].as_mut(),
+-                columns,
+-                clause_name,
+-            );
+-        }
+-        _ => {}
++        expr = &items[0];
+     }
++    expr
++}
+ 
+-    // Extract the numeric literal string, handling both bare integers (e.g. `2`)
+-    // and unary-plus integers (e.g. `+2`). In SQLite, `ORDER BY +2` strips the
+-    // unary plus and still resolves `2` as a column index reference.
+-    let num_str = match order_by_or_group_by_expr {
+-        ast::Expr::Literal(ast::Literal::Numeric(num)) => Some(num.clone()),
+-        ast::Expr::Unary(ast::UnaryOperator::Positive, inner) => {
+-            if let ast::Expr::Literal(ast::Literal::Numeric(num)) = inner.as_ref() {
+-                Some(num.clone())
+-            } else {
+-                None
++fn selected_call<'a>(
++    name: &ast::Name,
++    columns: &'a [ResultSetColumn],
++) -> Result<Option<&'a ResultSetColumn>> {
++    let Some(span) = name.source_span() else {
++        return Ok(None);
++    };
++    for col in columns {
++        let mut found = false;
++        walk_expr(&col.expr, &mut |node| {
++            if let Expr::FunctionCall { name, .. } | Expr::FunctionCallStar { name, .. } = node {
++                found |= name.source_span() == Some(span);
+             }
++            Ok(WalkControl::Continue)
++        })?;
++        if found {
++            return Ok(Some(col));
+         }
+-        ast::Expr::Unary(ast::UnaryOperator::Negative, inner) => {
+-            if let ast::Expr::Literal(ast::Literal::Numeric(num)) = inner.as_ref() {
+-                if num.parse::<i32>().is_ok() {
+-                    crate::bail_parse_error!(
+-                        "1st {} term out of range - should be between 1 and {}",
+-                        clause_name,
+-                        columns.len()
+-                    );
++    }
++    Ok(None)
++}
++
++/// After alias and position expansion, a grouping key can contain a
++/// function copied from the result list. A copied call retains the name's
++/// source range, distinct from an explicit call in the GROUP BY clause.
++fn validate_group_keys(
++    keys: &[Box<Expr>],
++    positional: &[bool],
++    columns: &[ResultSetColumn],
++    resolver: &Resolver,
++) -> Result<()> {
++    let mut misuse = None;
++    for (key, &by_number) in keys.iter().zip(positional) {
++        let key = without_parens(key);
++        walk_expr(key, &mut |expr| {
++            let (name, tail) = match expr {
++                Expr::FunctionCall {
++                    name, filter_over, ..
+                 }
++                | Expr::FunctionCallStar { name, filter_over } => (name, filter_over),
++                _ => return Ok(WalkControl::Continue),
++            };
++            let window = tail.over_clause.is_some();
++            if !window && aggregate_call_name(expr, resolver).is_none() {
++                return Ok(WalkControl::Continue);
+             }
+-            None
+-        }
+-        _ => None,
+-    };
+-    if let Some(num) = num_str {
+-        // Only treat as column reference if it parses as an integer that fits
+-        // a 32-bit int, mirroring SQLite's sqlite3ExprIsInteger. Float
+-        // literals like "0.5" and integers past the 32-bit range are valid
+-        // constant expressions, not column references.
+-        if let Ok(column_number) = num.parse::<i32>() {
+-            if column_number <= 0 || column_number as usize > columns.len() {
++            let copied = selected_call(name, columns)?;
++            if window {
++                if let Some(alias) = copied
++                    .filter(|_| !by_number)
++                    .and_then(|col| col.alias.as_ref())
++                {
++                    crate::bail_parse_error!("misuse of aliased window function {}", alias);
++                }
++                return Err(crate::LimboError::ParseError(format!(
++                    "misuse of window function {}()",
++                    name.as_str()
++                ))
++                .at_sql_name(name));
++            }
++            // An aggregate alias nested inside a larger key is first
++            // rejected when the grouping expression itself is evaluated.
++            if copied.is_some_and(|col| key != without_parens(&col.expr)) {
++                misuse.get_or_insert((key, name.clone()));
++            } else {
+                 crate::bail_parse_error!(
+-                    "1st {} term out of range - should be between 1 and {}",
+-                    clause_name,
+-                    columns.len()
++                    "aggregate functions are not allowed in the GROUP BY clause"
+                 );
+             }
+-            let ResultSetColumn { expr, .. } = &columns[column_number as usize - 1];
+-            *order_by_or_group_by_expr = expr.clone();
++            Ok(WalkControl::SkipChildren)
++        })?;
++    }
++    if let Some((key, name)) = misuse {
++        if let Expr::Collate(_, collation) = key {
++            resolver.resolve_collation(collation.as_str())?;
+         }
+-        // Otherwise, leave the expression as-is (constant expression, case 3 per SQLite docs)
++        return Err(crate::LimboError::ParseError(format!(
++            "misuse of aggregate: {}()",
++            name.as_str()
++        ))
++        .at_sql_name(&name));
+     }
+     Ok(())
+ }
+ 
++/// SQLite classifies the unsigned token before applying any unary
++/// operators. For example -2147483648 is an ordinary sort expression.
++/// A COLLATE outside the signs belongs to the key, but one inside a
++/// unary expression prevents it from being an integer position.
++fn position_integer(mut expr: &ast::Expr, sqlite: bool) -> Option<i32> {
++    let mut negative = false;
++    loop {
++        match expr {
++            ast::Expr::Parenthesized(items) if sqlite && items.len() == 1 => expr = &items[0],
++            ast::Expr::Unary(
++                op @ (ast::UnaryOperator::Positive | ast::UnaryOperator::Negative),
++                inner,
++            ) => {
++                negative ^= *op == ast::UnaryOperator::Negative;
++                expr = inner;
++                if !sqlite && !matches!(expr, ast::Expr::Literal(_)) {
++                    return None;
++                }
++            }
++            ast::Expr::Literal(ast::Literal::Numeric(text)) => {
++                let digits = if sqlite && text.contains('_') {
++                    Cow::Owned(text.replace('_', ""))
++                } else {
++                    Cow::Borrowed(text.as_str())
++                };
++                let value = if sqlite && (digits.starts_with("0x") || digits.starts_with("0X")) {
++                    i32::from_str_radix(&digits[2..], 16).ok()?
++                } else {
++                    digits.parse::<i32>().ok()?
++                };
++                return if negative {
++                    value.checked_neg()
++                } else {
++                    Some(value)
++                };
++            }
++            _ => return None,
++        }
++    }
++}
++
++fn position_error(
++    clause: &str,
++    term: usize,
++    width: usize,
++    offset: Option<usize>,
++) -> crate::LimboError {
++    crate::LimboError::ParseError(format!(
++        "{} {} term out of range - should be between 1 and {}",
++        ordinal(term),
++        clause,
++        width
++    ))
++    .at_sql_offset(offset)
++}
++
++/// A simple SELECT first stores positive positions in a u16, then
++/// checks the result width after resolving the other expressions.
++/// Only the first check reports the original integer token's offset.
++struct SimplePositions {
++    clause: &'static str,
++    sqlite: bool,
++    outside_result: Option<usize>,
++}
++
++impl SimplePositions {
++    fn new(clause: &'static str, resolver: &Resolver) -> Self {
++        Self {
++            clause,
++            sqlite: resolver.catalog.dialect.name() == "sqlite",
++            outside_result: None,
++        }
++    }
++
++    /// Return whether the key referred to an output by number.
++    fn replace(
++        &mut self,
++        mut expr: &mut ast::Expr,
++        columns: &[ResultSetColumn],
++        term: usize,
++        offset: Option<usize>,
++    ) -> Result<bool> {
++        loop {
++            match expr {
++                ast::Expr::Collate(inner, _) => expr = inner,
++                ast::Expr::Parenthesized(items) => {
++                    if items.len() != 1 {
++                        return Ok(false);
++                    }
++                    expr = &mut items[0];
++                }
++                _ => break,
++            }
++        }
++        let Some(number) = position_integer(expr, self.sqlite) else {
++            return Ok(false);
++        };
++        if number <= 0 || (self.sqlite && number > i32::from(u16::MAX)) {
++            return Err(position_error(self.clause, term, columns.len(), offset));
++        }
++        if let Some(column) = columns.get(number as usize - 1) {
++            *expr = column.expr.clone();
++        } else if self.sqlite {
++            self.outside_result.get_or_insert(term);
++        } else {
++            return Err(position_error(self.clause, term, columns.len(), None));
++        }
++        Ok(true)
++    }
++
++    fn finish(self, width: usize) -> Result<()> {
++        if let Some(term) = self.outside_result {
++            return Err(position_error(self.clause, term, width, None));
++        }
++        Ok(())
++    }
++}
++
++/// Walk the outer sort wrappers without losing the collation on the key.
++fn sort_operand(mut expr: &ast::Expr, sqlite: bool) -> &ast::Expr {
++    loop {
++        match expr {
++            ast::Expr::Collate(inner, _) => expr = inner,
++            ast::Expr::Parenthesized(items) if sqlite && items.len() == 1 => expr = &items[0],
++            _ => return expr,
++        }
++    }
++}
++
+ /// Resolves a compound SELECT ORDER BY term to a 0-based result column index.
+ fn resolve_compound_order_by_expr(
+     expr: &ast::Expr,
+@@ -2112,29 +2278,6 @@ fn resolve_compound_order_by_expr(
+     resolver: &Resolver,
+     term_number: usize,
+ ) -> Result<usize> {
+-    let num_result_columns = all_plans[0].result_columns.len();
+-    match expr {
+-        ast::Expr::Collate(inner, _) => {
+-            return resolve_compound_order_by_expr(inner, all_plans, resolver, term_number);
+-        }
+-        // Case 1: Numeric column reference (e.g., ORDER BY 1). As in SQLite's
+-        // sqlite3ExprIsInteger, only literals that fit a 32-bit int count as
+-        // column positions.
+-        ast::Expr::Literal(ast::Literal::Numeric(num)) => {
+-            if let Ok(column_number) = num.parse::<i32>() {
+-                if column_number <= 0 || column_number as usize > num_result_columns {
+-                    crate::bail_parse_error!(
+-                        "{} ORDER BY term out of range - should be between 1 and {}",
+-                        ordinal(term_number),
+-                        num_result_columns
+-                    );
+-                }
+-                return Ok(column_number as usize - 1);
+-            }
+-        }
+-        _ => {}
+-    }
+-
+     for plan in all_plans {
+         if let ast::Expr::Id(name) = expr {
+             let normalized_name = normalize_ident(name.as_str());
+@@ -2191,22 +2334,49 @@ fn resolve_compound_order_by(
+     if order_by.is_empty() {
+         return Ok(None);
+     }
+-    let mut keys = order_by
+-        .iter()
+-        .enumerate()
+-        .map(|(index, term)| {
+-            let column = resolve_compound_order_by_expr(&term.expr, plans, resolver, index + 1)?;
+-            Ok((
+-                column,
+-                term.order.unwrap_or(ast::SortOrder::Asc),
+-                term.nulls,
+-                None,
+-            ))
+-        })
+-        .collect::<Result<Vec<_>>>()?;
++    // In a compound, a name can still match a later SELECT arm.
++    // SQLite rejects an invalid position while visiting the first arm,
++    // before it diagnoses any unmatched expressions.
++    let sqlite = resolver.catalog.dialect.name() == "sqlite";
++    let width = plans[0].result_columns.len();
++    let mut keys = Vec::with_capacity(order_by.len());
++    let mut unresolved = Vec::new();
++    for (index, term) in order_by.iter().enumerate() {
++        let expr = sort_operand(&term.expr, sqlite);
++        let position = if sqlite || matches!(expr, ast::Expr::Literal(_)) {
++            position_integer(expr, sqlite)
++        } else {
++            None
++        };
++        let column = match position {
++            Some(n) if n <= 0 || n as usize > width => {
++                return Err(position_error(
++                    "ORDER BY",
++                    index + 1,
++                    width,
++                    term.integer_offset.0,
++                ));
++            }
++            Some(n) => n as usize - 1,
++            None if sqlite => {
++                unresolved.push((index, expr));
++                0
++            }
++            None => resolve_compound_order_by_expr(expr, plans, resolver, index + 1)?,
++        };
++        keys.push((
++            column,
++            term.order.unwrap_or(ast::SortOrder::Asc),
++            term.nulls,
++            None,
++        ));
++    }
++    for (index, expr) in unresolved {
++        keys[index].0 = resolve_compound_order_by_expr(expr, plans, resolver, index + 1)?;
++    }
+     if order_by
+         .iter()
+-        .any(|term| matches!(*term.expr, Expr::Collate(..)))
++        .any(|term| matches!(without_parens(&term.expr), Expr::Collate(..)))
+     {
+         resolve_explicit_compound_order(order_by, &mut keys, plans, resolver, dedupe)?;
+     }
+@@ -2251,7 +2421,7 @@ fn resolve_explicit_compound_order(
+             }
+         }
+         for (term, key) in order_by.iter().zip(keys) {
+-            if let Expr::Collate(_, name) = term.expr.as_ref() {
++            if let Expr::Collate(_, name) = without_parens(&term.expr) {
+                 let text = resolver.resolve_collation(name.as_str())?;
+                 key.3 = Some(compound_order_by_collation(plans, key.0, text, resolver)?);
+             } else if !materialized {
+@@ -2273,7 +2443,7 @@ fn resolve_explicit_compound_order(
+         });
+         let duplicate = 0..if materialized { columns } else { 0 };
+         let sort = order_by.iter().enumerate().filter_map(|(i, term)| {
+-            if matches!(*term.expr, Expr::Collate(..)) {
++            if matches!(without_parens(&term.expr), Expr::Collate(..)) {
+                 Some(columns + i)
+             } else if !materialized {
+                 Some(keys[i].0)
+diff --git a/postgres/parser/translator.rs b/postgres/parser/translator.rs
+index 928e90441..6d623f017 100644
+--- a/postgres/parser/translator.rs
++++ b/postgres/parser/translator.rs
+@@ -501,6 +501,7 @@ impl PostgreSQLTranslator {
+                                     columns: pk_cols
+                                         .into_iter()
+                                         .map(|c| ast::SortedColumn {
++                                            integer_offset: Default::default(),
+                                             expr: Box::new(ast::Expr::Id(exact_name(c))),
+                                             order: None,
+                                             nulls: None,
+@@ -523,6 +524,7 @@ impl PostgreSQLTranslator {
+                                     columns: unique_cols
+                                         .into_iter()
+                                         .map(|c| ast::SortedColumn {
++                                            integer_offset: Default::default(),
+                                             expr: Box::new(ast::Expr::Id(exact_name(c))),
+                                             order: None,
+                                             nulls: None,
+@@ -1731,7 +1733,12 @@ impl PostgreSQLTranslator {
+                 _ => None,
+             };
+ 
+-            columns.push(ast::SortedColumn { expr, order, nulls });
++            columns.push(ast::SortedColumn {
++                expr,
++                order,
++                nulls,
++                integer_offset: Default::default(),
++            });
+         }
+ 
+         let where_clause = if let Some(ref wc) = idx.where_clause {
+@@ -4994,6 +5001,7 @@ impl PostgreSQLTranslator {
+             let within_group = translated_order
+                 .into_iter()
+                 .map(|column| ast::SortedColumn {
++                    integer_offset: Default::default(),
+                     nulls: None,
+                     ..column
+                 })
+@@ -5278,7 +5286,11 @@ impl PostgreSQLTranslator {
+             None
+         };
+ 
+-        Ok(Some(GroupBy { exprs, having }))
++        Ok(Some(GroupBy {
++            exprs,
++            having,
++            integer_offsets: Default::default(),
++        }))
+     }
+ 
+     fn translate_sublink(
+@@ -5762,6 +5774,7 @@ impl PostgreSQLTranslator {
+                                 ));
+                             }
+                             Ok(ast::SortedColumn {
++                                integer_offset: Default::default(),
+                                 expr: Box::new(ast::Expr::Id(exact_name(&idx_elem.name))),
+                                 order: None,
+                                 nulls: None,
+@@ -5969,7 +5982,12 @@ impl PostgreSQLTranslator {
+                             },
+                         };
+ 
+-                    sorted_columns.push(ast::SortedColumn { expr, order, nulls });
++                    sorted_columns.push(ast::SortedColumn {
++                        expr,
++                        order,
++                        nulls,
++                        integer_offset: Default::default(),
++                    });
+                 }
+                 _ => {
+                     return Err(ParseError::sqlstate(
+diff --git a/sql_generation/model/query/select.rs b/sql_generation/model/query/select.rs
+index 7db1e2f17..e4902a404 100644
+--- a/sql_generation/model/query/select.rs
++++ b/sql_generation/model/query/select.rs
+@@ -396,6 +396,7 @@ impl Select {
+                     o.columns
+                         .iter()
+                         .map(|(name, order)| ast::SortedColumn {
++                            integer_offset: Default::default(),
+                             expr: ast::Expr::Id(ast::Name::exact(name.clone())).into_boxed(),
+                             order: match order {
+                                 SortOrder::Asc => Some(ast::SortOrder::Asc),
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index 116cb17f7..1cf22c717 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -14,9 +14,9 @@ use turso_ast::{
+     Materialized, Name, NamedColumnConstraint, NamedTableConstraint, NullsOrder, OneSelect,
+     Operator, Over, PragmaBody, PragmaValue, QualifiedName, RefAct, RefArg, ResolveType,
+     ResultColumn, Select, SelectBody, SelectDistinctness, SelectTable, Set, SortOrder,
+-    SortedColumn, Stmt, TableConstraint, TableOptions, TransactionType, TriggerCmd, TriggerEvent,
+-    TriggerTime, Type, TypeField, TypeOperator, TypeParam, TypeSize, UnaryOperator, Update, Upsert,
+-    UpsertDo, UpsertIndex, Variable, Window, WindowDef, With, MAX_ARRAY_DIMENSIONS,
++    SortedColumn, SourceLocation, Stmt, TableConstraint, TableOptions, TransactionType, TriggerCmd,
++    TriggerEvent, TriggerTime, Type, TypeField, TypeOperator, TypeParam, TypeSize, UnaryOperator,
++    Update, Upsert, UpsertDo, UpsertIndex, Variable, Window, WindowDef, With, MAX_ARRAY_DIMENSIONS,
+ };
+ use turso_ast::{query_nested_too_deeply_message, MAX_QUERY_DEPTH};
+ use turso_macros::match_ignore_ascii_case;
+@@ -239,6 +239,9 @@ pub struct Parser<'a> {
+     /// Height of the most recently parsed expression (`1 + max(child heights)`,
+     /// like SQLite's `Expr.nHeight`), bounded by [`MAX_EXPR_DEPTH`]
+     last_expr_height: usize,
++    // A positional expression contains a single integer, possibly inside
++    // parentheses, unary signs and COLLATE. Keep its exact token offset.
++    last_integer_offset: Option<usize>,
+     /// Set while parsing a domain's `DEFAULT expr` outside any parentheses,
+     /// brackets, function call, CAST or CASE. A `NOT NULL` found there is the
+     /// domain's NOT NULL clause, so it ends the expression
+@@ -294,6 +297,7 @@ impl<'a> Parser<'a> {
+             expr_nesting_depth: 0,
+             query_nesting_depth: 0,
+             last_expr_height: 0,
++            last_integer_offset: None,
+             domain_default_ends_at_not_null: false,
+         }
+     }
+@@ -2106,6 +2110,7 @@ impl<'a> Parser<'a> {
+             }
+             TK_INTEGER => {
+                 let tok = eat_assert!(self, TK_INTEGER);
++                self.last_integer_offset = Some(self.lexer.offset - tok.value.len());
+                 Ok(Box::new(Expr::Literal(Literal::Numeric(from_bytes(
+                     tok.value,
+                 )))))
+@@ -3203,8 +3208,9 @@ impl<'a> Parser<'a> {
+             },
+         };
+ 
++        let mut offsets = Vec::new();
+         let exprs = if has_group_by {
+-            self.parse_nexpr_list()?
++            self.parse_nexpr_list_with_offsets(Some(&mut offsets))?
+         } else {
+             vec![]
+         };
+@@ -3218,7 +3224,11 @@ impl<'a> Parser<'a> {
+         };
+ 
+         if !exprs.is_empty() || having.is_some() {
+-            Ok(Some(GroupBy { exprs, having }))
++            Ok(Some(GroupBy {
++                exprs,
++                having,
++                integer_offsets: SourceLocation(offsets),
++            }))
+         } else {
+             Ok(None)
+         }
+@@ -3598,7 +3608,19 @@ impl<'a> Parser<'a> {
+ 
+     #[allow(clippy::vec_box)]
+     fn parse_nexpr_list(&mut self) -> Result<Vec<Box<Expr>>> {
++        self.parse_nexpr_list_with_offsets(None)
++    }
++
++    #[allow(clippy::vec_box)]
++    fn parse_nexpr_list_with_offsets(
++        &mut self,
++        mut offsets: Option<&mut Vec<Option<usize>>>,
++    ) -> Result<Vec<Box<Expr>>> {
++        self.last_integer_offset = None;
+         let first = self.parse_expr(0)?;
++        if let Some(out) = &mut offsets {
++            out.push(self.last_integer_offset);
++        }
+         // Tallest element, reported via `last_expr_height` for the caller.
+         let mut max_h = self.last_expr_height;
+         let mut result = vec![first];
+@@ -3609,7 +3631,11 @@ impl<'a> Parser<'a> {
+                 break;
+             }
+ 
++            self.last_integer_offset = None;
+             result.push(self.parse_expr(0)?);
++            if let Some(out) = &mut offsets {
++                out.push(self.last_integer_offset);
++            }
+             max_h = max_h.max(self.last_expr_height);
+         }
+ 
+@@ -3821,6 +3847,7 @@ impl<'a> Parser<'a> {
+     }
+ 
+     fn parse_sorted_column(&mut self) -> Result<SortedColumn> {
++        self.last_integer_offset = None;
+         let expr = self.parse_expr(0)?;
+         let sort_order = self.parse_sort_order()?;
+ 
+@@ -3838,6 +3865,7 @@ impl<'a> Parser<'a> {
+         };
+ 
+         Ok(SortedColumn {
++            integer_offset: SourceLocation(self.last_integer_offset),
+             expr,
+             order: sort_order,
+             nulls,
+@@ -8072,6 +8100,7 @@ mod tests {
+                                             )))],
+                                             order_by: vec![
+                                                 SortedColumn {
++                                                    integer_offset: Default::default(),
+                                                     expr: Box::new(Expr::Id(Name::exact("test".to_owned()))),
+                                                     order: Some(SortOrder::Asc),
+                                                     nulls: Some(NullsOrder::Last),
+@@ -10323,6 +10352,7 @@ mod tests {
+                     },
+                     order_by: vec![
+                         SortedColumn {
++                            integer_offset: Default::default(),
+                             expr: Box::new(Expr::Literal(Literal::Numeric("1".to_owned()))),
+                             order: None,
+                             nulls: None,
+@@ -10352,6 +10382,7 @@ mod tests {
+                     },
+                     order_by: vec![
+                         SortedColumn {
++                            integer_offset: Default::default(),
+                             expr: Box::new(Expr::Literal(Literal::Numeric("1".to_owned()))),
+                             order: Some(SortOrder::Desc),
+                             nulls: Some(NullsOrder::First),
+@@ -10381,6 +10412,7 @@ mod tests {
+                     },
+                     order_by: vec![
+                         SortedColumn {
++                            integer_offset: Default::default(),
+                             expr: Box::new(Expr::Literal(Literal::Numeric("1".to_owned()))),
+                             order: Some(SortOrder::Asc),
+                             nulls: Some(NullsOrder::Last),
+@@ -11598,6 +11630,7 @@ mod tests {
+                             }),
+                             where_clause: None,
+                             group_by: Some(GroupBy {
++                                integer_offsets: Default::default(),
+                                 exprs: vec![
+                                     Box::new(Expr::Binary(
+                                         Box::new(Expr::Literal(Literal::Numeric("1".to_owned()))),
+@@ -11637,6 +11670,7 @@ mod tests {
+                             }),
+                             where_clause: None,
+                             group_by: Some(GroupBy {
++                                integer_offsets: Default::default(),
+                                 exprs: vec![
+                                     Box::new(Expr::Binary(
+                                         Box::new(Expr::Literal(Literal::Numeric("1".to_owned()))),
+@@ -11680,6 +11714,7 @@ mod tests {
+                             }),
+                             where_clause: None,
+                             group_by: Some(GroupBy {
++                                integer_offsets: Default::default(),
+                                 exprs: vec![
+                                     Box::new(Expr::Binary(
+                                         Box::new(Expr::Literal(Literal::Numeric("1".to_owned()))),
+@@ -11734,6 +11769,7 @@ mod tests {
+                             }),
+                             where_clause: None,
+                             group_by: Some(GroupBy {
++                                integer_offsets: Default::default(),
+                                 exprs: vec![],
+                                 having: Some(Box::new(Expr::Binary(
+                                     Box::new(Expr::Id(Name::exact("s".to_owned()))),
+@@ -12919,6 +12955,7 @@ mod tests {
+                     },
+                     tbl_name: Name::exact("foo".to_owned()),
+                     columns: vec![SortedColumn {
++                        integer_offset: Default::default(),
+                         expr: Box::new(Expr::Id(Name::exact("bar".to_owned()))),
+                         order: None,
+                         nulls: None,
+@@ -12940,6 +12977,7 @@ mod tests {
+                     },
+                     tbl_name: Name::exact("foo".to_owned()),
+                     columns: vec![SortedColumn {
++                        integer_offset: Default::default(),
+                         expr: Box::new(Expr::Id(Name::exact("bar".to_owned()))),
+                         order: None,
+                         nulls: None,
+@@ -13076,6 +13114,7 @@ mod tests {
+                                 constraint: TableConstraint::PrimaryKey {
+                                     columns: vec![
+                                         SortedColumn {
++                                            integer_offset: Default::default(),
+                                             expr: Box::new(Expr::Id(Name::exact("bar".to_owned()))),
+                                             order: None,
+                                             nulls: None,
+@@ -13136,6 +13175,7 @@ mod tests {
+                                 constraint: TableConstraint::Unique {
+                                     columns: vec![
+                                         SortedColumn {
++                                            integer_offset: Default::default(),
+                                             expr: Box::new(Expr::Id(Name::exact("bar".to_owned()))),
+                                             order: None,
+                                             nulls: None,
+@@ -13565,11 +13605,13 @@ mod tests {
+                                 index: Some(UpsertIndex {
+                                     targets: vec![
+                                         SortedColumn {
++                                            integer_offset: Default::default(),
+                                             expr: Box::new(Expr::Id(Name::exact("bar".to_owned()))),
+                                             order: None,
+                                             nulls: None
+                                         },
+                                         SortedColumn {
++                                            integer_offset: Default::default(),
+                                             expr: Box::new(Expr::Id(Name::exact("baz".to_owned()))),
+                                             order: None,
+                                             nulls: None
+@@ -14401,6 +14443,7 @@ mod tests {
+                     },
+                     tbl_name: Name::exact("t".to_owned()),
+                     columns: vec![SortedColumn {
++                        integer_offset: Default::default(),
+                         expr: Box::new(Expr::Id(Name::exact("x".to_owned()))),
+                         order: None,
+                         nulls: None,
+diff --git a/testing/simulator/model/lateral.rs b/testing/simulator/model/lateral.rs
+index f7b3e6720..aefbffb2a 100644
+--- a/testing/simulator/model/lateral.rs
++++ b/testing/simulator/model/lateral.rs
+@@ -240,6 +240,7 @@ impl LateralSelect {
+             .order_by
+             .iter()
+             .map(|(column, order)| ast::SortedColumn {
++                integer_offset: Default::default(),
+                 expr: Box::new(ast::Expr::Id(ast::Name::exact(lateral_column_name(
+                     *column,
+                 )))),
+-- 
+2.43.0
+

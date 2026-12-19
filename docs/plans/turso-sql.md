@@ -461,14 +461,24 @@ All 670 new C observations matched on the KV model and both engines.
 The model passed 443 C cases and 513 SQL cases. Each native engine
 passed 71 C cases.
 
-Next, handle positional ORDER BY and GROUP BY resolution. The draft
-`error-offset/positions` case in `sql-predcoll-baseline-01` reproduces
-84 differences in 132 preparations, including 12 status differences.
-Use probes 49 through 54 to check numeric syntax, ordinals and offsets
-for simple and compound queries. Repeat key collation probes 23 and 24
-for the original failures. Batch native checks for these frontend changes
-at the next integration checkpoint. Full compatibility and recovery
-qualification remain open.
+[Positional sort and grouping terms](../testing/turso-sql/positional-terms.md)
+in patch 0186 resolve all 288 differences across 420 new C observations.
+The installed KV model passed 224 C cases and 513 SQL cases. Native
+qualification is pending the next integration checkpoint. Patch 0187
+fixes a missing ZeroBlob diagnostic in the simulator. Cargo check and
+the focused simulator regression passed.
+
+Next, qualify overlapping writers after buffered RETURNING. The current
+adapter returns BUSY in all 24 admission cases in `sql-posref-writer-01`.
+The separate draft in `sql-posref-writer-02` passes all 24 on the KV
+model. The full 184-case comparison matches both upstream correction
+builds. Twelve explicit ABORT cases differ from the pinned SQLite release.
+All 335 existing writer, BLOB, rollback and trace model cases passed.
+Review journal release, active writer accounting, rollback, callback
+cleanup and derived storage changes. Preserve the pinned failures.
+Add Rust regressions and qualify the candidate on native Mako. Include
+the new positional tests in the next RocksDB and Masstree checkpoint.
+Full compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
