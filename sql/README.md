@@ -99,6 +99,12 @@ that does not match after assignment also fails explicitly. These are import lim
 corruption fixtures and SQLite file verification also need separate treatment.
 Full-corpus qualification remains open. `ci/sql.sh conformance` remains the native Turso
 storage regression, separate from Mako compatibility evidence.
+For logical rowid tables, Turso can build a statement-local index for
+equality probes on the preserved right side of a RIGHT or FULL JOIN. It
+checks unmatched rows separately against the original table. Both
+`NOT INDEXED` and `PRAGMA automatic_index=OFF` disable this choice.
+See the [outer join checks](../docs/testing/turso-sql/outer-join-cost.md).
+
 The [runner checkpoint](../docs/testing/turso-sql/corpus-runner.md) records the
 initial 140-case slice and native runner test on both engines. Production SQL
 dependency checks exclude the corpus libraries and test helpers.

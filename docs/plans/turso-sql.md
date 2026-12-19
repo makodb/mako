@@ -349,8 +349,16 @@ brought the 50-case model run to 17.57 seconds. RocksDB passed all three
 original large cases. [Bounded integrity scans](../testing/turso-sql/integrity-pages.md)
 now bring all three cases under the original deadline on both engines.
 Each engine passed nine related native histories and four distributed
-checks. Next, isolate the repeated inner scans in the outstanding full
-and right joins without weakening validation of remote readers.
+checks. [Temporary indexes on preserved tables](../testing/turso-sql/outer-join-cost.md)
+now cover full and right joins with eligible equality keys. All 1,544
+right/full join cases passed on the shared KV model. Both engines passed
+ten unchanged full joins and 13 controls. The installed patch series
+includes 0166. Mainline remains current at `a265ba514`.
+
+Next, profile the final join in
+`where-random-checks-right-join-unmatched-rows` using both default fixtures.
+It has no equality key. Preserve the number and order of non-deterministic
+evaluations and keep remote cursor authority checks intact.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

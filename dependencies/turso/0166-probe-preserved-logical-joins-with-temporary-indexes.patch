@@ -1,0 +1,184 @@
+From 6de648bb97454d4b4466a2731ffdb126b09ecb82 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 02:45:30 +0000
+Subject: [PATCH] core: let logical outer joins probe temporary indexes on
+ rowid tables
+
+Restrict probes on preserved right rows to equality keys from their own ON clause. Preserve the independent unmatched-row scan, query hints and ordinary pager plans.
+---
+ core/translate/emitter/mod.rs             |  5 +++
+ core/translate/mod.rs                     |  1 +
+ core/translate/optimizer/access_method.rs | 22 ++++++++--
+ docs/sql-reference/statements/select.mdx  |  4 ++
+ tests/integration/logical_storage.rs      | 51 +++++++++++++++++++++++
+ 5 files changed, 79 insertions(+), 4 deletions(-)
+
+diff --git a/core/translate/emitter/mod.rs b/core/translate/emitter/mod.rs
+index ee6921df7..1907eeb0d 100644
+--- a/core/translate/emitter/mod.rs
++++ b/core/translate/emitter/mod.rs
+@@ -177,6 +177,8 @@ pub struct Resolver<'a> {
+     /// literals (SQLite's DQS misfeature) in DML statements.
+     pub dqs_dml: DoubleQuotedDml,
+     pub(crate) automatic_index: bool,
++    /// Repeated scans of persistent tables use the logical storage provider.
++    pub(crate) logical_storage: bool,
+     /// Whether `PRAGMA defer_foreign_keys` is on for the connection.
+     pub defer_foreign_keys: bool,
+     #[cfg(feature = "simulator")]
+@@ -461,6 +463,7 @@ impl<'a> Resolver<'a> {
+             enclosing_query_aggregates: RefCell::new(Vec::new()),
+             dqs_dml,
+             automatic_index: true,
++            logical_storage: false,
+             defer_foreign_keys: false,
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: crate::SubqueryUnnestingMode::Auto,
+@@ -530,6 +533,7 @@ impl<'a> Resolver<'a> {
+             enclosing_query_aggregates: RefCell::new(Vec::new()),
+             dqs_dml: self.dqs_dml,
+             automatic_index: self.automatic_index,
++            logical_storage: self.logical_storage,
+             defer_foreign_keys: self.defer_foreign_keys,
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: self.subquery_unnesting_mode,
+@@ -555,6 +559,7 @@ impl<'a> Resolver<'a> {
+             enclosing_query_aggregates: RefCell::new(Vec::new()),
+             dqs_dml: self.dqs_dml,
+             automatic_index: self.automatic_index,
++            logical_storage: self.logical_storage,
+             defer_foreign_keys: self.defer_foreign_keys,
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: self.subquery_unnesting_mode,
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 07b223325..083b958de 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -170,6 +170,7 @@ pub fn translate(
+         resolver.catalog.function_schema_checks = Some(&connection.schema_function_checks);
+     }
+     resolver.automatic_index = connection.automatic_index();
++    resolver.logical_storage = connection.logical_session.is_some();
+     resolver.defer_foreign_keys = connection.defer_foreign_keys();
+     #[cfg(feature = "simulator")]
+     resolver.set_subquery_unnesting_mode(connection.subquery_unnesting_mode());
+diff --git a/core/translate/optimizer/access_method.rs b/core/translate/optimizer/access_method.rs
+index 931bc46f0..88b021769 100644
+--- a/core/translate/optimizer/access_method.rs
++++ b/core/translate/optimizer/access_method.rs
+@@ -985,12 +985,17 @@ fn find_best_access_method_for_btree<'a>(
+             ..
+         } if constraint_refs.is_empty()
+     );
+-    // SQLite does not build this temporary index for the right table of a RIGHT or FULL JOIN.
+-    // The unmatched-row pass must scan the preserved source after the main loop.
++    // A logical table scan can require a provider call per row. For a preserved
++    // rowid table, let the main loop probe a temporary index by its ON keys.
++    // The unmatched pass still opens the original table separately and uses
++    // the original rowids. Its planning context disables automatic indexes.
++    let index_preserved_rows = resolver.logical_storage
++        && rhs_table.row_filter.is_none()
++        && rhs_table.btree().is_some_and(|table| table.has_rowid);
+     if rhs_table.indexed.is_none()
+         && uses_full_table_scan
+         && !lhs_mask.is_empty()
+-        && !keeps_right_rows
++        && (!keeps_right_rows || index_preserved_rows)
+         && allow_automatic_index
+     {
+         let constraint_refs = usable_constraints_for_lhs_mask(
+@@ -999,7 +1004,16 @@ fn find_best_access_method_for_btree<'a>(
+             lhs_mask,
+             rhs_table_idx,
+         );
+-        if !constraint_refs.is_empty() {
++        let eligible = !keeps_right_rows
++            || constraint_refs.iter().all(|key| {
++                let Some(eq) = &key.eq else { return false };
++                let term = &rhs_constraints.constraints[eq.constraint_pos];
++                !term.lhs_mask.is_empty()
++                    && term.operator == ast::Operator::Equals.into()
++                    && where_clause[term.where_clause_pos.0].origin.join_origin()
++                        == Some(JoinOrigin::Outer(rhs_table.internal_id))
++            });
++        if eligible && !constraint_refs.is_empty() {
+             let column_count = rhs_table
+                 .columns()
+                 .iter()
+diff --git a/docs/sql-reference/statements/select.mdx b/docs/sql-reference/statements/select.mdx
+index 18af3ed58..8d0d2d47b 100644
+--- a/docs/sql-reference/statements/select.mdx
++++ b/docs/sql-reference/statements/select.mdx
+@@ -220,6 +220,10 @@ FULL OUTER JOIN departments d ON e.department_id = d.id;
+ -- and all departments (even without employees)
+ ```
+ 
++With logical storage, the planner can build a temporary index for
++equality probes of the right table. The unmatched-row pass still reads
++the original table. `PRAGMA automatic_index=OFF` disables this optimization.
++
+ ### NATURAL JOIN
+ 
+ Automatically joins on all columns with identical names in both tables. Equivalent to JOIN ... USING with every shared column name.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 6ebf3aa66..735ed6bcb 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9877,3 +9877,54 @@ fn logical_vacuum_into_reset_or_drop_cleans_up_suspended_metadata() {
+             .unwrap();
+     }
+ }
++
++#[test]
++fn logical_full_join_temporary_index() {
++    let model = incremental_vacuum_model();
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    let setup = "CREATE TABLE l(k INTEGER,v TEXT); CREATE TABLE r(k INTEGER,w TEXT);
++        INSERT INTO l VALUES (1,'a'),(2,'b'),(2,'c'),(NULL,'n');
++        INSERT INTO r VALUES (2,'x'),(2,'y'),(3,'z'),(NULL,'m');";
++    conn.execute(setup).unwrap();
++    sqlite.execute_batch(setup).unwrap();
++    for query in [
++        "SELECT count(*) FROM l FULL OUTER JOIN r ON l.k=r.k",
++        "SELECT l.rowid,r.rowid,l.k,r.k,v,w FROM l FULL JOIN r ON l.k=r.k ORDER BY 1,2",
++        "SELECT r.k,w FROM l RIGHT JOIN r ON l.k=r.k WHERE l.k IS NULL ORDER BY r.rowid",
++        "SELECT l.rowid,r.rowid FROM l FULL JOIN r ON l.k=r.k AND r.w<>'x' ORDER BY 1,2",
++        "SELECT l.rowid,r.rowid FROM l FULL JOIN r ON l.k=r.k AND l.v=r.w ORDER BY 1,2",
++    ] {
++        let plan = super::common::limbo_exec_rows(&conn, &format!("EXPLAIN QUERY PLAN {query}"));
++        assert!(
++            plan.iter().any(|row| matches!(&row[3],
++            rusqlite::types::Value::Text(detail) if detail.contains("USING INDEX ephemeral_"))),
++            "{query}: {plan:?}"
++        );
++        let actual = super::common::limbo_exec_rows(&conn, query);
++        let expected = super::common::sqlite_exec_rows(&sqlite, query);
++        assert_eq!(actual, expected, "{query}");
++    }
++    for setup in ["DELETE FROM l", "PRAGMA automatic_index=OFF"] {
++        conn.execute(setup).unwrap();
++        sqlite.execute_batch(setup).unwrap();
++        let query = "SELECT r.rowid,r.k,w FROM l FULL JOIN r ON l.k=r.k ORDER BY 1";
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, query),
++            super::common::sqlite_exec_rows(&sqlite, query)
++        );
++    }
++    let plan = super::common::limbo_exec_rows(
++        &conn,
++        "EXPLAIN QUERY PLAN SELECT count(*) FROM l FULL JOIN r ON l.k=r.k",
++    );
++    assert!(!format!("{plan:?}").contains("ephemeral_"), "{plan:?}");
++    for query in [
++        "SELECT l.rowid,r.rowid FROM l FULL JOIN r NOT INDEXED ON l.k=r.k ORDER BY 1,2",
++        "SELECT count(*) FROM l FULL JOIN r ON l.k<r.k",
++    ] {
++        conn.execute("PRAGMA automatic_index=ON").unwrap();
++        let plan = super::common::limbo_exec_rows(&conn, &format!("EXPLAIN QUERY PLAN {query}"));
++        assert!(!format!("{plan:?}").contains("ephemeral_"), "{plan:?}");
++    }
++}
+-- 
+2.43.0
+
