@@ -1,0 +1,1020 @@
+From 4404f8837e15ce4df524a38fb2641bf94e8803fe Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 05:49:43 +0000
+Subject: [PATCH] bindings/c: implement dynamic strings and va_list formatting
+
+Share the formatter with SQL, retain byte lengths and sticky errors across builder calls and apply fixed buffer truncation at each append. Decode C argument types and count conversions at the ABI boundary.
+---
+ bindings/c/include/sqlite3.h                  |  17 ++
+ bindings/c/src/lib.rs                         | 100 +------
+ bindings/c/src/string_builder.rs              | 247 ++++++++++++++++++
+ bindings/c/src/varargs.c                      |  83 +++---
+ .../c/tests/sqlite3_string_builder_tests.c    | 162 ++++++++++++
+ core/functions/printf.rs                      | 160 ++++++++++--
+ core/lib.rs                                   |   6 +-
+ 7 files changed, 620 insertions(+), 155 deletions(-)
+ create mode 100644 bindings/c/src/string_builder.rs
+ create mode 100644 bindings/c/tests/sqlite3_string_builder_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index cb4cc0f7c..b19d75f3c 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -2,6 +2,7 @@
+ #define LIMBO_SQLITE3_H
+ 
+ #include <stdint.h>
++#include <stdarg.h>
+ 
+ typedef unsigned long long sqlite3_uint64;
+ 
+@@ -382,6 +383,22 @@ void *sqlite3_realloc64(void *ptr, sqlite3_uint64 n);
+ 
+ void sqlite3_free(void *_ptr);
+ 
++typedef struct sqlite3_str sqlite3_str;
++
++sqlite3_str *sqlite3_str_new(sqlite3 *db);
++void sqlite3_str_append(sqlite3_str *s, const char *text, int count);
++void sqlite3_str_appendall(sqlite3_str *s, const char *text);
++void sqlite3_str_appendchar(sqlite3_str *s, int count, char byte);
++void sqlite3_str_appendf(sqlite3_str *s, const char *fmt, ...);
++void sqlite3_str_vappendf(sqlite3_str *s, const char *fmt, va_list args);
++void sqlite3_str_reset(sqlite3_str *s);
++int sqlite3_str_errcode(sqlite3_str *s);
++int sqlite3_str_length(sqlite3_str *s);
++char *sqlite3_str_value(sqlite3_str *s);
++char *sqlite3_str_finish(sqlite3_str *s);
++
++char *sqlite3_vmprintf(const char *fmt, va_list args);
++char *sqlite3_vsnprintf(int n, char *buf, const char *fmt, va_list args);
+ char *sqlite3_mprintf(const char *fmt, ...);
+ 
+ char *sqlite3_snprintf(int n, char *buf, const char *fmt, ...);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 062c3e59f..20e0eab40 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -12,15 +12,17 @@ use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+ use turso_ext::Value as ExtValue;
+ 
+ mod aggregate;
++mod string_builder;
++pub use string_builder::*;
+ mod backup;
+ mod deserialize;
+-pub use deserialize::{
+-    SQLITE_DESERIALIZE_FREEONCLOSE, SQLITE_DESERIALIZE_READONLY, SQLITE_DESERIALIZE_RESIZEABLE,
+-};
+ pub use backup::{
+     sqlite3_backup, sqlite3_backup_finish, sqlite3_backup_init, sqlite3_backup_pagecount,
+     sqlite3_backup_remaining, sqlite3_backup_step,
+ };
++pub use deserialize::{
++    SQLITE_DESERIALIZE_FREEONCLOSE, SQLITE_DESERIALIZE_READONLY, SQLITE_DESERIALIZE_RESIZEABLE,
++};
+ mod api_lock;
+ mod client_data;
+ pub use client_data::{sqlite3_get_clientdata, sqlite3_set_clientdata};
+@@ -39,8 +41,8 @@ mod function_registration;
+ mod prepare16;
+ mod scalar;
+ mod string_utilities;
+-pub use string_utilities::*;
+ pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
++pub use string_utilities::*;
+ mod text64;
+ pub use text64::{
+     sqlite3_bind_text16, sqlite3_bind_text64, sqlite3_result_error16, sqlite3_result_text16,
+@@ -2205,96 +2207,6 @@ pub unsafe extern "C" fn sqlite3_snprintf(
+     core::arch::naked_asm!("b {}", sym turso_sqlite3_snprintf_va);
+ }
+ 
+-extern "C" {
+-    // One-line va_arg pumps in varargs.c: only C can read a va_list, and
+-    // these are the only pieces that need to.
+-    fn turso_va_i32(ap: *mut ffi::c_void) -> i32;
+-    fn turso_va_i64(ap: *mut ffi::c_void) -> i64;
+-    fn turso_va_f64(ap: *mut ffi::c_void) -> f64;
+-    fn turso_va_ptr(ap: *mut ffi::c_void) -> *mut ffi::c_void;
+-}
+-
+-/// Formats a sqlite3_mprintf-style call through core's printf engine — the
+-/// implementation backing the SQL printf()/format() functions, so the C API
+-/// and SQL formatting cannot diverge. `ap` is a pointer to the caller's
+-/// va_list; core's printf_c_arg_plan (derived from the engine's own
+-/// specifier grammar) dictates the C type pulled for each argument slot.
+-/// Returns a malloc'd NUL-terminated string for sqlite3_free, or NULL when
+-/// fmt is NULL or allocation fails.
+-#[no_mangle]
+-#[deny(unsafe_op_in_unsafe_fn)]
+-pub unsafe extern "C" fn turso_printf_va(
+-    fmt: *const ffi::c_char,
+-    ap: *mut ffi::c_void,
+-) -> *mut ffi::c_char {
+-    if fmt.is_null() || ap.is_null() {
+-        return std::ptr::null_mut();
+-    }
+-    // SAFETY: fmt checked non-null; caller guarantees a NUL-terminated string.
+-    let fmt_str = unsafe { CStr::from_ptr(fmt) };
+-    let fmt_bytes = fmt_str.to_bytes();
+-
+-    let mut args = Vec::new();
+-    for slot in turso_core::printf_c_arg_plan(fmt_bytes) {
+-        use turso_core::PrintfCArg;
+-        // SAFETY: the plan mirrors the engine's specifier grammar, so each
+-        // pump reads the C type the caller passed for that slot.
+-        let value = unsafe {
+-            match slot {
+-                PrintfCArg::Int32 => turso_core::Value::from_i64(turso_va_i32(ap) as i64),
+-                PrintfCArg::Uint32 => turso_core::Value::from_i64(turso_va_i32(ap) as u32 as i64),
+-                PrintfCArg::Int64 => turso_core::Value::from_i64(turso_va_i64(ap)),
+-                PrintfCArg::Double => turso_core::Value::from_f64(turso_va_f64(ap)),
+-                PrintfCArg::Text | PrintfCArg::OwnedText => {
+-                    let s = turso_va_ptr(ap) as *const ffi::c_char;
+-                    // A NULL string pointer becomes Value::Null: the engine
+-                    // renders it as (NULL) for %q, NULL for %Q, "" for %s.
+-                    let value = if s.is_null() {
+-                        turso_core::Value::Null
+-                    } else {
+-                        turso_core::Value::Text(turso_core::types::Text::from_bytes(
+-                            CStr::from_ptr(s).to_bytes().to_vec(),
+-                        ))
+-                    };
+-                    if slot == PrintfCArg::OwnedText {
+-                        // %z: the caller yields the pointer.
+-                        libc::free(s as *mut ffi::c_void);
+-                    }
+-                    value
+-                }
+-                // %c takes a character code in the C API, converted at
+-                // extraction — as SQLite's C path does before its shared
+-                // engine runs; the SQL printf('%c', x) takes the first
+-                // character of x's text form, from the same engine.
+-                PrintfCArg::CharCode => turso_core::printf_c_char(turso_va_i32(ap) as u32),
+-            }
+-        };
+-        args.push(value);
+-    }
+-
+-    let fmt_value =
+-        turso_core::Value::Text(turso_core::types::Text::from_bytes(fmt_bytes.to_vec()));
+-    let arg_refs: Vec<&turso_core::Value> = args.iter().collect();
+-    let rendered = match turso_core::exec_printf_values(&fmt_value, &arg_refs) {
+-        // The SQL function returns NULL for an empty format or an unknown
+-        // specifier before any output; the C API returns "" there.
+-        Ok(turso_core::Value::Text(t)) => t.as_bytes().to_vec(),
+-        Ok(_) => Vec::new(),
+-        Err(_) => return std::ptr::null_mut(),
+-    };
+-    let n = rendered.len();
+-    // SAFETY: fresh allocation of n + 1 bytes, copied then NUL-terminated.
+-    unsafe {
+-        let buf = libc::malloc(n + 1) as *mut ffi::c_char;
+-        if buf.is_null() {
+-            return std::ptr::null_mut();
+-        }
+-        std::ptr::copy_nonoverlapping(rendered.as_ptr(), buf.cast::<u8>(), n);
+-        *buf.add(n) = 0;
+-        buf
+-    }
+-}
+-
+ /// Exported trampoline for the variadic sqlite3_db_config. rustc exports
+ /// only Rust items from cdylibs (version script on ELF, exported-symbols
+ /// list on Apple), so the public symbol must be defined here; the tail jump
+diff --git a/bindings/c/src/string_builder.rs b/bindings/c/src/string_builder.rs
+new file mode 100644
+index 000000000..b2ae57f96
+--- /dev/null
++++ b/bindings/c/src/string_builder.rs
+@@ -0,0 +1,247 @@
++//! SQLite dynamic strings and the C entry points into Turso's formatter.
++use super::{
++    sqlite3, sqlite3_free, sqlite3_limit, sqlite3_malloc64, SQLITE_NOMEM, SQLITE_OK, SQLITE_TOOBIG,
++};
++use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr};
++use std::mem::{size_of, MaybeUninit};
++use std::ptr;
++use turso_core::{CPrintfBuffer, PrintfCArg, Value};
++
++pub struct sqlite3_str(CPrintfBuffer);
++
++// Never dereferenced. Failed allocations share this immutable identity.
++static OOM: MaybeUninit<sqlite3_str> = MaybeUninit::uninit();
++fn invalid(s: *mut sqlite3_str) -> bool {
++    s.is_null() || ptr::eq(s, OOM.as_ptr())
++}
++
++const MAX_LENGTH: usize = Value::MAX_BLOB_LENGTH as usize;
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_new(db: *mut sqlite3) -> *mut sqlite3_str {
++    let limit = if db.is_null() {
++        MAX_LENGTH
++    } else {
++        usize::try_from(sqlite3_limit(db, 0, -1)).unwrap_or(MAX_LENGTH)
++    };
++    let s = sqlite3_malloc64(size_of::<sqlite3_str>() as u64).cast::<sqlite3_str>();
++    if s.is_null() {
++        return OOM.as_ptr().cast_mut();
++    }
++    s.write(sqlite3_str(CPrintfBuffer::new(limit, false)));
++    s
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_reset(s: *mut sqlite3_str) {
++    if !invalid(s) {
++        (*s).0.reset();
++    }
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_errcode(s: *mut sqlite3_str) -> c_int {
++    if invalid(s) || (*s).0.out_of_memory() {
++        SQLITE_NOMEM
++    } else if (*s).0.failed() {
++        SQLITE_TOOBIG
++    } else {
++        SQLITE_OK
++    }
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_length(s: *mut sqlite3_str) -> c_int {
++    if invalid(s) {
++        return 0;
++    }
++    (*s).0.bytes().map_or(0, |b| b.len() as c_int)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_value(s: *mut sqlite3_str) -> *mut c_char {
++    if invalid(s) {
++        return ptr::null_mut();
++    }
++    (*s).0.terminated().map_or(ptr::null_mut(), |p| p.cast())
++}
++
++// SQLite owns the returned allocation. Rust retains ownership of the
++// accumulator's Vec until the accumulator is destroyed.
++unsafe fn copy_result(data: &[u8]) -> *mut c_char {
++    let result = sqlite3_malloc64(data.len() as u64 + 1).cast::<u8>();
++    if !result.is_null() {
++        ptr::copy_nonoverlapping(data.as_ptr(), result, data.len());
++        result.add(data.len()).write(0);
++    }
++    result.cast()
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_finish(s: *mut sqlite3_str) -> *mut c_char {
++    if invalid(s) {
++        return ptr::null_mut();
++    }
++    let builder = s.read();
++    sqlite3_free(s.cast());
++    builder
++        .0
++        .bytes()
++        .map_or(ptr::null_mut(), |b| copy_result(b))
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_append(s: *mut sqlite3_str, text: *const c_char, n: c_int) {
++    if invalid(s) || (*s).0.failed() || n < 0 || (n != 0 && text.is_null()) {
++        return;
++    }
++    if n == 0 {
++        (*s).0.append(&[]);
++        return;
++    }
++    let data = std::slice::from_raw_parts(text.cast::<u8>(), n as usize);
++    // A substring from str_value may be invalidated by growing the buffer.
++    if (*s)
++        .0
++        .bytes()
++        .is_some_and(|b| b.as_ptr_range().contains(&data.as_ptr()))
++    {
++        let copy = data.to_vec();
++        (*s).0.append(&copy);
++    } else {
++        (*s).0.append(data);
++    }
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_appendall(s: *mut sqlite3_str, text: *const c_char) {
++    let n = if text.is_null() {
++        0
++    } else {
++        CStr::from_ptr(text).to_bytes().len()
++    };
++    sqlite3_str_append(s, text, n.min(c_int::MAX as usize) as c_int);
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_str_appendchar(s: *mut sqlite3_str, n: c_int, byte: c_char) {
++    if !invalid(s) && n >= 0 {
++        (*s).0.repeat(byte as u8, n as usize);
++    }
++}
++
++// Preserve the complete C call frame, including platform-specific va_list
++// arguments. The C definitions in varargs.c have the header signatures.
++macro_rules! forward {
++    ($name:ident, $target:ident) => {
++        extern "C" { fn $target(); }
++        #[unsafe(naked)]
++        #[no_mangle]
++        unsafe extern "C" fn $name() {
++            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++            core::arch::naked_asm!("jmp {}", sym $target);
++            #[cfg(any(target_arch = "arm", target_arch = "aarch64"))]
++            core::arch::naked_asm!("b {}", sym $target);
++        }
++    };
++}
++forward!(sqlite3_vmprintf, turso_sqlite3_vmprintf);
++forward!(sqlite3_vsnprintf, turso_sqlite3_vsnprintf);
++forward!(sqlite3_str_vappendf, turso_sqlite3_str_vappendf);
++forward!(sqlite3_str_appendf, turso_sqlite3_str_appendf);
++
++extern "C" {
++    fn turso_va_i32(ap: *mut c_void) -> i32;
++    fn turso_va_u32(ap: *mut c_void) -> u32;
++    fn turso_va_long(ap: *mut c_void) -> c_long;
++    fn turso_va_ulong(ap: *mut c_void) -> c_ulong;
++    fn turso_va_i64(ap: *mut c_void) -> i64;
++    fn turso_va_u64(ap: *mut c_void) -> u64;
++    fn turso_va_f64(ap: *mut c_void) -> f64;
++    fn turso_va_ptr(ap: *mut c_void) -> *mut c_void;
++    fn turso_va_text(ap: *mut c_void) -> *mut c_char;
++    fn turso_va_count(ap: *mut c_void) -> *mut c_int;
++}
++
++// Consume %z even if the builder already failed. %n consumes a C pointer
++// but occupies no slot in the SQL formatter's value array.
++unsafe fn format_args(output: Option<&mut CPrintfBuffer>, fmt: *const c_char, ap: *mut c_void) {
++    if fmt.is_null() || ap.is_null() {
++        return;
++    }
++    // The format can itself refer to the current builder contents.
++    let format = CStr::from_ptr(fmt).to_bytes().to_vec();
++    let mut args = Vec::new();
++    let mut counts = Vec::new();
++    for slot in turso_core::printf_c_arg_plan(&format) {
++        let value = match slot {
++            PrintfCArg::Int32 => Value::from_i64(turso_va_i32(ap).into()),
++            PrintfCArg::Uint32 => Value::from_i64(turso_va_u32(ap).into()),
++            PrintfCArg::Long => Value::from_i64(turso_va_long(ap) as _),
++            PrintfCArg::Ulong => Value::from_i64(turso_va_ulong(ap) as i64),
++            PrintfCArg::Int64 => Value::from_i64(turso_va_i64(ap)),
++            PrintfCArg::Uint64 => Value::from_i64(turso_va_u64(ap) as i64),
++            PrintfCArg::Pointer => Value::from_i64(turso_va_ptr(ap) as usize as i64),
++            PrintfCArg::Double => Value::from_f64(turso_va_f64(ap)),
++            PrintfCArg::Text | PrintfCArg::OwnedText => {
++                let text = turso_va_text(ap);
++                if text.is_null() {
++                    Value::Null
++                } else {
++                    let bytes = CStr::from_ptr(text).to_bytes().to_vec();
++                    if slot == PrintfCArg::OwnedText {
++                        sqlite3_free(text.cast());
++                    }
++                    Value::Text(turso_core::types::Text::from_bytes(bytes))
++                }
++            }
++            PrintfCArg::CharCode => turso_core::printf_c_char(turso_va_i32(ap) as u32),
++            PrintfCArg::Count => {
++                counts.push(turso_va_count(ap));
++                continue;
++            }
++        };
++        args.push(value);
++    }
++    if let Some(out) = output {
++        let refs: Vec<_> = args.iter().collect();
++        let mut counts = counts.into_iter();
++        out.format(&format, &refs, |len| {
++            if let Some(p) = counts.next().filter(|p| !p.is_null()) {
++                p.write(len as c_int);
++            }
++        });
++    }
++}
++
++#[no_mangle]
++unsafe extern "C" fn turso_format_append(s: *mut sqlite3_str, fmt: *const c_char, ap: *mut c_void) {
++    format_args((!invalid(s)).then(|| &mut (*s).0), fmt, ap);
++}
++
++#[no_mangle]
++unsafe extern "C" fn turso_format_alloc(fmt: *const c_char, ap: *mut c_void) -> *mut c_char {
++    let mut out = CPrintfBuffer::new(MAX_LENGTH, false);
++    format_args(Some(&mut out), fmt, ap);
++    if fmt.is_null() || out.failed() {
++        return ptr::null_mut();
++    }
++    copy_result(out.bytes().unwrap_or_default())
++}
++
++#[no_mangle]
++unsafe extern "C" fn turso_format_fixed(
++    n: c_int,
++    buf: *mut c_char,
++    fmt: *const c_char,
++    ap: *mut c_void,
++) {
++    if n <= 0 || buf.is_null() {
++        return;
++    }
++    let mut out = CPrintfBuffer::new(n as usize, true);
++    format_args(Some(&mut out), fmt, ap);
++    let bytes = out.bytes().unwrap_or_default();
++    ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast(), bytes.len());
++    buf.add(bytes.len()).write(0);
++}
+diff --git a/bindings/c/src/varargs.c b/bindings/c/src/varargs.c
+index 75323c9cf..921b88502 100644
+--- a/bindings/c/src/varargs.c
++++ b/bindings/c/src/varargs.c
+@@ -50,51 +50,66 @@ int turso_sqlite3_db_config_va(sqlite3 *db, int op, ...) {
+     return turso_db_config_int(db, op, value, p_out);
+ }
+ 
+-extern char *turso_printf_va(const char *fmt, void *ap);
+-extern void sqlite3_free(void *p);
++typedef struct sqlite3_str sqlite3_str;
++extern char *turso_format_alloc(const char *, void *);
++extern void turso_format_fixed(int, char *, const char *, void *);
++extern void turso_format_append(sqlite3_str *, const char *, void *);
+ 
+-/*
+-** One-line va_arg pumps. The Rust bridge walks the format string through
+-** core's specifier grammar (printf_c_arg_plan) and calls back here for
+-** each argument with the C type that grammar dictates — the only work a
+-** va_list requires from C.
+-*/
+-int turso_va_i32(void *ap) { return va_arg(*(va_list *)ap, int); }
+-long long turso_va_i64(void *ap) { return va_arg(*(va_list *)ap, long long); }
+-double turso_va_f64(void *ap) { return va_arg(*(va_list *)ap, double); }
+-void *turso_va_ptr(void *ap) { return va_arg(*(va_list *)ap, void *); }
++/* Only C knows the representation of va_list and the promoted argument types. */
++#define PUMP(name, type) type turso_va_##name(void *ap) { return va_arg(*(va_list *)ap, type); }
++PUMP(i32, int)
++PUMP(u32, unsigned int)
++PUMP(long, long)
++PUMP(ulong, unsigned long)
++PUMP(i64, long long)
++PUMP(u64, unsigned long long)
++PUMP(f64, double)
++PUMP(ptr, void *)
++PUMP(text, char *)
++PUMP(count, int *)
+ 
+-char *turso_sqlite3_mprintf_va(const char *fmt, ...) {
++char *turso_sqlite3_vmprintf(const char *fmt, va_list args) {
+     va_list ap;
+-    char *r;
++    va_copy(ap, args);
++    char *result = turso_format_alloc(fmt, &ap);
++    va_end(ap);
++    return result;
++}
+ 
++char *turso_sqlite3_mprintf_va(const char *fmt, ...) {
++    va_list ap;
+     va_start(ap, fmt);
+-    r = turso_printf_va(fmt, &ap);
++    char *result = turso_format_alloc(fmt, &ap);
+     va_end(ap);
+-    return r;
++    return result;
+ }
+ 
+-char *turso_sqlite3_snprintf_va(int n, char *buf, const char *fmt, ...) {
++char *turso_sqlite3_vsnprintf(int n, char *buf, const char *fmt, va_list args) {
+     va_list ap;
+-    char *s;
+-    size_t len;
++    va_copy(ap, args);
++    turso_format_fixed(n, buf, fmt, &ap);
++    va_end(ap);
++    return buf;
++}
+ 
+-    if (n <= 0 || !buf) {
+-        return buf;
+-    }
++char *turso_sqlite3_snprintf_va(int n, char *buf, const char *fmt, ...) {
++    va_list ap;
+     va_start(ap, fmt);
+-    s = turso_printf_va(fmt, &ap);
++    turso_format_fixed(n, buf, fmt, &ap);
+     va_end(ap);
+-    if (!s) {
+-        buf[0] = 0;
+-        return buf;
+-    }
+-    len = strlen(s);
+-    if (len >= (size_t)n) {
+-        len = (size_t)n - 1;
+-    }
+-    memcpy(buf, s, len);
+-    buf[len] = 0;
+-    sqlite3_free(s);
+     return buf;
+ }
++
++void turso_sqlite3_str_vappendf(sqlite3_str *s, const char *fmt, va_list args) {
++    va_list ap;
++    va_copy(ap, args);
++    turso_format_append(s, fmt, &ap);
++    va_end(ap);
++}
++
++void turso_sqlite3_str_appendf(sqlite3_str *s, const char *fmt, ...) {
++    va_list ap;
++    va_start(ap, fmt);
++    turso_format_append(s, fmt, &ap);
++    va_end(ap);
++}
+diff --git a/bindings/c/tests/sqlite3_string_builder_tests.c b/bindings/c/tests/sqlite3_string_builder_tests.c
+new file mode 100644
+index 000000000..61ccaa856
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_string_builder_tests.c
+@@ -0,0 +1,162 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <limits.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef STRING_BUILDER_STANDALONE
++static void bytes(const char *label, const char *p, int n, int error) {
++    printf("{\"case\":\"%s\",\"error\":%d,\"bytes\":%d,\"null\":%d,\"hex\":\"",
++           label, error, n, p == NULL);
++    if (p) {
++        assert(p[n] == 0);
++        for (int i = 0; i < n; ++i) printf("%02x", (unsigned char)p[i]);
++    }
++    puts("\"}");
++}
++static void observe(const char *label, sqlite3_str *s) {
++    bytes(label, sqlite3_str_value(s), sqlite3_str_length(s), sqlite3_str_errcode(s));
++}
++static void finish(sqlite3_str *s) {
++    int n = sqlite3_str_length(s), error = sqlite3_str_errcode(s);
++    char *result = sqlite3_str_finish(s);
++    bytes("finish", result, n, error);
++    sqlite3_free(result);
++}
++static void append(sqlite3_str *s, const char *format, ...) {
++    va_list ap;
++    va_start(ap, format);
++    sqlite3_str_vappendf(s, format, ap);
++    va_end(ap);
++}
++static char *render(const char *format, ...) {
++    va_list ap;
++    va_start(ap, format);
++    char *s = sqlite3_vmprintf(format, ap);
++    va_end(ap);
++    return s;
++}
++static void fixed(int n, const char *format, ...) {
++    char buf[32];
++    memset(buf, '#', sizeof(buf));
++    buf[31] = 0;
++    va_list ap;
++    va_start(ap, format);
++    char *result = sqlite3_vsnprintf(n, buf, format, ap);
++    va_end(ap);
++    assert(result == buf);
++    bytes("fixed", buf, 31, 0);
++}
++static void raw(void) {
++    sqlite3_str *s = sqlite3_str_new(NULL);
++    assert(s);
++    observe("empty", s);
++    finish(s);
++    s = sqlite3_str_new(NULL);
++    sqlite3_str_appendall(s, "");
++    observe("empty append", s);
++    finish(s);
++    s = sqlite3_str_new(NULL);
++    sqlite3_str_append(s, "a\0bX", 3);
++    sqlite3_str_appendchar(s, 3, '!');
++    sqlite3_str_appendall(s, "end");
++    observe("binary", s);
++    sqlite3_str_value(s)[2] = 'B';
++    sqlite3_str_appendchar(s, 0, 'X');
++    observe("edited", s);
++    sqlite3_str_reset(s);
++    observe("reset", s);
++    sqlite3_str_appendall(s, "reused");
++    finish(s);
++}
++static void formatted(void) {
++    sqlite3_str *s = sqlite3_str_new(NULL);
++    sqlite3_str_appendall(s, "pre:");
++    int first = -1, last = -1;
++    sqlite3_str_appendf(s, "%Q,%w,%q,%n%lld", "O'Hare", "a\"b", "''", &first, -1234567890123LL);
++    observe("quoted", s);
++    append(s, ":%*.*s%%:%04x:%c:%n%d", 6, 3, "abcdef", 255u, 0, &last, 42);
++    printf("{\"first\":%d,\"last\":%d}\n", first, last);
++    observe("count", s);
++    append(s, "/%s/%Q/%z", (char *)NULL, (char *)NULL, sqlite3_mprintf("owned%d", 7));
++    observe("owned", s);
++    finish(s);
++    char *p = render("%+d/%u/%.2f/%s/%Q/%03d", -12, UINT_MAX, 3.5, "ok", "d'e", 3);
++    assert(p);
++    bytes("render", p, (int)strlen(p), 0);
++    sqlite3_free(p);
++    fixed(-1, "skip");
++    fixed(0, "skip");
++    fixed(1, "hide");
++    fixed(5, "%s:%s", "abcdef", "z");
++    fixed(16, "a%cb:%s", 0, "tail");
++    fixed(12, "%08d%Q", 321, "abcdef");
++    fixed(17, "x:%0100d:next", 23);
++    fixed(17, "x:%100.5f:next", 2.25);
++    fixed(17, "x:%.100c:next", '#');
++    fixed(9, "x:%.100c:next", '#');
++    p = render("%ld/%lu/%llu/%p", -1234567L, 42UL, ~0ULL, (void *)0xface);
++    assert(p);
++    bytes("long", p, (int)strlen(p), 0);
++    sqlite3_free(p);
++    char buf[12];
++    assert(sqlite3_snprintf(sizeof(buf), buf, "a%cb%n%d", 0, &last, 2) == buf);
++    assert(last == 3);
++    bytes("snprintf", buf, 4, 0);
++}
++static void limits(sqlite3 *db) {
++    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++    sqlite3_str *s = sqlite3_str_new(db);
++    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++    sqlite3_str_appendchar(s, 31, 'x');
++    observe("boundary", s);
++    sqlite3_str_appendall(s, "y");
++    observe("overflow", s);
++    sqlite3_str_reset(s);
++    sqlite3_str_appendall(s, "bad");
++    observe("sticky", s);
++    finish(s);
++    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 40);
++    s = sqlite3_str_new(db);
++    sqlite3_str_appendf(s, "prefix:%100d", 1);
++    observe("width", s);
++    finish(s);
++    s = sqlite3_str_new(NULL);
++    sqlite3_str_appendall(s, "start");
++    sqlite3_str_appendchar(s, INT_MAX, '!');
++    observe("int max", s);
++    finish(s);
++}
++static void sql(sqlite3 *db) {
++    sqlite3_str *s = sqlite3_str_new(db);
++    sqlite3_str_appendf(s, "CREATE TABLE \"%w\"(x);", "item\"s");
++    append(s, "INSERT INTO \"%w\" VALUES(%Q)", "item\"s", "d'Artagnan");
++    observe("sql", s);
++    char *statements = sqlite3_str_finish(s);
++    assert(sqlite3_exec(db, statements, NULL, NULL, NULL) == SQLITE_OK);
++    sqlite3_free(statements);
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT x FROM \"item\"\"s\"", -1, &stmt, NULL) == SQLITE_OK);
++    assert(sqlite3_step(stmt) == SQLITE_ROW);
++    bytes("read", (const char *)sqlite3_column_text(stmt, 0), sqlite3_column_bytes(stmt, 0), 0);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    s = sqlite3_str_new(db);
++    sqlite3_str_appendall(s, "after");
++    assert(sqlite3_close(db) == SQLITE_OK);
++    sqlite3_str_appendf(s, " close %d", 17);
++    finish(s);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (!strcmp(argv[1], "raw")) raw();
++    else if (!strcmp(argv[1], "formatted")) formatted();
++    else if (!strcmp(argv[1], "limits")) limits(db);
++    else if (!strcmp(argv[1], "sql")) { sql(db); return 0; }
++    else return 1;
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
++#endif
+diff --git a/core/functions/printf.rs b/core/functions/printf.rs
+index c21b63934..c76bc52fe 100644
+--- a/core/functions/printf.rs
++++ b/core/functions/printf.rs
+@@ -1081,10 +1081,21 @@ fn format_char(output: &mut PrintfBuffer, value: &Value, spec: &FormatSpec) -> c
+         output.repeat(b' ', width - 1);
+         width = 0;
+     }
+-    for _ in 1..repeat {
++    if repeat > 1 {
++        // SQLite doubles the prefix of repeated characters in whole chunks
++        // before emitting the last unit. A fixed destination may have room
++        // for that last character and suffix even when a chunk cannot fit.
+         output.append(&unit[..length]);
+-        if output.failed {
+-            return Ok(());
++        let mut copied = 1;
++        while copied < repeat - 1 {
++            let units = copied.min(repeat - 1 - copied);
++            let count = units.saturating_mul(length);
++            if output.writable(count) != count || !output.reserve_append(count) {
++                break;
++            }
++            let start = output.bytes.len() - count;
++            output.bytes.extend_from_within(start..);
++            copied += units;
+         }
+     }
+     let mut flags = spec.flags.clone();
+@@ -1237,6 +1248,7 @@ fn truncate_to_precision<'a>(
+ enum PrintfAllocation {
+     SqlDefault,
+     Heap,
++    Fixed { overflow: bool },
+ }
+ 
+ struct PrintfBuffer {
+@@ -1303,13 +1315,33 @@ impl PrintfBuffer {
+         true
+     }
+ 
++    // Fixed C buffers retain a truncated prefix, including embedded zeros.
++    // Cap each append before allocating even when a field is extremely wide.
++    fn writable(&mut self, count: usize) -> usize {
++        if let PrintfAllocation::Fixed { overflow } = &mut self.allocation {
++            let space = self.limit.saturating_sub(self.bytes.len() + 1);
++            if count > space {
++                // Only the first failed growth can consume a partial chunk.
++                // Smaller subsequent chunks can still fit in the buffer.
++                return if std::mem::replace(overflow, true) {
++                    0
++                } else {
++                    space
++                };
++            }
++        }
++        count
++    }
++
+     fn append(&mut self, bytes: &[u8]) {
++        let bytes = &bytes[..self.writable(bytes.len())];
+         if self.reserve_append(bytes.len()) {
+             self.bytes.extend_from_slice(bytes);
+         }
+     }
+ 
+     fn repeat(&mut self, byte: u8, count: usize) {
++        let count = self.writable(count);
+         if self.reserve_append(count) {
+             self.bytes.resize(self.bytes.len() + count, byte);
+         }
+@@ -1318,7 +1350,9 @@ impl PrintfBuffer {
+     /// Conversion scratch buffers may use the current accumulator capacity,
+     /// even when that capacity exceeds a subsequently applied length bound.
+     fn temporary(&mut self, count: usize) -> bool {
+-        if count > self.limit && count > self.allocated {
++        if count > self.limit
++            && (matches!(self.allocation, PrintfAllocation::Fixed { .. }) || count > self.allocated)
++        {
+             self.failed = true;
+         }
+         !self.failed
+@@ -1450,13 +1484,19 @@ pub(crate) fn exec_printf_with_limit(values: &[Register], limit: usize) -> crate
+ /// in order. Derived from the same specifier grammar the engine formats
+ /// with, so the C API's va_list walk cannot drift from the formatter:
+ /// varargs.c pulls exactly these types and the bridge feeds the values back
+-/// into exec_printf_values.
++/// into the common formatter.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum PrintfCArg {
+     Int32,
+     /// u/o/x/X without a length modifier: an unsigned int, zero-extended.
+     Uint32,
++    Long,
++    Ulong,
+     Int64,
++    Uint64,
++    Pointer,
++    /// C %n consumes a pointer. The SQL function skips this argument.
++    Count,
+     Double,
+     Text,
+     /// %z: text whose pointer the caller yields; freed after use.
+@@ -1510,22 +1550,23 @@ pub fn printf_c_arg_plan(format: impl AsRef<[u8]>) -> Vec<PrintfCArg> {
+             chars.next();
+         }
+         match chars.next() {
+-            Some('d' | 'i' | 'r') => plan.push(if longs >= 1 {
+-                PrintfCArg::Int64
+-            } else {
+-                PrintfCArg::Int32
++            Some('d' | 'i' | 'r') => plan.push(match longs {
++                0 => PrintfCArg::Int32,
++                1 => PrintfCArg::Long,
++                _ => PrintfCArg::Int64,
+             }),
+-            Some('u' | 'o' | 'x' | 'X') => plan.push(if longs >= 1 {
+-                PrintfCArg::Int64
+-            } else {
+-                PrintfCArg::Uint32
++            Some('u' | 'o' | 'x' | 'X') => plan.push(match longs {
++                0 => PrintfCArg::Uint32,
++                1 => PrintfCArg::Ulong,
++                _ => PrintfCArg::Uint64,
+             }),
+             Some('f' | 'e' | 'E' | 'g' | 'G') => plan.push(PrintfCArg::Double),
+             Some('s' | 'q' | 'Q' | 'w') => plan.push(PrintfCArg::Text),
+             Some('z') => plan.push(PrintfCArg::OwnedText),
+             Some('c') => plan.push(PrintfCArg::CharCode),
+-            Some('p') => plan.push(PrintfCArg::Int64),
+-            Some('n') | None => {}
++            Some('p') => plan.push(PrintfCArg::Pointer),
++            Some('n') => plan.push(PrintfCArg::Count),
++            None => {}
+             _ => break,
+         }
+     }
+@@ -1562,11 +1603,79 @@ fn format_printf(
+     let Some(format) = format.cast_text_bytes()? else {
+         return Ok(Value::Null);
+     };
+-    let format = &format[..format.iter().position(|&b| b == 0).unwrap_or(format.len())];
+-    if format.is_empty() {
+-        return Ok(Value::Null);
+-    }
+     let mut result = PrintfBuffer::new(limit, allocation);
++    format_into(&mut result, &format, args, prepare_text_arg, |_| {})?;
++    result.finish()
++}
++
++/// Persistent C string accumulator. Its allocation class and byte limit
++/// are captured at construction, independent of the connection lifetime.
++pub struct CPrintfBuffer(PrintfBuffer);
++
++impl CPrintfBuffer {
++    pub fn new(limit: usize, fixed: bool) -> Self {
++        Self(PrintfBuffer::new(
++            limit,
++            if fixed {
++                PrintfAllocation::Fixed { overflow: false }
++            } else {
++                PrintfAllocation::Heap
++            },
++        ))
++    }
++
++    pub fn reset(&mut self) {
++        // SQLite reset frees storage but preserves any previous error.
++        self.0.bytes = Vec::new();
++        self.0.allocated = 0;
++    }
++
++    pub fn failed(&self) -> bool {
++        self.0.failed
++    }
++    pub fn out_of_memory(&self) -> bool {
++        self.0.out_of_memory
++    }
++
++    pub fn bytes(&self) -> Option<&[u8]> {
++        // A failed scratch allocation keeps the previous bytes in snprintf.
++        let retain = matches!(self.0.allocation, PrintfAllocation::Fixed { .. }) || !self.failed();
++        (retain && self.0.allocated != 0).then_some(&self.0.bytes)
++    }
++
++    /// The terminating byte lives in the reserved space beyond the payload.
++    pub fn terminated(&mut self) -> Option<*mut u8> {
++        if self.bytes()?.is_empty() {
++            return None;
++        }
++        self.0.bytes.spare_capacity_mut()[0].write(0);
++        Some(self.0.bytes.as_mut_ptr())
++    }
++
++    pub fn append(&mut self, bytes: &[u8]) {
++        self.0.append(bytes);
++    }
++
++    pub fn repeat(&mut self, byte: u8, count: usize) {
++        self.0.repeat(byte, count);
++    }
++
++    pub fn format(&mut self, format: &[u8], args: &[&Value], count: impl FnMut(usize)) {
++        if let Err(error) = format_into(&mut self.0, format, args, |_| {}, count) {
++            self.0.failed = true;
++            self.0.out_of_memory = matches!(error, crate::LimboError::OutOfMemory);
++        }
++    }
++}
++
++fn format_into(
++    result: &mut PrintfBuffer,
++    format: &[u8],
++    args: &[&Value],
++    prepare_text_arg: impl Fn(usize),
++    mut count: impl FnMut(usize),
++) -> crate::Result<()> {
++    let format = &format[..format.iter().position(|&b| b == 0).unwrap_or(format.len())];
+     let mut numeric = String::new();
+     let mut args_index = 0;
+     // Conversion grammar is ASCII; literal bytes pass through unchanged.
+@@ -1622,7 +1731,7 @@ fn format_printf(
+             &null_val
+         };
+ 
+-        if !check_printf_temporary(&mut result, arg, &spec) {
++        if !check_printf_temporary(result, arg, &spec) {
+             break;
+         }
+         numeric.clear();
+@@ -1678,15 +1787,15 @@ fn format_printf(
+                 true
+             }
+             's' | 'z' => {
+-                format_string(&mut result, arg, &spec)?;
++                format_string(result, arg, &spec)?;
+                 false
+             }
+             'c' => {
+-                format_char(&mut result, arg, &spec)?;
++                format_char(result, arg, &spec)?;
+                 false
+             }
+             'q' | 'Q' | 'w' => {
+-                format_sql_quote(&mut result, arg, &spec)?;
++                format_sql_quote(result, arg, &spec)?;
+                 false
+             }
+             'r' => {
+@@ -1694,6 +1803,7 @@ fn format_printf(
+                 true
+             }
+             'n' => {
++                count(result.bytes.len());
+                 result.append(b"");
+                 false
+             }
+@@ -1701,7 +1811,7 @@ fn format_printf(
+         };
+         if numeric_conversion {
+             apply_text_width(
+-                &mut result,
++                result,
+                 numeric.as_bytes(),
+                 spec.width.unwrap_or(0),
+                 &spec.flags,
+@@ -1709,7 +1819,7 @@ fn format_printf(
+         }
+     }
+ 
+-    result.finish()
++    Ok(())
+ }
+ 
+ /// Append `value` as `printf('%.<precision>g', value)` writes it.
+diff --git a/core/lib.rs b/core/lib.rs
+index bea48c0d1..b886d40d1 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -59,6 +59,7 @@ pub mod attach;
+ pub mod connection;
+ mod connection_hooks;
+ mod database;
++mod database_image;
+ pub mod dialect;
+ mod error;
+ mod ext;
+@@ -70,7 +71,6 @@ mod functions;
+ mod incremental;
+ mod incremental_blob;
+ mod serialization;
+-mod database_image;
+ pub use database_image::DatabaseImage;
+ pub use incremental_blob::Blob;
+ mod info;
+@@ -110,7 +110,9 @@ pub use functions::datetime_input::exec_temporal_encode;
+ /// The printf engine backing the SQL printf()/format() functions, also used
+ /// by the C API's sqlite3_mprintf/sqlite3_snprintf so both share one
+ /// formatting implementation.
+-pub use functions::printf::{exec_printf_values, printf_c_arg_plan, printf_c_char, PrintfCArg};
++pub use functions::printf::{
++    exec_printf_values, printf_c_arg_plan, printf_c_char, CPrintfBuffer, PrintfCArg,
++};
+ 
+ use crate::ast::Cmd;
+ use crate::{
+-- 
+2.43.0
+

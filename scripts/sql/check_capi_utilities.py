@@ -125,6 +125,19 @@ const void *(*message16)(sqlite3 *) = sqlite3_errmsg16;
 void (*error16)(sqlite3_context *, const void *, int) = sqlite3_result_error16;
 int (*stmt_explain)(sqlite3_stmt *, int) = sqlite3_stmt_explain;
 int (*aggregate_count)(sqlite3_context *) = sqlite3_aggregate_count;
+sqlite3_str *(*new_str)(sqlite3 *) = sqlite3_str_new;
+char *(*finish_str)(sqlite3_str *) = sqlite3_str_finish;
+int (*length_str)(sqlite3_str *) = sqlite3_str_length;
+int (*error_str)(sqlite3_str *) = sqlite3_str_errcode;
+char *(*value_str)(sqlite3_str *) = sqlite3_str_value;
+void (*reset_str)(sqlite3_str *) = sqlite3_str_reset;
+void (*append_str)(sqlite3_str *, const char *, int) = sqlite3_str_append;
+void (*append_all)(sqlite3_str *, const char *) = sqlite3_str_appendall;
+void (*append_char)(sqlite3_str *, int, char) = sqlite3_str_appendchar;
+void (*append_fmt)(sqlite3_str *, const char *, ...) = sqlite3_str_appendf;
+void (*append_args)(sqlite3_str *, const char *, va_list) = sqlite3_str_vappendf;
+char *(*render_args)(const char *, va_list) = sqlite3_vmprintf;
+char *(*render_fixed)(int, char *, const char *, va_list) = sqlite3_vsnprintf;
 """)
         image = output / "source.db"
         run("create-image", [str(sqlite / "sqlite3"), str(image),

@@ -398,8 +398,12 @@ The installed model passed 52 cases and each native engine passed 28.
 in patch 0175 preserve bindings and the original SQL when switching
 between execution, EXPLAIN and EXPLAIN QUERY PLAN. The model matched
 117 cases and each engine matched 14, with eight additional schema and
-transaction checks on each provider. Both libraries export 175 shared
-functions. The C inventory lacks 103 functions and three public globals.
+transaction checks on each provider. [Dynamic strings and variadic formatting](../testing/turso-sql/string-builder.md)
+in patch 0176 add 13 functions. Both native libraries matched all 411
+observations in 13 C cases. The installed model passed 39 of 40 cases.
+The previous library reproduced the remaining instruction-limit failure.
+Both libraries export 188 shared functions. The C inventory lacks 90
+functions and three public globals.
 The wider corpus and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

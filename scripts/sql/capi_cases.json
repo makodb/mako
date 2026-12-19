@@ -821,6 +821,19 @@
     "void": true
   },
   {
+    "name": "string-builder",
+    "file": "sqlite3_string_builder_tests.c",
+    "modes": {
+      "raw": 8,
+      "formatted": 18,
+      "limits": 8,
+      "sql": 3
+    },
+    "guard": "STRING_BUILDER_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "printf-length",
     "file": "sqlite3_printf_length_tests.c",
     "modes": {

@@ -174,3 +174,4 @@
 0173-carry-utf16-callback-diagnostics.patch
 0174-count-aggregate-and-window-callbacks.patch
 0175-switch-prepared-statement-explain-modes.patch
+0176-implement-dynamic-strings-and-va-list-formatting.patch
