@@ -34,11 +34,22 @@ fn sql_attached_legacy_rename_owner_loss_after_commit_recovers_both_views() {
     recover(Outcome::Commit, Change::LegacyRename);
 }
 
+#[test]
+fn sql_attached_quoted_column_loss_before_prepare_restores_original_literals() {
+    recover(Outcome::Abort, Change::QuotedColumn);
+}
+
+#[test]
+fn sql_attached_quoted_column_loss_after_commit_recovers_rewritten_literals() {
+    recover(Outcome::Commit, Change::QuotedColumn);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Change {
     Tables,
     Journal,
     LegacyRename,
+    QuotedColumn,
 }
 
 fn recover(expected: Outcome, change: Change) {
@@ -72,6 +83,19 @@ fn recover(expected: Outcome, change: Change) {
              CREATE VIEW main.lookup AS SELECT k FROM t;
              CREATE VIEW aux.lookup AS SELECT k FROM t;
              COMMIT",
+        )
+        .unwrap();
+    }
+    if change == Change::QuotedColumn {
+        seed.execute(
+            r#"BEGIN;
+               CREATE TABLE main.q(x TEXT CHECK(x<>"bad"),y TEXT AS (x||"suffix") STORED);
+               CREATE INDEX main.by_suffix ON q(x||"suffix");
+               CREATE TABLE aux.q(x TEXT CHECK(x<>"bad"),y TEXT AS (x||"suffix") STORED);
+               CREATE INDEX aux.by_suffix ON q(x||"suffix");
+               INSERT INTO main.q VALUES('old-main');
+               INSERT INTO aux.q VALUES('old-aux');
+               COMMIT"#,
         )
         .unwrap();
     }
@@ -111,6 +135,19 @@ fn recover(expected: Outcome, change: Change) {
                      INSERT INTO main.t VALUES('replacement-main');
                      CREATE TABLE aux.t(k TEXT);
                      INSERT INTO aux.t VALUES('replacement-aux')",
+                )
+                .unwrap();
+            None
+        }
+        Change::QuotedColumn => {
+            // Rename to the spelling of the string used by both expressions.
+            writer
+                .execute(
+                    "BEGIN EXCLUSIVE;
+                     ALTER TABLE main.q RENAME COLUMN x TO suffix;
+                     ALTER TABLE aux.q RENAME COLUMN x TO suffix;
+                     UPDATE main.q SET suffix='new-main';
+                     UPDATE aux.q SET suffix='new-aux'",
                 )
                 .unwrap();
             None
@@ -242,6 +279,35 @@ fn recover(expected: Outcome, change: Change) {
                 &format!("SELECT count(*) FROM {schema}.sqlite_schema WHERE name='renamed'"),
                 json!([[i32::from(renamed)]]),
             );
+        }
+        if change == Change::QuotedColumn {
+            let (column, prefix, index_sql, table_sql) = if expected == Outcome::Commit {
+                (
+                    "suffix",
+                    "new",
+                    "CREATE INDEX by_suffix ON q(suffix||'suffix')",
+                    "CREATE TABLE q(suffix TEXT CHECK(suffix<>'bad'),y TEXT AS (suffix||'suffix') STORED)",
+                )
+            } else {
+                (
+                    "x",
+                    "old",
+                    r#"CREATE INDEX by_suffix ON q(x||"suffix")"#,
+                    r#"CREATE TABLE q(x TEXT CHECK(x<>"bad"),y TEXT AS (x||"suffix") STORED)"#,
+                )
+            };
+            verify(
+                &format!("SELECT sql FROM {schema}.sqlite_schema WHERE tbl_name='q' ORDER BY name"),
+                json!([[index_sql], [table_sql]]),
+            );
+            let original = format!("{prefix}-{schema}");
+            let generated = format!("{original}suffix");
+            for scan in ["INDEXED BY by_suffix", "NOT INDEXED"] {
+                verify(
+                    &format!("SELECT {column},y FROM {schema}.q {scan} WHERE {column}||'suffix'='{generated}'"),
+                    json!([[original, generated]]),
+                );
+            }
         }
         verify(&format!("PRAGMA {schema}.integrity_check"), json!([["ok"]]));
         verify(

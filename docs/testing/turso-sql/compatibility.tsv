@@ -1,5 +1,5 @@
 area	feature	upstream_status	upstream_notes	mako_status	evidence
-Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; legacy-alter.md
+Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; legacy-alter.md; alter-dqs.md
 Statements	ANALYZE	✅ Yes		unqualified	
 Statements	ATTACH DATABASE	✅ Yes		partial	catalog-aliases.md
 Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md; wal-policy.md
@@ -316,7 +316,7 @@ Database Connection	sqlite3_open16	❌ No		unqualified
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
-Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md; alter-dqs.md
 Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
 Database Connection	sqlite3_db_readonly	❌ No		unqualified	
 Database Connection	sqlite3_db_status	❌ No		unqualified	

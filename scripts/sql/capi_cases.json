@@ -2934,5 +2934,26 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "alter-dqs",
+    "source": "adapter",
+    "file": "c_alter_dqs.c",
+    "modes": {
+      "a00": 19,
+      "a01": 19,
+      "a10": 19,
+      "a11": 19,
+      "r00": 28,
+      "r01": 28,
+      "r10": 28,
+      "r11": 28,
+      "capture": 17,
+      "catalogs": 14,
+      "undo": 24
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

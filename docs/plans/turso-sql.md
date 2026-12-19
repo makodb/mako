@@ -567,10 +567,15 @@ connection settings for queries and schema expressions. Seven cases match
 SQLite across 185 observations per backend. A connection with both options
 off can still load stored expressions created with legacy quoting.
 
-Next, correct the eight ALTER TABLE probe failures recorded in
-[dqs.md](../testing/turso-sql/dqs.md#alter-table-follow-up). Start with
-ADD COLUMN checks, then compare rename errors and catalog text, including
-rollback and reopen.
+[ALTER TABLE quoting](../testing/turso-sql/alter-dqs.md) now passes the
+eight original comparisons and three more for name capture, TEMP shadowing
+and undo. The mock and both engines match 243 observations. Two-owner
+recovery of a column rename also passes before prepare and after durable
+commit on RocksDB and Masstree.
+
+Next, check DROP COLUMN with quoted literals in stored expressions, then
+extend the comparison to view and trigger bodies. Verify results as well
+as stored SQL when a new column name matches an existing string.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

@@ -57,7 +57,8 @@ diagnostic text still need separate comparisons.
 
 ## ALTER TABLE follow-up
 
-A separate probe on the mock failed eight comparisons. These are outside
+[Patch 0202](alter-dqs.md) addresses the following eight failures
+observed on the mock with patch 0201. These are outside
 the seven passing cases above. The manifest records the probe source,
 SQLite observations and model results under `sql-dqs-probe-04`.
 
