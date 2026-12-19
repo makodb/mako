@@ -372,6 +372,12 @@ out. The 1,544 right/full join cases passed on the shared KV model.
 Both engines passed the distributed and replication suites after this
 storage change. The broad native corpus and recovery gates remain open.
 
+[C header compatibility](../testing/turso-sql/header-types.md) in patch
+0170 aligns all 164 shared function declarations with the pinned SQLite
+build on the tested target. The inventory still lacks 114 functions
+and three public globals. Next, extend the C API alongside the remaining
+SQL corpus, lifecycle and multi-owner recovery checks.
+
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
 Native file-source changes currently restart even for local

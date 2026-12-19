@@ -91,10 +91,30 @@ def main():
         # Type-check declarations independently from the dynamically loaded
         # memory test, which otherwise cannot detect header ABI mistakes.
         abi = output / "declarations.c"
-        abi.write_text('#include "sqlite3.h"\n'
-                       'int (*sleep_ms)(int) = sqlite3_sleep;\n'
-                       'void *(*resize)(void *, int) = sqlite3_realloc;\n'
-                       'void *(*resize64)(void *, sqlite3_uint64) = sqlite3_realloc64;\n')
+        abi.write_text("""#include <sqlite3.h>
+
+int (*sleep_ms)(int) = sqlite3_sleep;
+void *(*resize)(void *, int) = sqlite3_realloc;
+void *(*resize64)(void *, sqlite3_uint64) = sqlite3_realloc64;
+
+typedef void (*step_callback)(sqlite3_context *, int, sqlite3_value **);
+typedef void (*final_callback)(sqlite3_context *);
+typedef void (*destructor)(void *);
+
+int (*check_bind)(sqlite3_stmt *, int, const char *, int, destructor) = sqlite3_bind_text;
+int (*check_window)(sqlite3 *, const char *, int, int, void *, step_callback,
+                    final_callback, final_callback, step_callback, destructor) =
+    sqlite3_create_window_function;
+sqlite3 *(*check_context)(sqlite3_context *) = sqlite3_context_db_handle;
+sqlite3_value *(*check_column)(sqlite3_stmt *, int) = sqlite3_column_value;
+sqlite3_value *(*check_dup)(const sqlite3_value *) = sqlite3_value_dup;
+void (*check_result)(sqlite3_context *, const void *, int, destructor) = sqlite3_result_blob;
+long long (*check_rowid)(sqlite3 *) = sqlite3_last_insert_rowid;
+void (*check_set_rowid)(sqlite3 *, long long) = sqlite3_set_last_insert_rowid;
+unsigned char *(*check_serialize)(sqlite3 *, const char *, long long *, unsigned int) =
+    sqlite3_serialize;
+void *(*check_malloc)(unsigned long long) = sqlite3_malloc64;
+""")
         image = output / "source.db"
         run("create-image", [str(sqlite / "sqlite3"), str(image),
             "CREATE TABLE t(x); INSERT INTO t VALUES(7); CREATE INDEX by_x ON t(x)"])

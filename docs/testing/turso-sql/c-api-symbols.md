@@ -18,13 +18,11 @@ seven aborting macro stubs for backup and image transfer have been replaced.
 The scan detects no remaining uses of that macro. It cannot establish that
 every path through a function works.
 
-Clang reports 36 differences after expanding typedefs. For example,
-`sqlite3_deserialize` has the same written prototype but the headers use
-different underlying 64-bit integer types on this target. The rowid setter has the
-same typedef difference. Strict C11 and C++17 declaration checks pass
-with both headers. The C utility tests
-also use both headers with each library. The remaining declarations need
-individual review, including opaque pointers and callback types.
+Patch 0170 resolves the 36 differences that Clang previously found after
+expanding typedefs. All 164 shared declarations now match on the tested
+target. The [header checks](header-types.md) cover C11 and C++17 function
+pointers and all 77 extended result codes. The count of missing symbols
+is unchanged.
 
 Run [inventory_capi.py](../../../scripts/sql/inventory_capi.py) in the build
 container with the pinned reference header/library, frontend header/source and
@@ -47,7 +45,7 @@ It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
-`/build/artifacts/sql-controls-inventory-01/inventory.json`.
+`/build/artifacts/sql-header-types-installed-01/inventory.json`.
 The [connection controls manifest](connection-controls-logs.sha256)
 identifies the production builds and audit. The [transaction state manifest](catalog-transaction-state-logs.sha256)
 retains the previous checkpoint. The [database image manifest](deserialization-logs.sha256)
