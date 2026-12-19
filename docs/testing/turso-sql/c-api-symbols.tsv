@@ -1,6 +1,6 @@
 "name"	"sqlite_declaration"	"frontend_declaration"	"comparison"	"rust_stub"	"sqlite_prototype"	"frontend_prototype"	"sqlite_export"	"rocksdb_export"	"masstree_export"
 "sqlite3_aggregate_context"	"function"	"function"	"same"	"0"	"void *(sqlite3_context *, int)"	"void *(sqlite3_context *, int)"	"function"	"function"	"function"
-"sqlite3_aggregate_count"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3_context *)"	""	"function"	""	""
+"sqlite3_aggregate_count"	"function"	"function"	"same"	"0"	"int (sqlite3_context *)"	"int (sqlite3_context *)"	"function"	"function"	"function"
 "sqlite3_auto_extension"	"function"	""	"missing_frontend_declaration"	"0"	"int (void (*)(void))"	""	"function"	""	""
 "sqlite3_autovacuum_pages"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *, unsigned int (*)(void *, const char *, unsigned int, unsigned int, unsigned int), void *, void (*)(void *))"	""	"function"	""	""
 "sqlite3_backup_finish"	"function"	"function"	"same"	"0"	"int (sqlite3_backup *)"	"int (sqlite3_backup *)"	"function"	"function"	"function"

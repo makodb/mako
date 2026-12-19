@@ -240,6 +240,29 @@
     "void": false
   },
   {
+    "name": "aggregate-count",
+    "file": "sqlite3_aggregate_count_tests.c",
+    "modes": {
+      "empty": 2,
+      "grouped": 2,
+      "distinct": 2,
+      "filter": 2,
+      "parallel": 2,
+      "late": 2,
+      "no-context": 2,
+      "zero": 2,
+      "window": 2,
+      "sliding": 2,
+      "partition": 2,
+      "step-error": 2,
+      "inverse-error": 2,
+      "reset-early": 2
+    },
+    "guard": "AGGREGATE_COUNT_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "aggregate-abort",
     "file": "sqlite3_aggregate_abort_tests.c",
     "modes": {

@@ -172,3 +172,4 @@
 0171-expose-keyword-and-string-pattern-utilities.patch
 0172-own-client-data-through-connection-close.patch
 0173-carry-utf16-callback-diagnostics.patch
+0174-count-aggregate-and-window-callbacks.patch

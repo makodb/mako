@@ -123,6 +123,7 @@ void *(*client_get)(sqlite3 *, const char *) = sqlite3_get_clientdata;
 int (*client_set)(sqlite3 *, const char *, void *, destructor) = sqlite3_set_clientdata;
 const void *(*message16)(sqlite3 *) = sqlite3_errmsg16;
 void (*error16)(sqlite3_context *, const void *, int) = sqlite3_result_error16;
+int (*aggregate_count)(sqlite3_context *) = sqlite3_aggregate_count;
 """)
         image = output / "source.db"
         run("create-image", [str(sqlite / "sqlite3"), str(image),
