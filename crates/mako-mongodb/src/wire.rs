@@ -641,6 +641,7 @@ impl<'a> Input<'a> {
                         | b"serverStatus"
                         | b"hostInfo"
                         | b"top"
+                        | b"applyOps"
                         | b"profile"
                         | b"createRole"
                         | b"dropAllRolesFromDatabase"

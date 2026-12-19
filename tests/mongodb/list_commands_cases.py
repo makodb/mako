@@ -17,6 +17,7 @@ NAMES = sorted(REPLICA + SHARDING + ['abortTransaction', 'aggregate', 'buildInfo
     'listCollections', 'listCommands', 'listDatabases', 'fsync', 'fsyncUnlock', 'lockInfo',
     'connPoolStats', 'dropConnections', 'getLog', 'logRotate', 'rotateCertificates', 'shutdown',
     'serverStatus', 'top', 'hostInfo',
+    'applyOps',
     'authenticate', 'logout', 'saslStart', 'saslContinue',
     'createUser', 'dropAllUsersFromDatabase', 'dropUser', 'grantRolesToUser', 'revokeRolesFromUser', 'updateUser', 'usersInfo',
     'createRole', 'dropAllRolesFromDatabase', 'dropRole', 'grantPrivilegesToRole', 'grantRolesToRole', 'invalidateUserCache', 'revokePrivilegesFromRole', 'revokeRolesFromRole', 'rolesInfo', 'updateRole',

@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. Aggregation command variables, ordinary query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database profiling, checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -1885,6 +1885,43 @@ settings comparisons over four starts, 31 TLS comparisons, 415 authenticated
 access checks, 25,517 comparisons across 44 additional suites and both
 driver smoke runs with restart. The tests compare iteration counts and
 login counters without logging keys or SCRAM transcripts.
+
+## Standalone oplog batches
+
+[MongoDB 8.0 applyOps](https://www.mongodb.com/docs/v8.0/reference/command/applyops/) accepts insert, update,
+delete and no-op entries and a subset of catalog commands. A batch goes
+through envelope, structure and access checks before execution. Nested
+batches are limited to ten levels. No-ops are omitted from the result
+array. Each data operation uses its own Mako transaction for the pre-image,
+UUID check, validation, index maintenance and write. A later failure can
+leave earlier writes committed. The comparison includes failed entries,
+execution that continues after a failed entry, and final collection state.
+
+An insert can replace an existing document. Updates support replacements,
+legacy modifiers and version 2 document and array diffs. The implementation
+bounds sparse array expansion to one million new slots per diff. Create
+and drop resolve UUIDs against the live catalog. Creation can move a
+conflicting collection to a temporary name to preserve its data. Access
+checks cover cluster and namespace grants, UUID privileges and names
+resolved during replay. The `serverStatus` regression compares operation
+counters across application modes and the conditional
+`opcounters.constraintsRelaxed` section for secondary application.
+
+A staged build passed 658 native checks and strict Clippy. The 737
+reference cases passed in memory, on persistent storage and over PyMongo.
+The restart test checks UUID and unique index durability after a rejected
+array update. The live checkpoint passed 26,258 comparisons in 45 suites,
+including Node maintenance commands, plus 463 authorization checks
+(48 for oplog grants), 15 authentication settings checks, 31 TLS comparisons
+and the two drivers' smoke and restart scenarios. There are now 51,077
+captured cases across 67 suites.
+
+Direct system collection writes, binary diffs, cross-database UUID restore,
+other UUID-targeted catalog operations, advanced metadata, concurrent
+catalog changes, replication and transaction replay remain open. Avoid
+testing secondary application of `collMod` against a missing namespace on
+the shared reference. An isolated MongoDB 8.0.38 process closed its
+connection during that probe.
 
 ## References
 

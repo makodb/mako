@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "apply_ops.rs"]
+pub(crate) mod apply_ops;
 #[path = "document_explain.rs"]
 mod explain;
 #[path = "document_merge.rs"]
@@ -835,6 +837,10 @@ impl Context {
             return self
                 .explain(command, raw, has_document_sequences)
                 .unwrap_or_else(|error| error.response());
+        }
+        if name == "applyOps" {
+            return apply_ops::execute(command, raw, has_document_sequences, Some(self))
+                .unwrap_or_else(|e| e.response());
         }
         if matches!(
             name,

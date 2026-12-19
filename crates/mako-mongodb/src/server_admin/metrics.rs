@@ -37,6 +37,7 @@ pub(super) struct Data {
     requests: i64,
     // insert, query, update, delete, getmore, command
     operations: [i64; 6],
+    relaxed: [i64; 5],
     // deleted, inserted, returned, updated
     documents: [i64; 4],
     commands: BTreeMap<&'static str, CommandCounts>,
@@ -253,7 +254,18 @@ impl Data {
     pub(super) fn operations(&self, replica: bool) -> Document {
         let [insert, query, update, delete, more, command] =
             if replica { [0_i64; 6] } else { self.operations };
-        doc! {"insert":insert,"query":query,"update":update,"delete":delete,"getmore":more,"command":command}
+        let mut counters = doc! {"insert":insert,"query":query,"update":update,"delete":delete,"getmore":more,"command":command};
+        if !replica && self.relaxed != [0; 5] {
+            let [insert, update, empty, absent, accepted] = self.relaxed;
+            counters.insert(
+                "constraintsRelaxed",
+                doc! {
+                    "insertOnExistingDoc":insert,"updateOnMissingDoc":update,"deleteWasEmpty":empty,
+                    "deleteFromMissingNamespace":absent,"acceptableErrorInCommand":accepted
+                },
+            );
+        }
+        counters
     }
 
     pub(super) fn network(&self) -> Document {
@@ -346,6 +358,41 @@ impl Usage {
             doc.insert(*name, doc! {"time":compact(time),"count":compact(count)});
         }
         doc
+    }
+}
+
+pub(crate) enum OplogEvent {
+    Insert,
+    Update,
+    Delete,
+    InsertOnExisting,
+    UpdateOnMissing,
+    EmptyDelete,
+    AcceptedCommand,
+}
+
+impl OplogEvent {
+    /// The command reply has no per-entry kind or pre-image information.
+    /// Account for each attempted write at the point its namespace resolves.
+    pub(crate) fn record(self) {
+        let Ok(registry) = operation::registry() else {
+            return;
+        };
+        let mut data = registry
+            .metrics
+            .data
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let counter = match self {
+            Self::Insert => &mut data.operations[0],
+            Self::Update => &mut data.operations[2],
+            Self::Delete => &mut data.operations[3],
+            Self::InsertOnExisting => &mut data.relaxed[0],
+            Self::UpdateOnMissing => &mut data.relaxed[1],
+            Self::EmptyDelete => &mut data.relaxed[2],
+            Self::AcceptedCommand => &mut data.relaxed[4],
+        };
+        *counter += 1;
     }
 }
 

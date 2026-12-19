@@ -176,6 +176,42 @@ def privileges(rows, addr, root):
         assert conn[DB].visible.find_one({"_id": 0})
 
 
+def apply_ops(rows, addr, root):
+    """Check cluster permission, per-entry actions and whole-batch admission."""
+    name = "restored"
+    ns = DB + "." + name
+    resource = {"db": DB, "collection": name}
+    root[DB].create_collection(name)
+    cluster = ["applyOps"]
+    for i, (server, actions) in enumerate([
+        ([], []), (cluster, []), (cluster + ["appendOplogNote"], []),
+        (cluster, ["insert"]), (cluster, ["update"]), (cluster, ["remove"]),
+        (cluster, ["insert", "update", "remove"]), (cluster, ["createCollection"]),
+    ]):
+        role = f"applyRole{i}"
+        user = f"applyUser{i}"
+        if i:
+            grants = [{"resource": {"cluster": True}, "actions": server}]
+            if actions:
+                grants.append({"resource": resource, "actions": actions})
+            root.admin.command({"createRole": role, "roles": [], "privileges": grants})
+        grant(root, user, [role] if i else ["root"], "admin")
+        add = {"op": "i", "ns": ns, "o": {"_id": i}}
+        change = {"op": "u", "ns": ns, "o": {"$set": {"x": 1}}, "o2": {"_id": i}}
+        remove = {"op": "d", "ns": ns, "o": {"_id": i}}
+        create = {"op": "c", "ns": DB + ".$cmd", "o": {"create": name}}
+        note = {"op": "n", "ns": "", "o": {}}
+        with login(addr, user) as conn:
+            for j, subset in enumerate([[], [note], [add], [change], [remove], [create]]):
+                rows[f"apply-{i}-{j}"] = command(conn.admin, {"applyOps": subset}).get("code", 0)
+            if i == 3:
+                before = {"op": "i", "ns": ns, "o": {"_id": "before"}}
+                forbidden = {"op": "d", "ns": DB + ".visible", "o": {"_id": 0}}
+                expect_denied(conn.admin, {"applyOps": [before, forbidden]})
+                assert root[DB][name].find_one({"_id": "before"}) is None
+    root[DB][name].drop()
+
+
 def isolation(rows, addr, root):
     with login(addr, "reader", DB) as reader, login(addr, "writer", DB) as writer:
         with reader.start_session() as session:
@@ -271,6 +307,7 @@ def observe(binary, reference, log):
                     matrix(rows, addr, root)
                     user_admin(rows, addr, root)
                     privileges(rows, addr, root)
+                    apply_ops(rows, addr, root)
                     isolation(rows, addr, root)
                     node(addr)
                     if not reference:

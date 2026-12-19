@@ -51,6 +51,7 @@ mod index_read;
 mod index_selection_tests;
 mod index_stats;
 mod key_upgrade;
+mod oplog;
 mod profiler;
 mod record_sequence;
 pub(crate) mod reindex;

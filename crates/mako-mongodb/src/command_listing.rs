@@ -99,6 +99,7 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         for entry in crate::server_admin::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }
+        catalog.insert("applyOps",doc!{"help":crate::document::apply_ops::HELP,"requiresAuth":true,"secondaryOk":false,"adminOnly":false,"apiVersions":[],"deprecatedApiVersions":[]});
         for entry in crate::deployment_command::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }

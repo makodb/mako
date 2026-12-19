@@ -158,6 +158,42 @@ def workload(conn):
     return (counters, docs, totals)
 
 
+def oplog_counters(conn):
+    db = conn[DB]
+    ns = DB + ".oplog"
+    db.create_collection("oplog")
+    commands = [
+        {"op": "i", "ns": ns, "o": {"_id": 1}},
+        {"op": "i", "ns": ns, "o": {"_id": 1, "x": 1}},
+        {"op": "u", "ns": ns, "o": {"$set": {"x": 2}}, "o2": {"_id": 2}},
+        {"op": "u", "ns": ns, "o": {"$set": {"x": 2}}, "o2": {"_id": 3}, "b": True},
+        {"op": "d", "ns": ns, "o": {"_id": 1}},
+        {"op": "d", "ns": ns, "o": {"_id": 1}},
+        {"op": "d", "ns": ns + "_absent", "o": {"_id": 1}},
+        {"op": "c", "ns": DB + ".$cmd", "o": {"create": "oplog"}},
+    ]
+    fields = ["insertOnExistingDoc", "updateOnMissingDoc", "deleteWasEmpty",
+              "deleteFromMissingNamespace", "acceptableErrorInCommand"]
+
+    def snapshot():
+        counts = stat(conn, opcounters=True, opcountersRepl=True)
+        assert "constraintsRelaxed" not in counts["opcountersRepl"]
+        ops = counts["opcounters"]
+        relaxed = ops.get("constraintsRelaxed", {})
+        if relaxed:
+            assert list(relaxed) == fields and all(isinstance(v, Int64) for v in relaxed.values()), relaxed
+        return [ops[key] for key in ["insert", "update", "delete"]] + [relaxed.get(key, 0) for key in fields]
+
+    for mode in ["ApplyOps", "InitialSync", "Recovering", "Secondary"]:
+        db.oplog.delete_many({})
+        before = snapshot()
+        reply = db.command({"applyOps": commands, "oplogApplicationMode": mode})
+        assert reply["results"] == [True] * len(commands), reply
+        delta = [after - prior for prior, after in zip(before, snapshot())]
+        expected = [1, 1, 1, 0, 1] if mode == "Secondary" else [0] * 5
+        assert delta == [2, 2, 2, *expected], (mode, delta)
+
+
 def server_status_cases(addresses, client):
     count = compare_pipeline(addresses, client, capture)
     results = []
@@ -165,7 +201,8 @@ def server_status_cases(addresses, client):
         with client(address, compressors="zlib") as conn:
             try:
                 results.append((diagnostics(conn, bool(i)), workload(conn)))
+                oplog_counters(conn)
             finally:
                 conn.drop_database(DB)
     assert results[0] == results[1], results
-    return count + 2
+    return count + 6

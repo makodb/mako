@@ -203,6 +203,14 @@ pub(super) fn permitted(check: impl FnOnce(&Access) -> bool) -> bool {
     ACTIVE.with_borrow(|active| active.as_deref().is_none_or(check))
 }
 
+pub(crate) fn check_restore(db: &str, action: &str, command: &Document) -> Result<()> {
+    if permitted(|a| a.allows(command, action, db)) {
+        Ok(())
+    } else {
+        Err(denied_command(db, "applyOps"))
+    }
+}
+
 pub(crate) fn check_write(
     command: &str,
     db: &str,

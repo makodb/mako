@@ -3,6 +3,15 @@ use super::*;
 
 impl Context {
     pub(super) fn create_namespace(&mut self, command: &Document) -> Result<Document> {
+        self.create_with_uuid(command, None, false)
+    }
+
+    pub(super) fn create_with_uuid(
+        &mut self,
+        command: &Document,
+        uuid: Option<bson::Uuid>,
+        report_existing: bool,
+    ) -> Result<Document> {
         crate::ddl_request::fields(
             command,
             "create",
@@ -43,6 +52,11 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         if let Some(source) = options.source {
+            if uuid.is_some() {
+                return Err(Error::unsupported(
+                    "cannot assign a collection UUID to a view",
+                ));
+            }
             let definition = crate::view::Definition {
                 name: collection.into(),
                 source,
@@ -71,7 +85,20 @@ impl Context {
                 if let Some(view) = tx.view_definition(database, collection)? {
                     return view.equivalent(database, "", &[]);
                 }
-                tx.create_validated_collection(database, collection, &validation, &context)
+                if let Some(uuid) = uuid {
+                    tx.restore_collection(database, collection, uuid, &validation, &context)
+                } else {
+                    if report_existing
+                        && tx.collection_read_identity(database, collection)?.is_some()
+                    {
+                        return Err(Error::new(
+                            48,
+                            "NamespaceExists",
+                            "collection already exists",
+                        ));
+                    }
+                    tx.create_validated_collection(database, collection, &validation, &context)
+                }
             })?;
         }
         if validation.capped.auto_index.is_some() {

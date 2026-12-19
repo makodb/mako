@@ -439,6 +439,17 @@ the test container and exercises PyMongo and Node against both servers.
   a command error without closing the connection, including legacy handshakes.
   Storage applies its separate 180-level limit to nonempty objects and arrays.
 - `hello`, `isMaster`, `ping`, and the tested Stable API validation cases.
+- `applyOps` accepts standalone insert, update, delete and no-op entries,
+  selected collection and index commands, and nested batches. Inserts
+  can replace documents with the same identifier. Updates accept legacy
+  modifiers, replacements and version 2 document and array diffs. The
+  command checks the batch shape and privileges before starting. Each
+  data entry has its own transaction, so earlier writes can survive an
+  error. UUIDs guard writes against a dropped and recreated collection.
+  Create and drop can restore catalog entries by UUID. Direct system
+  collection writes, binary deltas, replicated transaction replay and
+  some metadata and DDL modes are unsupported. Each diff can add at
+  most one million array slots across its nested changes.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.

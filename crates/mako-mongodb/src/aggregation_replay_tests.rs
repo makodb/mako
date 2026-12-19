@@ -65,6 +65,7 @@ const PROFILER: &str = include_str!("../tests/fixtures/profiler.hex");
 const ROLE_COMMANDS: &str = include_str!("../tests/fixtures/role_commands.hex");
 const USER_COMMANDS: &str = include_str!("../tests/fixtures/user_commands.hex");
 const AUTHENTICATION: &str = include_str!("../tests/fixtures/authentication.hex");
+const APPLY_OPS: &str = include_str!("../tests/fixtures/apply_ops.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -466,6 +467,78 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn apply_ops_uuid_and_unique_index_survive_reopen() {
+    on_worker(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let uuid = bson::Uuid::new();
+        let create = doc! {"op":"c","ns":"restore.$cmd","ui":uuid,"o":{"create":"c"}};
+        let first =
+            doc! {"op":"i","ns":"restore.c","ui":uuid,"o":{"_id":1,"key":"unique","items":[1,2]}};
+        for step in 0..3 {
+            let engine = Engine::new(Store::open(dir.path()).unwrap());
+            let mut ctx = Context::new(engine).unwrap();
+            let mut execute = |mut c: Document| {
+                c.insert("$db", "restore");
+                ctx.execute(&c, 1)
+            };
+            assert_eq!(
+                execute(doc! {"applyOps":[create.clone()]}).get_f64("ok"),
+                Ok(1.0)
+            );
+            if step == 0 {
+                assert_eq!(execute(doc!{"createIndexes":"c","indexes":[{"key":{"key":1},"unique":true,"name":"uq"}]}).get_f64("ok"),Ok(1.0));
+                let duplicate =
+                    doc! {"op":"i","ns":"restore.c","ui":uuid,"o":{"_id":2,"key":"unique"}};
+                let result = execute(doc! {"applyOps":[first.clone(),duplicate]});
+                assert_eq!(result.get_i32("code"), Ok(11000));
+                assert_eq!(
+                    result.get_array("results").unwrap(),
+                    &vec![Bson::Boolean(true), Bson::Boolean(false)]
+                );
+                continue;
+            }
+            if step == 1 {
+                let too_large = doc! {"op":"u","ns":"restore.c","ui":uuid,"o2":{"_id":1},
+                "o":{"$v":2,"diff":{"u":{"key":"bad"},"sitems":{"a":true,"u4294967295":7}}}};
+                assert_eq!(
+                    execute(doc! {"applyOps":[too_large]}).get_i32("code"),
+                    Ok(10334)
+                );
+                let wrong = doc! {"op":"d","ns":"restore.c","ui":bson::Uuid::new(),"o":{"_id":1}};
+                assert_eq!(execute(doc! {"applyOps":[wrong]}).get_i32("code"), Ok(8));
+            }
+            let read = execute(doc! {"find":"c","hint":"uq","filter":{"key":"unique"}});
+            let batch = read
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            assert_eq!(batch, &vec![first.get("o").unwrap().clone()]);
+            let details = execute(doc! {"validate":"c","full":true});
+            assert_eq!(details.get_bool("valid"), Ok(true));
+            if step == 2 {
+                let delete = doc! {"op":"d","ns":"restore.c","ui":uuid,"o":{"_id":1}};
+                assert_eq!(execute(doc! {"applyOps":[delete]}).get_f64("ok"), Ok(1.0));
+                assert_eq!(execute(doc! {"count":"c"}).get_i32("n"), Ok(0));
+            }
+        }
+    });
+}
+
+#[test]
+fn apply_ops_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), APPLY_OPS, 737));
+}
+
+#[test]
+fn apply_ops_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), APPLY_OPS, 737);
     });
 }
 

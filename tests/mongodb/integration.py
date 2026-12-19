@@ -335,6 +335,7 @@ from profiler_cases import profiler_cases
 from role_commands_cases import role_commands_cases
 from user_commands_cases import user_commands_cases
 from authentication_cases import authentication_cases
+from apply_ops_cases import apply_ops_cases
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
@@ -1193,6 +1194,7 @@ def main():
                     role_commands_checks = role_commands_cases(addresses, client)
                     user_commands_checks = user_commands_cases(addresses, client)
                     authentication_checks = authentication_cases(addresses, client)
+                    apply_ops_checks = apply_ops_cases(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
@@ -2219,6 +2221,7 @@ def main():
                               "python_role_commands_cases": role_commands_checks,
                               "python_user_commands_cases": user_commands_checks,
                               "python_authentication_cases": authentication_checks,
+                              "python_apply_ops_cases": apply_ops_checks,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

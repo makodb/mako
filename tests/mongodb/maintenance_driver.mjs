@@ -29,6 +29,23 @@ for (const address of JSON.parse(process.argv[2])) {
         assert.equal(hello.setName, undefined);
         assert.notEqual(hello.msg, 'isdbgrid');
         await db.dropDatabase();
+        const ns = db.databaseName + '.restore';
+        const restored = db.collection('restore');
+        const create = {op: 'c', ns: db.databaseName + '.$cmd', o: {create: 'restore'}};
+        const insert = {op: 'i', ns, o: {_id: 1, value: 'old'}};
+        const update = {op: 'u', ns, o2: {_id: 1}, o: {$v: 2, diff: {u: {value: 'new'}}}};
+        const applyOps = [create, insert, update, {op: 'n', ns: '', o: {}}];
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const reply = await admin.command({applyOps});
+            assert.deepEqual(reply, {applied: 3, results: [true, true, true], ok: 1});
+            assert.deepEqual(await restored.findOne(), {_id: 1, value: 'new'});
+        }
+        await assert.rejects(strict.db('admin').command({applyOps}), error => error.code === 323);
+        const metadata = await db.listCollections({name: 'restore'}).next();
+        const del = {op: 'd', ns, o: {_id: 1}, ui: metadata.info.uuid};
+        assert.equal((await admin.command({applyOps: [del]})).applied, 1);
+        assert.equal(await restored.countDocuments(), 0);
+        await restored.drop();
         await rows.insertMany(Array.from({length: 32}, (_, i) => ({_id: i, tag: i * 10})));
         await rows.createIndex({tag: 1}, {unique: true, name: 'byTag'});
         const cursor = rows.find({}, {hint: 'byTag', batchSize: 1});

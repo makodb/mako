@@ -147,6 +147,10 @@ pub(crate) fn execute_with_raw(
         return crate::cluster_parameters::execute(command, raw, name, help, None)
             .unwrap_or_else(|error| error.response());
     }
+    if name == "applyOps" {
+        return crate::document::apply_ops::execute(command, raw, has_document_sequences, None)
+            .unwrap_or_else(|e| e.response());
+    }
     if crate::authorization::AUTH_COMMANDS.contains(&name) {
         return crate::authorization::Connection::default()
             .execute(command, raw, name, None)

@@ -52,6 +52,7 @@ impl Access {
                             .any(|grant| grant.resource.matches_db(db)))
             }
             "find" | "distinct" | "count" => has("find"),
+            "applyOps" => self.cluster("applyOps") && self.apply_entries(c, bypass, 0),
             "insert" => self.write(db, coll, "insert", false, bypass),
             "update" => {
                 let upsert = c.get_array("updates").is_ok_and(|ops| {
@@ -157,6 +158,63 @@ impl Access {
             _ if COMMANDS.contains(&name) => self.manage(c, name, db),
             _ => false,
         }
+    }
+
+    // Checking every target before applying the first entry prevents a
+    // forbidden operation at the end of a batch from causing a partial write.
+    fn apply_entries(&self, c: &Document, bypass: bool, depth: usize) -> bool {
+        if depth > 10 {
+            return false;
+        }
+        let Ok(ops) = c.get_array("applyOps") else {
+            return false;
+        };
+        if ops.is_empty() {
+            return self.cluster("internal");
+        }
+        let upsert = c.get_bool("alwaysUpsert").unwrap_or(true);
+        ops.iter().all(|entry| {
+            let Some(entry) = entry.as_document() else {
+                return false;
+            };
+            let (Ok(kind), Ok(ns)) = (entry.get_str("op"), entry.get_str("ns")) else {
+                return false;
+            };
+            if entry.contains_key("ui") && !self.cluster("useUUID") {
+                return false;
+            }
+            if kind == "n" {
+                return self.cluster("appendOplogNote");
+            }
+            let Some((db, coll)) = ns.split_once('.') else {
+                return false;
+            };
+            match kind {
+                "i" => self.write(db, coll, "insert", false, bypass),
+                "u" => self.write(db, coll, "update", upsert || on(entry, "b"), bypass),
+                "d" => self.write(db, coll, "delete", false, bypass),
+                "c" => {
+                    let Ok(body) = entry.get_document("o") else {
+                        return false;
+                    };
+                    let Ok(action) = crate::command::command_name(body) else {
+                        return false;
+                    };
+                    if entry.contains_key("ui") && !self.cluster("forceUUID") {
+                        return false;
+                    }
+                    match action {
+                        "applyOps" => self.apply_entries(body, bypass, depth + 1),
+                        "create" | "drop" | "dropDatabase" | "dropIndexes" | "deleteIndexes"
+                        | "createIndexes" | "collMod" | "renameCollection" => {
+                            self.allows(body, action, db)
+                        }
+                        _ => false,
+                    }
+                }
+                _ => false,
+            }
+        })
     }
 
     pub(super) fn write(

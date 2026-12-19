@@ -14,7 +14,7 @@ mod logs;
 mod metrics;
 mod status;
 pub(crate) use logs::Logs;
-pub(crate) use metrics::{reads, writes, Clients, Metrics};
+pub(crate) use metrics::{reads, writes, Clients, Metrics, OplogEvent};
 
 pub(crate) struct Command {
     pub name: &'static str,
