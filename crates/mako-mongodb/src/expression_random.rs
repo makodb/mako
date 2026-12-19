@@ -75,10 +75,10 @@ pub(super) fn metadata(
             "Location40218",
             "query requires $geoNear distance metadata, but it is not available",
         )),
-        b"recordId"
-        | b"indexKey"
-        | b"sortKey"
-        | b"searchScore"
+        b"recordId" => Ok(Expression::RecordId),
+        b"indexKey" => Ok(Expression::IndexKey),
+        b"sortKey" => Ok(Expression::SortKey),
+        b"searchScore"
         | b"searchHighlights"
         | b"searchScoreDetails"
         | b"searchSequenceToken"

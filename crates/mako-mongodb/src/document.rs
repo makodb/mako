@@ -460,12 +460,12 @@ impl Cursor {
                 return Ok((Vec::new(), false));
             }
             let batch = tx
-                .get(&self.database, &self.collection, id)?
+                .get_with_record(&self.database, &self.collection, id)?
                 .into_iter()
-                .map(|document| {
+                .map(|(document, record_id)| {
                     crate::explain::advanced(crate::explain::Advanced::Match);
                     crate::explain::advanced(crate::explain::Advanced::Select);
-                    let result = projection.apply(document, query)?;
+                    let result = projection.apply_record(document, query, record_id)?;
                     crate::explain::advanced(crate::explain::Advanced::Project);
                     Ok(result)
                 })
@@ -501,7 +501,7 @@ impl Cursor {
                 branches: branches.as_mut(),
             },
             order.reverse(),
-            |document| {
+            |document, id| {
                 if !matched_in_branches && !query.matches(&document)? {
                     return Ok(None);
                 }
@@ -511,7 +511,7 @@ impl Cursor {
                     return Ok(None);
                 }
                 crate::explain::advanced(crate::explain::Advanced::Select);
-                let result = projection.apply(document, query)?;
+                let result = projection.apply_record(document, query, id)?;
                 crate::explain::advanced(crate::explain::Advanced::Project);
                 Ok(Some(result))
             },
@@ -2520,8 +2520,7 @@ impl Context {
         for (key, _) in command {
             if views::is_find_field(key) {
                 if !tailable
-                    && key != "returnKey"
-                    && !(return_key && key == "showRecordId")
+                    && !matches!(key.as_str(), Some("returnKey" | "showRecordId"))
                     && !views::handled_find_option(command, key)
                 {
                     view_option.get_or_insert(key);
@@ -2702,7 +2701,16 @@ impl Context {
         // predicate tree before optimization removes or creates this shape.
         let plan_eof = query.trivially_false();
         let context = context.with_proximity(proximity).with_text_score(text);
+        let mut expanded;
+        if command.get_bool("showRecordId") == Ok(true)
+            && !projection_spec.contains_key("$recordId")
+        {
+            expanded = projection_spec.clone();
+            expanded.insert("$recordId", bson::doc! {"$meta":"recordId"});
+            projection_spec = &expanded;
+        }
         let mut projection = Projection::parse_unoptimized(projection_spec, &context)?;
+        projection.prepare_metadata(sort.as_ref())?;
         if projection.needs_position() && query.uses_expression() {
             return Err(Error::new(
                 224,
@@ -2733,8 +2741,10 @@ impl Context {
             view_option = command.keys().find(|key| {
                 views::is_find_field(key)
                     && !views::handled_find_option(command, key)
-                    && !matches!(key.as_str(), Some("min" | "max" | "returnKey"))
-                    && !(*key == "showRecordId" && command.get_bool("showRecordId") == Ok(false))
+                    && !matches!(
+                        key.as_str(),
+                        Some("min" | "max" | "returnKey" | "showRecordId")
+                    )
             });
         }
         if let Some(field) = view_option {
@@ -2742,6 +2752,7 @@ impl Context {
         }
         let (cursor, explanation, batch, more) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
+                projection.bind_record_id(tx, database, collection)?;
                 let policy = tx.index_filter(
                     database,
                     collection,
@@ -2795,14 +2806,42 @@ impl Context {
                 } else {
                     None
                 };
-                let bounded_sort = if !text
+                let competition = if !text
+                    && !proximity
+                    && !hint.explicit()
+                    && !plan_eof
+                    && direction.is_none()
+                    && geographic.is_none()
+                    && explain.is_none()
+                {
+                    sort.as_ref()
+                        .map(|sort| {
+                            crate::secondary_scan::Competition::plan(
+                                tx,
+                                database,
+                                collection,
+                                &query,
+                                sort,
+                                &policy,
+                                command.get_bool("apiStrict") == Ok(true),
+                            )
+                        })
+                        .transpose()?
+                        .flatten()
+                } else {
+                    None
+                };
+                let bounded_sort = if competition.is_none()
+                    && !text
                     && !proximity
                     && !hint.explicit()
                     && !plan_eof
                     && direction.is_none()
                     && geographic.is_none()
                     && sort.as_ref().is_some_and(Sort::sorts_identifier)
-                    && (return_key || tx.has_wildcard_index(database, collection)?)
+                    && (return_key
+                        || projection.needs_index_key()
+                        || tx.has_wildcard_index(database, collection)?)
                 {
                     tx.automatic_read_index(
                         database,
@@ -2811,13 +2850,16 @@ impl Context {
                         command.get_bool("apiStrict").unwrap_or(false),
                         &policy,
                     )?
-                    .filter(|index| return_key || index.wildcard.is_some())
+                    .filter(|index| {
+                        return_key || projection.needs_index_key() || index.wildcard.is_some()
+                    })
                 } else {
                     None
                 };
                 let secondary = text
                     || proximity
                     || hint.secondary()
+                    || competition.is_some()
                     || geographic.is_some()
                     || bounded_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
@@ -2865,6 +2907,14 @@ impl Context {
                     && filter.len() == 1
                     && literal_id
                     && query.fast_point_id().is_some();
+                if !secondary
+                    && (order.identifier() || branches.is_some() || trial.is_some())
+                    && (!literal_point
+                        || return_key
+                        || command.get_bool("showRecordId") == Ok(true))
+                {
+                    projection.identifier_key();
+                }
                 let serialization_error = if plan_eof || literal_point {
                     None
                 } else {
@@ -2908,9 +2958,10 @@ impl Context {
                                 plans,
                                 trial_reverse,
                                 query,
-                                if return_key {
-                                    Projection::return_keys(true)?
-                                } else {
+                                {
+                                    if return_key {
+                                        projection.only_keys();
+                                    }
                                     projection
                                 },
                                 skip,
@@ -3000,7 +3051,7 @@ impl Context {
                                     false,
                                 );
                                 if return_key {
-                                    source.return_keys()?;
+                                    source.return_keys();
                                 }
                                 source.resolve_automatic_index(
                                     index,
@@ -3012,7 +3063,7 @@ impl Context {
                     }
                     if let CursorSource::Secondary(source) = &mut cursor.source {
                         if return_key && !text {
-                            source.return_keys()?;
+                            source.return_keys();
                         }
                         if text {
                             source.resolve_text(
@@ -3043,6 +3094,14 @@ impl Context {
                             }
                         } else if let Some(index) = geographic {
                             source.resolve_geographic(index)?;
+                        } else if let Some(plans) = competition {
+                            source.resolve_competition(
+                                tx,
+                                (database, collection),
+                                plans,
+                                skip,
+                                cursor.remaining,
+                            )?;
                         } else if let Some(index) = bounded_sort {
                             source.resolve_index(index)?;
                         } else if secondary {
@@ -3056,14 +3115,8 @@ impl Context {
                         }
                     } else {
                         if return_key && !tailable {
-                            if let CursorSource::Data {
-                                projection, order, ..
-                            } = &mut cursor.source
-                            {
-                                **projection = Projection::return_keys(matches!(
-                                    order,
-                                    ScanOrder::Identifier(_)
-                                ))?;
+                            if let CursorSource::Data { projection, .. } = &mut cursor.source {
+                                projection.only_keys();
                             }
                         }
                         hint.validate_collection(cursor.generation.is_some())?;

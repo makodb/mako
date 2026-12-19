@@ -21,6 +21,7 @@ impl Projection {
             root,
             include: true,
             positional: None,
+            metadata: Default::default(),
         })
     }
 
@@ -127,6 +128,7 @@ impl Projection {
             root: parser.root,
             include,
             positional: None,
+            metadata: Default::default(),
         })
     }
 
@@ -156,6 +158,7 @@ impl Projection {
             root,
             include: false,
             positional: None,
+            metadata: Default::default(),
         })
     }
 

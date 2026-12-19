@@ -10,10 +10,89 @@ struct Mode<'a> {
     positional: Option<Selection<'a>>,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Metadata {
+    record_id: bool,
+    index_key: bool,
+    identifier: bool,
+    sort: Option<std::sync::Arc<crate::sort::Sort>>,
+    pub(super) only_keys: bool,
+}
+
 impl Projection {
-    pub fn apply_shared(&self, document: Document, query: &Query) -> Result<Value> {
+    pub(crate) fn prepare_metadata(&mut self, sort: Option<&crate::sort::Sort>) -> Result<()> {
+        if self.root.has_computed() {
+            let mut deps = crate::expression::Dependencies::default();
+            self.dependencies(&mut deps);
+            self.metadata.record_id = deps.record_id;
+            self.metadata.index_key = deps.index_key;
+            if deps.sort_key {
+                let pattern = sort
+                    .filter(|sort| sort.natural_reverse.is_none())
+                    .ok_or_else(|| {
+                        Error::bad_value("cannot use sortKey $meta projection without a sort")
+                    })?;
+                self.metadata.sort = Some(std::sync::Arc::new(pattern.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bind_record_id(
+        &mut self,
+        tx: &mut crate::storage::DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+    ) -> Result<()> {
+        if self.metadata.record_id {
+            self.metadata.record_id = tx.sequenced_collection(database, collection)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn needs_record_id(&self) -> bool {
+        self.metadata.record_id
+    }
+
+    pub(crate) fn needs_index_key(&self) -> bool {
+        self.metadata.index_key
+    }
+
+    pub(crate) fn identifier_key(&mut self) {
+        self.metadata.identifier = true;
+    }
+
+    /// returnKey ignores ordinary projection fields but retains direct
+    /// sortKey metadata paths, including dotted output paths.
+    pub(crate) fn only_keys(&mut self) {
+        fn keep(node: &mut Node) -> bool {
+            node.children.retain_mut(|(_, child)| keep(child));
+            !node.children.is_empty()
+                || matches!(node.action, Some(Action::Computed(Expression::SortKey)))
+        }
+        if !keep(&mut self.root) {
+            self.metadata.sort = None;
+        }
+        self.positional = None;
+        self.include = false;
+        self.metadata.only_keys = true;
+        self.metadata.index_key = true;
+        self.metadata.record_id = false;
+    }
+
+    pub(crate) fn key_without_document(&self) -> bool {
+        self.metadata.only_keys && self.metadata.sort.is_none() && !self.metadata.identifier
+    }
+
+    pub(crate) fn apply_shared_record(
+        &self,
+        document: Document,
+        query: &Query,
+        id: Option<i64>,
+        key: Option<Document>,
+    ) -> Result<Value> {
         let score = self.score(&document, query)?;
-        self.project(document, query, score)
+        self.project(document, query, score, id, key)
     }
 
     pub(super) fn score(&self, document: &Document, query: &Query) -> Result<Option<f64>> {
@@ -29,6 +108,8 @@ impl Projection {
         document: Document,
         query: &Query,
         score: Option<f64>,
+        id: Option<i64>,
+        mut key: Option<Document>,
     ) -> Result<Value> {
         let positional = self
             .positional
@@ -40,6 +121,22 @@ impl Projection {
                 })
             })
             .transpose()?;
+        if self.metadata.index_key && self.metadata.identifier {
+            if let Some(id) = document.get("_id") {
+                key = Some(bson::doc! {"_id":id});
+            }
+        }
+        let sort_key = self
+            .metadata
+            .sort
+            .as_ref()
+            .map(|sort| sort.metadata_key(&document, score, query))
+            .transpose()?;
+        let document = if self.metadata.only_keys {
+            key.take().unwrap_or_default()
+        } else {
+            document
+        };
         if self.root.children.is_empty() {
             // An empty inclusion is the key projection of a collection scan.
             return Value::from_document(if self.include {
@@ -63,6 +160,16 @@ impl Projection {
         } else {
             Value::from_document(document)?
         };
+        let mut root = match id.filter(|_| self.metadata.record_id) {
+            Some(id) => root.with_record_id(id),
+            None => root,
+        };
+        if let Some(key) = key {
+            root = root.with_index_key(Value::from_document(key)?);
+        }
+        if let Some(key) = sort_key {
+            root = root.with_sort_key(key);
+        }
         self.root.find_document(
             Some(&root),
             &root,

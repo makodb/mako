@@ -123,26 +123,27 @@ impl Blocking {
         self.sorter.is_some()
     }
 
-    pub fn load(&mut self, step: Step<(Document, Option<Document>)>) -> Result<()> {
+    pub fn load(&mut self, step: Step<crate::secondary_scan::Fetched>) -> Result<()> {
         match step {
-            Step::Advanced((document, Some(output))) => self
+            Step::Advanced((document, Some(output), id)) => self
                 .sorter
                 .as_mut()
                 .unwrap()
-                .push_output(&document, output)?,
-            Step::Advanced((document, None)) => self
-                .sorter
-                .as_mut()
-                .unwrap()
-                .push(document, &self.projection)?,
+                .push_indexed(document, output, id, &self.projection)?,
+            Step::Advanced((document, None, id)) => {
+                self.sorter
+                    .as_mut()
+                    .unwrap()
+                    .push_record_id(document, &self.projection, id)?
+            }
             Step::NeedTime => (),
             Step::Eof => self.sorted = Some(self.sorter.take().unwrap().finish()?),
         }
         Ok(())
     }
 
-    pub fn next(&mut self) -> Result<Option<Document>> {
-        let document = self.sorted.as_mut().expect("loaded sort").next()?;
+    pub fn next(&mut self) -> Result<Option<crate::secondary_scan::Fetched>> {
+        let document = self.sorted.as_mut().expect("loaded sort").next_record()?;
         self.done = document.is_none();
         Ok(document)
     }

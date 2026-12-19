@@ -465,7 +465,17 @@ pub(crate) struct RecordRef {
     generation: Option<[u8; 12]>,
 }
 
+/// Decode the signed portion of a sequence address. Callers expose this
+/// value only for catalogs that actually use sequence keys.
+pub(crate) fn record_id(key: &[u8]) -> Option<i64> {
+    Some(i64::from_be_bytes(key.get(17..)?.try_into().ok()?))
+}
+
 impl RecordRef {
+    pub(crate) fn record_id(&self) -> Option<i64> {
+        record_id(&self.key)
+    }
+
     pub(crate) fn into_parts(self) -> (Vec<u8>, Option<[u8; 12]>) {
         (self.key, self.generation)
     }
@@ -541,7 +551,7 @@ struct BatchCollector<F> {
     transform: F,
 }
 
-impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
+impl<F: FnMut(Document, Option<i64>) -> Result<Option<Document>>> BatchCollector<F> {
     fn new(limit: usize, budget: crate::cursor_batch::Budget, transform: F) -> Self {
         Self {
             batch: ScanBatch {
@@ -570,7 +580,7 @@ impl<F: FnMut(Document) -> Result<Option<Document>>> BatchCollector<F> {
             ));
         }
         crate::explain::examined_document(false);
-        let Some(document) = (self.transform)(decode_document(value)?)? else {
+        let Some(document) = (self.transform)(decode_document(value)?, record_id(key))? else {
             return Ok(true);
         };
         self.append(key, document)
@@ -1476,13 +1486,24 @@ impl DocumentTransaction<'_> {
     }
 
     pub fn get(&mut self, database: &str, collection: &str, id: &Bson) -> Result<Option<Document>> {
+        Ok(self
+            .get_with_record(database, collection, id)?
+            .map(|(document, _)| document))
+    }
+
+    pub(crate) fn get_with_record(
+        &mut self,
+        database: &str,
+        collection: &str,
+        id: &Bson,
+    ) -> Result<Option<(Document, Option<i64>)>> {
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(None);
         };
         self.lookup_record(&metadata, id)?
-            .map(|(_, value)| {
+            .map(|(key, value)| {
                 crate::explain::examined_document(true);
-                decode_document(value)
+                Ok((decode_document(value)?, record_id(&key)))
             })
             .transpose()
     }
@@ -1667,7 +1688,7 @@ impl DocumentTransaction<'_> {
         let mut collector = BatchCollector::new(
             limit,
             crate::cursor_batch::Budget::documents(),
-            |document| Ok(Some(document)),
+            |document, _| Ok(Some(document)),
         );
         // Public storage scans also support reads after staged writes. Native
         // materialized scans merge those writes; cursor reads use the streaming path.
@@ -1691,7 +1712,7 @@ impl DocumentTransaction<'_> {
         sorter: &mut crate::sort::Sorter,
     ) -> Result<()> {
         let matched_in_branches = scan.branches.is_some();
-        self.visit_documents_after(database, collection, None, scan, |_, document| {
+        self.visit_records_after(database, collection, None, scan, |_, document, id| {
             if matched_in_branches || query.matches(&document)? {
                 crate::explain::advanced(crate::explain::Advanced::Match);
                 let document = if sorter.projection_before_sort {
@@ -1701,7 +1722,7 @@ impl DocumentTransaction<'_> {
                 } else {
                     document
                 };
-                sorter.push(document, projection)?;
+                sorter.push_record_id(document, projection, id)?;
             }
             Ok(true)
         })?;
@@ -1718,9 +1739,22 @@ impl DocumentTransaction<'_> {
         scan: Scan<'_>,
         mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
+        self.visit_records_after(database, collection, after, scan, |key, document, _| {
+            visitor(key, document)
+        })
+    }
+
+    pub(crate) fn visit_records_after(
+        &mut self,
+        database: &str,
+        collection: &str,
+        after: Option<&[u8]>,
+        scan: Scan<'_>,
+        mut visitor: impl FnMut(&[u8], Document, Option<i64>) -> Result<bool>,
+    ) -> Result<bool> {
         if let Some(branches) = scan.branches {
             while let Some((key, document)) = branches.next(self, database, collection)? {
-                if !visitor(&key, document)? {
+                if !visitor(&key, document, branches.last_record_id)? {
                     return Ok(false);
                 }
             }
@@ -1728,12 +1762,16 @@ impl DocumentTransaction<'_> {
         }
         let order = scan.order;
         if let ScanOrder::Identifier(reverse) = order {
-            return self.visit_identifier_bounds(
+            return self.visit_identifier_skipping(
                 database,
                 collection,
-                after,
-                reverse,
-                scan.bounds,
+                IdentifierScan {
+                    after,
+                    reverse,
+                    bounds: scan.bounds,
+                    branches: None,
+                },
+                &mut 0,
                 visitor,
             );
         }
@@ -1759,7 +1797,7 @@ impl DocumentTransaction<'_> {
                         ));
                     }
                     crate::explain::examined_document(false);
-                    visitor(key, decode_document(value)?)
+                    visitor(key, decode_document(value)?, record_id(key))
                 })();
                 match result {
                     Ok(keep_going) => {
@@ -1786,7 +1824,7 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         mut request: CursorScan<'_>,
         reverse: bool,
-        transform: impl FnMut(Document) -> Result<Option<Document>>,
+        transform: impl FnMut(Document, Option<i64>) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
         if let Some(merge) = request.branches.take() {
             let mut collector = BatchCollector::new(request.limit, request.budget, transform);
@@ -1797,7 +1835,7 @@ impl DocumentTransaction<'_> {
                 let Some((key, document)) = merge.next(self, database, collection)? else {
                     break;
                 };
-                let Some(document) = (collector.transform)(document)? else {
+                let Some(document) = (collector.transform)(document, merge.last_record_id)? else {
                     continue;
                 };
                 if !collector.append(&key, document)? {
@@ -1895,7 +1933,7 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         reverse: bool,
         bounds: Option<&crate::index_bounds::Bounds>,
-        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
         self.visit_identifier_skipping(
             database,
@@ -1907,7 +1945,7 @@ impl DocumentTransaction<'_> {
                 branches: None,
             },
             &mut 0,
-            visitor,
+            |key, document, _| visitor(key, document),
         )
     }
 
@@ -1917,7 +1955,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         scan: IdentifierScan<'_>,
         skip: &mut usize,
-        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+        visitor: impl FnMut(&[u8], Document, Option<i64>) -> Result<bool>,
     ) -> Result<bool> {
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(true);
@@ -1940,7 +1978,7 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         request: CursorScan<'_>,
         reverse: bool,
-        transform: impl FnMut(Document) -> Result<Option<Document>>,
+        transform: impl FnMut(Document, Option<i64>) -> Result<Option<Document>>,
     ) -> Result<(ScanBatch, Option<BufferedRow>)> {
         let after = request
             .pending
@@ -1963,8 +2001,8 @@ impl DocumentTransaction<'_> {
                     branches: None,
                 },
                 &mut skip,
-                |key, document| {
-                    let Some(document) = (collector.transform)(document)? else {
+                |key, document, id| {
+                    let Some(document) = (collector.transform)(document, id)? else {
                         return Ok(true);
                     };
                     if !collector.append(key, document)? {

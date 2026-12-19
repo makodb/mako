@@ -193,6 +193,29 @@ impl Sort {
         self.key_with_positions(document, true, false)
     }
 
+    pub(crate) fn metadata_key(
+        &self,
+        document: &Document,
+        score: Option<f64>,
+        query: &crate::query::Query,
+    ) -> Result<crate::expression_value::Value> {
+        let mut key = self.key(document)?;
+        for ((path, _), item) in self.fields.iter().zip(&mut key) {
+            if path == &[TEXT_SCORE] {
+                *item = score.map_or(Bson::Null, Bson::Double);
+            } else if path == &[DISTANCE] {
+                if let Some((field, near)) = query.near() {
+                    *item = near
+                        .closest(document, field)?
+                        .map_or(Bson::Null, |hit| Bson::Double(hit.distance));
+                }
+            } else if matches!(item, Bson::Undefined) {
+                *item = Bson::Null;
+            }
+        }
+        crate::expression_value::Value::from_bson(Bson::Array(key))
+    }
+
     pub(crate) fn ranked_key(&self, document: &Document, shared_prefix: bool) -> Result<Vec<Bson>> {
         self.key_with_positions(document, shared_prefix, shared_prefix)
     }
@@ -382,6 +405,9 @@ fn array_position(path: &[bson::FieldName], array: &[Bson]) -> Option<usize> {
 
 struct Record {
     key: Vec<Bson>,
+    index: Option<Box<[u8]>>,
+    // Sequence addresses start at one. Zero means no metadata requested.
+    record_id: i64,
     document: Box<[u8]>,
     bytes: usize,
 }
@@ -415,6 +441,8 @@ impl Record {
             + std::mem::size_of::<Self>();
         Ok(Self {
             key,
+            record_id: 0,
+            index: None,
             document,
             bytes,
         })
@@ -523,7 +551,18 @@ impl Sorter {
         document: Document,
         projection: &crate::projection::Projection,
     ) -> Result<()> {
-        let record = Record::new(&self.sort, document, projection)?;
+        self.push_record_id(document, projection, None)
+    }
+
+    pub(crate) fn push_record_id(
+        &mut self,
+        document: Document,
+        projection: &crate::projection::Projection,
+        id: Option<i64>,
+    ) -> Result<()> {
+        let mut record = Record::new(&self.sort, document, projection)?;
+        // A trial sort may defer projection to its winning candidate.
+        record.record_id = id.unwrap_or_default();
         self.push_record(record)
     }
 
@@ -539,18 +578,50 @@ impl Sorter {
         }
     }
 
-    pub(crate) fn push_output(&mut self, document: &Document, output: Document) -> Result<()> {
-        self.push_record(Record::keyed(self.sort.key(document)?, output)?)
+    /// Index metadata belongs to the selected entry. Reconstructing it
+    /// after sorting could choose another element of a multikey array.
+    pub(crate) fn push_indexed(
+        &mut self,
+        document: Document,
+        index: Document,
+        id: Option<i64>,
+        projection: &crate::projection::Projection,
+    ) -> Result<()> {
+        let key = self.sort.key(&document)?;
+        let mut record = Record::keyed(
+            key,
+            if projection.key_without_document() {
+                Document::new()
+            } else {
+                document
+            },
+        )?;
+        let bytes = crate::codec::encode(&index)?.into_boxed_slice();
+        record.bytes += bytes.len();
+        record.index = Some(bytes);
+        record.record_id = id.unwrap_or_default();
+        self.push_record(record)
     }
 
     pub(crate) fn push_text(&mut self, document: Document, score: Option<f64>) -> Result<()> {
+        self.push_text_record(document, score, None)
+    }
+
+    pub(crate) fn push_text_record(
+        &mut self,
+        document: Document,
+        score: Option<f64>,
+        id: Option<i64>,
+    ) -> Result<()> {
         let mut key = self.sort.key(&document)?;
         for ((path, _), item) in self.sort.fields.iter().zip(&mut key) {
             if path == &[TEXT_SCORE] {
                 *item = score.map_or(Bson::Null, Bson::Double);
             }
         }
-        self.push_record(Record::keyed(key, document)?)
+        let mut record = Record::keyed(key, document)?;
+        record.record_id = id.unwrap_or_default();
+        self.push_record(record)
     }
 
     pub(crate) fn push_proximity(
@@ -719,7 +790,7 @@ impl Sorter {
             let documents: VecDeque<_> = self
                 .records
                 .into_iter()
-                .map(|record| record.document)
+                .map(|record| (record.document, record.index, record.record_id))
                 .collect();
             return Ok(Sorted {
                 source: Source::Memory(documents),
@@ -766,10 +837,20 @@ impl RunWriter {
         crate::session_cache::check_interrupt()?;
         // Serialize borrowed values to avoid another copy of a large sort key.
         let encoded = crate::codec::encode_array("k", &record.key)?;
+        self.writer
+            .write_all(&record.record_id.to_le_bytes())
+            .map_err(io_error)?;
+        self.writer
+            .write_all(&[u8::from(record.index.is_some())])
+            .map_err(io_error)?;
+        if let Some(index) = &record.index {
+            self.writer.write_all(index).map_err(io_error)?;
+            self.bytes += index.len() as i64;
+        }
         self.writer.write_all(&encoded).map_err(io_error)?;
         self.writer.write_all(&record.document).map_err(io_error)?;
         self.count += 1;
-        self.bytes += (encoded.len() + record.document.len()) as i64;
+        self.bytes += (9 + encoded.len() + record.document.len()) as i64;
         Ok(())
     }
     fn finish(self) -> Result<Run> {
@@ -792,6 +873,24 @@ impl Run {
         if self.remaining == 0 {
             return Ok(None);
         }
+        let mut id = [0u8; 8];
+        self.reader.read_exact(&mut id).map_err(io_error)?;
+        let mut present = [0u8; 1];
+        self.reader.read_exact(&mut present).map_err(io_error)?;
+        let index = match present[0] {
+            0 => None,
+            1 => Some(
+                read_bson(&mut self.reader, crate::expression::MAX_RESULT_BYTES)?
+                    .into_boxed_slice(),
+            ),
+            _ => {
+                return Err(Error::new(
+                    1,
+                    "InternalError",
+                    "invalid sort run index metadata",
+                ))
+            }
+        };
         let encoded_key = read_bson(&mut self.reader, 32 * crate::MAX_BSON_BYTES + 1024)?;
         let mut key = crate::codec::decode(&encoded_key)?;
         drop(encoded_key);
@@ -803,6 +902,8 @@ impl Run {
         self.remaining -= 1;
         Ok(Some(Record {
             key,
+            record_id: i64::from_le_bytes(id),
+            index,
             document,
             bytes: 0,
         }))
@@ -826,20 +927,33 @@ pub(crate) struct Sorted {
     source: Source,
     pending: Option<Document>,
 }
+type RetainedRow = (Box<[u8]>, Option<Box<[u8]>>, i64);
 enum Source {
-    Memory(VecDeque<Box<[u8]>>),
+    Memory(VecDeque<RetainedRow>),
     Disk(Run),
 }
 
 impl Sorted {
     pub(crate) fn next(&mut self) -> Result<Option<Document>> {
+        Ok(self.next_record()?.map(|(doc, _, _)| doc))
+    }
+
+    pub(crate) fn next_record(&mut self) -> Result<Option<crate::secondary_scan::Fetched>> {
         crate::session_cache::check_interrupt()?;
         let encoded = match &mut self.source {
             Source::Memory(documents) => documents.pop_front(),
-            Source::Disk(run) => run.next()?.map(|record| record.document),
+            Source::Disk(run) => run
+                .next()?
+                .map(|record| (record.document, record.index, record.record_id)),
         };
         encoded
-            .map(|bytes| crate::codec::decode(&bytes))
+            .map(|(bytes, index, id)| {
+                Ok((
+                    crate::codec::decode(&bytes)?,
+                    index.as_deref().map(crate::codec::decode).transpose()?,
+                    (id != 0).then_some(id),
+                ))
+            })
             .transpose()
     }
     pub(crate) fn has_more(&self) -> bool {
@@ -881,7 +995,7 @@ impl Sorted {
             let document = match self.pending.take() {
                 Some(document) => document,
                 None => {
-                    let Some(document) = self.next()? else {
+                    let Some((document, index, id)) = self.next_record()? else {
                         break;
                     };
                     if filter && !query.matches(&document)? {
@@ -893,7 +1007,7 @@ impl Sorted {
                         continue;
                     }
                     crate::explain::advanced(crate::explain::Advanced::Select);
-                    let document = projection.apply(document, query)?;
+                    let document = projection.apply_indexed(document, query, id, index)?;
                     crate::explain::advanced(crate::explain::Advanced::Project);
                     document
                 }
@@ -956,6 +1070,64 @@ mod tests {
                 .code,
             292
         );
+    }
+
+    #[test]
+    fn record_addresses_follow_rows_through_spilled_top_k_and_full_sorts() {
+        let projection = crate::projection::Projection::parse(&doc! {}).unwrap();
+        for top in [None, Some(13)] {
+            let pattern = Sort::parse(&doc! {"rank":1}).unwrap().unwrap();
+            let mut sorter = Sorter::new(pattern, true, top);
+            sorter.memory_limit = 700;
+            for i in 0..80_i32 {
+                sorter
+                    .push_record_id(
+                        doc! {"_id":i,"rank":79-i,"$recordId":"original","other":"x".repeat(128)},
+                        &projection,
+                        Some(100 + i64::from(i)),
+                    )
+                    .unwrap();
+            }
+            let mut rows = sorter.finish().unwrap();
+            assert!(matches!(rows.source, Source::Disk(_)));
+            for i in (0..80_i32).rev().take(top.unwrap_or(80)) {
+                let (row, _, id) = rows.next_record().unwrap().unwrap();
+                assert_eq!(row.get_i32("_id"), Ok(i));
+                assert_eq!(row.get_str("$recordId"), Ok("original"));
+                assert_eq!(id, Some(100 + i64::from(i)));
+            }
+            assert!(rows.next_record().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn secondary_metadata_follows_the_original_key_through_spill() {
+        let sort = Sort::parse(&doc! {"rank":1}).unwrap().unwrap();
+        let mut projection = crate::projection::Projection::parse(&doc! {
+            "_id":1,"i":{"$meta":"indexKey"},"s":{"$meta":"sortKey"}
+        })
+        .unwrap();
+        projection.prepare_metadata(Some(&sort)).unwrap();
+        let mut sorter = Sorter::new(sort, true, None);
+        sorter.memory_limit = 256;
+        for i in 0..31_i32 {
+            sorter
+                .push_indexed(
+                    doc! {"_id":i,"a":[-1,i],"rank":30-i},
+                    doc! {"a":i},
+                    None,
+                    &projection,
+                )
+                .unwrap();
+        }
+        let mut rows = sorter.finish().unwrap();
+        assert!(matches!(rows.source, Source::Disk(_)));
+        let query = crate::query::Query::parse(&doc! {}).unwrap();
+        for i in (0..31_i32).rev() {
+            let (batch, _) = rows.page(1, &mut 0, &projection, &query).unwrap();
+            assert_eq!(batch, vec![doc! {"_id":i,"i":{"a":i},"s":[30-i]}]);
+        }
+        assert!(!rows.has_more());
     }
 
     #[test]

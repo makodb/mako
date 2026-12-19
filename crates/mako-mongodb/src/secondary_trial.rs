@@ -24,8 +24,15 @@ use std::collections::VecDeque;
 const MIN_WORKS: usize = 10_000;
 const MAX_RESULTS: usize = 101;
 
+struct Identifier {
+    database: String,
+    collection: String,
+    scan: crate::index_scan::Scan,
+}
+
 struct Candidate {
-    return_key: bool,
+    identifier: Option<Box<Identifier>>,
+    emit_index_key: bool,
     index_position: usize,
     scan: Scan,
     filter: Query,
@@ -50,7 +57,10 @@ impl Candidate {
                 .cardinality
                 .iter()
                 .any(|stage| matches!(stage, Cardinality::Limit(0)))
-            || self.scan.exhausted()
+            || self
+                .identifier
+                .as_ref()
+                .map_or_else(|| self.scan.exhausted(), |id| id.scan.exhausted())
     }
 
     fn work(
@@ -69,14 +79,14 @@ impl Candidate {
             self.sort.as_mut().unwrap().load(step)?;
             return Ok(Step::NeedTime);
         }
-        let document = if let Some(sort) = &mut self.sort {
+        let (document, key, id) = if let Some(sort) = &mut self.sort {
             let Some(document) = sort.next()? else {
                 return Ok(Step::Eof);
             };
             document
         } else {
             match self.fetch(tx, index, slots)? {
-                Step::Advanced((document, key)) => key.unwrap_or(document),
+                Step::Advanced(row) => row,
                 Step::NeedTime => return Ok(Step::NeedTime),
                 Step::Eof => return Ok(Step::Eof),
             }
@@ -98,7 +108,7 @@ impl Candidate {
                 Cardinality::Limit(remaining) => *remaining -= 1,
             }
         }
-        output.apply(document).map(Step::Advanced)
+        output.apply_record(document, id, key).map(Step::Advanced)
     }
 
     fn fetch(
@@ -106,13 +116,24 @@ impl Candidate {
         tx: &mut DocumentTransaction<'_>,
         index: &Index,
         slots: &mut Slots,
-    ) -> Result<Step<(Document, Option<Document>)>> {
-        let (key, record) = match self.scan.work(tx, index, slots)? {
+    ) -> Result<Step<crate::secondary_scan::Fetched>> {
+        let step = if let Some(id) = &mut self.identifier {
+            id.scan
+                .work(tx, &id.database, &id.collection, self.scan.reversed())?
+        } else {
+            self.scan.work(tx, index, slots)?
+        };
+        let (key, record) = match step {
             Step::Advanced(entry) => entry,
             Step::NeedTime => return Ok(Step::NeedTime),
             Step::Eof => return Ok(Step::Eof),
         };
-        let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
+        let row = if self.identifier.is_some() {
+            tx.fetch_reference(&record)?
+        } else {
+            tx.fetch_secondary_reference(index, &key, &record)?
+        };
+        let Some(document) = row else {
             return Ok(Step::NeedTime);
         };
         self.fetched += 1;
@@ -122,10 +143,10 @@ impl Candidate {
             return Ok(Step::NeedTime);
         }
         let projected = self
-            .return_key
+            .emit_index_key
             .then(|| index.key_document(&document, &key, &self.scan.plan))
             .transpose()?;
-        Ok(Step::Advanced((document, projected)))
+        Ok(Step::Advanced((document, projected, record.record_id())))
     }
 
     fn score(&self) -> f64 {
@@ -174,6 +195,8 @@ impl Executor {
         output: Output,
         cardinality: Vec<Cardinality>,
     ) -> Self {
+        let emit_index_key =
+            matches!(&output, Output::Find{projection,..} if projection.needs_index_key());
         let mut maximum: Option<u64> = None;
         for stage in &cardinality {
             maximum = match stage {
@@ -187,7 +210,8 @@ impl Executor {
                 .into_iter()
                 .enumerate()
                 .map(|(slot, (plan, prefix, reverse, filter))| Candidate {
-                    return_key: false,
+                    identifier: None,
+                    emit_index_key,
                     index_position: 0,
                     scan: Scan::new(plan, reverse, dedup, slot),
                     filter,
@@ -214,12 +238,6 @@ impl Executor {
         }
     }
 
-    pub(crate) fn return_keys(&mut self) {
-        for candidate in &mut self.candidates {
-            candidate.return_key = true;
-        }
-    }
-
     pub fn with_blocking_sort(
         mut self,
         position: usize,
@@ -241,6 +259,34 @@ impl Executor {
             candidate.index_position = *position;
         }
         self
+    }
+
+    pub(super) fn prepare_sorted(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        indexes: &[Index],
+        namespace: (&str, &str),
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<usize> {
+        let (database, collection) = namespace;
+        for candidate in &mut self.candidates {
+            let index = &indexes[candidate.index_position];
+            candidate.scan.set_dedup_before_start(index.dedup());
+            if index.identifier() {
+                candidate.identifier = Some(Box::new(Identifier {
+                    database: database.into(),
+                    collection: collection.into(),
+                    scan: crate::index_scan::Scan::new(
+                        candidate.scan.plan.components[0].logical.clone(),
+                    ),
+                }));
+            }
+        }
+        let indexes: Vec<_> = indexes.iter().collect();
+        self.prepare_inner(tx, &indexes, database, collection, skip, limit)
+            .map_err(Error::before_execution)?;
+        Ok(self.candidates[0].index_position)
     }
 
     pub fn prepare_across(

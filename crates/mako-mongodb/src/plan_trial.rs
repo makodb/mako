@@ -58,9 +58,16 @@ impl Output {
         }
     }
 
-    pub(crate) fn apply(&self, document: Document) -> Result<Value> {
+    pub(crate) fn apply_record(
+        &self,
+        document: Document,
+        id: Option<i64>,
+        key: Option<Document>,
+    ) -> Result<Value> {
         match self {
-            Self::Find { query, projection } => projection.apply_shared(document, query),
+            Self::Find { query, projection } => {
+                projection.apply_shared_record(document, query, id, key)
+            }
             Self::Pipeline {
                 transform,
                 projection,
@@ -149,7 +156,9 @@ impl Candidate {
                 Cardinality::Limit(remaining) => *remaining -= 1,
             }
         }
-        output.apply(document).map(Step::Advanced)
+        output
+            .apply_record(document, self.cursor.last_record_id, None)
+            .map(Step::Advanced)
     }
 
     fn score(&self) -> f64 {
@@ -352,7 +361,7 @@ impl Executor {
                         )
                     })
                     .collect();
-                let info = crate::plan_cache::stats::trial_info(key, None, index, trials);
+                let info = crate::plan_cache::stats::trial_info(key, |_| None, index, trials);
                 tx.plan_cache()?.record_trial(
                     namespace,
                     key.clone(),

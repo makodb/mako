@@ -120,6 +120,9 @@ impl Expression {
             Self::RandVal => object([("$meta", string("randVal")?)]),
             Self::GeoDistance => object([("$meta", string("geoNearDistance")?)]),
             Self::TextScore => object([("$meta", string("textScore")?)]),
+            Self::RecordId => object([("$meta", string("recordId")?)]),
+            Self::IndexKey => object([("$meta", string("indexKey")?)]),
+            Self::SortKey => object([("$meta", string("sortKey")?)]),
             Self::GeoPoint => object([("$meta", string("geoNearPoint")?)]),
             Self::HashedIndex(value) => {
                 object([("$toHashedIndexKey", value.serialize_for_plan()?)])

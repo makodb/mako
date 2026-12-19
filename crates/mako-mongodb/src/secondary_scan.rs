@@ -19,6 +19,10 @@ use bson::FieldPath;
 #[path = "secondary_explain.rs"]
 mod explain;
 
+#[path = "secondary_competition.rs"]
+mod competition;
+pub(crate) use competition::Competition;
+
 #[path = "secondary_text_explain.rs"]
 mod text_explain;
 
@@ -30,6 +34,9 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    pub(crate) fn identifier(&self) -> bool {
+        self.spec.get_str("name") == Ok("_id_")
+    }
     /// The planner exposes dynamic field names, but long tree keys must
     /// always be regenerated using the original catalog definition.
     pub(crate) fn catalog_spec(&self) -> &Document {
@@ -54,6 +61,9 @@ impl Index {
         key: &[u8],
         plan: &crate::secondary_bounds::Plan,
     ) -> Result<Document> {
+        if self.identifier() {
+            return Ok(bson::doc! {"_id":document.get("_id").expect("stored identifier")});
+        }
         let end = key
             .len()
             .checked_sub(12)
@@ -87,6 +97,15 @@ impl Index {
         database: &str,
         collection: &str,
     ) -> Result<()> {
+        if self.identifier() {
+            if tx
+                .collection_scan_identity(database, collection)?
+                .is_some_and(|(_, id)| id == self.id)
+            {
+                return Ok(());
+            }
+            return Err(Error::index_dropped("_id_"));
+        }
         tx.validate_secondary_cursor(database, collection, &self.id)
             .map_err(|error| {
                 if error.code == 175 {
@@ -182,7 +201,7 @@ impl Cursor {
     }
 
     pub fn resolve_automatic_index(&mut self, index: Index, api_strict: bool) -> Result<()> {
-        if index.wildcard.is_some() || self.return_key {
+        if index.wildcard.is_some() {
             return self.resolve_index(index);
         }
         self.query.prepare_secondary_expression_constants(&index)?;
@@ -278,10 +297,9 @@ impl Cursor {
         self.resolve_index(index)
     }
 
-    pub(crate) fn return_keys(&mut self) -> Result<()> {
+    pub(crate) fn return_keys(&mut self) {
         self.return_key = true;
-        self.projection = Projection::parse(&Document::new())?;
-        Ok(())
+        self.projection.only_keys();
     }
 
     pub fn resolve_index(&mut self, mut index: Index) -> Result<()> {
@@ -328,9 +346,6 @@ impl Cursor {
                         self.query.clone(),
                         self.projection.clone(),
                     );
-                    if self.return_key {
-                        trial.return_keys();
-                    }
                     for position in blocking {
                         trial = trial.with_blocking_sort(
                             position,
@@ -425,7 +440,17 @@ impl Cursor {
                     *skip -= 1;
                     continue;
                 }
-                let document = self.projection.apply(document, &self.query)?;
+                let entry = self
+                    .projection
+                    .needs_index_key()
+                    .then(|| index.key_document(&document, &key, &self.bounds))
+                    .transpose()?;
+                let document = self.projection.apply_indexed(
+                    document,
+                    &self.query,
+                    record.record_id(),
+                    entry,
+                )?;
                 let bytes = crate::codec::encode(&document)?.len();
                 if !budget.accepts(bytes) {
                     self.pending = Some(document);
@@ -442,26 +467,25 @@ impl Cursor {
         if let Some(scan) = &self.text {
             scan.validate(tx, database, collection)?;
         }
-        let return_index_key = self.return_key && self.text.is_none();
+        let return_index_key = self.projection.needs_index_key() && self.text.is_none();
         let exact =
             index.wildcard.is_some() && self.query.count_secondary_exact(&self.bounds, index)?;
-        let mut next =
-            |tx: &mut DocumentTransaction<'_>| -> Result<Option<(Document, Option<Document>)>> {
-                if let Some(scan) = &mut self.text {
-                    return Ok(scan
-                        .next(tx, database, collection, index)?
-                        .map(|(_, doc)| (doc, None)));
-                }
-                let scan = self.scan.as_mut().expect("resolved secondary scan");
-                let Some((document, key)) = next_entry(scan, &mut self.positions, tx, index)?
-                else {
-                    return Ok(None);
-                };
-                let projected = return_index_key
-                    .then(|| index.key_document(&document, &key, &scan.plan))
-                    .transpose()?;
-                Ok(Some((document, projected)))
+        let mut next = |tx: &mut DocumentTransaction<'_>| -> Result<Option<Fetched>> {
+            if let Some(scan) = &mut self.text {
+                return Ok(scan
+                    .next(tx, database, collection, index)?
+                    .map(|(record, doc)| (doc, None, record.record_id())));
+            }
+            let scan = self.scan.as_mut().expect("resolved secondary scan");
+            let Some((document, key, id)) = next_entry(scan, &mut self.positions, tx, index)?
+            else {
+                return Ok(None);
             };
+            let projected = return_index_key
+                .then(|| index.key_document(&document, &key, &scan.plan))
+                .transpose()?;
+            Ok(Some((document, projected, id)))
+        };
         let proximity = self.query.near().is_some();
         if proximity && self.sorted.is_none() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
@@ -484,15 +508,19 @@ impl Cursor {
         } else if let Some(sort) = self.sort.take() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
             let mut sorter = Sorter::new(sort, self.allow_disk, top);
-            while let Some((document, key)) = next(tx)? {
+            while let Some((document, key, id)) = next(tx)? {
                 if exact || self.query.matches(&document)? {
                     if let Some(key) = key {
-                        sorter.push_output(&document, key)?;
+                        sorter.push_indexed(document, key, id, &self.projection)?;
                     } else if self.query.text().is_some() {
                         let score = self.query.text_score(&document)?;
-                        sorter.push_text(document, score)?;
+                        sorter.push_text_record(
+                            document,
+                            score,
+                            id.filter(|_| self.projection.needs_record_id()),
+                        )?;
                     } else {
-                        sorter.push(document, &self.projection)?;
+                        sorter.push_record_id(document, &self.projection, id)?;
                     }
                 }
             }
@@ -526,7 +554,7 @@ impl Cursor {
         }
         let mut exhausted = false;
         while batch.len() < size {
-            let Some((document, key)) = next(tx)? else {
+            let Some((document, key, id)) = next(tx)? else {
                 exhausted = true;
                 break;
             };
@@ -537,10 +565,11 @@ impl Cursor {
                 *skip -= 1;
                 continue;
             }
-            let document = if self.return_key {
+            let document = if self.return_key && !return_index_key {
                 key.unwrap_or_default()
             } else {
-                self.projection.apply(document, &self.query)?
+                self.projection
+                    .apply_indexed(document, &self.query, id, key)?
             };
             let bytes = crate::codec::encode(&document)?.len();
             if !budget.accepts(bytes) {
@@ -558,13 +587,16 @@ impl Cursor {
     }
 }
 
+pub(crate) type Fetched = (Document, Option<Document>, Option<i64>);
+type Entry = (Document, Vec<u8>, Option<i64>);
+
 pub(crate) fn next_document(
     scan: &mut Scan,
     positions: &mut Slots,
     tx: &mut DocumentTransaction<'_>,
     index: &Index,
 ) -> Result<Option<Document>> {
-    Ok(next_entry(scan, positions, tx, index)?.map(|(doc, _)| doc))
+    Ok(next_entry(scan, positions, tx, index)?.map(|(doc, _, _)| doc))
 }
 
 fn next_entry(
@@ -572,14 +604,14 @@ fn next_entry(
     positions: &mut Slots,
     tx: &mut DocumentTransaction<'_>,
     index: &Index,
-) -> Result<Option<(Document, Vec<u8>)>> {
+) -> Result<Option<Entry>> {
     loop {
         match scan.work(tx, index, positions)? {
             Step::Eof => return Ok(None),
             Step::NeedTime => (),
             Step::Advanced((key, record)) => {
                 if let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? {
-                    return Ok(Some((document, key)));
+                    return Ok(Some((document, key, record.record_id())));
                 }
             }
         }

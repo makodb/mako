@@ -153,6 +153,9 @@ pub(crate) enum Expression {
     RandVal,
     GeoDistance,
     TextScore,
+    RecordId,
+    IndexKey,
+    SortKey,
     GeoPoint,
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
@@ -257,6 +260,9 @@ impl Expression {
             | Self::RandVal
             | Self::GeoDistance
             | Self::TextScore
+            | Self::RecordId
+            | Self::IndexKey
+            | Self::SortKey
             | Self::GeoPoint => true,
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
@@ -502,6 +508,9 @@ impl Expression {
             | Self::RandVal
             | Self::GeoDistance
             | Self::TextScore
+            | Self::RecordId
+            | Self::IndexKey
+            | Self::SortKey
             | Self::GeoPoint => false,
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
@@ -795,6 +804,13 @@ impl Expression {
             Self::DateTrunc(function) => Some(function.evaluate(root)?),
             Self::HashedIndex(operand) => Some(hashed_index::evaluate(operand.eval(root, None)?)?),
             Self::Random => Some(random::evaluate()?),
+            Self::IndexKey => root.root.index_key().cloned(),
+            Self::SortKey => root.root.sort_key().cloned(),
+            Self::RecordId => root
+                .root
+                .record_id()
+                .map(|id| Value::from_bson(Bson::Int64(id)))
+                .transpose()?,
             Self::TextScore => root
                 .root
                 .text_score()

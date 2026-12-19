@@ -103,6 +103,15 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
     record.insert("budget", value.0.budget.snapshot());
     record.insert("source_bson", value.0.source_bson);
     record.insert("array_set", value.0.array_set);
+    if let Some(key) = value.index_key() {
+        record.insert("index_key", encode(key, nodes, bytes)?);
+    }
+    if let Some(key) = value.sort_key() {
+        record.insert("sort_key", encode(key, nodes, bytes)?);
+    }
+    if let Some(id) = value.record_id() {
+        record.insert("record_id", id);
+    }
     if let Some(score) = value.text_score() {
         record.insert("text_score", score);
     }
@@ -176,6 +185,15 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
             3 => Value::missing(),
             _ => return Err(invalid("invalid node kind")),
         };
+        if let Some(key) = record.get("index_key") {
+            value = value.with_index_key(child(key)?);
+        }
+        if let Some(key) = record.get("sort_key") {
+            value = value.with_sort_key(child(key)?);
+        }
+        if let Ok(id) = record.get_i64("record_id") {
+            value = value.with_record_id(id);
+        }
         if let Ok(score) = record.get_f64("text_score") {
             value = value.with_text_score(Some(score));
         }
@@ -209,6 +227,30 @@ pub(super) fn invalid(error: impl std::fmt::Display) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_metadata_round_trips_separately_from_user_fields() {
+        let original = doc! {"$recordId":"field","k":"literal"};
+        let row = Value::from_document(original.clone())
+            .unwrap()
+            .with_record_id(12345)
+            .with_index_key(Value::from_document(doc! {"k":3}).unwrap())
+            .with_sort_key(Value::from_bson(Bson::Array(vec![1.into(), Bson::Null])).unwrap());
+        let restored = decode(&serialize(&row).unwrap()).unwrap();
+        assert_eq!(restored.record_id(), Some(12345));
+        assert_eq!(
+            restored.index_key().unwrap().materialize(1024).unwrap(),
+            Bson::Document(doc! {"k":3})
+        );
+        assert_eq!(
+            restored.sort_key().unwrap().materialize(1024).unwrap(),
+            Bson::Array(vec![1.into(), Bson::Null])
+        );
+        assert_eq!(
+            restored.materialize(1024).unwrap(),
+            Bson::Document(original)
+        );
+    }
 
     #[test]
     fn spilled_graph_preserves_sharing_layout_and_values() {

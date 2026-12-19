@@ -34,6 +34,11 @@ impl Executor {
                 }
                 let candidate = &mut self.candidates[plan.index];
                 candidate.scan = candidate.scan.restart_at(plan.index);
+                if let Some(identifier) = &mut candidate.identifier {
+                    identifier.scan = crate::index_scan::Scan::new(
+                        candidate.scan.plan.components[0].logical.clone(),
+                    );
+                }
                 candidate.cardinality = self.cache_cardinality.clone();
                 candidate.works = 0;
                 candidate.fetched = 0;
@@ -73,7 +78,10 @@ impl Executor {
                             works: c.works,
                             returned: c.results.len(),
                             fetched: c.fetched,
-                            keys: c.scan.stats.keys,
+                            keys: c
+                                .identifier
+                                .as_ref()
+                                .map_or(c.scan.stats.keys, |id| id.scan.keys_examined),
                             branches: 1,
                             reversed: c.scan.reversed(),
                             sorted: c.sort.is_some(),
@@ -81,8 +89,12 @@ impl Executor {
                     )
                 })
                 .collect();
-            let index = indexes[self.candidates[best].index_position];
-            let info = crate::plan_cache::stats::trial_info(key, Some(index), best, trials);
+            let info = crate::plan_cache::stats::trial_info(
+                key,
+                |i| Some(indexes[self.candidates[i].index_position]),
+                best,
+                trials,
+            );
             tx.plan_cache()?.record_trial(
                 namespace,
                 key.clone(),

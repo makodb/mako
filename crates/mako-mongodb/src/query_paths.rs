@@ -36,6 +36,10 @@ impl Query {
             || matches!(&self.root, Expression::And(children) if children.is_empty())
     }
 
+    pub(crate) fn root_disjunction(&self) -> bool {
+        matches!(self.root, Expression::Or(_))
+    }
+
     pub fn descend_for_lookup(&self, output: &[bson::FieldName]) -> Option<Self> {
         let mut query = self.clone();
         if !query.root.descend_for_lookup(output) {

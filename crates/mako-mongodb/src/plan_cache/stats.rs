@@ -213,7 +213,7 @@ fn access_plan(
         let multikey = crate::write_scan::multikey(index);
         doc! {"stage":"IXSCAN","keyPattern":spec.get_document("key").unwrap(),
         "indexName":spec.get_str("name").unwrap(),"isMultiKey":multikey,
-        "isUnique":spec.get_bool("unique").unwrap_or(false),
+        "isUnique":index.identifier() || spec.get_bool("unique").unwrap_or(false),
         "isSparse":spec.get_bool("sparse").unwrap_or(false),
         "isPartial":spec.contains_key("partialFilterExpression"),"indexVersion":2}
     } else {
@@ -254,9 +254,9 @@ fn access_plan(
     plan
 }
 
-pub(crate) fn trial_info(
+pub(crate) fn trial_info<'a>(
     key: &Key,
-    index: Option<&crate::secondary_scan::Index>,
+    index_for: impl Fn(usize) -> Option<&'a crate::secondary_scan::Index>,
     winner: usize,
     mut trials: Vec<(usize, Trial)>,
 ) -> Arc<Info> {
@@ -269,8 +269,10 @@ pub(crate) fn trial_info(
         .map(|(_, trial)| trial.branches)
         .sum::<usize>()
         > 128
-        || index.is_some_and(|i| {
-            crate::codec::encode(&i.spec).map_or(true, |v| v.len() > ENTRY_BYTES / 4)
+        || trials.iter().any(|(slot, _)| {
+            index_for(*slot).is_some_and(|i| {
+                crate::codec::encode(&i.spec).map_or(true, |v| v.len() > ENTRY_BYTES / 4)
+            })
         })
     {
         return Info::new(key, None);
@@ -286,7 +288,7 @@ pub(crate) fn trial_info(
     let mut plan = None;
     for (position, trial) in trials {
         scores.push(trial.score);
-        let mut stage = access_plan(index, &trial, projection);
+        let mut stage = access_plan(index_for(position), &trial, projection);
         if position == winner {
             plan = Some(stage.clone());
         }

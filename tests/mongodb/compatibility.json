@@ -2565,7 +2565,7 @@
         "complete compound-bound resource audit, including transient encoding allocations and spill I/O failures",
         "remaining query/write serialization phases, configurable limits and complete validation/error-order audit",
         "remaining diagnostic payload and phase audit beyond tested scans, explicit index plans, cold/cached trials and cursor continuations",
-        "automatic sorted scans support a single eligible ordinary, sparse or partial index and suffix merges; captured ordinary, sparse and partial multikey sort trials support cache reuse and replanning; competing identifier and multiple-index trials and broader cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 114 mismatches recorded at the index-modify checkpoint, while its 72 sparse cases now pass but remain excluded from registered coverage",
+        "automatic sorted scans support a single eligible ordinary, sparse or partial index and suffix merges; captured ordinary, sparse and partial multikey sort trials support cache reuse and replanning; remaining competing identifier and multiple-index trials and broader cache behavior remain incomplete; automatic_sort_trial_cases.py retains 288 comparisons with 114 mismatches recorded at the index-modify checkpoint, while its 72 sparse cases now pass but remain excluded from registered coverage",
         "exact hint diagnostics now cover the registered typed BSON, normalization, option, hidden/sparse/unique/multikey index and raw-byte matrices; broader canonical rewrites, other index families, diagnostic resource bounds and complete error-order auditing remain open",
         "explicit binary collation reads are covered; exact collation IDL diagnostic payloads and the full request validation-order audit remain open",
         "defaultMaxTimeMS and remaining deadline, cancellation and resource cases",
@@ -2575,7 +2575,9 @@
         "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits.",
         "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits.",
         "returnKey and equal-key find sort ordering have captured coverage. Exact key selection on all plans, metadata combinations, spill ordering and resource accounting remain open.",
-        "New standalone collections use insertion order for natural reads. Ordinary older catalogs keep their original physical keys. Allocation gaps on aborted or failed writes and cross-engine ordering guarantees remain outside the tested behavior."
+        "New standalone collections use insertion order for natural reads. Ordinary older catalogs keep their original physical keys. Allocation gaps on aborted or failed writes and cross-engine ordering guarantees remain outside the tested behavior.",
+        "showRecordId and recordId expressions on new collections and two competing sort indexes have reference coverage. Ordinary legacy keys, access path metadata for proximity and aggregation, very large sequence values, failed insert gaps, larger candidate families, explanatory plans, invalidation, spill and yield semantics need further tests.",
+        "indexKey and sortKey expressions on find projections have captured coverage. Exact sort and key metadata for all competing plans, special indexes, collations, resource accounting and nested pipeline stages need broader tests."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3072,7 +3074,15 @@
         "crates/mako-mongodb/tests/fixtures/find_sort_ties.hex",
         "tests/mongodb/find_sort_ties_cases.py",
         "crates/mako-mongodb/src/storage/record_address.rs",
-        "crates/mako-mongodb/src/catalog.rs"
+        "crates/mako-mongodb/src/catalog.rs",
+        "crates/mako-mongodb/tests/fixtures/record_ids.hex",
+        "tests/mongodb/record_ids_cases.py",
+        "tests/mongodb/record_ids_driver.mjs",
+        "crates/mako-mongodb/src/secondary_competition.rs",
+        "crates/mako-mongodb/tests/fixtures/competing_sorts.hex",
+        "tests/mongodb/competing_sorts_cases.py",
+        "crates/mako-mongodb/tests/fixtures/find_metadata.hex",
+        "tests/mongodb/find_metadata_cases.py"
       ]
     },
     "findAndModify": {

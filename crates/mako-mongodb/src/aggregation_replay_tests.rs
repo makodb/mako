@@ -74,6 +74,9 @@ const WILDCARD_INDEXES: &str = "wildcard_indexes.hex";
 const WILDCARD_READS: &str = "wildcard_reads.hex";
 const RETURN_KEYS: &str = "return_keys.hex";
 const FIND_SORT_TIES: &str = "find_sort_ties.hex";
+const RECORD_IDS: &str = "record_ids.hex";
+const COMPETING_SORTS: &str = "competing_sorts.hex";
+const FIND_METADATA: &str = "find_metadata.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -630,6 +633,45 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn find_metadata_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), FIND_METADATA, 2188));
+}
+
+#[test]
+fn find_metadata_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), FIND_METADATA, 2188);
+    });
+}
+
+#[test]
+fn competing_sorts_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COMPETING_SORTS, 784));
+}
+
+#[test]
+fn competing_sorts_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), COMPETING_SORTS, 784);
+    });
+}
+
+#[test]
+fn record_ids_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), RECORD_IDS, 1534));
+}
+
+#[test]
+fn record_ids_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), RECORD_IDS, 1534);
     });
 }
 

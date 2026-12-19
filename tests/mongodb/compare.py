@@ -81,6 +81,9 @@ from wildcard_indexes_cases import wildcard_indexes_cases
 from wildcard_reads_cases import wildcard_reads_cases
 from return_keys_cases import return_keys_cases
 from find_sort_ties_cases import find_sort_ties_cases
+from record_ids_cases import record_ids_cases
+from competing_sorts_cases import competing_sorts_cases
+from find_metadata_cases import find_metadata_cases
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
 from view_find_options_cases import view_find_options
@@ -128,6 +131,10 @@ def node_discovery(addresses, client):
 
 def node_tailable(addresses, client):
     return node_driver(addresses, "tailable_driver.mjs")
+
+
+def node_record_ids(addresses, client):
+    return node_driver(addresses, "record_ids_driver.mjs")
 
 
 def node_javascript(addresses, client):
@@ -209,8 +216,12 @@ SUITES = {suite.__name__: suite for suite in (
     wildcard_reads_cases,
     return_keys_cases,
     find_sort_ties_cases,
+    record_ids_cases,
+    competing_sorts_cases,
+    find_metadata_cases,
     tailable_runtime,
     node_tailable,
+    node_record_ids,
     natural_cases, view_find_options, read_deadline_validation, read_deadline_continuations,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,

@@ -7,6 +7,9 @@ pub(crate) struct Dependencies {
     pub whole: bool,
     pub random: bool,
     pub geo_point: bool,
+    pub record_id: bool,
+    pub index_key: bool,
+    pub sort_key: bool,
     pub paths: BTreeSet<Vec<bson::FieldName>>,
 }
 
@@ -72,6 +75,9 @@ impl Expression {
         self.visit(&mut |expression| match expression {
             Self::Random | Self::Javascript(_) => dependencies.random = true,
             Self::GeoPoint => dependencies.geo_point = true,
+            Self::RecordId => dependencies.record_id = true,
+            Self::IndexKey => dependencies.index_key = true,
+            Self::SortKey => dependencies.sort_key = true,
             _ => (),
         });
         self.visit_fields(false, &mut |path| dependencies.insert(path));
@@ -219,6 +225,9 @@ impl Expression {
             | Self::RandVal
             | Self::GeoDistance
             | Self::TextScore
+            | Self::RecordId
+            | Self::IndexKey
+            | Self::SortKey
             | Self::GeoPoint
             | Self::Random => (),
             Self::Array { values, .. } | Self::Slice(values) => {

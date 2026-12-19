@@ -66,6 +66,9 @@ impl Drop for Inner {
 
 #[derive(Clone, Default)]
 pub(crate) struct RowMetadata {
+    index_key: Option<Value>,
+    sort_key: Option<Value>,
+    record_id: Option<i64>,
     random: Option<f64>,
     text_score: Option<f64>,
     near: Option<(f64, Value)>,
@@ -342,6 +345,39 @@ impl Value {
             Data::Object { metadata, .. } => metadata.as_ref(),
             _ => None,
         }
+    }
+
+    pub(crate) fn index_key(&self) -> Option<&Value> {
+        self.metadata()?.index_key.as_ref()
+    }
+
+    pub(crate) fn with_index_key(mut self, key: Value) -> Self {
+        if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+            Arc::make_mut(metadata.get_or_insert_with(Default::default)).index_key = Some(key);
+        }
+        self
+    }
+
+    pub(crate) fn sort_key(&self) -> Option<&Value> {
+        self.metadata()?.sort_key.as_ref()
+    }
+
+    pub(crate) fn with_sort_key(mut self, key: Value) -> Self {
+        if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+            Arc::make_mut(metadata.get_or_insert_with(Default::default)).sort_key = Some(key);
+        }
+        self
+    }
+
+    pub(crate) fn record_id(&self) -> Option<i64> {
+        self.metadata()?.record_id
+    }
+
+    pub(crate) fn with_record_id(mut self, id: i64) -> Self {
+        if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+            Arc::make_mut(metadata.get_or_insert_with(Default::default)).record_id = Some(id);
+        }
+        self
     }
 
     pub(crate) fn text_score(&self) -> Option<f64> {

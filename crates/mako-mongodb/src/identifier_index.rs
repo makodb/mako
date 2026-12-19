@@ -724,9 +724,11 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         bounds: &crate::index_bounds::Bounds,
         after: Option<&[u8]>,
         reverse: bool,
-        visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
     ) -> Result<bool> {
-        self.visit_bounds_skipping(bounds, after, reverse, &mut 0, visitor)
+        self.visit_bounds_skipping(bounds, after, reverse, &mut 0, |key, doc, _| {
+            visitor(key, doc)
+        })
     }
 
     pub fn visit_bounds_skipping(
@@ -735,7 +737,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
         after: Option<&[u8]>,
         reverse: bool,
         skip: &mut usize,
-        mut visitor: impl FnMut(&[u8], Document) -> Result<bool>,
+        mut visitor: impl FnMut(&[u8], Document, Option<i64>) -> Result<bool>,
     ) -> Result<bool> {
         self.visit_entries(
             bounds,
@@ -752,7 +754,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
                     Some(document) => document,
                     None => tree.document(entry)?,
                 };
-                visitor(key, document)
+                visitor(key, document, crate::storage::record_id(&entry.record))
             },
         )
     }

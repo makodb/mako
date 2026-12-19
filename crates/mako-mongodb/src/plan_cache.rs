@@ -15,7 +15,9 @@ pub(crate) struct Key {
     reverse: Option<bool>,
     pub api_strict: bool,
     sort: Vec<(bson::FieldName, bool)>,
-    secondary: Option<SecondaryFamily>,
+    // Candidate ordinals are meaningful only under the same ordered set
+    // of index identities and multikey paths.
+    secondary: Vec<SecondaryFamily>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -37,7 +39,7 @@ impl Key {
             reverse,
             api_strict,
             sort: Vec::new(),
-            secondary: None,
+            secondary: Vec::new(),
         })
     }
     pub fn sorted(
@@ -60,7 +62,7 @@ impl Key {
     }
 
     pub fn with_secondary(mut self, index: &crate::secondary_scan::Index) -> Self {
-        self.secondary = Some(SecondaryFamily {
+        self.secondary.push(SecondaryFamily {
             index: index.id,
             paths: index.paths.clone(),
         });

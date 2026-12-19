@@ -34,7 +34,7 @@ impl Collection {
     pub(super) fn contains(&self, key: &Key) -> bool {
         let mut shape = key.clone();
         shape.api_strict = false;
-        shape.secondary = None;
+        shape.secondary.clear();
         self.entries.contains_key(&shape)
     }
 

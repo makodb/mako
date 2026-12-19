@@ -37,6 +37,7 @@ enum State {
 }
 
 pub(crate) struct Cursor {
+    pub(crate) last_record_id: Option<i64>,
     branches: Vec<Branch>,
     residual: Box<Query>,
     state: State,
@@ -50,6 +51,7 @@ impl Cursor {
             assert_eq!(plan.branches.len(), 1);
         }
         Self {
+            last_record_id: None,
             branches: plan
                 .branches
                 .into_iter()
@@ -112,18 +114,21 @@ impl Cursor {
         collection: &str,
         skip: &mut u64,
     ) -> Result<Step<(Vec<u8>, Document)>> {
-        let step = self.work_branch(tx, database, collection, skip)?;
-        if let Step::Advanced((key, document)) = step {
-            // Branch predicates ran before buffering. Numeric identifier type
-            // replacement can preserve the index key and record incarnation;
-            // only outer residuals are evaluated after fetching that record.
-            return Ok(if self.residual.matches(&document)? {
-                Step::Advanced((key, document))
-            } else {
-                Step::NeedTime
-            });
+        match self.work_branch(tx, database, collection, skip)? {
+            Step::Eof => Ok(Step::Eof),
+            Step::NeedTime => Ok(Step::NeedTime),
+            Step::Advanced((key, document, id)) => {
+                // Branch predicates ran before buffering. Numeric identifier type
+                // replacement can preserve the index key and record incarnation;
+                // only outer residuals are evaluated after fetching that record.
+                Ok(if self.residual.matches(&document)? {
+                    self.last_record_id = id;
+                    Step::Advanced((key, document))
+                } else {
+                    Step::NeedTime
+                })
+            }
         }
-        Ok(step)
     }
 
     pub fn exhausted(&self) -> bool {
@@ -154,7 +159,7 @@ impl Cursor {
         database: &str,
         collection: &str,
         skip: &mut u64,
-    ) -> Result<Step<(Vec<u8>, Document)>> {
+    ) -> Result<Step<BranchRow>> {
         if self.exhausted() {
             return Ok(Step::Eof);
         }
@@ -188,7 +193,7 @@ impl Cursor {
                     }
                     self.fetched += 1;
                 }
-                Ok(Step::Advanced((key, document)))
+                Ok(Step::Advanced((key, document, record.record_id())))
             }
             State::Sorted { reverse, buffered } => Self::work_sorted(
                 &mut self.branches,
@@ -236,7 +241,7 @@ impl Cursor {
                     }
                     self.fetched += 1;
                 }
-                Ok(Step::Advanced((key, document)))
+                Ok(Step::Advanced((key, document, record.record_id())))
             }
         }
     }
@@ -249,7 +254,7 @@ impl Cursor {
         tx: &mut DocumentTransaction<'_>,
         database: &str,
         collection: &str,
-    ) -> Result<Step<(Vec<u8>, Document)>> {
+    ) -> Result<Step<BranchRow>> {
         let (rows, fetched, skip) = owned;
         if let Some((slot, branch)) = branches
             .iter_mut()
@@ -313,9 +318,11 @@ impl Cursor {
         };
         // Each branch has passed this immutable key. Only buffered references
         // can recur, so deduplication remains bounded by branch count.
-        Ok(Step::Advanced((key, document)))
+        Ok(Step::Advanced((key, document, record.record_id())))
     }
 }
+
+type BranchRow = (Vec<u8>, Document, Option<i64>);
 
 #[cfg(test)]
 mod tests {

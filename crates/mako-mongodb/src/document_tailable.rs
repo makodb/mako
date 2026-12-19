@@ -15,7 +15,6 @@ pub(super) struct State {
     empty: bool,
     exhausted: bool,
     await_data: bool,
-    show_record: bool,
     return_key: bool,
 }
 
@@ -35,7 +34,6 @@ impl State {
             empty,
             exhausted: false,
             await_data: command.get_bool("awaitData") == Ok(true),
-            show_record: command.get_bool("showRecordId") == Ok(true),
             return_key: command.get_bool("returnKey") == Ok(true),
         }
     }
@@ -156,14 +154,11 @@ impl Cursor {
                         return Ok(true);
                     }
                     advanced(Advanced::Select);
-                    let mut row = if state.return_key {
+                    let row = if state.return_key {
                         Document::new()
                     } else {
-                        projection.apply(document, query)?
+                        projection.apply_record(document, query, Some(record_id(key)?))?
                     };
-                    if state.show_record && !state.return_key {
-                        row.insert("$recordId", record_id(key)?);
-                    }
                     advanced(Advanced::Project);
                     let bytes = crate::codec::encode_reply(&row)?.len();
                     if !budget.accepts(bytes) {

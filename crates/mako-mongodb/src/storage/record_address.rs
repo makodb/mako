@@ -38,6 +38,16 @@ pub(super) fn counter_key(id: &[u8; 12]) -> Vec<u8> {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn sequenced_collection(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .metadata(database, collection, false)?
+            .is_some_and(|metadata| metadata.sequenced()))
+    }
+
     /// Natural writes can yield between batches. Bound them to the initial
     /// high water mark so delete/reinsert cannot make the same row eligible
     /// a second time or keep extending the end of a multi-write.

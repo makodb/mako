@@ -773,11 +773,26 @@ and exact syntax and stack diagnostics remain open.
   document for a collection scan. Hinted identifier, ordinary, sparse,
   partial, hashed and wildcard scans have comparison coverage, including
   multikey selection, reverse traversal, pagination and blocking sorts.
-  Other plan choices and metadata combinations still need coverage.
+  `$meta: "indexKey"` projects the chosen entry and is missing on a
+  collection scan. `$meta: "sortKey"` needs a field sort and returns an array.
+  Direct sort-key metadata survives `returnKey`, including dotted paths.
+  Tests cover nested expressions, strict API rejection of index metadata,
+  and spill with multikey values. Other plan choices and combinations of
+  metadata still need coverage.
 - `$natural` sorts and hints scan forward or backward through Mako's physical
   document keys. Pagination uses an exclusive continuation in the requested
   direction. Natural hints force a scan, and an additional field sort still
   controls the final result order.
+- `showRecordId` and `$meta: "recordId"` expose signed 64-bit record numbers
+  on new standalone collections and capped scans. Find keeps the number
+  separate from the source document during filtering, sorting, spill and
+  candidate trials. Legacy ordinary collections lack insertion addresses
+  and omit that metadata. Failed inserts can leave different gaps on MongoDB.
+- Some sorted finds can use one index to select rows or another to supply
+  order. Mako runs both plans, retaining results from the winner and caching
+  the choice by the participating index identities and multikey paths.
+  Tested choices include the identifier tree and multiple range assignments
+  for an array. More complex trials and their explain output remain partial.
 - Projections include or exclude fields, traverse nested objects and arrays,
   and support positional `$`, find `$slice` and `$elemMatch`. Positional
   projection records the matching array offset and preserves it across sorted

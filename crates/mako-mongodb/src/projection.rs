@@ -28,6 +28,7 @@ mod find;
 #[derive(Clone)]
 pub(crate) struct Projection {
     root: Node,
+    metadata: find::Metadata,
     include: bool,
     positional: Option<Vec<bson::FieldName>>,
 }
@@ -65,18 +66,6 @@ struct Selection<'a> {
 }
 
 impl Projection {
-    pub(crate) fn return_keys(identifier: bool) -> Result<Self> {
-        if identifier {
-            Self::parse(&bson::doc! {"_id":1})
-        } else {
-            Ok(Self {
-                root: Node::default(),
-                include: true,
-                positional: None,
-            })
-        }
-    }
-
     pub fn parse(document: &Document) -> Result<Self> {
         Self::parse_with_context(document, &Context::default().for_query())
     }
@@ -136,6 +125,7 @@ impl Projection {
         }
         Ok(Self {
             root: parser.root,
+            metadata: Default::default(),
             include,
             positional: parser.positional,
         })
@@ -145,7 +135,8 @@ impl Projection {
     /// that projection preserves every sort field. Dotted and computed
     /// projections need a wider planner audit before applying this shortcut.
     pub fn preserves_sort_path(&self, path: &[bson::FieldName]) -> bool {
-        if self.positional.is_some()
+        if self.metadata.only_keys
+            || self.positional.is_some()
             || self
                 .root
                 .children
@@ -180,7 +171,8 @@ impl Projection {
                 _ => false,
             }
         }
-        !self.root.children.is_empty()
+        !self.metadata.only_keys
+            && !self.root.children.is_empty()
             && self.positional.is_none()
             && ordinary(&self.root)
             && paths
@@ -231,14 +223,46 @@ impl Projection {
         self.apply_with_score(document, query, score)
     }
 
+    pub(crate) fn apply_record(
+        &self,
+        document: Document,
+        query: &Query,
+        id: Option<i64>,
+    ) -> Result<Document> {
+        let score = self.score(&document, query)?;
+        self.apply_metadata(document, query, score, id, None)
+    }
+
+    pub(crate) fn apply_indexed(
+        &self,
+        document: Document,
+        query: &Query,
+        id: Option<i64>,
+        key: Option<Document>,
+    ) -> Result<Document> {
+        let score = self.score(&document, query)?;
+        self.apply_metadata(document, query, score, id, key)
+    }
+
     pub(crate) fn apply_with_score(
         &self,
         document: Document,
         query: &Query,
         score: Option<f64>,
     ) -> Result<Document> {
+        self.apply_metadata(document, query, score, None, None)
+    }
+
+    fn apply_metadata(
+        &self,
+        document: Document,
+        query: &Query,
+        score: Option<f64>,
+        id: Option<i64>,
+        key: Option<Document>,
+    ) -> Result<Document> {
         let Bson::Document(output) = self
-            .project(document, query, score)?
+            .project(document, query, score, id, key)?
             .materialize(crate::expression::MAX_RESULT_BYTES)?
         else {
             unreachable!("find projection produces a document")
@@ -423,6 +447,9 @@ impl Parser {
                     Expression::RandVal
                     | Expression::GeoDistance
                     | Expression::GeoPoint
+                    | Expression::RecordId
+                    | Expression::IndexKey
+                    | Expression::SortKey
                     | Expression::TextScore,
                 ) => 5,
                 Action::Computed(_) => 4,
@@ -492,30 +519,46 @@ impl Node {
     }
 
     fn insert(&mut self, path: &[bson::FieldName], action: Action) -> Result<()> {
-        if self.action.is_some() {
-            return Err(projection_error!(
-                31249,
-                "projection path collides with an ancestor"
+        let mut node = self;
+        for part in path {
+            if node.action.is_some() {
+                // The diagnostic always reports the suffix after the first
+                // component, even if a deeper ancestor caused the collision.
+                return Err(Error::from_bytes(
+                    31249,
+                    "Location31249",
+                    [
+                        b"Path collision at ".as_slice(),
+                        path.join_names(".").as_bytes(),
+                        b" remaining portion ",
+                        path[1..].join_names(".").as_bytes(),
+                    ]
+                    .concat(),
+                ));
+            }
+            let position = node
+                .children
+                .iter()
+                .position(|(name, _)| name == part)
+                .unwrap_or_else(|| {
+                    node.children.push((part.clone(), Self::default()));
+                    node.children.len() - 1
+                });
+            node = &mut node.children[position].1;
+        }
+        if node.action.is_some() || !node.children.is_empty() {
+            return Err(Error::from_bytes(
+                31250,
+                "Location31250",
+                [
+                    b"Path collision at ".as_slice(),
+                    path.join_names(".").as_bytes(),
+                ]
+                .concat(),
             ));
         }
-        let position = self
-            .children
-            .iter()
-            .position(|(name, _)| name == &path[0])
-            .unwrap_or_else(|| {
-                self.children.push((path[0].clone(), Self::default()));
-                self.children.len() - 1
-            });
-        let child = &mut self.children[position].1;
-        if path.len() == 1 {
-            if child.action.is_some() || !child.children.is_empty() {
-                return Err(projection_error!(31250, "projection path collision"));
-            }
-            child.action = Some(action);
-            Ok(())
-        } else {
-            child.insert(&path[1..], action)
-        }
+        node.action = Some(action);
+        Ok(())
     }
 
     fn has_ordinary(&self) -> bool {

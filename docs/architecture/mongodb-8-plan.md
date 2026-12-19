@@ -2153,6 +2153,41 @@ binary `baf5f49a`. Separately, the incremental binary `a3c40ff4` passed
 
 Staged tree `772b3d59d` (followed by documentation changes) passed 688 native tests, formatting, strict Clippy, 30,360 live comparisons in 38 suites, four PyMongo and Node smoke scenarios with durable restart, and 625 security and scripting checks including TLS and X.509. Full compatibility remains open.
 
+## Find metadata and competing sorted reads
+
+[MongoDB 8.0 showRecordId](https://www.mongodb.com/docs/v8.0/reference/method/cursor.showRecordId/) and the
+[metadata expression](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/) are exercised with
+three additional traces. The 78 registered traces now cover 63,252 cases.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| record_ids | 1,534 | `f7f3f27e13e331b9c8673c48c62c8f347626299ea3646bfb1aa7d894cdec8026` |
+| competing_sorts | 784 | `fe7f94e8beb8bf72508e228fd64b1ad9adf3165a117032dc8953b2d6c9f63f4d` |
+| find_metadata | 2,188 | `d30490eab667216a0560f50560eb949213d0ccb471be4221502e506cab6b9a77` |
+
+New ordinary and capped collections supply the signed record number to
+`showRecordId` and `$meta: "recordId"`. For legacy ordinary keys Mako omits
+that metadata. Record numbers, the actual index entry and the sort tuple
+survive the tested projections, batches, candidate trials and disk spills.
+Projection tests include computed and nested fields, API strictness,
+`returnKey`, array paths, hashed keys and wildcard keys. A Node driver
+case checks BSON Long values, entry selection, update and reinsertion.
+
+For eligible unhinted sorted finds, a bounded candidate can compete against
+a second index supplying order. Tests cover the identifier tree and several
+multikey range assignments. Selection preserves rows already produced by the
+winner. The cache key includes the participating index identities and
+multikey paths, and access statistics follow the selected index.
+
+Gaps include numbering after failed writes, more than two eligible indexes,
+merge and disjunction cases, plan invalidation, exact explain trees, resource
+limits, nonbinary collation and specialized text and proximity metadata.
+
+Staged tree `44b811c38` passed 697 native tests, formatting and strict Clippy.
+Binary `58e09a70` passed 36,148 comparisons across 44 live suites, four
+PyMongo and Node smoke scenarios with durable restart, and 625 security and
+scripting checks including TLS and X.509. Full compatibility remains open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)
