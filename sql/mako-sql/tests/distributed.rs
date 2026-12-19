@@ -452,6 +452,115 @@ fn resolve_original(db: &Database, id: mako_kv::TransactionId, expected: mako_kv
     });
 }
 
+#[cfg(feature = "test-hooks")]
+#[path = "support/interrupt_index.rs"]
+mod interrupt_index;
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_interrupt_index_reader_and_returning_writer_across_owners() {
+    let (mut cluster, db, _, _) = split_index_cluster();
+    let conn = db.connect().unwrap();
+    interrupt_index::interrupt_index_operations(&conn);
+    compare_scans(&conn);
+    let expected = json!([[1, 11], [2, 20], [3, 30], [129, 1290]]);
+    assert_eq!(json!(query(&conn, interrupt_index::CHECK)), expected);
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster
+            .peer
+            .ok(json!({"command":"query","sql":interrupt_index::CHECK}))["rows"],
+        expected
+    );
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT name FROM sqlite_schema WHERE name='discarded'"})
+        )["rows"],
+        json!([])
+    );
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_index_cursor_reports_owner_loss_before_end_of_scan() {
+    use mako_kv::{ErrorKind, Outcome};
+    let (mut cluster, db, table, index) = split_index_cluster();
+    let (observed, captures) = cluster.observed_history();
+    let conn = observed.connect().unwrap();
+    let scan = "SELECT id,k FROM t INDEXED BY t_k ORDER BY k";
+    let mut reader = conn.prepare(scan).unwrap();
+    assert!(matches!(reader.step().unwrap(), StepResult::Row));
+    assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 1);
+    assert_eq!(reader.row().unwrap().get::<String>(1).unwrap(), "k001");
+    let before = captures();
+    let id = *before.last().unwrap();
+    cluster.peer.crash();
+
+    // Buffered rows may precede the failure. They must remain an exact
+    // prefix of the original result. No short scan may report success.
+    let mut count = 1;
+    let error = loop {
+        match reader.step() {
+            Ok(StepResult::Row) => {
+                count += 1;
+                assert!(count <= 128);
+                let row = reader.row().unwrap();
+                assert_eq!(row.get::<i64>(0).unwrap(), count);
+                assert_eq!(row.get::<String>(1).unwrap(), format!("k{count:03}"));
+            }
+            Err(error) => break error,
+            other => panic!("unexpected scan result after {count} rows: {other:?}"),
+        }
+    };
+    assert!(
+        count < 128,
+        "fixture must force a remote read during traversal"
+    );
+    let storage = conn.last_storage_error().unwrap();
+    assert_eq!(error.sqlite_result_code(), 10, "{error:?} {storage:?}");
+    assert_eq!(
+        storage.kind(),
+        ErrorKind::UnknownCommit,
+        "{error:?} {storage:?}"
+    );
+    assert_eq!(storage.transaction_id(), Some(id));
+    assert_eq!(captures(), before);
+    drop(reader);
+
+    cluster.restart_peer();
+    resolve_original(&db, id, Outcome::Abort);
+    let peer = cluster.peer.ok(json!({"command":"participant","id":id}));
+    assert_eq!(peer["id"], json!(id));
+    assert_eq!(peer["prepared"], false);
+    assert_eq!(peer["outcome"], "Abort");
+    assert_recovered_routes(&mut cluster, table, index);
+    conn.execute("SELECT 1").unwrap_err();
+    assert_eq!(
+        conn.last_storage_error().unwrap().transaction_id(),
+        Some(id)
+    );
+    assert_eq!(captures(), before);
+    drop(conn);
+
+    let fresh = db.connect().unwrap();
+    let rows = query(&fresh, scan);
+    let expected: Vec<_> = (1..=128)
+        .map(|i| vec![json!(i), json!(format!("k{i:03}"))])
+        .collect();
+    assert_eq!(rows, expected);
+    compare_scans(&fresh);
+    fresh
+        .execute("UPDATE t SET k='after',v=11 WHERE id=1")
+        .unwrap();
+    cluster.peer.ok(json!({"command":"connect"}));
+    assert_eq!(
+        cluster.peer.ok(
+            json!({"command":"query","sql":"SELECT id,v FROM t INDEXED BY t_k WHERE k='after'"})
+        )["rows"],
+        json!([[1, 11]])
+    );
+}
+
 #[test]
 #[cfg(feature = "test-hooks")]
 fn sql_index_owner_lost_before_commit_leaves_no_partial_changes() {

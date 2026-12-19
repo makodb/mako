@@ -275,3 +275,20 @@ fn precommit_io_failure_releases_writer_and_preserves_cleanup_outcome() {
         assert!(backend.unavailable_contracts().is_empty());
     }
 }
+
+#[path = "support/interrupt_index.rs"]
+mod interrupt_index;
+
+#[test]
+fn interrupt_index_reader_and_returning_writer() {
+    let (backend, db) = database();
+    let conn = db.connect().unwrap();
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,k TEXT NOT NULL,v INTEGER); CREATE UNIQUE INDEX t_k ON t(k); INSERT INTO t VALUES(1,'k001',10),(2,'k002',20),(3,'k003',30)").unwrap();
+    interrupt_index::interrupt_index_operations(&conn);
+    assert_eq!(
+        integers(&db.connect().unwrap(), interrupt_index::CHECK),
+        [vec![1, 11], vec![2, 20], vec![3, 30], vec![129, 1290]]
+    );
+    assert!(backend.active_writers().is_empty());
+    assert!(backend.unavailable_contracts().is_empty());
+}

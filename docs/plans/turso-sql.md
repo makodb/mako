@@ -288,8 +288,14 @@ The [interrupted migration test](../testing/turso-sql/distributed.md#destination
 exposed a startup race between the RPC listener and registration of the
 migration worker. Retrying requests that could not be enqueued lets the
 original move complete. Both engines recover a split unique index and
-refuse the stale WAL connection before it returns any rows. Next, lose an
-index owner after a cursor has returned its first row.
+refuse the stale WAL connection before it returns any rows.
+
+Both engines passed [index owner loss during a scan](../testing/turso-sql/distributed.md#losing-an-index-owner-during-a-scan)
+and [reader and writer interruption](../testing/turso-sql/distributed.md#interrupting-a-reader-and-a-writer).
+A short prefix cannot silently become a complete scan. Cancellation matches
+the pinned SQLite control on both engines and the KV model. All 153
+component tests passed. Next, place an attached catalog on the remote
+owner and verify atomic row, index and schema recovery across catalogs.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
@@ -2336,8 +2342,10 @@ changes. Losing the index owner after durable registration and before
 the first prepare recovers Abort. Transport loss before SQL COMMIT now
 triggers rollback and preserves the original identity for recovery if
 cleanup fails. A migration destination can restart with a prepared index
-row and finish the original move. Active cursor failure and cancellation
-histories remain open.
+row and finish the original move. Losing the remote index owner during
+a scan fails before end of data. Reader and writer interruption across
+owners preserve SQLite transaction semantics in the tested cases.
+Cross-owner recovery of attached catalogs remains open.
 
 - Run SQL transactions across shards and SQL processors across processes.
   Verify indexed scans cross range boundaries in both directions.
@@ -2807,7 +2815,7 @@ and phase 5's recovery exit checks.
 | 2 Shared transaction contract | In progress | Remaining statement/cursor lifecycle, cancellation and application API mapping |
 | 3 SQL storage | In progress | Logical trees, native SQL, ownership and initial schema/index races pass; broader SQL, large records and reclamation remain |
 | 4 Single shard | In progress | Both engines pass SQL/KV/CLI histories; broader lifecycle, recovery and sanitizer coverage remain |
-| 5 Distributed recovery | In progress | Active cursor failure and cancellation across owners |
+| 5 Distributed recovery | In progress | Recovery of transactions spanning attached catalogs and owners |
 | 6 Compatibility | In progress | Full Mako corpus, unsupported fixture forms and remaining SQL/application API gaps |
 | 7 Delivery | Not started | Measurements, packaging, and upgrade rehearsal |
 

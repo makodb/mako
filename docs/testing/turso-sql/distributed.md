@@ -146,3 +146,48 @@ records the commands, source hashes, failed attempts and fixture inventory.
 The inventory checks the restart marker, routes, all 128 reverse scan rows
 and the two entries after the follow-up write. The seven runtime cases ran
 before the SQL test began recording the full membership history.
+
+## Losing an index owner during a scan
+
+With the table on owner 0 and its unique index on owner 1, the reader
+receives row 1 before owner 1 dies. The test checks every buffered ID and
+key against the expected prefix. A further remote read must fail with
+SQLite I/O error 10 before all 128 rows arrive. The connection reports
+UnknownCommit during cleanup and retains the original transaction identity.
+
+After restart the coordinator resolves Abort. The participant reports
+Abort for the same ID with no prepared rows. The original handle refuses
+a constant SELECT without a new transaction. A fresh reader obtains exactly
+the 128 expected rows. The table, forward and reverse index scans and
+integrity checks agree. A later update is visible on the restarted processor.
+
+## Interrupting a reader and a writer
+
+The same SQL sequence runs against the in-memory KV provider and against
+a table and unique index on separate owners. Interrupting a SELECT after
+its first row leaves the savepoint and previous changes available to commit.
+Interrupting an UPDATE with RETURNING after its first row rolls back the
+whole transaction, including earlier index and catalog changes. Reusing a
+key on the original handle succeeds. Both processors agree on the entries
+and absence of the discarded table.
+
+All 16 interruption controls passed on pinned SQLite 3.50.4. For rapid
+iteration in the build container, run
+`SQL_BUILD_DIR=/build bash ci/sql.sh dev interrupt_index_reader`.
+The focused model test took 0.03 seconds following a 2.58 second build.
+All 153 SQL and C API component tests passed.
+
+The first concurrent run lost its RocksDB manager before startup because
+both fixtures selected TCP port 41002. Each distributed fixture now holds
+a UDP socket for each chosen port to coordinate with other copies of this
+test. The TCP probes still check listener availability. The fixtures read
+the Linux ephemeral range and exclude it so outgoing connections cannot
+take over a restart endpoint. This coordination only covers cooperating
+test processes.
+
+Both histories then passed in concurrent RocksDB and Masstree runs in
+fresh processes with disjoint endpoints. Strict distributed Clippy passed.
+These two tests extend the previous 12-case suite. The component run
+preceded the port-only correction. The [manifest](cursor-owner-logs.sha256)
+includes the failed startup, the oracle output and the retained fixture
+inventory with endpoints, the recovered participant observation and rows.

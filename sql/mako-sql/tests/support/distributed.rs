@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
+    net::{TcpListener, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{mpsc, Arc},
@@ -440,6 +440,7 @@ pub struct Cluster {
     _manager: Process,
     manager: manager::Connection,
     _directory: Directory,
+    _port_guards: Vec<UdpSocket>,
     sequence: u64,
     #[cfg(feature = "test-hooks")]
     peer_generation: u32,
@@ -465,11 +466,30 @@ impl Cluster {
             std::process::id()
         ));
         std::fs::create_dir(&root).unwrap();
-        let sockets: Vec<_> = (41000..64000)
-            .filter_map(|p| TcpListener::bind(("127.0.0.1", p)).ok())
-            .take(3)
+        // Another distributed fixture must not claim the same endpoints
+        // between the TCP probe and startup, or while a peer is down. Hold
+        // a separate UDP bind for each port through the entire history.
+        // Exclude ephemeral ports so outbound TCP cannot reuse them either.
+        let ephemeral: Vec<u16> = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+            .expect("read Linux ephemeral port range")
+            .split_whitespace()
+            .map(|value| value.parse().expect("ephemeral port number"))
             .collect();
-        assert_eq!(sockets.len(), 3);
+        assert!(ephemeral.len() == 2 && ephemeral[0] <= ephemeral[1]);
+        let (guards, sockets): (Vec<_>, Vec<_>) = (10240..=65535)
+            .filter(|port| !(ephemeral[0]..=ephemeral[1]).contains(port))
+            .filter_map(|p| {
+                let guard = UdpSocket::bind(("127.0.0.1", p)).ok()?;
+                let socket = TcpListener::bind(("127.0.0.1", p)).ok()?;
+                Some((guard, socket))
+            })
+            .take(3)
+            .unzip();
+        assert_eq!(
+            sockets.len(),
+            3,
+            "three free non-ephemeral distributed ports"
+        );
         let addresses: Vec<_> = sockets
             .iter()
             .map(|s| s.local_addr().unwrap().to_string())
@@ -507,6 +527,7 @@ impl Cluster {
             _manager: manager_process,
             manager,
             _directory: Directory(root),
+            _port_guards: guards,
             sequence: 0,
             #[cfg(feature = "test-hooks")]
             peer_generation: 0,

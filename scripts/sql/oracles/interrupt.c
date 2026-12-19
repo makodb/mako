@@ -22,6 +22,36 @@ static int interrupt_progress(void *unused) {
     (void)unused;
     return 1;
 }
+static void interrupt_index_operations(void) {
+    puts("CASE indexed reader and RETURNING writer with pending schema changes");
+    sqlite3 *db = NULL;
+    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
+    exec(db, "CREATE TABLE t(id INTEGER PRIMARY KEY,k TEXT NOT NULL,v INTEGER);"
+             "CREATE UNIQUE INDEX t_k ON t(k);"
+             "INSERT INTO t VALUES(1,'k001',10),(2,'k002',20),(3,'k003',30);"
+             "BEGIN; UPDATE t SET k='kept',v=v+1 WHERE id=1; SAVEPOINT s");
+    sqlite3_stmt *stmt = prepare(db, "SELECT id FROM t INDEXED BY t_k ORDER BY k");
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    sqlite3_interrupt(db);
+    assert(sqlite3_step(stmt) == SQLITE_INTERRUPT);
+    assert(sqlite3_finalize(stmt) == SQLITE_INTERRUPT);
+    assert(!sqlite3_get_autocommit(db));
+    exec(db, "RELEASE s; COMMIT; BEGIN; CREATE TABLE discarded(v);"
+             "INSERT INTO discarded VALUES(1); UPDATE t SET k='lost' WHERE id=1; SAVEPOINT s");
+    stmt = prepare(db, "UPDATE t SET k='moved-' || k,v=v+100 WHERE id<=3 RETURNING id");
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    sqlite3_interrupt(db);
+    assert(sqlite3_step(stmt) == SQLITE_INTERRUPT);
+    assert(sqlite3_finalize(stmt) == SQLITE_INTERRUPT);
+    assert(sqlite3_get_autocommit(db));
+    assert(sqlite3_exec(db, "ROLLBACK TO s", NULL, NULL, NULL) == SQLITE_ERROR);
+    assert(scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name='discarded'") == 0);
+    exec(db, "INSERT INTO t VALUES(129,'lost',1290)");
+    assert(scalar(db, "SELECT count(*) FROM t INDEXED BY t_k WHERE "
+                      "(id,k,v) IN ((1,'kept',11),(2,'k002',20),(3,'k003',30),(129,'lost',1290))") == 4);
+    assert(sqlite3_close(db) == SQLITE_OK);
+    puts("PASS");
+}
 int main(void) {
     assert(sqlite3_libversion_number() == 3050004);
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -87,6 +117,7 @@ int main(void) {
         assert(sqlite3_close(db) == SQLITE_OK);
         puts("PASS");
     }
+    interrupt_index_operations();
     puts("CASE old buffered writer and new explicit transaction");
     sqlite3 *db = NULL;
     assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
