@@ -604,10 +604,16 @@ Sixteen C cases match SQLite on the mock and both engines. Two new
 two-owner recovery histories verify catalog and row changes together
 before prepare and after a durable commit.
 
-Next, check consistency between stored table definitions and their
-catalog names on reopen. Three mock comparisons expose missing checks
-on the object name, owner and name in the SQL. Include case folding and
-repair through writable schema.
+[Catalog names and definitions](../testing/turso-sql/writable-schema.md#catalog-names-and-definitions)
+now match SQLite on 20 more C cases across the KV model and both native
+engines. They cover case folding, inconsistent names and owners, and
+repair after loading the wrong statement type or incomplete index SQL.
+All six two-owner recovery histories pass on both engines.
+
+Next, address four remaining mock differences in a separate seven-case
+probe. Three index edits block repair when SQL is NULL, the owner is
+missing or a column does not exist. Incomplete view SQL is accepted on
+reopen. Check the immediate and deferred index loaders and rollback.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

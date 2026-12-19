@@ -211,10 +211,73 @@ static void view_row(sqlite3 *db) {
     run(db, "PRAGMA integrity_check");
 }
 
+static void identity(sqlite3 *db, const char *path, const char *mode) {
+    run(db, "CREATE TABLE t(x)");
+    run(db, "CREATE TABLE other(x)");
+    run(db, "INSERT INTO t VALUES(7)");
+    if (!strncmp(mode, "view-", 5)) {
+        run(db, "CREATE VIEW obj AS SELECT x FROM t");
+    } else if (!strncmp(mode, "index-", 6)) {
+        run(db, "CREATE INDEX obj ON t(x)");
+    } else if (!strncmp(mode, "trigger-", 8)) {
+        run(db, "CREATE TRIGGER obj AFTER INSERT ON t BEGIN SELECT 1; END");
+    } else {
+        run(db, "CREATE TABLE obj(x)");
+    }
+    run(db, "PRAGMA writable_schema=ON");
+    if (strstr(mode, "-stmt")) {
+        run(db, "UPDATE sqlite_schema SET sql='SELECT 1' WHERE name='obj'");
+    } else if (strstr(mode, "-syntax")) {
+        run(db, "UPDATE sqlite_schema SET sql='CREATE INDEX obj ON t(' WHERE name='obj'");
+    } else if (strstr(mode, "-case")) {
+        run(db, "UPDATE sqlite_schema SET name='OBJ',tbl_name=upper(tbl_name) WHERE name='obj'");
+    } else if (strstr(mode, "-owner")) {
+        run(db, "UPDATE sqlite_schema SET tbl_name='other' WHERE name='obj'");
+    } else if (strstr(mode, "-sql")) {
+        run(db, "UPDATE sqlite_schema SET sql=replace(sql,'obj','obj2') WHERE name='obj'");
+    } else {
+        run(db, "UPDATE sqlite_schema SET name='different' WHERE name='obj'");
+    }
+    assert(sqlite3_close(db) == SQLITE_OK);
+    db = NULL;
+    int rc = sqlite3_open(path, &db);
+    printf("{\"open\":%d}\n", rc);
+    if (rc == SQLITE_OK) {
+        run(db, "SELECT 42");
+        run(db, "SELECT x FROM t");
+        run(db, "PRAGMA writable_schema=ON");
+        run(db, "SELECT count(*) FROM sqlite_schema");
+        if (strstr(mode, "-stmt") || strstr(mode, "-syntax")) {
+            if (!strncmp(mode, "index-", 6)) {
+                run(db, "UPDATE sqlite_schema SET sql='CREATE INDEX obj ON t(x)' WHERE name='obj'");
+            } else if (!strncmp(mode, "view-", 5)) {
+                run(db, "UPDATE sqlite_schema SET sql='CREATE VIEW obj AS SELECT x FROM t' WHERE name='obj'");
+            } else {
+                run(db, "UPDATE sqlite_schema SET sql='CREATE TRIGGER obj AFTER INSERT ON t "
+                    "BEGIN SELECT 1; END' WHERE name='obj'");
+            }
+        } else if (!strncmp(mode, "table-", 6) || !strncmp(mode, "view-", 5)) {
+            run(db, "UPDATE sqlite_schema SET name='obj',tbl_name='obj',"
+                "sql=replace(sql,'obj2','obj') WHERE name NOT IN ('t','other')");
+        } else {
+            run(db, "UPDATE sqlite_schema SET name='obj',tbl_name='t',"
+                "sql=replace(sql,'obj2','obj') WHERE name NOT IN ('t','other')");
+        }
+        run(db, "PRAGMA writable_schema=RESET");
+        run(db, "SELECT x FROM t");
+        run(db, "PRAGMA integrity_check");
+    }
+    assert(sqlite3_close(db) == SQLITE_OK);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4);
     sqlite3 *db = open_db(argv[2]);
     const char *mode = argv[1];
+    if (!strncmp(mode, "identity-", 9)) {
+        identity(db, argv[2], mode + 9);
+        return 0;
+    }
     if (!strcmp(mode, "view-row")) {
         view_row(db);
     } else if (!strncmp(mode, "repair-", 7)) {

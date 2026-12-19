@@ -82,11 +82,46 @@ do
 done
 ```
 
+## Catalog names and definitions
+
+Patch 0210 checks names and owners against stored definitions when a
+logical SQLite catalog loads. The comparisons cover tables, views,
+triggers and explicit indexes, including names that differ only in ASCII
+case. Twelve inconsistent definitions now report `SQLITE_CORRUPT`.
+Four case-only edits remain valid. Four additional tests replace a view,
+trigger or index definition with a SELECT or truncate a CREATE INDEX.
+The old index loader aborted on the SELECT and blocked repair of the
+truncated definition. Both errors now allow a connection to enable
+writable schema, restore the definition, reset and verify the data.
+
+The [recorded results](catalog-names-logs.sha256) cover patched tree
+`31ac052187fb2a1d0a2e839ddc33da6ebe5a071a`. The 36 writable-schema
+cases include the 16 above and 20 new cases. All 643 observations
+match SQLite 3.50.4 on the KV model and both engines. These cases are
+included in the C totals below. The C programs compare the same calls
+against a reference SQLite library. They do not run SQLite's own test
+suite.
+
+| Check | Result |
+| --- | --- |
+| KV model, 11 C suites | 194 cases and 2,923 observations matched |
+| Defensive mode and writable schema on each native engine | 46 cases and 850 observations matched |
+| Mako SQL and C API on the KV model | 164 passed |
+| Turso logical storage | 285 passed |
+| Turso core | 1,906 passed and nine ignored |
+| Two-owner recovery on each native engine | Six passed |
+
+To repeat the 11-suite comparison, add `legacy-alter metadata-histories`
+to the `dev-c-fixtures` command above. The Rust rollback test also
+checks indexed reads after undoing invalid catalog edits.
+
 ## Limits
 
-A separate reopen probe found three remaining differences when the
-table name, owner or SQL text disagreed with the other catalog fields.
-SQLite reports corruption even though the definition parses. The
-original tests also leave arbitrary malformed index definitions,
-physical file corruption and conversion of incompatible row layouts
-unqualified. The new setting is specific to logical storage.
+A separate seven-case probe against the patched KV model found four
+remaining differences. Replacing explicit index SQL with NULL, naming
+a missing owner table or referring to a missing column can block repair.
+The last case also returns a generic SQL error instead of corruption.
+An incomplete CREATE VIEW remains tolerated on reload. These probes are
+outside the passing suites. Physical file corruption and conversion of
+incompatible row layouts remain unqualified. The setting is specific
+to logical storage.
