@@ -150,6 +150,36 @@ impl Read for Writer {
         .map_err(Failure::Kv)?;
         Ok(rows.into_iter().map(|row| (row.key, row.value)).collect())
     }
+    fn scan_prefix_batch(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        through: Option<&[u8]>,
+    ) -> Result<Rows, Failure> {
+        let Some(alias) = &self.alias else {
+            let mut rows = self.scan_prefix_after(prefix, after, 16)?;
+            if let Some(end) = through {
+                rows.truncate(rows.partition_point(|(key, _)| key.as_slice() <= end));
+            }
+            return Ok(rows);
+        };
+        let lower = after.map_or_else(
+            || Bound::Included(prefix.to_vec()),
+            |key| Bound::Excluded(key.to_vec()),
+        );
+        // Consume a complete native page for small values. The byte cap
+        // also permits old trees with unchunked record values.
+        let limits = mako_kv::staged::PageLimits {
+            rows: 64,
+            bytes: 4 * 1024 * 1024,
+        };
+        let end = through.map_or_else(|| upper(prefix), |key| Bound::Included(key.to_vec()));
+        let rows = self
+            .session
+            .scan_alias_batch(alias, lower, end, false, limits)
+            .map_err(Failure::Kv)?;
+        Ok(rows.into_iter().map(|row| (row.key, row.value)).collect())
+    }
 }
 impl Read for Reader {
     type Error = Failure;

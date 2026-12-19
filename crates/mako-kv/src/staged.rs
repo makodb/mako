@@ -603,10 +603,22 @@ impl StagedSession {
     fn scan_from(
         &mut self,
         target: Target,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.collect_range(target, lower, upper, reverse, limit, None)
+    }
+
+    fn collect_range(
+        &mut self,
+        target: Target,
         mut lower: Bound,
         mut upper: Bound,
         reverse: bool,
         limit: usize,
+        batch_bytes: Option<usize>,
     ) -> Result<Vec<Row>> {
         self.healthy()?;
         self.check_target_range(target, &lower, &upper)?;
@@ -661,6 +673,17 @@ impl StagedSession {
                 bytes = bytes
                     .saturating_add(row.key.len())
                     .saturating_add(row.value.len());
+                if batch_bytes.is_some_and(|max| bytes > max) {
+                    if rows.is_empty() {
+                        return Err(Error::new(
+                            ErrorKind::Incomplete,
+                            "next row exceeds alias batch byte budget",
+                        ));
+                    }
+                    // Resume after the last returned key, including when this
+                    // row came from a private overwrite of a base key.
+                    break;
+                }
                 if bytes > sto_core::limits::MAX_TRANSACTION_BYTES {
                     return Err(Error::new(
                         ErrorKind::Incomplete,

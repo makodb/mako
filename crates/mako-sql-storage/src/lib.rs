@@ -84,6 +84,22 @@ pub trait Read {
         after: Option<&[u8]>,
         limit: usize,
     ) -> std::result::Result<Rows, Self::Error>;
+    /// Certified prefix scan for consumers that can accept partial batches.
+    /// Return up to 64 rows. The optional inclusive upper bound is a key
+    /// expected in this view. An empty batch signals range exhaustion. The
+    /// default bounds collections even with legacy 1 MiB object values.
+    fn scan_prefix_batch(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        through: Option<&[u8]>,
+    ) -> std::result::Result<Rows, Self::Error> {
+        let mut rows = self.scan_prefix_after(prefix, after, 16)?;
+        if let Some(end) = through {
+            rows.truncate(rows.partition_point(|(key, _)| key.as_slice() <= end));
+        }
+        Ok(rows)
+    }
 }
 
 pub trait Write: Read {

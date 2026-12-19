@@ -53,8 +53,8 @@ RocksDB passed preservation, replacement and deletion of planner statistics
 in 79.01, 80.73 and 83.33 seconds respectively. Masstree exceeded the
 90-second query limit in all three cases. The runner can spend additional
 time waiting for native work to finish after that limit. No input, timeout
-or discovery count changed. Next, measure the cost of prefix scans during
-the remaining integrity pass on Masstree.
+or discovery count changed. The [follow-up measurements](integrity-pages.md)
+isolate the cost of prefix scans and cover the successful reruns.
 
 The [rebuild evidence](rebuild-logs.sha256) identifies the original
 failure, source manifests, commands, inputs, journals, builds and reruns.

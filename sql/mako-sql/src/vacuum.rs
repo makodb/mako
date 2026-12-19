@@ -102,6 +102,15 @@ impl Read for CheckedStore<'_> {
         self.check()?;
         self.writer.get(key)
     }
+    fn scan_prefix_batch(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        through: Option<&[u8]>,
+    ) -> std::result::Result<Rows, Failure> {
+        self.check()?;
+        self.writer.scan_prefix_batch(prefix, after, through)
+    }
     fn scan_prefix_after(
         &mut self,
         prefix: &[u8],

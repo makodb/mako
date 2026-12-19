@@ -466,3 +466,71 @@ fn snapshot_ranges_preserve_empty_bounds_table_edges_and_private_changes() {
     );
     reader.rollback().unwrap();
 }
+
+#[test]
+fn staged_alias_batches_resume_over_private_changes_and_byte_limits() {
+    use mako_kv::staged::{PageLimits, StagedSession};
+    let backend = MemoryBackend::new([1]);
+    let mut first = attempt(&backend);
+    let original = alias(first.as_mut());
+    for key in [b"db/a", b"db/c", b"db/d", b"db/e"] {
+        first.put_alias(&original, key, b"x").unwrap();
+    }
+    first.commit().unwrap();
+
+    let mut tx = StagedSession::begin_sql_scoped(&backend, scope(), Default::default()).unwrap();
+    let AliasCapture::Ready(handle) = tx.capture_catalog_alias(scope()).unwrap() else {
+        panic!("capture refused")
+    };
+    tx.delete_alias(&handle, b"db/a").unwrap();
+    tx.put_alias(&handle, b"db/b", b"y").unwrap();
+    tx.put_alias(&handle, b"db/c", b"larger").unwrap();
+    let start = Bound::Included(b"db/a".to_vec());
+    let end = Bound::Included(b"db/e".to_vec());
+    let small = PageLimits { rows: 4, bytes: 4 };
+    let error = tx
+        .scan_alias_batch(&handle, start.clone(), end.clone(), false, small)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Incomplete);
+    for reverse in [false, true] {
+        let expected = tx
+            .scan_alias(&handle, start.clone(), end.clone(), reverse, 16)
+            .unwrap();
+        assert_eq!(expected.len(), 4);
+        for limits in [
+            PageLimits { rows: 4, bytes: 10 },
+            PageLimits {
+                rows: 2,
+                bytes: 100,
+            },
+        ] {
+            let (mut lower, mut upper) = (start.clone(), end.clone());
+            let mut offset = 0;
+            loop {
+                let rows = tx
+                    .scan_alias_batch(&handle, lower.clone(), upper.clone(), reverse, limits)
+                    .unwrap();
+                let Some(row) = rows.last() else { break };
+                assert!(rows.len() <= limits.rows);
+                assert!(
+                    rows.iter()
+                        .map(|r| r.key.len() + r.value.len())
+                        .sum::<usize>()
+                        <= limits.bytes
+                );
+                for item in &rows {
+                    assert_eq!(item.key, expected[offset].key);
+                    assert_eq!(item.value, expected[offset].value);
+                    offset += 1;
+                }
+                if reverse {
+                    upper = Bound::Excluded(row.key.clone());
+                } else {
+                    lower = Bound::Excluded(row.key.clone());
+                }
+            }
+            assert_eq!(offset, expected.len());
+        }
+    }
+    tx.rollback().unwrap();
+}

@@ -426,6 +426,21 @@ fn integrity_scans_are_paged_and_reject_bad_provider_results() {
         fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Self::Error> {
             self.memory.get(key)
         }
+        fn scan_prefix_batch(
+            &mut self,
+            prefix: &[u8],
+            after: Option<&[u8]>,
+            through: Option<&[u8]>,
+        ) -> std::result::Result<Rows, Self::Error> {
+            let mut rows = self.scan_prefix_after(prefix, after, 3)?;
+            if let Some(end) = through {
+                rows.retain(|(k, _)| k.as_slice() <= end);
+            }
+            if self.fault == 5 && !rows.is_empty() {
+                rows.resize(65, rows[0].clone());
+            }
+            Ok(rows)
+        }
         fn scan_prefix_after(
             &mut self,
             prefix: &[u8],
@@ -453,7 +468,7 @@ fn integrity_scans_are_paged_and_reject_bad_provider_results() {
     for n in 0..40 {
         insert(&mut memory, tree, n);
     }
-    for fault in 0..=4 {
+    for fault in 0..=5 {
         let mut s = ScanStore {
             memory: memory.clone(),
             fault,
@@ -471,6 +486,7 @@ fn integrity_scans_are_paged_and_reject_bad_provider_results() {
                 assert!(s.calls > 3);
             }
             4 => assert_eq!(result, Err(Error::Backend("scan unavailable"))),
+            5 => assert_eq!(result, Err(Error::Corrupt("oversized prefix scan"))),
             _ => assert!(matches!(result, Err(Error::Corrupt(_)))),
         }
     }
@@ -507,4 +523,69 @@ fn integrity_rejects_unequal_leaf_depth_and_ignores_other_namespaces() {
         check(&mut s, db, tree),
         Err(Error::Corrupt("unequal leaf depth"))
     ));
+}
+
+#[test]
+fn integrity_bounds_remaining_range_and_checks_the_tail() {
+    struct Bounded {
+        memory: Memory,
+        bounded: usize,
+    }
+    impl Read for Bounded {
+        type Error = &'static str;
+        fn get(&mut self, key: &[u8]) -> std::result::Result<Option<Vec<u8>>, Self::Error> {
+            self.memory.get(key)
+        }
+        fn scan_prefix_after(
+            &mut self,
+            prefix: &[u8],
+            after: Option<&[u8]>,
+            limit: usize,
+        ) -> std::result::Result<Rows, Self::Error> {
+            self.memory.scan_prefix_after(prefix, after, limit)
+        }
+        fn scan_prefix_batch(
+            &mut self,
+            prefix: &[u8],
+            after: Option<&[u8]>,
+            through: Option<&[u8]>,
+        ) -> std::result::Result<Rows, Self::Error> {
+            let mut rows = self.scan_prefix_after(prefix, after, usize::MAX)?;
+            if let Some(end) = through {
+                self.bounded += 1;
+                assert!(end.starts_with(prefix));
+                rows.retain(|(key, _)| key.as_slice() <= end);
+            }
+            // Include extra control records before the first expected key.
+            assert!(
+                rows.len() <= 72,
+                "requested {} remaining objects",
+                rows.len()
+            );
+            rows.truncate(31);
+            Ok(rows)
+        }
+    }
+    let (mut memory, db, tree) = setup();
+    for n in 0..256 {
+        insert(&mut memory, tree, n);
+    }
+    let mut store = Bounded { memory, bounded: 0 };
+    let validate = |s: &mut Bounded| {
+        db.integrity_check(
+            s,
+            &[(1, Kind::Table), (tree.id(), Kind::Index)],
+            |_, a, b| compare(a, b),
+            |_, _| Ok(()),
+        )
+    };
+    validate(&mut store).unwrap();
+    assert!(store.bounded >= 4);
+    for pos in [63, store.memory.rows.len() - 1] {
+        let mut key = store.memory.rows.keys().nth(pos).unwrap().clone();
+        key.push(0);
+        assert!(store.memory.rows.insert(key.clone(), vec![]).is_none());
+        assert!(matches!(validate(&mut store), Err(Error::Corrupt(_))));
+        store.memory.rows.remove(&key);
+    }
 }

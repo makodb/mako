@@ -475,6 +475,17 @@ impl Read for View<'_> {
             Self::Retained(s) => s.get(key),
         }
     }
+    fn scan_prefix_batch(
+        &mut self,
+        prefix: &[u8],
+        after: Option<&[u8]>,
+        through: Option<&[u8]>,
+    ) -> std::result::Result<Rows, Failure> {
+        match self {
+            Self::Active(s) => s.scan_prefix_batch(prefix, after, through),
+            Self::Retained(s) => s.scan_prefix_batch(prefix, after, through),
+        }
+    }
     fn scan_prefix_after(
         &mut self,
         prefix: &[u8],

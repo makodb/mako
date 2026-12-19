@@ -346,8 +346,11 @@ The [automatic checkpoint threshold and VACUUM planner refresh](../testing/turso
 now pass the 50-case model suite. Both engines passed 47 focused cases
 and the three reduced planner cases. [One validation pass per rebuild](../testing/turso-sql/rebuild-cost.md)
 brought the 50-case model run to 17.57 seconds. RocksDB passed all three
-original large cases. Next, measure prefix scan cost during the remaining
-integrity pass and address the Masstree timeouts.
+original large cases. [Bounded integrity scans](../testing/turso-sql/integrity-pages.md)
+now bring all three cases under the original deadline on both engines.
+Each engine passed nine related native histories and four distributed
+checks. Next, isolate the repeated inner scans in the outstanding full
+and right joins without weakening validation of remote readers.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

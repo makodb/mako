@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // Bound bookkeeping independently of record payload size. Exceeding the budget
 // is an execution error, never a clean integrity result or a corruption report.
 const MAX_REFERENCES: usize = 262_144;
-const SCAN_BATCH: usize = 16;
+const SCAN_BATCH: usize = 64;
 
 impl Database {
     /// Verify live object ownership and key order in the caller's transaction.
@@ -69,7 +69,7 @@ impl Database {
 
         let mut retired = BTreeSet::new();
         let gc_prefix = self.prefix(3);
-        scan(store, &gc_prefix, |key, value| {
+        scan(store, &gc_prefix, &mut check, |check, key, value| {
             let (id, generation) = generation(&key[gc_prefix.len()..])?;
             if !value.is_empty() || id >= next || live.get(&id) == Some(&generation) {
                 return Err(Error::Corrupt("GC generation ownership"));
@@ -81,7 +81,7 @@ impl Database {
         })?;
 
         let prefix = self.scope_prefix();
-        scan(store, &prefix, |key, value| {
+        scan(store, &prefix, &mut check, |check, key, value| {
             let suffix = &key[prefix.len()..];
             match suffix.first() {
                 Some(0) => match suffix.get(1..) {
@@ -173,7 +173,7 @@ impl Database {
             )?;
             let prefix = root.prefix();
             let mut observed_bytes = 0u64;
-            scan(store, &prefix, |key, value| {
+            scan(store, &prefix, &mut check, |check, key, value| {
                 let suffix = &key[prefix.len()..];
                 if !crate::payload::valid_object_key(suffix) {
                     return Err(Error::Corrupt("tree object key"));
@@ -302,24 +302,46 @@ fn generation<E>(bytes: &[u8]) -> Result<(i64, Id), E> {
 fn scan<S: Read>(
     store: &mut S,
     prefix: &[u8],
-    mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), S::Error>,
+    check: &mut Check,
+    mut visit: impl FnMut(&mut Check, &[u8], &[u8]) -> Result<(), S::Error>,
 ) -> Result<(), S::Error> {
     let mut after: Option<Vec<u8>> = None;
     loop {
+        // A provider may certify the entire requested interval even when
+        // returning one page. Use the next page's last expected object to
+        // bound that work. Resume from the actual last key so extra objects
+        // and byte-limited batches cannot leave gaps. Always scan the tail.
+        let through = check
+            .objects
+            .iter()
+            .nth(SCAN_BATCH - 1)
+            .filter(|key| key.starts_with(prefix))
+            .map(Vec::as_slice);
+        if through
+            .zip(after.as_deref())
+            .is_some_and(|(end, start)| end <= start)
+        {
+            return Err(Error::Corrupt("referenced object absent from scan"));
+        }
         let rows = store
-            .scan_prefix_after(prefix, after.as_deref(), SCAN_BATCH)
+            .scan_prefix_batch(prefix, after.as_deref(), through)
             .map_err(Error::Backend)?;
         if rows.len() > SCAN_BATCH {
             return Err(Error::Corrupt("oversized prefix scan"));
+        }
+        if let (Some(end), Some((key, _))) = (through, rows.last()) {
+            if key.as_slice() > end {
+                return Err(Error::Corrupt("invalid prefix scan"));
+            }
         }
         for (key, value) in &rows {
             if !key.starts_with(prefix) || after.as_ref().is_some_and(|after| key <= after) {
                 return Err(Error::Corrupt("invalid prefix scan"));
             }
-            visit(key, value)?;
+            visit(check, key, value)?;
             after = Some(key.clone());
         }
-        if rows.len() < SCAN_BATCH {
+        if rows.is_empty() {
             return Ok(());
         }
     }

@@ -183,6 +183,28 @@ impl StagedSession {
         let target = self.alias_target(alias)?;
         self.scan_from(target, lower, upper, reverse, limit)
     }
+    /// Read a nonempty prefix of the visible rows when any remain. Stop
+    /// before exceeding the byte budget. If even the first row cannot fit,
+    /// return Incomplete. Resume strictly beyond the last returned key.
+    /// A short nonempty batch does not establish range exhaustion.
+    pub fn scan_alias_batch(
+        &mut self,
+        alias: &CatalogAlias,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limits: PageLimits,
+    ) -> Result<Vec<Row>> {
+        let target = self.alias_target(alias)?;
+        if limits.rows == 0
+            || limits.rows > 4096
+            || limits.bytes == 0
+            || limits.bytes > sto_core::limits::MAX_TRANSACTION_BYTES
+        {
+            return Err(Error::invalid("invalid alias batch budget"));
+        }
+        self.collect_range(target, lower, upper, reverse, limits.rows, Some(limits.bytes))
+    }
     pub fn alias_cursor(
         &self,
         alias: &CatalogAlias,
