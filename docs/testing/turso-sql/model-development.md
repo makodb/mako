@@ -7,6 +7,9 @@ retains one Cargo feature configuration, and fails if no tests match. It reuses
 the installed frontend and oracle; patch reconstruction, lint and native tests
 belong to checkpoint commands. See [setup and commands](../../../sql/README.md).
 
+Use [fast C fixture comparisons](#fast-c-fixture-comparisons) for C programs
+compiled against both SQLite and the Mako adapter.
+
 The mock implements `mako_kv::Backend` and `Session` in
 `crates/mako-kv/tests/support/memory_backend.rs`. `Database::new` accepts this
 provider through the same interface as the runtime. The path under test is
@@ -453,3 +456,32 @@ for this test-tooling change. The frontend remains at patch 0134. The
 [fixture evidence hashes](model-fixture-logs.sha256) include the original
 fixture rejection, the missing-capture regression, final checks and one
 test-driver output-directory setup failure.
+
+## Fast C fixture comparisons
+
+After preparing Turso and running `adapter-model-capi` once, run the
+following inside the build container. Names come from
+[the C suite list](../../../scripts/sql/capi_cases.json).
+
+```sh
+export SQL_BUILD_DIR=/build
+bash ci/sql.sh dev-c-fixtures client-data
+bash ci/sql.sh dev-c-fixtures client-data string-utilities
+bash ci/sql.sh dev-c-fixtures
+```
+
+The last command selects bindings, owners and raw callbacks. An unknown
+suite fails. The development command always uses the frontend installed at
+`build_sql/turso`, which is also the dependency linked by Cargo. It reuses
+the prepared SQLite library and checks its identity. It runs the same
+dependency audit, external C comparisons and positive and negative model
+controls as `adapter-model-c-fixtures`. Use the checkpoint command for
+patch verification and for alternate fixture specifications.
+
+In one pair of warm runs, `adapter-model-c-fixtures --suite client-data`
+took 28.270 seconds and `dev-c-fixtures client-data` took 2.612 seconds.
+Cargo reported 0.33 and 0.32 seconds respectively. Both matched all
+14 observations in four cases. The development run omitted reconstruction
+of the 172-patch series. These wall times apply to this selection on the
+development host. The [manifest](dev-c-fixtures-logs.sha256) records the
+commands, model libraries, comparison reports and controls.

@@ -97,6 +97,11 @@ Use the following cadence for subsequent development batches:
   If that suite finds a failure, rerun the failing test first after correction.
   Repeat the whole suite only when the correction affects behavior beyond that
   selection; a representation-only correction does not need another broad run.
+- Use `bash ci/sql.sh dev-c-fixtures <suite>...` for external C comparisons
+  after setup. This keeps the same model controls and checks the pinned
+  oracle. The [timing comparison](../testing/turso-sql/model-development.md#fast-c-fixture-comparisons)
+  shows both paths on the same four cases. Keep
+  `adapter-model-c-fixtures` for checkpoint verification and custom specs.
 - Share the logical model between test consumers. Patch 0124 extracts its
   implementation to `testing/logical-model/mod.rs`; all 226 existing model
   tests, three new C API tests and six allocation-failure cases pass. The

@@ -41,7 +41,16 @@ cargo test --locked --manifest-path sql/Cargo.toml \
     --lib --test model -- --test-threads=1
 ```
 
-Use `adapter-model-c-fixtures` for external C comparisons with pinned SQLite.
+For external C comparisons with pinned SQLite, select one or more suites by
+name during development. Omit the names for bindings, owners and raw callbacks.
+
+```sh
+bash ci/sql.sh dev-c-fixtures client-data string-utilities
+```
+
+The command builds the model consumer and uses the installed frontend.
+It checks SQLite identity, native dependencies and model controls. Use
+`adapter-model-c-fixtures` for patch verification or custom fixture specs.
 The [model development guide](../docs/testing/turso-sql/model-development.md)
 describes test selection and the provider's limits. It does not model networking,
 durability or recovery. Run `bash ci/sql.sh adapter` at integration checkpoints

@@ -76,7 +76,17 @@ if [[ "${1:-core}" == dev ]]; then
     echo "sql: development tests PASS; $run_dir"
     exit 0
 fi
-run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
+if [[ "${1:-core}" == dev-c-fixtures ]]; then
+    # Cargo links the installed frontend. Read C fixtures from the same checkout.
+    source_dir="$root/build_sql/turso"
+    if [[ ! -f "$source_dir/core/Cargo.toml" || ! -f "$sql_build_dir/sqlite-oracle/libsqlite3.so" ]]; then
+        echo 'Prepare Turso and run bash ci/sql.sh adapter-model-capi first' >&2
+        exit 1
+    fi
+    echo 'sql: development C fixtures against the installed frontend and KV mock'
+else
+    run source python3 scripts/sql/prepare_turso.py --source "$source_dir" --verify-only
+fi
 
 case "${1:-core}" in
     cli)
@@ -217,7 +227,7 @@ case "${1:-core}" in
         run adapter-model-capi cargo test --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --no-default-features --lib --test model "${@:2}" -- --test-threads=1
         ;;
-    adapter-model-c-fixtures)
+    dev-c-fixtures|adapter-model-c-fixtures)
         run model-fixture-library cargo build --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-capi --no-default-features --example c_fixture_model
         mkdir "$run_dir/model-fixture-library"
@@ -234,7 +244,14 @@ case "${1:-core}" in
             run model-fixture-oracle python3 scripts/sql/build_sqlite_oracle.py \
                 --output "$sql_build_dir/sqlite-oracle" --build-shared
         fi
-        fixture_options=("${@:2}")
+        if [[ "$1" == dev-c-fixtures ]]; then
+            fixture_options=()
+            for suite in "${@:2}"; do
+                fixture_options+=(--suite "$suite")
+            done
+        else
+            fixture_options=("${@:2}")
+        fi
         if [[ ${#fixture_options[@]} == 0 ]]; then
             fixture_options=(--suite bindings --suite owners --suite raw-callback)
         fi
@@ -373,6 +390,6 @@ case "${1:-core}" in
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|dev-c-fixtures [suite...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"
