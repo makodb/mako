@@ -1,0 +1,293 @@
+From 78004d90d1993508db7f1efa525e2fb17e84c9b8 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 03:02:14 +0000
+Subject: [PATCH] core: reuse rowids on repeated scans of small logical right
+ inputs
+
+Use a bounded temporary table starting at the second scan when no payload is needed. Keep non-deterministic predicates in the join body and reopen the original input for unmatched rows.
+---
+ core/translate/main_loop/init.rs         |  19 +++++
+ core/translate/main_loop/mod.rs          |   2 +
+ core/translate/main_loop/open.rs         | 104 +++++++++++++++++++++++
+ docs/sql-reference/statements/select.mdx |   4 +
+ tests/integration/logical_storage.rs     |  80 +++++++++++++++++
+ 5 files changed, 209 insertions(+)
+
+diff --git a/core/translate/main_loop/init.rs b/core/translate/main_loop/init.rs
+index 53dda98b6..146fa66f4 100644
+--- a/core/translate/main_loop/init.rs
++++ b/core/translate/main_loop/init.rs
+@@ -175,6 +175,24 @@ impl InitLoop {
+                 Operation::Scan(Scan::BTreeTable { index, .. }) => match (&mode, &table.table) {
+                     (OperationMode::SELECT, Table::BTree(btree)) => {
+                         let root_page = btree.root_page;
++                        if let Some(right) = &mut t_ctx.meta_right_joins[table_index] {
++                            if t_ctx.resolver.logical_storage
++                                && table.namespace.database_id == crate::MAIN_DB_ID
++                                && index.is_none()
++                                && table.indexed.is_none()
++                                && btree.has_rowid
++                                && table.col_used_mask.is_empty()
++                                && table.row_filter.is_none()
++                            {
++                                // Reset on every invocation, including correlated subqueries.
++                                let reg = program.alloc_register();
++                                program.emit_insn(Insn::Integer {
++                                    value: 2,
++                                    dest: reg,
++                                });
++                                right.materialize_after = Some(reg);
++                            }
++                        }
+                         if let Some(cursor_id) = table_cursor_id {
+                             program.emit_insn(Insn::OpenRead {
+                                 cursor_id,
+@@ -626,6 +644,7 @@ fn right_join_metadata(
+         constraint_name: None,
+     });
+     Ok(RightJoinMetadata {
++        materialize_after: None,
+         matched_rows_cursor_id: program.alloc_cursor_id(CursorType::BTreeIndex(matched_rows_index)),
+         key_start_reg: program.alloc_registers(key_len),
+         primary_key_columns,
+diff --git a/core/translate/main_loop/mod.rs b/core/translate/main_loop/mod.rs
+index 4c5ae6dd9..85e473f07 100644
+--- a/core/translate/main_loop/mod.rs
++++ b/core/translate/main_loop/mod.rs
+@@ -74,6 +74,8 @@ pub struct LeftJoinMetadata {
+ #[derive(Debug, Clone)]
+ /// State shared by the main join loop and the unmatched-right-row pass.
+ pub struct RightJoinMetadata {
++    /// Countdown to the second scan of a logical rowid-only input.
++    pub materialize_after: Option<usize>,
+     /// Ephemeral index that stores the key of each matched right-side row.
+     pub matched_rows_cursor_id: CursorID,
+     /// First register of the current right-side row's key.
+diff --git a/core/translate/main_loop/open.rs b/core/translate/main_loop/open.rs
+index 99bcb7ab0..3459a142e 100644
+--- a/core/translate/main_loop/open.rs
++++ b/core/translate/main_loop/open.rs
+@@ -46,6 +46,104 @@ fn emit_materialized_subquery_result_columns(
+     }
+ }
+ 
++/// Keep a small, repeatedly scanned right input local when the join needs
++/// only its rowids. The first scan streams normally, including for LIMIT.
++/// The second builds a temporary table with the original signed rowids.
++/// The main loop still evaluates every ON and WHERE term for every pair.
++/// The independent unmatched pass reopens the persistent table as usual.
++fn materialize_right_rowids(
++    program: &mut ProgramBuilder,
++    table: &JoinedTable,
++    cursor_id: CursorID,
++    reg: usize,
++) {
++    use crate::vdbe::insn::InsertFlags;
++    let build = program.allocate_label();
++    let scan = program.allocate_label();
++    program.emit_insn(Insn::DecrJumpZero {
++        reg,
++        target_pc: build,
++    });
++    program.emit_insn(Insn::Goto { target_pc: scan });
++    program.preassign_label_to_next_insn(build);
++
++    let btree = table.btree().expect("rowid scan requires a table");
++    let source = program.alloc_cursor_id(CursorType::BTreeTable(btree.clone()));
++    // OpenEphemeral clears an existing cursor. Never let it clear the source.
++    program.emit_insn(Insn::Close { cursor_id });
++    program.emit_insn(Insn::OpenEphemeral {
++        cursor_id,
++        is_table: true,
++    });
++    program.emit_insn(Insn::OpenRead {
++        cursor_id: source,
++        root_page: btree.root_page,
++        db: table.namespace.database_id,
++    });
++    let remaining = program.alloc_register();
++    let rowid = program.alloc_register();
++    let record = program.alloc_register();
++    let copy = program.allocate_label();
++    let overflow = program.allocate_label();
++    let done = program.allocate_label();
++    // Bound both the temporary relation and the read-ahead on a large input.
++    const MAX_ROWIDS: i64 = 128;
++    program.emit_insn(Insn::Integer {
++        value: MAX_ROWIDS + 1,
++        dest: remaining,
++    });
++    program.emit_insn(Insn::Null {
++        dest: rowid,
++        dest_end: None,
++    });
++    program.emit_insn(Insn::MakeRecord {
++        start_reg: to_u32(rowid),
++        count: 1,
++        dest_reg: to_u32(record),
++        index_name: None,
++        affinity_str: None,
++    });
++    program.emit_insn(Insn::Rewind {
++        cursor_id: source,
++        pc_if_empty: done,
++    });
++    program.preassign_label_to_next_insn(copy);
++    program.emit_insn(Insn::DecrJumpZero {
++        reg: remaining,
++        target_pc: overflow,
++    });
++    program.emit_insn(Insn::RowId {
++        cursor_id: source,
++        dest: rowid,
++    });
++    program.emit_insn(Insn::Insert {
++        cursor: cursor_id,
++        key_reg: rowid,
++        record_reg: record,
++        flag: InsertFlags::new()
++            .require_seek()
++            .is_ephemeral_table_insert(),
++        table_name: btree.name.clone(),
++    });
++    program.emit_insn(Insn::Next {
++        cursor_id: source,
++        pc_if_next: copy,
++        fullscan: false,
++        is_index: false,
++    });
++    program.emit_insn(Insn::Goto { target_pc: done });
++    program.preassign_label_to_next_insn(overflow);
++    program.emit_insn(Insn::Close { cursor_id });
++    program.emit_insn(Insn::OpenRead {
++        cursor_id,
++        root_page: btree.root_page,
++        db: table.namespace.database_id,
++    });
++    program.preassign_label_to_next_insn(done);
++    program.emit_insn(Insn::Close { cursor_id: source });
++    program.preassign_label_to_next_insn(scan);
++}
++
+ /// Opens the main loop for each table in the join order, emitting instructions to initialize
+ /// cursors and perform index seeks as necessary.
+ pub struct OpenLoop;
+@@ -109,6 +207,12 @@ impl OpenLoop {
+             let (table_cursor_id, index_cursor_id) =
+                 table.resolve_cursors(program, mode.clone())?;
+ 
++            if let Some(reg) = t_ctx.meta_right_joins[joined_table_index]
++                .as_ref()
++                .and_then(|right| right.materialize_after)
++            {
++                materialize_right_rowids(program, table, table_cursor_id.unwrap(), reg);
++            }
+             match &table.op {
+                 Operation::HashJoin(hash_join_op) => {
+                     HashProbeSetupEmitter::new(
+diff --git a/docs/sql-reference/statements/select.mdx b/docs/sql-reference/statements/select.mdx
+index 8d0d2d47b..0f8236df7 100644
+--- a/docs/sql-reference/statements/select.mdx
++++ b/docs/sql-reference/statements/select.mdx
+@@ -224,6 +224,10 @@ With logical storage, the planner can build a temporary index for
+ equality probes of the right table. The unmatched-row pass still reads
+ the original table. `PRAGMA automatic_index=OFF` disables this optimization.
+ 
++For a repeated scan that needs only row IDs from a small right table,
++logical storage can keep those IDs in a temporary table for the main
++loop. The join still evaluates predicates for each pair of rows.
++
+ ### NATURAL JOIN
+ 
+ Automatically joins on all columns with identical names in both tables. Equivalent to JOIN ... USING with every shared column name.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 735ed6bcb..7cd300920 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9928,3 +9928,83 @@ fn logical_full_join_temporary_index() {
+         assert!(!format!("{plan:?}").contains("ephemeral_"), "{plan:?}");
+     }
+ }
++
++#[test]
++fn logical_preserved_scan() {
++    static CALLS: Mutex<Vec<Option<i64>>> = Mutex::new(Vec::new());
++    unsafe extern "C" fn tick(
++        _: usize,
++        _: i32,
++        argv: *const turso_ext::Value,
++        _: Option<turso_ext::ContextDestructor>,
++        _: Option<turso_ext::ValueDestructor>,
++    ) -> turso_ext::Value {
++        CALLS.lock().unwrap().push(unsafe { &*argv }.to_integer());
++        turso_ext::Value::from_integer(1)
++    }
++    let model = incremental_vacuum_model();
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    unsafe {
++        let api = conn._build_turso_ext();
++        let result = (api.register_scalar_function)(
++            api.ctx,
++            c"tick".as_ptr(),
++            1,
++            false,
++            0,
++            tick,
++            None,
++            None,
++        );
++        conn._free_extension_ctx(api);
++        assert_eq!(result, turso_ext::ResultCode::OK);
++    }
++    let setup = "CREATE TABLE l(x); CREATE TABLE r(y);
++        INSERT INTO l VALUES(1),(1),(2),(NULL);
++        INSERT INTO r(rowid,y) VALUES(-9,1),(0,1),(287,2)";
++    conn.execute(setup).unwrap();
++    sqlite.execute_batch(setup).unwrap();
++    let count = "SELECT count(*) FROM l RIGHT JOIN r";
++    let has_copy = |query: &str| {
++        let plan = super::common::limbo_exec_rows(&conn, &format!("EXPLAIN {query}"));
++        plan.iter()
++            .any(|row| matches!(&row[1], rusqlite::types::Value::Text(op) if op == "Insert"))
++    };
++    assert!(has_copy(count));
++    assert!(!has_copy("SELECT y FROM l RIGHT JOIN r"));
++    assert!(!has_copy("SELECT count(*) FROM l RIGHT JOIN r NOT INDEXED"));
++    let rows = super::common::limbo_exec_rows(&conn, &format!("{count} WHERE tick(r.rowid)"));
++    assert_eq!(rows, super::common::sqlite_exec_rows(&sqlite, count));
++    // SQLite evaluates the predicate for every pair, then for each right
++    // row before checking the matched set in the unmatched pass.
++    assert_eq!(
++        *CALLS.lock().unwrap(),
++        [Some(-9), Some(0), Some(287)].repeat(5)
++    );
++    for change in [
++        "UPDATE l SET x=x",
++        "WITH RECURSIVE c(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM c WHERE i<125)
++         INSERT INTO r(rowid,y) SELECT i,i FROM c",
++        "INSERT INTO r VALUES(42)",
++        "DELETE FROM l",
++        "INSERT INTO l VALUES(1),(2),(3); DELETE FROM r",
++    ] {
++        conn.execute(change).unwrap();
++        sqlite.execute_batch(change).unwrap();
++        for query in [
++            count,
++            "SELECT l.rowid,r.rowid FROM l RIGHT JOIN r",
++            "SELECT x,r.rowid FROM l FULL JOIN r ON x=1 ORDER BY 1,2",
++            "SELECT l.rowid,r.rowid FROM l FULL JOIN r ON x=0 ORDER BY 1,2",
++            "SELECT x,(SELECT count(*) FROM l AS i RIGHT JOIN r ON i.x=l.x) FROM l",
++            "SELECT changes(),total_changes(),last_insert_rowid()",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, query),
++                super::common::sqlite_exec_rows(&sqlite, query),
++                "{query}"
++            );
++        }
++    }
++}
+-- 
+2.43.0
+

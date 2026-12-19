@@ -165,3 +165,4 @@
 0164-retain-wal-autocheckpoint-on-logical-connections.patch
 0165-reload-planner-statistics-after-logical-vacuum.patch
 0166-probe-preserved-logical-joins-with-temporary-indexes.patch
+0167-reuse-rowids-for-repeated-logical-right-scans.patch
