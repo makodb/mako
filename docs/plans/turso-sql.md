@@ -364,9 +364,13 @@ on both engines. Mainline remains current at `a265ba514`.
 0168 brought both fixtures under the same query deadline on both
 engines. All 1,544 right/full join cases passed on the shared KV model.
 
-Next, reduce the cost of the large matched-row index case. Both native
-engines exceeded the deadline for its combined load and three joins.
-The model profile separates setup reads and each query's validations.
+[New record writes](../testing/turso-sql/fresh-payload.md) now avoid
+50,004 reads during setup of the large matched-row index case. The full
+case passed the unchanged 90-second deadline on both engines with
+`SQL_CORPUS_OPTIMIZE=1` compiler settings. Default debug runs still timed
+out. The 1,544 right/full join cases passed on the shared KV model.
+Both engines passed the distributed and replication suites after this
+storage change. The broad native corpus and recovery gates remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

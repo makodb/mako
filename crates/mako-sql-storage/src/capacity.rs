@@ -218,7 +218,12 @@ impl Root {
         s.put(&self.tree.metadata(), &metadata)
             .map_err(Error::Backend)
     }
-    fn resize_bytes<S: Write>(&self, s: &mut S, old: usize, new: usize) -> Result<(), S::Error> {
+    pub(crate) fn resize_bytes<S: Write>(
+        &self,
+        s: &mut S,
+        old: usize,
+        new: usize,
+    ) -> Result<(), S::Error> {
         if old == new {
             return Ok(());
         }

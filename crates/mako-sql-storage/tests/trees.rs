@@ -495,6 +495,31 @@ fn comparator_equal_replacement_moves_between_inline_and_external_key_storage() 
 }
 
 #[test]
+fn fresh_direct_payloads_skip_old_object_reads_and_preserve_accounting() {
+    for (key_len, value_len) in [(8, 0), (65, 65_536)] {
+        let (mut s, _, tree) = setup();
+        let key = vec![7; key_len];
+        let value = vec![8; value_len];
+        let mark = s.savepoint().unwrap();
+        s.clear_trace();
+        assert!(tree.put(&mut s, &key, &value, compare).unwrap());
+        assert!(!s.reads.iter().any(|k| k.len() >= 96 && k[63] != 0));
+        let first_id = s.object_id;
+        validate(&s, tree, &Image::from([(key.clone(), value.clone())]));
+        s.rollback_to(mark).unwrap();
+        s.release(mark).unwrap();
+        validate(&s, tree, &Image::new());
+        assert!(tree.put(&mut s, &key, &value, compare).unwrap());
+        assert!(s.object_id > first_id);
+        let chunked = vec![9; 65_537];
+        assert!(!tree.put(&mut s, &key, &chunked, compare).unwrap());
+        validate(&s, tree, &Image::from([(key.clone(), chunked)]));
+        assert!(!tree.put(&mut s, &key, &value, compare).unwrap());
+        validate(&s, tree, &Image::from([(key, value)]));
+    }
+}
+
+#[test]
 fn value_only_updates_do_not_write_nodes_or_read_sibling_values() {
     let (mut s, _, tree) = setup();
     for n in 0..300 {

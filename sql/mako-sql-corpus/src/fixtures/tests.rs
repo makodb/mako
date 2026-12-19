@@ -545,12 +545,14 @@ async fn legacy_view_fixture(backend: &Mako) {
         "../../build_sql/turso/sqlite/conformance/database/testing_legacy_unquoted_view_columns.db",
     );
     let path = backend.directory.join("legacy-view.sqlite");
-    std::fs::copy(&input, &path).unwrap();
-    let original = Fingerprint::read(&path).unwrap();
+    // The upstream fixture may already have a WAL, even an empty one.
+    // Preserve the complete input in both snapshots and check it again below.
+    let original = Fingerprint::read(&input).unwrap();
+    copy_input(&input, &path, &original).unwrap();
     // SQLite can create an empty WAL even for a read-only inspection. Keep
     // that inspection separate from the immutable source passed to Mako.
     let inspection = backend.directory.join("legacy-view-inspection.sqlite");
-    std::fs::copy(&path, &inspection).unwrap();
+    copy_input(&path, &inspection, &original).unwrap();
     let source =
         Sqlite::open_with_flags(&inspection, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     assert!(source.prepare("SELECT * FROM t").is_err());

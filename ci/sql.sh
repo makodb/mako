@@ -308,6 +308,19 @@ case "${1:-core}" in
             "${paths[@]}" --backend model --jobs 1 --snapshot-mode no --snapshot-filter __never__
         ;;
     mako-corpus)
+        # Large native suites spend most of their time in the KV request
+        # path. Opt in for longer runs without changing the edit/test build.
+        corpus_config=()
+        case "${SQL_CORPUS_OPTIMIZE:-0}" in
+            0) ;;
+            1)
+                for package in sto-core mako-runtime mako-kv mako-sql mako-sql-storage; do
+                    corpus_config+=(--config "profile.dev.package.$package.opt-level=1")
+                done
+                ;;
+            *) echo 'SQL_CORPUS_OPTIMIZE must be 0 or 1' >&2; exit 2 ;;
+        esac
+        printf '%s\n' "${SQL_CORPUS_OPTIMIZE:-0}" >"$run_dir/corpus-optimize.txt"
         export MAKO_SQL_CORPUS_ROOT="${MAKO_SQL_CORPUS_ROOT:-$sql_build_dir/mako-corpus}"
         # Native Turso generates seed data only. SQL runs through mako_sqltest
         # over Mako, using private writers or immutable shared fixture readers.
@@ -331,6 +344,7 @@ case "${1:-core}" in
         run corpus-runner-clippy cargo clippy --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-corpus "${production_features[@]}" --all-targets --no-deps -- -D warnings
         run corpus-runner-build cargo build --locked --manifest-path sql/Cargo.toml \
+            "${corpus_config[@]}" \
             -p mako-sql-corpus "${production_features[@]}" --bin mako_sqltest
         run corpus-production-dependencies cargo tree --locked --manifest-path sql/Cargo.toml \
             -p mako-sql-cli "${production_features[@]}" -e normal -f '{p} [{f}]'

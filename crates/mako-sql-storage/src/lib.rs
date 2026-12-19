@@ -111,6 +111,8 @@ pub trait Write: Read {
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> std::result::Result<(), Self::Error>;
     fn delete(&mut self, key: &[u8]) -> std::result::Result<(), Self::Error>;
+    /// Return a fresh, nonzero object ID. New payloads rely on the absence
+    /// of any previous object with this ID in the tree generation.
     /// Never reuse an ID after rollback, including rollback of an outer mark.
     fn allocate_id(&mut self) -> std::result::Result<Id, Self::Error>;
     fn savepoint(&mut self) -> std::result::Result<Self::Mark, Self::Error>;

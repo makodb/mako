@@ -114,6 +114,22 @@ impl Root {
         Ok(())
     }
 
+    /// Only for the first write of this kind under a newly allocated ID.
+    /// Neither a direct object nor a chunk descriptor can exist yet.
+    pub(crate) fn insert_payload<S: Write>(
+        &self,
+        s: &mut S,
+        kind: u8,
+        id: Id,
+        value: &[u8],
+    ) -> Result<(), S::Error> {
+        if value.len() > CHUNK_BYTES {
+            return self.put_payload(s, kind, id, value);
+        }
+        self.resize_bytes(s, 0, value.len())?;
+        s.put(&self.object(kind, id), value).map_err(Error::Backend)
+    }
+
     pub(crate) fn put_payload<S: Write>(
         &self,
         s: &mut S,

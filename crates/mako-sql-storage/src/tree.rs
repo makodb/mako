@@ -135,8 +135,10 @@ impl Tree {
                 return Ok(false);
             }
             let entry = Entry::new(fresh(s)?, key);
-            root.write_key(s, entry.id, key)?;
-            root.put_payload(s, 2, entry.id, value)?;
+            if entry.inline.is_none() {
+                root.insert_payload(s, 1, entry.id, key)?;
+            }
+            root.insert_payload(s, 2, entry.id, value)?;
             let mut node = root.node(s, ROOT)?;
             if node.entries.len() == MAX_ENTRIES {
                 let child = fresh(s)?;

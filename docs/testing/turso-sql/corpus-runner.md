@@ -63,6 +63,11 @@ bash ci/sql.sh mako-corpus \
   sqlite-sqltests/composite-index-sort-elim.sqltest
 ```
 
+For long runs, set `SQL_CORPUS_OPTIMIZE=1` to build the native runner
+with selected Mako packages at optimization level 1. See the
+[measurements and compiler settings](fresh-payload.md). The runner
+keeps the same deadlines and debug assertions. The default is 0.
+
 Omitting paths selects all three upstream corpus directories and the owned
 regressions in `sql/mako-sql-corpus/sqltests`. That full run is
 not qualified yet. The CI mode also runs the adapter's native test, strict
