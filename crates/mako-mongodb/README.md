@@ -56,6 +56,11 @@ with `sortBy` to read the previous row's value in each partition. Positive
 offsets look ahead. Missing values and offsets outside the partition use
 the default, while an explicit null stays null.
 
+For an exponential moving average, specify `sortBy` and use
+`$expMovingAvg: {input: "$v", N: 3}` or supply `alpha` between zero and
+one instead of `N`. Each partition starts with its first numeric value.
+Missing and nonnumeric values leave the average unchanged.
+
 For document windows use `$sum`, `$count`, `$avg`, `$min`,
 `$max`, `$first`, `$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. Omit
 `window` for a whole partition. With a sort key, use

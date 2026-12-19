@@ -36,15 +36,17 @@ for (const stable of [false, true]) {
         next: { $first: '$k', window: { documents: [1, 1] } },
         previous: { $shift: { output: '$k', by: -1, default: 'first' } },
         lead: { $shift: { output: '$k', by: 1, default: 'last' } },
+        average: { $expMovingAvg: { input: '$_id', N: 3 } },
+        weighted: { $expMovingAvg: { input: '$_id', alpha: 0.25 } },
       } } },
       { $project: { _id: 1, rank: 1, dense: 1, pos: 1, seen: 1, amount: 1, total: 1, running: 1,
-                    next: 1, previous: 1, lead: 1 } },
+                    next: 1, previous: 1, lead: 1, average: 1, weighted: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(ranked, [
       { _id: 2, rank: 1, dense: 1, pos: 1, seen: 'b', amount: 3, total: 6, running: 3,
-        next: 'a', previous: 'first', lead: 'a' },
+        next: 'a', previous: 'first', lead: 'a', average: 2, weighted: 2 },
       { _id: 1, rank: 2, dense: 2, pos: 2, seen: 'a', amount: 3, total: 6, running: 6,
-        next: null, previous: 'b', lead: 'last' },
+        next: null, previous: 'b', lead: 'last', average: 1.5, weighted: 1.75 },
     ]);
     const fill = collection.aggregate([
       { $fill: { sortBy: { _id: 1 }, output: { wide: { method: 'locf' }, filled: { value: '$k' } } } },

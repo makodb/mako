@@ -14,7 +14,8 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          documents_source_cases, facet_stage_cases, filemd5_cases, fill_cases, graph_lookup,
                          gridfs_cases, index_merge_explain, kill_all_sessions, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
-                         mako_server, merge_cases, metadata_cases, out_cases, process, redact_cases, sample_cases,
+                         mako_server, merge_cases, metadata_cases, moving_average_cases, out_cases,
+                         process, redact_cases, sample_cases,
                          server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases)
 from session_interrupt_cases import session_interrupt_operations, session_interrupt_cursors
 from session_kill_cases import session_kill_commands, session_kill_cursors
@@ -36,7 +37,7 @@ SUITES = {suite.__name__: suite for suite in (
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
-    merge_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
+    merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
     kill_all_sessions, session_interrupt_operations, session_interrupt_cursors,
     session_kill_commands, session_kill_cursors, session_listing_cases, shift_cases, window_cases,
 )}

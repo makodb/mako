@@ -178,7 +178,7 @@ impl Decimal {
         }
     }
 
-    fn subtract(self, mut right: Self) -> Self {
+    pub(super) fn subtract(self, mut right: Self) -> Self {
         // Negating a NaN would change the propagated operand's sign.
         match (&self, &right) {
             (Self::Nan { .. }, _) => return self,
@@ -192,7 +192,7 @@ impl Decimal {
         Self::calculate(self, right, Arithmetic::Add)
     }
 
-    fn divide(self, right: Self) -> Self {
+    pub(super) fn divide(self, right: Self) -> Self {
         use Decimal::*;
         match (self, right) {
             (value @ Nan { .. }, _) | (_, value @ Nan { .. }) => value,

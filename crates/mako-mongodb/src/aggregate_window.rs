@@ -15,6 +15,9 @@ use std::{cmp::Ordering, collections::VecDeque};
 #[path = "aggregate_window_shift.rs"]
 mod shift;
 
+#[path = "aggregate_window_average.rs"]
+mod average;
+
 pub(super) struct Column {
     path: Vec<FieldName>,
     input: Function,
@@ -87,6 +90,7 @@ impl Ranks {
 }
 
 enum Function {
+    MovingAverage(Box<average::Average>),
     Shift(Box<shift::Shift>),
     Accumulator(Box<super::grouping::frame::Frame>),
     Rank(Rank),
@@ -120,6 +124,7 @@ impl Column {
 
     fn expression(&mut self) -> Option<&mut Expression> {
         match &mut self.input {
+            Function::MovingAverage(average) => Some(&mut average.input),
             Function::Shift(shift) => Some(&mut shift.output),
             Function::Accumulator(frame) => Some(frame.expression()),
             Function::Rank(_) => None,
@@ -151,6 +156,9 @@ impl Column {
                 Error::new(9, "FailedToParse", message)
             })?;
         let input = match key.as_str() {
+            Some("$expMovingAvg") => Function::MovingAverage(Box::new(average::Average::parse(
+                spec, operand, sort, context,
+            )?)),
             Some("$shift") => {
                 Function::Shift(Box::new(shift::Shift::parse(spec, operand, sort, context)?))
             }
@@ -204,8 +212,8 @@ impl Column {
             )?)),
             Some(
                 "$bottom" | "$bottomN" | "$covariancePop" | "$covarianceSamp" | "$derivative"
-                | "$expMovingAvg" | "$firstN" | "$integral" | "$lastN" | "$maxN" | "$median"
-                | "$minN" | "$percentile" | "$top" | "$topN" | "$addToSet",
+                | "$firstN" | "$integral" | "$lastN" | "$maxN" | "$median" | "$minN"
+                | "$percentile" | "$top" | "$topN" | "$addToSet",
             ) => {
                 return Err(Error::unsupported(format!(
                     "window function {key} is not implemented"
@@ -471,6 +479,9 @@ impl Window {
             waiting.waits = 0;
         }
         for column in &mut self.columns {
+            if let Function::MovingAverage(average) = &mut column.input {
+                average.state.reset();
+            }
             if let Function::Accumulator(frame) = &mut column.input {
                 frame.finish(self.pending.len(), |index, result, extra| {
                     let waiting = &mut self.pending[index];
@@ -575,6 +586,10 @@ impl Window {
         let mut input_bytes = 0usize;
         for column in &mut self.columns {
             let value = match &mut column.input {
+                Function::MovingAverage(average) => {
+                    output = lookup::write(&output, &column.path, average.push(&row)?);
+                    continue;
+                }
                 Function::Shift(shift) => {
                     let result = shift.apply(
                         &row,

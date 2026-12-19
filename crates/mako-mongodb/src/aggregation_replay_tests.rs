@@ -12,6 +12,7 @@ const BUCKET_AUTO: &str = include_str!("../tests/fixtures/bucket_auto.hex");
 const FILL: &str = include_str!("../tests/fixtures/fill.hex");
 const WINDOW: &str = include_str!("../tests/fixtures/window.hex");
 const SHIFT: &str = include_str!("../tests/fixtures/shift.hex");
+const MOVING_AVERAGE: &str = include_str!("../tests/fixtures/moving_average.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn replay(store: Arc<Store>, fixture: &str, count: usize) {
@@ -126,6 +127,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn moving_average_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), MOVING_AVERAGE, 233));
+}
+
+#[test]
+fn moving_average_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), MOVING_AVERAGE, 233);
     });
 }
 

@@ -641,6 +641,25 @@ all 2,596 cases replayed in memory. Native storage replay, 2,576 live
 comparisons, ordinary and strict Node.js and PyMongo checks, durable
 reopen, 493 native tests and strict Clippy passed.
 
+## Exponential moving averages
+
+`$expMovingAvg` accepts a period (`N`) or a coefficient (`alpha`) and
+retains one Decimal128 average per output. The result starts at the first
+numeric input and skips other values. The output type changes from double
+to decimal once a decimal input is observed, then resets at the next
+partition. Both this function and `$shift` accept an explicitly empty
+`sortBy` and reject a missing sort.
+
+The initial 218 cases passed. Additional probes exposed seven differences
+in the numeric checks and handling of an empty sort. The expanded 233 cases
+matched on both backends. Two MongoDB 8.0.38 captures matched
+(`moving_average.hex`, SHA-256
+`05ab391c31f9297b1628774155ae93c4d22edbf9ebdacbfa93395219f48c01e4`).
+All 14 captures matched the fixtures and replayed 2,829 cases in memory.
+Validation passed 2,809 live comparisons, ordinary and strict driver checks,
+durable reopen, 495 native tests and strict Clippy. The remaining window
+gaps are tracked under `$setWindowFields` in the inventory.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

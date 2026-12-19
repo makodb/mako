@@ -68,7 +68,7 @@ impl Shift {
                 format!("Window function found an unknown argument: {field}")
             }));
         }
-        if sort.is_none_or(Document::is_empty) {
+        if sort.is_none() {
             return Err(invalid("'$shift' requires a sortBy"));
         }
         Ok(Self {

@@ -18,6 +18,10 @@ pub(crate) use sum::Sum;
 mod stddev;
 pub(crate) use stddev::StdDev;
 
+#[path = "arithmetic_moving_average.rs"]
+mod moving_average;
+pub(crate) use moving_average::MovingAverage;
+
 #[path = "arithmetic_expression.rs"]
 mod expression;
 pub(crate) use expression::Total;
