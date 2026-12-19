@@ -58,6 +58,7 @@ mod index_modify;
 mod index_scan;
 mod index_spec;
 mod insert;
+mod javascript;
 mod key;
 mod legacy_value;
 #[path = "expression_hash_md5.rs"]

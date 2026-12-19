@@ -24,6 +24,7 @@ num-bigint = "0.4"
 pcre2 = { version = "=0.2.11", path = "../../third-party/pcre2-0.2.11" }
 rand = "=0.9.5"
 ring = "0.17.14"
+rquickjs = "=0.15.0"
 rust-stemmers = "=1.2.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 s2rst = "=0.5.2"

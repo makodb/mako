@@ -54,6 +54,7 @@ impl Context<'_> {
             Expression::Computed(_) => 23,
             Expression::Schema(_) => 44,
             Expression::Text(_) => 25,
+            Expression::Where(_) => 26,
             Expression::Always(false) => 24,
             Expression::Always(true) => 25,
             Expression::Field(_, _) => unreachable!(),

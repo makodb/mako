@@ -810,6 +810,7 @@ fn branch_shape(value: &Expression) -> Shape {
         Expression::Computed(_) => Shape(true, bson::FieldName::default(), 23, Vec::new()),
         Expression::Schema(_) => Shape(true, bson::FieldName::default(), 44, Vec::new()),
         Expression::Text(_) => Shape(true, bson::FieldName::default(), 25, Vec::new()),
+        Expression::Where(_) => Shape(true, bson::FieldName::default(), 26, Vec::new()),
         Expression::Always(value) => Shape(
             true,
             bson::FieldName::default(),

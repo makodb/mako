@@ -6148,8 +6148,29 @@
       ]
     },
     "$where": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/where/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/where/",
+      "evidence": [
+        "crates/mako-mongodb/src/javascript.rs",
+        "crates/mako-mongodb/src/javascript/convert.rs",
+        "crates/mako-mongodb/src/javascript/tests.rs",
+        "crates/mako-mongodb/src/javascript/runtime.js",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/query.rs",
+        "crates/mako-mongodb/src/query_paths.rs",
+        "crates/mako-mongodb/src/query_explain.rs",
+        "crates/mako-mongodb/src/bulk_write.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/javascript.hex",
+        "tests/mongodb/javascript_cases.py",
+        "tests/mongodb/javascript_driver.mjs",
+        "tests/mongodb/scripting_settings_cases.py"
+      ],
+      "gaps": [
+        "Full query and planner ordering, indexed and mixed execution, aliases, system.js, cursor scope and legacy code encodings.",
+        "QuickJS differs from MongoDB's interpreter. Remaining helper functions, BSON types, diagnostics and resource limits require additional differential and isolation testing."
+      ]
     }
   },
   "projection_operators": {
@@ -7231,8 +7252,28 @@
       ]
     },
     "$function": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/function/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/function/",
+      "evidence": [
+        "crates/mako-mongodb/src/javascript.rs",
+        "crates/mako-mongodb/src/javascript/convert.rs",
+        "crates/mako-mongodb/src/javascript/tests.rs",
+        "crates/mako-mongodb/src/javascript/runtime.js",
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/expression_function.rs",
+        "crates/mako-mongodb/src/expression.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/javascript.hex",
+        "tests/mongodb/javascript_cases.py",
+        "tests/mongodb/javascript_driver.mjs",
+        "tests/mongodb/scripting_settings_cases.py"
+      ],
+      "gaps": [
+        "Optimizer, validation, view, cursor scope and expression combinations, args projection and exact BSON object mutation semantics.",
+        "QuickJS differs from MongoDB's interpreter. Remaining helper functions, BSON types, diagnostics and resource limits require additional differential and isolation testing."
+      ]
     },
     "$getField": {
       "status": "partial",

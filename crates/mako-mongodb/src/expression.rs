@@ -49,6 +49,8 @@ mod date_trunc;
 mod fields;
 #[path = "expression_hashed_index.rs"]
 mod hashed_index;
+#[path = "expression_function.rs"]
+mod javascript;
 pub(crate) use hashed_index::key as hashed_index_key;
 #[path = "expression_initializer.rs"]
 mod initializer;
@@ -128,6 +130,7 @@ pub(crate) enum Expression {
     Iteration(Box<iteration::Function>),
     Zip(Box<zip::Function>),
     SortArray(Box<sort_array::Function>),
+    Javascript(Box<javascript::Function>),
     Array {
         values: Vec<Expression>,
         classic: bool,
@@ -245,6 +248,7 @@ impl Expression {
             | Self::Bitwise(_)
             | Self::Iteration(_)
             | Self::Zip(_)
+            | Self::Javascript(_)
             | Self::Cast(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
@@ -380,6 +384,10 @@ impl Expression {
             Self::Iteration(function) => Self::Iteration(Box::new(function.optimize(classic)?)),
             Self::Zip(function) => Self::Zip(Box::new(function.optimize(classic)?)),
             Self::SortArray(function) => Self::SortArray(Box::new(function.optimize(classic)?)),
+            Self::Javascript(mut function) => {
+                function.args = function.args.optimize_tracking(classic)?;
+                Self::Javascript(function)
+            }
             Self::Accumulator(function) => Self::Accumulator(function.optimize(classic)?),
             Self::Math(function) => Self::Math(function.optimize(classic)?),
             Self::Bitwise(function) => Self::Bitwise(function.optimize(classic)?),
@@ -467,6 +475,7 @@ impl Expression {
             | Self::Iteration(_)
             | Self::Zip(_)
             | Self::SortArray(_)
+            | Self::Javascript(_)
             | Self::MissingSearchMetadata(_)
             | Self::UnavailableBuiltin(_)
             | Self::EmptyGroupRoot => false,
@@ -562,6 +571,9 @@ impl Expression {
                     }
                     match operator {
                         "$let" => Ok(Self::Let(Box::new(local::Function::parse(value, context)?))),
+                        "$function" => Ok(Self::Javascript(Box::new(javascript::Function::parse(
+                            value, context,
+                        )?))),
                         "$zip" => Ok(Self::Zip(Box::new(zip::Function::parse(value, context)?))),
                         "$sortArray" => Ok(Self::SortArray(Box::new(sort_array::Function::parse(
                             value, context,
@@ -745,6 +757,7 @@ impl Expression {
             Self::Iteration(function) => function.evaluate(root)?,
             Self::Zip(function) => function.evaluate(root)?,
             Self::SortArray(function) => function.evaluate(root)?,
+            Self::Javascript(function) => Some(function.evaluate(root)?),
             Self::Variable(id, path) => {
                 let value = root.variable(*id)?;
                 context::local_variable_path(value.as_ref(), path)

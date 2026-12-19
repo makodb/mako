@@ -234,6 +234,7 @@ enum Expression {
     Nor(Vec<Expression>),
     Field(Arc<[bson::FieldName]>, Condition),
     Computed(Computation),
+    Where(Arc<str>),
     Text(Arc<crate::text_search::Request>),
     Schema(Arc<crate::collection_validator::schema::Schema>),
     Always(bool),
@@ -415,6 +416,7 @@ impl Query {
         fn visit(expression: &Expression) -> bool {
             match expression {
                 Expression::Computed(value) => value.parsed_classic_group(),
+                Expression::Where(_) => true,
                 Expression::And(children)
                 | Expression::Or(children)
                 | Expression::Nor(children) => children.iter().any(visit),
@@ -609,11 +611,13 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                 Some("$text") => {
                     expressions.push(Expression::Text(Arc::new(crate::text_search::Request::parse(value)?)));
                 }
-                Some("$where") => {
-                    return Err(Error::unsupported(format!(
-                        "query operator {name} is not implemented"
-                    )))
+                Some("$where") if matches!(mode,ParseMode::Nested) => {
+                    return Err(Error::bad_value("$where can only be applied to the top-level document"));
                 }
+                Some("$where") if matches!(mode,ParseMode::Query(context) if !context.allows_where()) => {
+                    return Err(Error::bad_value("$where is not allowed in this context"));
+                }
+                Some("$where") => expressions.push(Expression::Where(crate::javascript::predicate(value)?.into())),
                 _ => {
                     return Err(Error::from_bytes(2, "BadValue", [b"unknown top level operator: ".as_slice(), name.as_bytes(), b". If you have a field name that starts with a '$' symbol, consider using $getField or $setField."].concat()))
                 }
@@ -697,6 +701,7 @@ fn parse_operators(
             ));
         }
         let condition = match operator.as_str() {
+            Some("$where") => return Err(Error::bad_value("$where cannot be applied to a field")),
             Some("$eq") => Condition::Compare(Comparison::Eq, value.clone()),
             Some("$lt") => Condition::Compare(Comparison::Lt, value.clone()),
             Some("$lte") => Condition::Compare(Comparison::Lte, value.clone()),
@@ -808,6 +813,7 @@ fn parse_operators(
                                 | Some("$or")
                                 | Some("$nor")
                                 | Some("$jsonSchema")
+                                | Some("$where")
                                 | Some("$text")
                         )
                     })
@@ -874,7 +880,7 @@ fn parse_operators(
 impl Expression {
     fn has_computation(&self) -> bool {
         match self {
-            Self::Computed(_) => true,
+            Self::Computed(_) | Self::Where(_) => true,
             Self::And(children) | Self::Or(children) | Self::Nor(children) => {
                 children.iter().any(Self::has_computation)
             }
@@ -951,7 +957,11 @@ impl Expression {
                 }
                 *name = Some(&path[0]);
             }
-            Self::Computed(_) | Self::Schema(_) | Self::Text(_) | Self::Always(_) => (),
+            Self::Computed(_)
+            | Self::Schema(_)
+            | Self::Text(_)
+            | Self::Where(_)
+            | Self::Always(_) => (),
         }
         Ok(())
     }
@@ -979,7 +989,9 @@ impl Expression {
                 condition.matches_relative(ValueView::Bson(value), &path[1..])
             }
             Self::Always(value) => Ok(*value),
-            Self::Computed(_) | Self::Text(_) => unreachable!("array filters reject expressions"),
+            Self::Computed(_) | Self::Text(_) | Self::Where(_) => {
+                unreachable!("array filters reject expressions")
+            }
             Self::Schema(schema) => Ok(schema.failures(value)?.is_empty()),
         }
     }
@@ -1057,6 +1069,9 @@ impl Expression {
                 (Self::Computed(_), Self::Computed(_)) => Ordering::Equal,
                 (Self::Computed(_), _) => Ordering::Greater,
                 (_, Self::Computed(_)) => Ordering::Less,
+                (Self::Where(_), Self::Where(_)) => Ordering::Equal,
+                (Self::Where(_), _) => Ordering::Greater,
+                (_, Self::Where(_)) => Ordering::Less,
                 (Self::Field(left_path, left), Self::Field(right_path, right)) => left
                     .position_order()
                     .cmp(&right.position_order())
@@ -1111,6 +1126,16 @@ impl Expression {
         crate::session_cache::check_interrupt()?;
         match self {
             Self::Always(value) => Ok(*value),
+            Self::Where(body) => match document {
+                DocumentView::Bson(doc) => crate::javascript::matches(body, doc),
+                _ => {
+                    let doc = document.to_value()?.materialize(crate::MAX_BSON_BYTES)?;
+                    match doc.as_document() {
+                        Some(doc) => crate::javascript::matches(body, doc),
+                        None => Ok(false),
+                    }
+                }
+            },
             Self::Text(request) => match document {
                 DocumentView::Bson(doc) => Ok(request.score(doc)?.is_some()),
                 _ => {

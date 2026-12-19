@@ -47,10 +47,10 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic searches and native $text queries have differential coverage. Server-side JavaScript, remaining options, plans and mutation audits are pending. |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. Aggregation command variables, ordinary query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 22 group accumulators have partial coverage. Command variables, JavaScript functions, query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -1922,6 +1922,46 @@ catalog changes, replication and transaction replay remain open. Avoid
 testing secondary application of `collMod` against a missing namespace on
 the shared reference. An isolated MongoDB 8.0.38 process closed its
 connection during that probe.
+
+## JavaScript expressions and predicates
+
+The [8.0 scripting interface](https://www.mongodb.com/docs/v8.0/core/server-side-javascript/)
+is deprecated upstream. The adapter accepts string and BSON Code bodies
+for [$function](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/function/)
+and [$where](https://www.mongodb.com/docs/v8.0/reference/operator/query/where/).
+Predicates compile during query parsing and get the input document as
+`this` and `obj`. Expressions compile on demand. The command scope owns a
+lazy QuickJS context and each update, deletion or bulk-write statement
+gets its own scope. The runtime uses the [rquickjs interrupt hook and
+resource limits](https://docs.rs/rquickjs/latest/rquickjs/struct.Runtime.html).
+It has no Mako, host IO or native module bindings. It shares the server
+process and should be used only with trusted clients.
+
+The tests compare BSON numbers, dates, object identifiers, timestamps,
+binary data, regular expressions, script arguments, arrays and object
+mutation. Plain numeric results are doubles. An untouched BSON document
+can retain the original encodings. Reading a mutable child or changing the
+document forces a traversal that preserves existing int32 fields when the
+new value fits. The command tests cover type and scope errors, cursor
+batches, find, count, distinct, validators, projections, updates, deletes
+and bulk writes. Resource tests cover oversized results, cyclic objects,
+stack and heap limits and interrupts in predicates, ordinary functions
+and getters. An unbounded aggregation function on the disposable reference
+exceeded the driver's socket timeout despite a short `maxTimeMS`. Shared
+driver tests use finite work. In-memory tests exercise unbounded loops.
+
+Remaining gaps include script helpers and stored code in `system.js`,
+rare BSON encodings, long-running concurrent workloads, JS engine differences,
+cursor scope continuity, and precise parser and stack diagnostics. Use
+`--noscripting` to reject server-side code in the standalone server.
+The authenticated suite checks the startup flag, rejection timing and
+re-enabling scripting over a durable restart.
+
+The 210 captured cases passed on both stores. The fixed source checkpoint
+passed 665 native tests and strict Clippy, 12 scripting comparisons, 15
+authentication settings checks, 31 TLS comparisons, 463 authorization
+checks, 26,469 additional comparisons across 47 suites and the PyMongo
+and Node smoke tests with restart.
 
 ## References
 

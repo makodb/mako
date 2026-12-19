@@ -112,7 +112,7 @@ fn build_info() -> Document {
         "gitVersion":env!("MAKO_MONGODB_BUILD_REVISION"),
         "modules":[],
         "allocator":"system",
-        "javascriptEngine":"none",
+        "javascriptEngine":"QuickJS",
         "sysInfo":env!("MAKO_MONGODB_BUILD_TARGET"),
         "versionArray":[8,0,0,0],
         "openssl":{},

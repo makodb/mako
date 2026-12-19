@@ -355,6 +355,7 @@ pub(super) fn expression_order(value: &Expression) -> Shape {
         Expression::Computed(_) => 23,
         Expression::Schema(_) => 44,
         Expression::Text(_) => 25,
+        Expression::Where(_) => 26,
         Expression::Always(value) => {
             if *value {
                 25

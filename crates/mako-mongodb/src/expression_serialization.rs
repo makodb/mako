@@ -102,6 +102,14 @@ impl Expression {
             Self::Compare(operator, values, _) => nary(operator.name(), values.as_slice())?,
             Self::Inspect(operator, value) => unary(operator.name(), value)?,
             Self::Random => object([("$rand", Value::object(Vec::new()))]),
+            Self::Javascript(function) => object([(
+                "$function",
+                object([
+                    ("body", string(function.body.clone())?),
+                    ("args", function.args.serialize_for_plan()?),
+                    ("lang", string("js")?),
+                ]),
+            )]),
             Self::RandVal => object([("$meta", string("randVal")?)]),
             Self::GeoDistance => object([("$meta", string("geoNearDistance")?)]),
             Self::TextScore => object([("$meta", string("textScore")?)]),

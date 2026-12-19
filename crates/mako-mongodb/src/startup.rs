@@ -10,6 +10,7 @@ pub struct Startup {
     pub max_connections: Option<NonZeroUsize>,
     pub(crate) sessions: session_options::Options,
     pub(crate) allow_disk: bool,
+    pub(crate) scripting: bool,
     pub(crate) authentication: crate::authorization::Settings,
     pub(crate) tls: crate::tls::Listener,
     pub(crate) response: Document,
@@ -24,6 +25,7 @@ impl Startup {
         let mut max_connections = None;
         let mut sessions = session_options::Options::default();
         let mut allow_disk = true;
+        let mut scripting = true;
         let mut authorization = None;
         let mut authentication = crate::authorization::Settings::default();
         let mut tls = crate::tls::Options::default();
@@ -32,6 +34,7 @@ impl Startup {
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 flag if tls.argument(flag, &mut args)? => (),
+                "--noscripting" => scripting = false,
                 "--auth" | "--noauth" => {
                     let enabled = argument == "--auth";
                     if authorization
@@ -106,11 +109,18 @@ impl Startup {
         if !net.is_empty() {
             parsed.insert("net", net);
         }
+        let mut security = Document::new();
         if let Some(enabled) = authorization {
-            parsed.insert(
-                "security",
-                doc! {"authorization":if enabled{"enabled"}else{"disabled"}},
+            security.insert(
+                "authorization",
+                if enabled { "enabled" } else { "disabled" },
             );
+        }
+        if !scripting {
+            security.insert("javascriptEnabled", false);
+        }
+        if !security.is_empty() {
+            parsed.insert("security", security);
         }
         if !parameters.is_empty() {
             let mut settings = Document::new();
@@ -127,6 +137,7 @@ impl Startup {
             max_connections,
             sessions,
             allow_disk,
+            scripting,
             tls,
             authentication,
             response: doc! {"argv":argv,"parsed":parsed,"ok":1.0},

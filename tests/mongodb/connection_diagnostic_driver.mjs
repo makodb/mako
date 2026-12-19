@@ -18,7 +18,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             if (index===0) {
                 assert.match(info.version,/^8\.0\.0-mako-/);
                 assert.deepEqual(info.storageEngines,['sto-rocksdb']);
-                assert.equal(info.javascriptEngine,'none');
+                assert.equal(info.javascriptEngine,'QuickJS');
                 assert.match(info.buildEnvironment.rustc,/^rustc /);
             } else {
                 assert.equal(info.version,'8.0.38');

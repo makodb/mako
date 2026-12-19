@@ -17,7 +17,7 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
   native          Run formatting, native tests, Clippy, and the server build.
   smoke           Build and run small PyMongo/Node and durable-reopen checks.
                   Requires drivers already provisioned by the full suite.
-  security        Compare access controls, authentication settings and TLS.
+  security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.
   full            Also run the live differential and driver suites (default).
 
@@ -103,6 +103,7 @@ fi
 security_tests() {
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/authorization_cases.py
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/authentication_settings_cases.py
+  "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/scripting_settings_cases.py
   "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/tls_cases.py
 }
 

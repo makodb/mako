@@ -66,6 +66,7 @@ const ROLE_COMMANDS: &str = include_str!("../tests/fixtures/role_commands.hex");
 const USER_COMMANDS: &str = include_str!("../tests/fixtures/user_commands.hex");
 const AUTHENTICATION: &str = include_str!("../tests/fixtures/authentication.hex");
 const APPLY_OPS: &str = include_str!("../tests/fixtures/apply_ops.hex");
+const JAVASCRIPT: &str = include_str!("../tests/fixtures/javascript.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -526,6 +527,19 @@ fn apply_ops_uuid_and_unique_index_survive_reopen() {
                 assert_eq!(execute(doc! {"count":"c"}).get_i32("n"), Ok(0));
             }
         }
+    });
+}
+
+#[test]
+fn javascript_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), JAVASCRIPT, 210));
+}
+
+#[test]
+fn javascript_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), JAVASCRIPT, 210);
     });
 }
 

@@ -61,6 +61,7 @@ pub(crate) struct Parameters {
     pub authentication: std::sync::Arc<crate::authorization::Settings>,
     pub tls: crate::tls::Listener,
     pub sessions: Options,
+    pub scripting: bool,
     pub startup: Option<Document>,
     allow_disk: AtomicBool,
 }
@@ -76,6 +77,7 @@ impl Parameters {
         Self {
             tls: crate::tls::Listener::default(),
             authentication: Default::default(),
+            scripting: true,
             sessions,
             startup,
             allow_disk: AtomicBool::new(allow_disk),

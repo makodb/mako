@@ -73,6 +73,7 @@ from role_commands_cases import role_commands_cases
 from user_commands_cases import user_commands_cases
 from authentication_cases import authentication_cases
 from apply_ops_cases import apply_ops_cases
+from javascript_cases import javascript_cases
 from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
@@ -111,6 +112,10 @@ def node_driver(addresses, filename):
 
 def node_discovery(addresses, client):
     return node_driver(addresses, "connection_diagnostic_driver.mjs")
+
+
+def node_javascript(addresses, client):
+    return node_driver(addresses, "javascript_driver.mjs")
 
 
 def node_geo(addresses, client):
@@ -180,6 +185,7 @@ SUITES = {suite.__name__: suite for suite in (
     user_commands_cases,
     authentication_cases,
     apply_ops_cases,
+    javascript_cases,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,
@@ -193,6 +199,7 @@ SUITES = {suite.__name__: suite for suite in (
     find_modify_commands, find_modify_phases,
     facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery, node_geo, node_text, node_reindex, node_maintenance, node_write_reply,
+    node_javascript,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
     kill_all_sessions, session_interrupt_operations, session_interrupt_cursors,

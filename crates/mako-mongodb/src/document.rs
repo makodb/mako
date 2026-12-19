@@ -585,6 +585,7 @@ impl Engine {
         );
         parameters.tls = startup.tls;
         parameters.authentication = Arc::new(startup.authentication);
+        parameters.scripting = startup.scripting;
         Self::configured(store, parameters)
     }
 
@@ -829,6 +830,7 @@ impl Context {
         connection_id: i64,
     ) -> Document {
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
+        let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
         let name = match command::command_name(command) {
             Ok(name) => name,
             Err(error) => return error.response(),
@@ -1758,6 +1760,7 @@ impl Context {
             .expression_context()
             .with_api_strict(strict);
         for (index, statement) in updates.into_iter().enumerate() {
+            let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
             let multi = statement.multi;
             let upsert = statement.upsert;
             let statement = statement.document;
@@ -1901,6 +1904,7 @@ impl Context {
         let mut removed = 0;
         let mut errors = Vec::new();
         for (index, deletion) in deletes.into_iter().enumerate() {
+            let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
             let sample = self.engine.profiler.begin(database, collection, "remove");
             let operation: Result<_> = (|| {
                 let statement = deletion.document;

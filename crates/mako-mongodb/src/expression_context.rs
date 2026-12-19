@@ -77,6 +77,10 @@ impl Context {
         self.validator
     }
 
+    pub(crate) fn allows_where(&self) -> bool {
+        self.query && !self.validator
+    }
+
     pub(crate) fn subpipeline(&self) -> Result<Self> {
         if self.subpipeline_depth >= 20 {
             return Err(Error::new(

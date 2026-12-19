@@ -5,6 +5,8 @@ native Rust STO/RocksDB storage. Full support is an active goal. The current
 server is a local development deployment. Clients can authenticate with SCRAM
 or with X.509 client certificates over TLS.
 Use `--auth` to enable access checks. The default permits anonymous access.
+Use `--noscripting` to disable server-side JavaScript. Keep this development
+server on a trusted network, especially when scripting is enabled.
 Replication remains unsupported.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
@@ -357,6 +359,27 @@ subject encodings and the full protocol and reload error matrix remain open.
 The `security` suite creates temporary keys and a CA with OpenSSL inside
 the test container and exercises PyMongo and Node against both servers.
 
+## Server-side JavaScript
+
+The [MongoDB 8.0 scripting API](https://www.mongodb.com/docs/v8.0/core/server-side-javascript/)
+is deprecated upstream. The adapter supports `$function` expressions and
+`$where` predicates with string or BSON Code bodies. A function can receive
+field paths, computed arrays and variables. A predicate sees the matching
+document through `this` and `obj`. Each statement gets its own lazy QuickJS
+context. A single statement using both features can fail with code 4649200.
+
+The interpreter runs in the server process with a 100 MiB heap limit, a
+512 KiB script stack limit and a 60 second per-call deadline. It checks
+operation interrupts and `maxTimeMS`. It exposes no filesystem, network,
+module loader or database bindings. Scripts share the server's process boundary.
+`--noscripting` rejects predicates during parsing and functions at evaluation.
+The `security` suite checks both behaviors with a read-only account and
+restarts the same database with scripting enabled.
+
+QuickJS differs from MongoDB's interpreter. Stored functions in `system.js`,
+some shell helpers, rare BSON values, scope continuity across cursor pages,
+and exact syntax and stack diagnostics remain open.
+
 ## Implemented subset
 
 - Partial ordered indexes with filtered builds, transactional membership changes,
@@ -558,15 +581,15 @@ the test container and exercises PyMongo and Node against both servers.
   as it returns each row. A cache flush can remove a pending row. For
   persisted activity, start an aggregation on `config.system.sessions`
   with `$listSessions`. Both stages accept `users` or `allUsers: true`.
-  The default selects the anonymous identity. Any connected client can
-  request all session IDs until access control is implemented.
+  With authorization enabled, listing all users' sessions requires the
+  cluster `listSessions` action.
 - `buildInfo` and its `buildinfo` alias report this adapter's build, compiler,
   architecture and STO/RocksDB engine. `version` is `8.0.0-mako-<adapter version>`;
   `versionArray` denotes the MongoDB compatibility target. The native adapter
   version is also in `buildEnvironment.makoVersion`. Git revisions include a
   dirty marker for uncommitted builds, or `unknown` for source exports without
   Git metadata. Release packagers can supply `MAKO_MONGODB_SOURCE_REVISION`.
-  The response reports no JavaScript engine. `buildEnvironment.tlsLibrary`
+  The response identifies QuickJS as the JavaScript engine. `buildEnvironment.tlsLibrary`
   identifies rustls. The OpenSSL version document is empty.
 - Role administration supports create, update, drop, grant, revoke and
   `rolesInfo`. Built-in privileges are derived from the 8.0.38 reference.

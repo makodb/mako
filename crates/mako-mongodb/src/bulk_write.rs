@@ -142,6 +142,7 @@ impl Context {
                 }
                 inserts = Some(index..index + 1);
             } else {
+                let _scripts = crate::javascript::Scope::enter(self.engine.parameters.scripting);
                 if !self.flush_bulk_inserts(&request, &context, &mut inserts, &mut replies)? {
                     break;
                 }

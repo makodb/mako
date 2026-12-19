@@ -269,6 +269,9 @@ fn expression(value: &Expression) -> Result<Node> {
         Expression::Always(true) => Node::logical(0, Vec::new()),
         Expression::Always(false) => never(),
         Expression::Text(request) => Node::leaf(43, None, request.diagnostic(), None),
+        Expression::Where(body) => {
+            Node::leaf(42, None, format!("$where {body}").into_bytes(), None)
+        }
         Expression::Schema(schema) => {
             let mut text = b"$jsonSchema ".to_vec();
             crate::bson_diagnostic::value(&mut text, &Bson::Document(schema.source().clone()))?;

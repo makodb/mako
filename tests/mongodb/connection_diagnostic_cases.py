@@ -72,7 +72,7 @@ def normalize(encoded, reference):
     else:
         assert reply['version'].startswith('8.0.0-mako-') and reply['versionArray'] == [8,0,0,0]
         assert reply['storageEngines'] == ['sto-rocksdb']
-        assert reply['javascriptEngine'] == 'none' and reply['allocator'] == 'system'
+        assert reply['javascriptEngine'] == 'QuickJS' and reply['allocator'] == 'system'
         assert reply['modules'] == [] and reply['openssl'] == {}
         assert reply['buildEnvironment']['rustc'].startswith('rustc ')
         assert reply['buildEnvironment']['tlsLibrary'] == 'rustls'

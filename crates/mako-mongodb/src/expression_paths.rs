@@ -62,13 +62,15 @@ impl Expression {
 
     pub fn uses_random(&mut self) -> bool {
         let mut found = false;
-        self.visit(&mut |expression| found |= matches!(expression, Self::Random));
+        self.visit(&mut |expression| {
+            found |= matches!(expression, Self::Random | Self::Javascript(_))
+        });
         found
     }
 
     pub fn dependencies(&mut self, dependencies: &mut Dependencies) {
         self.visit(&mut |expression| match expression {
-            Self::Random => dependencies.random = true,
+            Self::Random | Self::Javascript(_) => dependencies.random = true,
             Self::GeoPoint => dependencies.geo_point = true,
             _ => (),
         });
@@ -338,6 +340,7 @@ impl Expression {
                 }
             }
             Self::SortArray(function) => function.input.visit_if(visitor),
+            Self::Javascript(function) => function.args.visit_if(visitor),
             Self::Trim(function) => {
                 function.input.visit_if(visitor);
                 if let Some(chars) = &mut function.chars {
