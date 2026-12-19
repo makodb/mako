@@ -1613,7 +1613,10 @@ def main():
     jobs = worker_count("MAKO_MONGODB_INTEGRATION_JOBS")
     suites = independent_suites()
     if jobs > 1:
-        expected_version, expected_digest, counts = compare(suites, results / "independent", jobs, PARTITIONS)
+        expected_version, expected_digest, counts = compare(
+            suites, results / "independent", jobs, PARTITIONS, keep_going=True,
+            resume=os.environ.get("MAKO_MONGODB_INTEGRATION_RESUME") == "1",
+        )
     session_cache_count = session_cache_suite(target / "debug/mako-mongodb", paths["mongod"],
                                              results, client, process, wait_ready)
     record_order_count = record_order_suite(target / "debug/mako-mongodb", paths["mongod"],

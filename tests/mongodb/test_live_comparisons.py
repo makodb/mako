@@ -1,5 +1,9 @@
 """Check the shared comparison runner without starting either database."""
-from contextlib import redirect_stdout
+from concurrent.futures import Future
+from contextlib import redirect_stderr, redirect_stdout
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from io import StringIO
 import inspect
 import os
@@ -44,6 +48,45 @@ class RegistryTests(unittest.TestCase):
                 run_cases({"empty": lambda *_: 0}, [], None, "example")
         self.assertEqual(list(result.items()), [("first", 2), ("last", 2)])
         self.assertEqual(events, [([1, 2], "client", 3)] * 2)
+
+    def test_receipts_require_matching_inputs_and_complete_counts(self):
+        from live_comparisons import completed_group
+        expected = {"mako": "compiled", "mongod": "reference", "source": "snapshot",
+                    "python": "python", "pymongo": "driver"}
+        group = {"one": None, "two": None}
+        good = {"part": 0, "identity": expected, "binary_sha256": "compiled",
+                "reference_version": "8", "checks": {"one": 2, "two": 3}}
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            receipt = path / "checks.json"
+
+            def saved():
+                return completed_group(path, group, 0, expected)
+
+            self.assertIsNone(saved())
+            receipt.write_text("{")
+            self.assertIsNone(saved())
+            for bad in [{"part": 1}, {"part": False}, {"binary_sha256": "old"},
+                        {"checks": {"one": 2}}, {"checks": {"two": 3, "one": 2}},
+                        {"checks": {"one": True, "two": 3}}, {"reference_version": None},
+                        *[{"identity": {**expected, field: "changed"}} for field in expected]]:
+                receipt.write_text(json.dumps({**good, **bad}))
+                self.assertIsNone(saved())
+            receipt.write_text(json.dumps(good))
+            self.assertEqual(saved(), ("8", "compiled", good["checks"]))
+            self.assertIsNone(completed_group(path, group, 0, None))
+
+    def test_failed_group_prevents_combined_report(self):
+        from live_comparisons import compare as run_groups
+        with TemporaryDirectory() as temp, patch("live_comparisons.ProcessPoolExecutor") as pool:
+            first, second = Future(), Future()
+            first.set_exception(AssertionError("group failed"))
+            second.set_result(("8", "binary", {"suite_b": 1}))
+            pool.return_value.__enter__.return_value.submit.side_effect = [first, second]
+            with redirect_stderr(StringIO()) as diagnostic:
+                with self.assertRaisesRegex(RuntimeError, "suite_a"):
+                    run_groups({"suite_a": None, "suite_b": None}, Path(temp), 2, keep_going=True)
+                self.assertIn("group failed", diagnostic.getvalue())
 
     def test_worker_count(self):
         key = "MAKO_MONGODB_TEST_JOBS"

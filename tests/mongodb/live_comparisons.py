@@ -1,5 +1,5 @@
 """Run live suites on bounded groups of isolated Mako and MongoDB pairs."""
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 import json
 from multiprocessing import get_context
 import os
@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import traceback
 
 
 def worker_count(variable):
@@ -42,7 +43,47 @@ def run_cases(suites, addresses, client, label, part=None):
     return counts
 
 
-def compare_group(suites, results, part=None):
+def file_digest(path):
+    import hashlib
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def staged_identity():
+    import pymongo
+    import re
+    import sys
+    revision = os.environ.get("MAKO_MONGODB_SOURCE_REVISION", "")
+    if not re.fullmatch(r"tree-[0-9a-f]{40,64}", revision):
+        raise ValueError("use mongodb_container.sh --staged to resume a full comparison")
+    target = Path(os.environ["CARGO_TARGET_DIR"])
+    paths = json.loads((target / "mongo-tools/paths.json").read_text())
+    return {"source": revision, "python": sys.version, "pymongo": pymongo.version,
+            "mako": file_digest(target / "debug/mako-mongodb"),
+            "mongod": file_digest(paths["mongod"])}
+
+
+def completed_group(results, group, part, identity):
+    if identity is None:
+        return None
+    try:
+        record = json.loads((results / "checks.json").read_text())
+    except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if (not isinstance(record, dict) or record.get("identity") != identity
+            or record.get("binary_sha256") != identity["mako"] or "part" not in record
+            or type(record["part"]) is not type(part) or record["part"] != part):
+        return None
+    counts = record.get("checks")
+    version = record.get("reference_version")
+    if (not isinstance(version, str) or not version or not isinstance(counts, dict)
+            or list(counts) != list(group)
+            or any(type(n) is not int or n <= 0 for n in counts.values())):
+        return None
+    return version, record["binary_sha256"], counts
+
+
+def compare_group(suites, results, part=None, identity=None):
     # Each group owns both databases and both logs. Between suites in
     # this group the servers stay up and the driver gets a new client.
     from integration import client, mako_server, process, wait_ready
@@ -67,12 +108,14 @@ def compare_group(suites, results, part=None):
                     version = connection.server_info()["version"]
                 with mako_server(binary, Path(temporary) / "mako", mako_log) as (address, digest):
                     counts = run_cases(suites, [address, reference], client, results.name, part)
+    if identity is not None and identity["mako"] != digest:
+        raise RuntimeError("Mako executable changed during comparison")
     receipt.write_text(json.dumps({"reference_version": version, "binary_sha256": digest,
-                                   "part": part, "checks": counts}, indent=2) + "\n")
+                                   "part": part, "checks": counts, "identity": identity}, indent=2) + "\n")
     return version, digest, counts
 
 
-def compare(suites, results, jobs, partitions=None):
+def compare(suites, results, jobs, partitions=None, *, resume=False, keep_going=False):
     if not suites:
         raise ValueError("select at least one comparison")
     parts = partitions or {}
@@ -87,13 +130,32 @@ def compare(suites, results, jobs, partitions=None):
     groups.extend((dict(rest[i:i + size]), None) for i in range(0, len(rest), size))
     counts = {}
     identity = None
+    source = staged_identity() if resume else None
+    failures = []
     with ProcessPoolExecutor(max_workers=min(jobs, len(groups)),
                              mp_context=get_context("spawn")) as pool:
-        pending = {pool.submit(compare_group, group, results / f"group-{i}", part): group
-                   for i, (group, part) in enumerate(groups)}
+        pending = {}
+        for i, (group, part) in enumerate(groups):
+            directory = results / f"group-{i}"
+            saved = completed_group(directory, group, part, source)
+            if saved is None:
+                future = pool.submit(compare_group, group, directory, part, source)
+            else:
+                print(f"Reusing {directory.name} with {sum(saved[2].values())} checks", flush=True)
+                future = Future()
+                future.set_result(saved)
+            pending[future] = group
         try:
             for future in as_completed(pending):
-                version, digest, group_counts = future.result()
+                try:
+                    version, digest, group_counts = future.result()
+                except Exception as error:
+                    if not keep_going:
+                        raise
+                    # Report the cause immediately while other groups run.
+                    traceback.print_exception(error)
+                    failures.append(", ".join(pending[future]))
+                    continue
                 if group_counts.keys() != pending[future].keys():
                     raise RuntimeError("incomplete comparison group")
                 if identity is None:
@@ -105,6 +167,8 @@ def compare(suites, results, jobs, partitions=None):
         finally:
             for future in pending:
                 future.cancel()
+    if failures:
+        raise RuntimeError(f"{len(failures)} comparison groups failed: " + " | ".join(failures))
     for name in suites:
         if name in parts:
             print(f"{name} passed {counts[name]} comparisons in {parts[name]} parts", flush=True)

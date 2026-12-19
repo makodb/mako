@@ -300,6 +300,13 @@ all expected suite names and both server identities before producing
 the combined report. Tests that depend on setup order, lifecycle
 checks and Node drivers keep their existing execution paths.
 
+For a long staged run, set `MAKO_MONGODB_INTEGRATION_RESUME=1` on the
+initial run and on each retry. Completed groups can be reused when the
+Git tree, server binaries, Python runtime, PyMongo version, suite order
+and partition match. A failed group has no receipt. Other independent
+groups continue, and any failure prevents a combined passing report.
+Keep the default fresh run when validating reproducibility.
+
 ```sh
 scripts/mongodb_container.sh --staged env MAKO_MONGODB_INTEGRATION_JOBS=4 bash scripts/test_mongodb.sh full
 ```

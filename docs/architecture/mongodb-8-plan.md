@@ -2937,6 +2937,40 @@ passed 168,984 comparisons across 135 live suites, Python and
 Node restart checks and 655 security, scripting and TLS checks.
 The checkpoint took 28m20s.
 
+## Yielded delete predicates and repeatable full runs
+
+A full driver run found a difference in a bulk delete that yields
+between matching a record and deleting it. The access path had
+compacted a constant expression. Reusing it during the second
+predicate evaluation made a large array appear to fit the
+expression memory limit. The scan now saves the bound predicate
+before compacting constants. This preserves clustered identifier
+type checks and the original memory cost on a retry.
+
+The new in-memory regression failed before the change. All 13
+deletion tests and strict Clippy passed after it. The release built
+from tree `a913a7a9e4deba1237d81a00e926fc6923698cd1` with SHA-256
+`d397e2af6321a84f5b0b53ffb0d06bb1eb35ec2aa03a6d6e211f19d7a3b943f0` passed
+8,132 live comparisons. They cover delete memory limits, byte
+caps, earlier commits, timed drains, clustered writes, write
+selection and explain. These checks include 72 bulk and 72
+ordinary delete memory comparisons.
+
+Staged full runs can use `MAKO_MONGODB_INTEGRATION_RESUME=1`
+to keep successful results for independent groups. The runner
+checks the source tree, both executables, Python runtime, driver,
+partition, suite names and order before accepting a result.
+A failure is printed as soon as the worker reports it. Other
+independent groups can finish. A failure prevents a passing
+integration report. Fresh runs remain the default.
+
+Six harness tests passed. On tree
+`55caed0a85abb614b566e1a51e56cbca8ac87c25`, two groups covering
+976 live checks were reused on a second run. Changing one saved
+executable identifier caused just that group's 280 checks to run
+again while the other 696 were reused. Ordered lifecycle and Node
+driver tests still run on every invocation.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

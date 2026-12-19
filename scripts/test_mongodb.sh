@@ -28,6 +28,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
   full            Also run the live differential and driver suites (default).
                   Set MAKO_MONGODB_INTEGRATION_JOBS to compare independent
                   families in separate processes. Default is one server pair.
+                  For a staged parallel run, set MAKO_MONGODB_INTEGRATION_RESUME=1
+                  to reuse groups with identical source, servers and Python drivers.
 
 Run through scripts/mongodb_container.sh. Use focused mode while editing;
 reserve full mode for compatibility milestones.
