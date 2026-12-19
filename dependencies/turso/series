@@ -162,3 +162,5 @@
 0161-enumerate-schema-names-in-attachment-order.patch
 0162-report-per-catalog-transaction-state.patch
 0163-allow-multiple-corpus-name-filters.patch
+0164-retain-wal-autocheckpoint-on-logical-connections.patch
+0165-reload-planner-statistics-after-logical-vacuum.patch

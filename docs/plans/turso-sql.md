@@ -340,8 +340,11 @@ all six. Both native engines passed eleven focused cases before the probe
 deadline. [Reusing the tree path](../testing/turso-sql/cursor-seek-path.md)
 brought both left joins under the original query limit on both engines and
 rowid configurations. The unmatched right join still times out on both.
-Next, verify the automatic checkpoint threshold and planner refresh after
-VACUUM against the failing model cases.
+The [automatic checkpoint threshold and VACUUM planner refresh](../testing/turso-sql/threshold-and-stats.md)
+now pass the 50-case model suite. Both engines passed 47 focused cases
+and the three reduced planner cases. The original large rebuilds exceed
+the native deadline. Next, avoid repeated validation of the same tree
+during a rebuild and repeat these checks.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

@@ -34,18 +34,30 @@ fn sql_reports_its_wal_policy_without_changing_transaction_state() {
 }
 
 #[test]
-fn sql_native_journal_controls_fail_before_changing_a_reserved_transaction() {
+fn sql_journal_controls_preserve_a_reserved_transaction() {
     let db = database();
     let a = db.connect().unwrap();
     let b = db.connect().unwrap();
     a.execute("CREATE TABLE t(v); BEGIN IMMEDIATE; INSERT INTO t VALUES(11)")
         .unwrap();
-    for sql in [
-        "PRAGMA locking_mode",
-        "PRAGMA locking_mode=EXCLUSIVE",
-        "PRAGMA wal_autocheckpoint",
-        "PRAGMA wal_autocheckpoint=1",
-    ] {
+    assert_eq!(
+        query(&a, "PRAGMA wal_autocheckpoint"),
+        vec![vec![json!(1000)]]
+    );
+    assert_eq!(
+        query(&a, "PRAGMA temp.wal_autocheckpoint=1"),
+        vec![vec![json!(1)]]
+    );
+    assert_eq!(
+        query(&a, "PRAGMA main.wal_autocheckpoint"),
+        vec![vec![json!(1)]]
+    );
+    assert_eq!(
+        query(&b, "PRAGMA wal_autocheckpoint"),
+        vec![vec![json!(1000)]]
+    );
+    assert!(!a.get_auto_commit());
+    for sql in ["PRAGMA locking_mode", "PRAGMA locking_mode=EXCLUSIVE"] {
         assert!(
             matches!(a.execute(sql), Err(LimboError::InvalidArgument(_))),
             "{sql}"

@@ -248,7 +248,10 @@ log owns durability; no SQLite WAL or Turso pager stores authoritative user data
 matches SQLite's level reads, aliases and transaction restrictions. Mako's
 configured commit durability remains in force at every setting. TEMP stays OFF.
 See the [synchronous-control qualification](../docs/testing/turso-sql/synchronous.md).
-Native `locking_mode` and `wal_autocheckpoint` controls remain unsupported.
+Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
+SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite
+WAL frames, so this value never triggers a provider checkpoint. Mako retains
+control of its recovery schedule.
 SQL `wal_checkpoint` and the C checkpoint API now request Mako recovery
 maintenance. They do not create a SQLite WAL. SQL success reports `0|-1|-1`,
 and the C frame counters remain unavailable. An owned transaction on the

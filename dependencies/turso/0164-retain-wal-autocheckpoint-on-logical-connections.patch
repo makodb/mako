@@ -1,0 +1,165 @@
+From 66f6469b4e977fc548ec480e1846768d80549994 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 01:59:53 +0000
+Subject: [PATCH] core: retain WAL autocheckpoint threshold on logical
+ connections
+
+Keep the threshold on the connection even without SQLite WAL frames and use SQLite integer parsing for pragma values. Provider maintenance remains independent.
+---
+ core/translate/pragma.rs             | 16 +++-----
+ docs/sql-reference/pragmas.mdx       | 11 +++--
+ tests/integration/logical_storage.rs | 61 ++++++++++++++++++++++++----
+ 3 files changed, 66 insertions(+), 22 deletions(-)
+
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 90bf821f3..5bacb369a 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -297,11 +297,7 @@ pub fn translate_pragma(
+     };
+ 
+     let schema_was_explicit = name.namespace.is_some();
+-    if matches!(
+-        pragma,
+-        PragmaName::LockingMode | PragmaName::WalAutocheckpoint
+-    ) && (database_id != crate::TEMP_DB_ID || matches!(pragma, PragmaName::WalAutocheckpoint))
+-    {
++    if matches!(pragma, PragmaName::LockingMode) && database_id != crate::TEMP_DB_ID {
+         connection.require_native_storage("native journal controls")?;
+     }
+     let query_only = connection.get_query_only();
+@@ -581,12 +577,10 @@ fn update_pragma(
+             Ok(TransactionMode::None)
+         }
+         PragmaName::WalAutocheckpoint => {
+-            let data = parse_signed_number(&value)?;
+-            let Some(frames) = pragma_int_value(&value, &data) else {
+-                bail_parse_error!("expected integer, got {:?}", data);
+-            };
+-            let frames = u32::try_from(frames).unwrap_or(0);
+-            connection.set_wal_autocheckpoint(frames);
++            // SQLite records this threshold even without a SQLite WAL.
++            // Logical providers have no public frames to trigger the hook.
++            let frames = header_integer(&pragma_token(&value, "wal_autocheckpoint")?);
++            connection.set_wal_autocheckpoint(frames.max(0) as u32);
+             query_pragma(
+                 PragmaName::WalAutocheckpoint,
+                 resolver,
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 02a5d17b0..d7a09d7ec 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -430,8 +430,8 @@ For Mako, WAL compatibility describes SQL transaction behavior. Mako's own
+ logging configuration controls durability; no SQLite WAL file stores user data.
+ Logical connections support connection-local `synchronous` settings and reads.
+ Mako retains its configured commit durability at every setting. Logical
+-connections still reject `locking_mode` and `wal_autocheckpoint`. Those controls
+-remain compatibility work. Providers can implement recovery checkpoints through
++connections still reject `locking_mode`.
++Providers can implement recovery checkpoints through
+ the logical catalog contract without exposing a SQLite WAL file.
+ 
+ <Info>
+@@ -936,7 +936,12 @@ PRAGMA wal_autocheckpoint = 1000;
+ PRAGMA wal_autocheckpoint = 0;    -- turn automatic checkpoints off
+ ```
+ 
+-The setting applies only to the connection that sets it. Closing the last connection to the database still checkpoints the WAL. In MVCC mode the setting has no effect; use `mvcc_checkpoint_threshold` instead.
++The setting applies only to the connection that sets it. Logical databases
++share this threshold across schemas on the connection. They produce no
++SQLite WAL frames, so the threshold never triggers a checkpoint. The
++provider controls its own recovery schedule.
++
++On native storage, closing the last connection to the database still checkpoints the WAL. In MVCC mode the setting has no effect; use `mvcc_checkpoint_threshold` instead.
+ 
+ ## MVCC Tuning
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index e7d624360..6479e402f 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -789,6 +789,50 @@ fn logical_pending_insert_resumes_without_duplicate_effects() {
+     );
+ }
+ 
++#[test]
++fn logical_wal_autocheckpoint_is_connection_local_without_public_frames() {
++    use rusqlite::types::Value::Integer;
++    let model = Model::new();
++    let conn = model.open();
++    let other = model.open();
++    let check = |sql: &str, value: i64| {
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, sql),
++            vec![vec![Integer(value)]],
++            "{sql}"
++        );
++    };
++    check("PRAGMA wal_autocheckpoint", 1000);
++    for (arg, expected) in [
++        ("1", 1),
++        ("2e3", 2),
++        ("2147483648", 0),
++        ("-1", 0),
++        ("'67tail'", 67),
++        ("on", 0),
++        ("0x20", 32),
++        ("' 88'", 0),
++        ("+5", 5),
++        ("0", 0),
++    ] {
++        check(&format!("PRAGMA wal_autocheckpoint={arg}"), expected);
++        check("PRAGMA main.wal_autocheckpoint", expected);
++    }
++    conn.execute("BEGIN").unwrap();
++    check("PRAGMA temp.wal_autocheckpoint=17", 17);
++    conn.execute("ROLLBACK").unwrap();
++    check("PRAGMA main.wal_autocheckpoint", 17);
++    conn.execute("ATTACH ':memory:' AS aux").unwrap();
++    check("PRAGMA aux.wal_autocheckpoint=3", 3);
++    check("PRAGMA wal_autocheckpoint", 3);
++    assert_eq!(
++        super::common::limbo_exec_rows(&other, "PRAGMA wal_autocheckpoint"),
++        vec![vec![Integer(1000)]]
++    );
++    assert_eq!(model.store.lock().unwrap().version, 0);
++    assert!(conn.execute("PRAGMA wal_checkpoint").is_err());
++}
++
+ #[test]
+ fn logical_unmapped_sql_storage_operations_are_rejected() {
+     let model = Model::new();
+@@ -801,8 +845,6 @@ fn logical_unmapped_sql_storage_operations_are_rejected() {
+         "PRAGMA journal_mode=WAL",
+         "PRAGMA locking_mode",
+         "PRAGMA locking_mode=EXCLUSIVE",
+-        "PRAGMA wal_autocheckpoint",
+-        "PRAGMA wal_autocheckpoint=1",
+         "PRAGMA integrity_check",
+         "PRAGMA page_count",
+         "SELECT * FROM sqlite_dbpage",
+@@ -2106,12 +2148,15 @@ fn logical_journal_policy_runs_at_step_and_keeps_transaction_effects() {
+         super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
+         vec![vec![rusqlite::types::Value::Text("delete".into())]]
+     );
+-    for sql in ["PRAGMA locking_mode", "PRAGMA wal_autocheckpoint=1"] {
+-        assert!(
+-            matches!(conn.execute(sql), Err(LimboError::InvalidArgument(_))),
+-            "{sql}"
+-        );
+-    }
++    assert!(matches!(
++        conn.execute("PRAGMA locking_mode"),
++        Err(LimboError::InvalidArgument(_))
++    ));
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA wal_autocheckpoint=1"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    assert_eq!(conn.get_tx_state(), state);
+     assert_eq!(
+         model.journal_calls.lock().unwrap().as_ref().unwrap().len(),
+         3
+-- 
+2.43.0
+

@@ -1,0 +1,164 @@
+From e8ec0188d64893f42d68ce40d491c2566654b2db Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 02:02:55 +0000
+Subject: [PATCH] core: reload planner statistics after logical VACUUM of main
+
+Use the existing nonblocking ANALYZE refresh after a successful rebuild. Leave native schema reload, attached databases, EXPLAIN and VACUUM INTO alone.
+---
+ core/statement.rs                        |  9 ++++----
+ core/vdbe/builder.rs                     | 23 ++++++++++---------
+ core/vdbe/mod.rs                         |  5 ++---
+ docs/sql-reference/statements/vacuum.mdx |  4 +++-
+ tests/integration/logical_storage.rs     | 28 ++++++++++++++++++++++++
+ 5 files changed, 50 insertions(+), 19 deletions(-)
+
+diff --git a/core/statement.rs b/core/statement.rs
+index c40c36514..f0d67cc16 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -296,7 +296,7 @@ pub struct Statement {
+     /// `Connection::n_active_root_statements`.
+     counted_as_active_root: bool,
+     database_activity: Option<crate::connection::StatementDatabaseGuard>,
+-    /// Post-ANALYZE stats refresh still in flight. `_step` drives it, handing
++    /// Post-statement stats refresh still in flight. `_step` drives it, handing
+     /// its waits to the caller, and reports `Done` only once it has finished.
+     analyze_refresh: Option<RefreshAnalyzeStatsState>,
+     /// True for the parked statement backing an incremental blob handle.
+@@ -831,7 +831,7 @@ impl Statement {
+             }
+             Ok(crate::IOResult::Done(())) => {}
+             Err(err) => {
+-                tracing::warn!("Failed to refresh analyze stats after ANALYZE: {err}");
++                tracing::warn!("Failed to refresh planner statistics: {err}");
+             }
+         }
+         self.analyze_refresh = None;
+@@ -980,10 +980,9 @@ impl Statement {
+             self.busy_handler_state = None; // Reset busy state on completion
+             self.state.query_deadline = None;
+ 
+-            // After ANALYZE completes, refresh in-memory stats so planners can use them.
+-            if self.program.refreshes_analyze_stats {
++            if self.program.refreshes_analyze_stats && matches!(self.query_mode, QueryMode::Normal) {
+                 // The stats refresh runs a SELECT on this same connection. At
+-                // this point ANALYZE is already Done, so it must not count as a
++                // this point the original VM is done, so it must not count as a
+                 // sibling root statement for that internal SELECT.
+                 self.release_active_root_if_counted(false);
+                 // Drive the refresh as a state machine instead of pumping
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 0977d5315..c8e189a12 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2937,12 +2937,14 @@ impl ProgramBuilder {
+         let needs_stmt_subtransactions =
+             !self.write_databases.is_empty() && self.flags.is_multi_write() && self.may_abort();
+ 
+-        let vacuum = self
+-            .insns
+-            .iter()
+-            .any(|(insn, _)| matches!(insn, Insn::Vacuum { .. }));
++        // The stats loader reads main.sqlite_stat1. Only a logical rebuild
++        // of main needs this follow-up. Native VACUUM reloads its own schema.
++        let vacuum = self.insns.iter().find_map(|(insn, _)| match insn {
++            Insn::Vacuum { db, logical_roots } => Some((*db, logical_roots.is_some())),
++            _ => None,
++        });
+         let prepared = PreparedProgram {
+-            vacuum,
++            vacuum: vacuum.is_some(),
+             max_registers: self.next_free_register,
+             insns: self.insns,
+             cursor_ref: self.cursor_ref,
+@@ -2956,11 +2958,12 @@ impl ProgramBuilder {
+             result_column_types: self.result_column_types,
+             table_references: self.table_references,
+             sql: sql.to_string(),
+-            refreshes_analyze_stats: sql
+-                .trim_start()
+-                .as_bytes()
+-                .get(..7)
+-                .is_some_and(|head| head.eq_ignore_ascii_case(b"ANALYZE")),
++            refreshes_analyze_stats: vacuum == Some((crate::MAIN_DB_ID, true))
++                || sql
++                    .trim_start()
++                    .as_bytes()
++                    .get(..7)
++                    .is_some_and(|head| head.eq_ignore_ascii_case(b"ANALYZE")),
+             needs_stmt_subtransactions: crate::Arc::new(crate::AtomicBool::new(
+                 needs_stmt_subtransactions,
+             )),
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index df4cc7cb9..a6a6a3b98 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -2708,9 +2708,8 @@ pub struct PreparedProgram {
+     pub result_column_types: Vec<Option<crate::statement::ColumnTypeInfo>>,
+     pub table_references: TableReferences,
+     pub sql: String,
+-    /// The statement is ANALYZE, so its completion refreshes the in-memory
+-    /// planner statistics. Decided once here instead of by scanning the SQL
+-    /// text on every completion.
++    /// ANALYZE and in-place logical VACUUM of main refresh planner statistics
++    /// after successful execution.
+     pub refreshes_analyze_stats: bool,
+     /// Whether the statement needs to be wrapped in a statement subtransaction
+     /// when run as part of an interactive (non-autocommit) transaction.
+diff --git a/docs/sql-reference/statements/vacuum.mdx b/docs/sql-reference/statements/vacuum.mdx
+index b2d69684d..93361122a 100644
+--- a/docs/sql-reference/statements/vacuum.mdx
++++ b/docs/sql-reference/statements/vacuum.mdx
+@@ -27,7 +27,9 @@ including its tables and indexes, through that backend's original transaction.
+ It supports `main` and attached logical catalogs without the native experimental
+ flag. `VACUUM temp` is a no-op. A database-wide rebuild preserves row keys and
+ values, advances the schema cookie and discards free logical allocation units.
+-The backend owns retained versions and physical reclamation.
++The backend owns retained versions and physical reclamation. After rebuilding
++`main`, the connection reloads the planner statistics from `sqlite_stat1`,
++including edits or deletions made since the last `ANALYZE`.
+ 
+ An explicit transaction or another active statement on the same connection
+ prevents the operation. Readonly and query-only connections cannot vacuum a
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 6479e402f..6ebf3aa66 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9609,6 +9609,34 @@ fn logical_incremental_vacuum_error_rolls_back_completed_steps() {
+     );
+ }
+ 
++#[test]
++fn logical_vacuum_reloads_changed_and_deleted_planner_statistics() {
++    let model = incremental_vacuum_model();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    let query = "EXPLAIN QUERY PLAN SELECT * FROM t WHERE a=1 AND b>5";
++    for (sql, index) in [
++        (
++            "CREATE TABLE t(a,b); CREATE INDEX ia ON t(a); CREATE INDEX ib ON t(b);
++             ANALYZE; INSERT INTO sqlite_stat1 VALUES('t','ia','2000 2000'),('t','ib','2000 1');
++             /* refresh after the rebuild */ VACUUM main",
++            "ib",
++        ),
++        ("DELETE FROM sqlite_stat1; VACUUM", "ia"),
++    ] {
++        conn.execute(sql).unwrap();
++        sqlite.execute_batch(sql).unwrap();
++        let actual = super::common::limbo_exec_rows(&conn, query);
++        let reference = super::common::sqlite_exec_rows(&sqlite, query);
++        assert_eq!(actual[0][3], reference[0][3], "{sql}");
++        let rusqlite::types::Value::Text(plan) = &actual[0][3] else {
++            panic!("missing query plan");
++        };
++        assert!(plan.contains(&format!("USING INDEX {index} ")), "{plan}");
++    }
++}
++
+ #[test]
+ fn logical_vacuum_resumes_rebuild_and_commit_without_repeating_effects() {
+     let model = incremental_vacuum_model();
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "52f40c402e0e535597d3f54702c74acbb6bd2a3db3abbe8bdff6e832e22646c6",
+  "source_sha256": "0c0a04bb59b04166bc0a0d5a2e56df76e4b012010f602fb35230f8715f8cc682",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -147,13 +147,13 @@
       "path": "sql/mako-sql",
       "kind": "cargo",
       "source": 4027,
-      "tests": 18171,
+      "tests": 18183,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 82,
-      "lines": 22972,
-      "nloc": 22198,
+      "lines": 22984,
+      "nloc": 22210,
       "pub_hits": 44,
       "out": [
         "mako-kv",
@@ -3798,7 +3798,7 @@
     {"path": "sql/mako-sql/tests/support/integrity.rs", "component": "mako-sql", "category": "tests", "lines": 200, "nloc": 192, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/interrupt_index.rs", "component": "mako-sql", "category": "tests", "lines": 36, "nloc": 32, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/journal_options.rs", "component": "mako-sql", "category": "tests", "lines": 275, "nloc": 268, "pub_hits": 0},
-    {"path": "sql/mako-sql/tests/support/journal_policy.rs", "component": "mako-sql", "category": "tests", "lines": 424, "nloc": 412, "pub_hits": 0},
+    {"path": "sql/mako-sql/tests/support/journal_policy.rs", "component": "mako-sql", "category": "tests", "lines": 436, "nloc": 424, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/journal_transitions.rs", "component": "mako-sql", "category": "tests", "lines": 611, "nloc": 595, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/large_records.rs", "component": "mako-sql", "category": "tests", "lines": 113, "nloc": 109, "pub_hits": 0},
     {"path": "sql/mako-sql/tests/support/large_transactions.rs", "component": "mako-sql", "category": "tests", "lines": 116, "nloc": 112, "pub_hits": 0},
