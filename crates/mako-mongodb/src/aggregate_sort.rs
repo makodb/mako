@@ -471,6 +471,10 @@ impl Sorting {
         Ok(self.next_record()?.map(|record| record.row))
     }
 
+    pub(super) fn next_keyed(&mut self) -> Result<Option<(Vec<Value>, Value)>> {
+        Ok(self.next_record()?.map(|record| (record.key, record.row)))
+    }
+
     pub(super) fn next_sample(&mut self) -> Result<Option<Value>> {
         Ok(self.next_record()?.map(|record| {
             let Data::Scalar(Bson::Double(key)) = record.key[0].data() else {

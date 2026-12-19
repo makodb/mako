@@ -52,6 +52,9 @@ def main():
                         {"$project": {"_id": 0, "n": 1}},
                     ], batchSize=1)
                     assert sorted(row["n"] for row in combined) == [3, 3, 4, 4]
+                    assert list(collection.aggregate([{"$bucketAuto": {"groupBy": "$n", "buckets": 3}}])) == [
+                        {"_id": {"min": 3, "max": 3}, "count": 2},
+                    ]
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
             shutil.copyfile(Path(__file__).with_suffix(".mjs"), node_script)
             node = subprocess.run([paths["node"], str(node_script), address], check=True,

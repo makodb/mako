@@ -122,6 +122,10 @@ pub(super) fn residual_dependencies(stages: &mut [Stage], dependencies: &mut Dep
                 group.dependencies(dependencies);
                 true
             }
+            Stage::BucketAuto(bucket) => {
+                bucket.dependencies(dependencies);
+                true
+            }
             Stage::Sort(sort) => {
                 sort.dependencies(dependencies);
                 false

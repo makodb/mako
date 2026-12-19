@@ -28,6 +28,13 @@ for (const stable of [false, true]) {
       { $project: { _id: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(combined.map(row => row._id).sort(), [1, 2, 2]);
+    const buckets = await collection.aggregate([
+      { $bucketAuto: { groupBy: '$k', buckets: 2, output: { total: { $sum: '$n' } } } },
+    ], { batchSize: 1 }).toArray();
+    assert.deepEqual(buckets, [
+      { _id: { min: 'a', max: 'b' }, total: 3 },
+      { _id: { min: 'b', max: 'b' }, total: 3 },
+    ]);
     const redacted = await collection.aggregate([
       { $set: { parts: [{ visible: true }, { visible: false }] } },
       { $redact: { $cond: [{ $eq: ['$visible', false] }, '$$PRUNE', '$$DESCEND'] } },

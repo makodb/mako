@@ -37,6 +37,12 @@ Use `restrictSearchWithMatch` to filter the traversal, `maxDepth` to bound
 it and `depthField` to record the distance starting at zero. Each input
 visits a given foreign `_id` once. Use `$sortArray` to order the results.
 
+`$bucketAuto` divides the input into approximately equal groups and keeps
+equal keys together. Its default output contains the bounds and a count.
+Use `output` for accumulators and `granularity` for preferred numeric
+boundaries. Order-sensitive accumulators use the original input order
+within each bucket. Sorting can spill to disk when disk use is enabled.
+
 A terminal `$out` replaces an ordinary collection in the same or another
 database. The source is read into an anonymous BSON file. The destination's
 indexes and validation options apply to the replacement. Publication uses

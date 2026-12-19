@@ -147,7 +147,18 @@ impl Spec {
                     "group accumulator {operator} is not implemented"
                 )));
             }
-            _ => return Err(error(15952, "unknown group accumulator")),
+            _ => {
+                return Err(Error::from_bytes(
+                    15952,
+                    "Location15952",
+                    [
+                        b"unknown group operator '".as_slice(),
+                        operator.as_bytes(),
+                        b"'",
+                    ]
+                    .concat(),
+                ))
+            }
         };
         if matches!(operand, Bson::Array(_)) {
             return Err(error(

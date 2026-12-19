@@ -92,6 +92,8 @@
         "crates/mako-mongodb/src/document_out.rs",
         "tests/mongodb/merge_cases.py",
         "crates/mako-mongodb/src/document_merge.rs",
+        "tests/mongodb/bucket_auto_cases.py",
+        "crates/mako-mongodb/src/aggregate_bucket_auto.rs",
         "tests/mongodb/aggregate_transform_cases.py",
         "tests/mongodb/driver.mjs",
         "crates/mako-mongodb/src/aggregate.rs",
@@ -8028,8 +8030,24 @@
       ]
     },
     "$bucketAuto": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketauto/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketauto/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_bucket_auto.rs",
+        "crates/mako-mongodb/src/aggregate_bucket_series.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/bucket_auto.hex",
+        "tests/mongodb/bucket_auto_cases.py",
+        "tests/mongodb/smoke.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Rounding uses double precision to select preferred numbers. Extreme exponents, nonfinite values, mixed numeric types and exact Decimal128 boundaries need further work.",
+        "All output operators, expression error precedence, collation, optimizer choices and original-order behavior require additional coverage.",
+        "Memory accounting across simultaneous sorts and accumulators, disk exhaustion, cancellation and distributed execution remain incomplete."
+      ]
     },
     "$changeStream": {
       "status": "pending",
