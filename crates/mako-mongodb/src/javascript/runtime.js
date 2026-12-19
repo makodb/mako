@@ -255,7 +255,7 @@
         return fn;
     }
 
-    function report(error, body) {
+    function report(error, body, accumulatorArity) {
         if (error === tooDeep) return [17279, ""];
         if (error === tooLarge) return [10334, ""];
         if (error === unsupported) return [2, "unable to get type"];
@@ -267,6 +267,13 @@
         }
         // Error columns refer to the statement in the wrapped function. For
         // an explicit throw, the constructor expression supplies the location.
+        if (!/^\s*function\b/.test(body)) {
+            const code = body.replace(/;+\s*$/, "");
+            const start = code.lastIndexOf(";") + 1;
+            const last = code.slice(start);
+            body = "function() { " + code.slice(0, start) + (/^\s*(return|throw)\b/.test(last)
+                ? last : last.replace(/^(\s*)/, "$1return "));
+        }
         const missing = /^ReferenceError: (.+) is not defined$/.exec(reason);
         let index = -1;
         if (missing) {
@@ -282,11 +289,19 @@
             const lines = body.slice(0, index).split("\n");
             const column = lines[lines.length - 1].length + (lines.length === 1 ? 2 : 1);
             reason += " :\n@:" + lines.length + ":" + column + "\n";
+            if (accumulatorArity !== undefined) {
+                // MongoDB 8.0.38 exposes the caller in its internal batch
+                // function. It specializes one, two and three input arguments.
+                const caller = accumulatorArity === 1 ? 185 : accumulatorArity === 2 ? 244 :
+                    accumulatorArity === 3 ? 313 : 393;
+                reason += "@:1:" + caller + "\n";
+            }
         }
         return [139, reason];
     }
 
     return function(mode, body, args, receiver) {
+        let accumulatorArity;
         try {
             const fn = compile(body);
             if (mode === "compile") return [0, null];
@@ -295,11 +310,23 @@
                 property(globalThis, "fullObject", true);
                 return [0, !!apply(fn, decode(receiver), [])];
             }
-            const result = apply(fn, decode(receiver), decode(args));
+            let result;
+            if (mode === "accumulate" || mode === "merge") {
+                const batch = decode(args);
+                result = batch[0];
+                for (let i = 1; i < batch.length; i++) {
+                    if (mode === "accumulate") accumulatorArity = batch[i].length;
+                    const values = mode === "merge" ? [result, batch[i]] : [result, ...batch[i]];
+                    result = apply(fn, decode(receiver), values);
+                }
+                accumulatorArity = undefined;
+            } else {
+                result = apply(fn, decode(receiver), decode(args));
+            }
             nodes = 0;
             return [0, encode(result)];
         } catch (error) {
-            return report(error, body);
+            return report(error, body, accumulatorArity);
         }
     };
 })()

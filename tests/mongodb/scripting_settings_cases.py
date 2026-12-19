@@ -7,6 +7,7 @@ import tempfile
 from authorization_cases import ADMIN, DB, command, endpoint, expect_denied, grant, login
 from integration import client
 from javascript_cases import call, project
+from js_accumulator_cases import group, spec as accumulator
 
 
 def check(rows, db, disabled):
@@ -18,15 +19,19 @@ def check(rows, db, disabled):
         ("empty-function", {**function, "aggregate": "absent"}),
         ("invalid-where", {"find": "absent", "filter": {"$where": 3}}),
         ("invalid-function", project({"$function": {}})),
+        ("accumulator", group(accumulator())),
+        ("empty-accumulator", group(accumulator(), source="absent")),
     ]:
         result = command(db, spec)
         rows[("off-" if disabled else "on-") + name] = result
     if disabled:
         assert rows["off-where"]["code"] == 6108304
         assert rows["off-function"]["code"] == 31264
+        assert rows["off-accumulator"]["code"] == 31264
     else:
         assert rows["on-where"]["cursor"]["firstBatch"][0]["n"] == 3
         assert rows["on-function"]["cursor"]["firstBatch"][0]["v"] == 4.0
+        assert rows["on-accumulator"]["cursor"]["firstBatch"][0]["result"] == 3.0
 
 
 def observe(binary, reference, log):

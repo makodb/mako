@@ -368,6 +368,11 @@ field paths, computed arrays and variables. A predicate sees the matching
 document through `this` and `obj`. Each statement gets its own lazy QuickJS
 context. A single statement using both features can fail with code 4649200.
 
+`$accumulator` accepts `init`, `accumulate`, `merge` and optional `finalize`
+functions. For groups with document keys, `initArgs` can refer to the key
+fields. `accumulateArgs` is evaluated on each input row. Grouping can
+spill partial state to disk and call `merge` before finalization.
+
 The interpreter runs in the server process with a 100 MiB heap limit, a
 512 KiB script stack limit and a 60 second per-call deadline. It checks
 operation interrupts and `maxTimeMS`. It exposes no filesystem, network,

@@ -40,7 +40,19 @@ for (const address of JSON.parse(process.argv[2])) {
         await c.updateMany({x: {$gt: 3}}, update);
         const seen = await c.find({n: {$exists: true}}).sort({_id: 1}).toArray();
         assert.deepEqual(seen.map(row => row.n), [5, 9]);
-        results.push([ids, BSON.EJSON.stringify(projected, {relaxed: false}), seen]);
+        const groups = await c.aggregate([
+            {$group: {_id: {$mod: ['$x', 2]}, avg: {$accumulator: {
+                init: new BSON.Code('function(){return {n:0,s:0}}'),
+                accumulate: new BSON.Code('function(a,x){a.n++; a.s+=x; return a}'),
+                accumulateArgs: ['$x'],
+                merge: new BSON.Code('function(a,b){return {n:a.n+b.n,s:a.s+b.s}}'),
+                finalize: new BSON.Code('function(a){return a.s/a.n}'),
+                lang: 'js',
+            }}}},
+            {$sort: {_id: 1}},
+        ], {batchSize: 1}).toArray();
+        assert.deepEqual(groups, [{_id: 0, avg: 6}, {_id: 1, avg: 3}]);
+        results.push([ids, BSON.EJSON.stringify(projected, {relaxed: false}), seen, groups]);
     } finally {
         await db.dropDatabase();
         await client.close();

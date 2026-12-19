@@ -48,12 +48,27 @@ impl Drop for Scope {
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Function,
+    Accumulate,
+    Merge,
     CompilePredicate,
     Predicate,
 }
 
 pub(crate) fn call(body: &str, args: &[Bson]) -> Result<Bson> {
     invoke(Mode::Function, body, args, None)
+}
+
+pub(crate) fn fold(body: &str, args: &[Bson], merging: bool) -> Result<Bson> {
+    invoke(
+        if merging {
+            Mode::Merge
+        } else {
+            Mode::Accumulate
+        },
+        body,
+        args,
+        None,
+    )
 }
 
 pub(crate) fn predicate(value: &Bson) -> Result<String> {
@@ -104,7 +119,8 @@ fn invoke(mode: Mode, body: &str, args: &[Bson], this: Option<&Document>) -> Res
                 )
             });
         }
-        if mode == Mode::Function && operation.predicate {
+        let predicate = matches!(mode, Mode::Predicate | Mode::CompilePredicate);
+        if !predicate && operation.predicate {
             return Err(Error::new(
                 4649200,
                 "Location4649200",
@@ -116,7 +132,7 @@ fn invoke(mode: Mode, body: &str, args: &[Bson], this: Option<&Document>) -> Res
             None => operation.machine.insert(Machine::new()?),
         };
         let result = machine.run(mode, body, args, this);
-        if mode != Mode::Function && result.is_ok() {
+        if predicate && result.is_ok() {
             operation.predicate = true;
         }
         if result.is_err() {
@@ -185,6 +201,8 @@ impl Machine {
             let receiver = convert::object(&ctx, this)?;
             let mode = match mode {
                 Mode::Function => "function",
+                Mode::Accumulate => "accumulate",
+                Mode::Merge => "merge",
                 Mode::CompilePredicate => "compile",
                 Mode::Predicate => "where",
             };

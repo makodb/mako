@@ -12,6 +12,8 @@ use std::{cmp::Ordering, collections::HashMap};
 
 #[path = "aggregate_group_n.rs"]
 mod bounded;
+#[path = "aggregate_group_javascript.rs"]
+mod javascript;
 #[path = "aggregate_group_quantile.rs"]
 mod quantile;
 #[path = "aggregate_group_ranked.rs"]
@@ -45,6 +47,7 @@ enum Kind {
     Push,
     Set,
     MergeObjects,
+    Javascript,
 }
 
 pub(super) struct Spec {
@@ -53,12 +56,14 @@ pub(super) struct Spec {
     pub initializer: Option<Expression>,
     pub sort: Option<Sorting>,
     kind: Kind,
+    scripts: Option<std::sync::Arc<javascript::Scripts>>,
     pub(super) probabilities: Option<Vec<f64>>,
     constant: Option<Bson>,
     pub classic: bool,
 }
 
 pub(super) enum State {
+    Javascript(Box<javascript::Group>),
     Sum(Sum),
     Deviation {
         moments: StdDev,
@@ -158,11 +163,7 @@ impl Spec {
             Some("$mergeObjects") => Kind::MergeObjects,
             Some("$median") => Kind::Median,
             Some("$percentile") => Kind::Percentile,
-            Some("$accumulator") => {
-                return Err(Error::unsupported(format!(
-                    "group accumulator {operator} is not implemented"
-                )));
-            }
+            Some("$accumulator") if !window => Kind::Javascript,
             _ => {
                 return Err(Error::from_bytes(
                     15952,
@@ -183,6 +184,7 @@ impl Spec {
             ));
         }
         let mut initializer = None;
+        let mut scripts = None;
         let mut sort = None;
         let mut probabilities = None;
         let expression = if matches!(kind, Kind::Top | Kind::Bottom | Kind::TopN | Kind::BottomN) {
@@ -203,6 +205,11 @@ impl Spec {
                 crate::quantile::parse(operand, context, matches!(kind, Kind::Median), false)?;
             probabilities = Some(ps);
             input
+        } else if matches!(kind, Kind::Javascript) {
+            let (functions, init, args) = javascript::Scripts::parse(operand, context)?;
+            scripts = Some(functions);
+            initializer = Some(init);
+            args
         } else if operator == "$count" {
             if !operand
                 .as_document()
@@ -228,6 +235,7 @@ impl Spec {
             initializer,
             sort,
             kind,
+            scripts,
             probabilities,
             constant,
             classic: false,
@@ -235,7 +243,8 @@ impl Spec {
     }
 
     pub fn requires_classic(&self) -> bool {
-        self.probabilities.is_some()
+        self.scripts.is_some()
+            || self.probabilities.is_some()
             || self
                 .sort
                 .as_ref()
@@ -243,7 +252,7 @@ impl Spec {
     }
 
     pub fn validate_open(&self) -> Result<()> {
-        if !self.classic {
+        if !self.classic && self.scripts.is_none() {
             if let Some(initializer) = self
                 .initializer
                 .as_ref()
@@ -259,6 +268,11 @@ impl Spec {
 impl State {
     pub fn new(spec: &Spec, key: &Value, named_key: bool) -> Result<Self> {
         Ok(match spec.kind {
+            Kind::Javascript => Self::Javascript(Box::new(javascript::Group::new(
+                spec.scripts.as_ref().unwrap(),
+                spec.initializer.as_ref().unwrap(),
+                key,
+            )?)),
             Kind::FirstN
             | Kind::LastN
             | Kind::MinimumN
@@ -359,6 +373,7 @@ impl State {
             Self::Selection(values) => values.memory(),
             Self::Ranked(values) => values.memory(),
             Self::Quantiles(values) => values.memory(),
+            Self::Javascript(group) => group.memory(),
             Self::Values { bytes, .. } => *bytes,
             Self::Object(object) => object.memory(),
             _ => 0,
@@ -393,6 +408,7 @@ impl State {
                 }
             }
             Self::Quantiles(values) => values.add(value.as_ref())?,
+            Self::Javascript(group) => group.add(value)?,
             Self::Bounded(values) => values.add(value)?,
             Self::Selection(values) => values.add(value)?,
             Self::Ranked(_) => unreachable!("ranked input needs a sort key"),
@@ -495,6 +511,7 @@ impl State {
             Self::Selection(values) => values.value(),
             Self::Ranked(values) => values.value(),
             Self::Quantiles(values) => values.value(),
+            Self::Javascript(group) => group.value(),
             Self::Values { values, .. } => Ok(Value::array(values)),
             Self::Object(object) => Ok(object.value()),
         }
@@ -514,6 +531,7 @@ impl State {
             Self::Selection(values) => Ok(values.partial()),
             Self::Ranked(values) => Ok(values.partial()),
             Self::Quantiles(values) => values.partial(),
+            Self::Javascript(group) => group.partial(),
             Self::Values { values, .. } => Ok(Value::array(values.clone())),
             Self::Object(object) => Ok(object.partial()),
         }
@@ -524,6 +542,7 @@ impl State {
             Self::Uninitialized { .. } => (),
             Self::Ranked(values) => values.merge(partial)?,
             Self::Quantiles(values) => values.merge(partial)?,
+            Self::Javascript(group) => group.merge(partial)?,
             Self::Deviation { moments, .. } => moments.merge(&partial.materialize(1024)?)?,
             Self::Sum(sum) => sum.merge(&partial.materialize(1024)?),
             Self::Average { sum, count, .. } => {

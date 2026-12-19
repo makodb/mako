@@ -11061,8 +11061,23 @@
   ],
   "group_accumulators": {
     "$accumulator": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/accumulator/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/accumulator/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_group.rs",
+        "crates/mako-mongodb/src/aggregate_group_accumulator.rs",
+        "crates/mako-mongodb/src/aggregate_group_javascript.rs",
+        "crates/mako-mongodb/src/javascript.rs",
+        "crates/mako-mongodb/src/javascript/runtime.js",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/js_accumulator.hex",
+        "tests/mongodb/js_accumulator_cases.py",
+        "tests/mongodb/javascript_driver.mjs",
+        "tests/mongodb/scripting_settings_cases.py"
+      ],
+      "gaps": [
+        "Very large states and argument lists, crash recovery during spills, exact batch boundaries, engine and shell helper differences, nested optimization and distributed execution require further coverage."
+      ]
     },
     "$addToSet": {
       "status": "partial",

@@ -608,6 +608,55 @@ mod tests {
     }
 
     #[test]
+    fn js_accumulator_merges_partial_groups_before_finalization() {
+        let _scope = crate::javascript::Scope::enter(true);
+        let operand = Bson::Document(doc! {
+            "_id":"$key","total":{"$sum":"$n"},
+            "js":{"$accumulator":{
+                "init":"function(){return {sum:0,n:0,merges:0}}",
+                "accumulateArgs":["$n"],
+                "accumulate":"function(s,n){s.sum+=n;s.n++;return s}",
+                "merge":"function(s,p){s.sum+=p.sum;s.n+=p.n;s.merges+=p.merges+1;return s}",
+                "finalize":"function(s){return [NumberInt(s.sum),NumberInt(s.n),s.merges>0]}"
+            }}
+        });
+        for spill in [false, true] {
+            let mut grouping = Grouping::parse(&operand, &Context::default(), true).unwrap();
+            grouping.optimize().unwrap();
+            grouping.set_classic(false);
+            assert!(grouping.classic);
+            if spill {
+                grouping.memory_limit = 4096;
+            }
+            for n in 0..600 {
+                grouping
+                    .push(Value::from_document(doc! {"key":n%2,"n":n}).unwrap())
+                    .unwrap();
+            }
+            assert_eq!(grouping.spill.is_some(), spill);
+            grouping.finish().unwrap();
+            let mut rows = 0;
+            while let Some(value) = grouping.next().unwrap() {
+                let row = value.materialize(4096).unwrap();
+                let row = row.as_document().unwrap();
+                let key = row.get_i32("_id").unwrap();
+                let expected: i32 = (0..600).filter(|n| n % 2 == key).sum();
+                assert_eq!(row.get_i32("total"), Ok(expected));
+                assert_eq!(
+                    row.get_array("js").unwrap(),
+                    &[
+                        Bson::Int32(expected),
+                        Bson::Int32(300),
+                        Bson::Boolean(spill)
+                    ]
+                );
+                rows += 1;
+            }
+            assert_eq!(rows, 2);
+        }
+    }
+
+    #[test]
     fn spilled_accumulators_preserve_groups_input_order_and_numeric_state() {
         let operand = Bson::Document(doc! {
             "_id": "$key", "n": {"$count": {}}, "sum": {"$sum": "$value"},

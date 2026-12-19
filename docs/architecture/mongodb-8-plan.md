@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Predicates including $where, projections, sorting, pagination, updates, geographic searches and native $text queries have differential coverage. Remaining option, execution and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 22 group accumulators have partial coverage. Command variables, JavaScript functions, query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Command variables, JavaScript functions and accumulators, query validators, JSON Schema parser precedence, capped storage, resizing, clone and conversion have differential tests. Time series and tailable cursors remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local startup, shutdown, connection and host metrics, profiling, checksums, index maintenance, compaction, backup locks, selected runtime parameters and standalone oplog batches have differential coverage. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and some operational commands remain pending. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -1962,6 +1962,31 @@ passed 665 native tests and strict Clippy, 12 scripting comparisons, 15
 authentication settings checks, 31 TLS comparisons, 463 authorization
 checks, 26,469 additional comparisons across 47 suites and the PyMongo
 and Node smoke tests with restart.
+
+## JavaScript group accumulators
+
+[`$accumulator`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/accumulator/) shares the command's bounded
+JavaScript runtime. The parser checks constant functions and argument array
+expressions. Each group initializes with the key document or an empty object
+for a scalar key. Accumulation evaluates arguments per input row. Batches of
+up to 256 rows or 512 KiB keep mutations on the JavaScript state until the
+batch flushes back to BSON. Spill records carry unfinished state. Restoring
+a group queues the partial states for the merge function. The finalizer runs
+when producing the result. Group-based buckets reuse the accumulator and
+window expressions reject it.
+
+The 230 new reference cases cover parsing, argument and result types,
+exceptions, grouped and bucketed inputs, cursor batches and empty sources.
+A separate test compares 600 rows with ordinary execution and a 4096-byte
+group limit that forces spill and merge alongside native accumulators.
+The replay corpus now contains 51,517 cases in 69 suites. Both stores passed
+the new cases. The staged source snapshot passed 668 native checks, strict
+Clippy, 16 scripting comparisons, 15 authentication settings checks, 31 TLS
+comparisons, 463 authorization checks, 26,699 comparisons across 48 other
+suites and the PyMongo and Node restart smoke tests.
+
+Exact batch boundaries, memory accounting, script engine diagnostics,
+concurrent interrupts and distributed merges still need coverage.
 
 ## References
 
