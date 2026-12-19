@@ -64,6 +64,7 @@ const CAPPED_CONVERSION: &str = include_str!("../tests/fixtures/capped_conversio
 const PROFILER: &str = include_str!("../tests/fixtures/profiler.hex");
 const ROLE_COMMANDS: &str = include_str!("../tests/fixtures/role_commands.hex");
 const USER_COMMANDS: &str = include_str!("../tests/fixtures/user_commands.hex");
+const AUTHENTICATION: &str = include_str!("../tests/fixtures/authentication.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -465,6 +466,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn authentication_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), AUTHENTICATION, 716));
+}
+
+#[test]
+fn authentication_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), AUTHENTICATION, 716);
     });
 }
 

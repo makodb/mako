@@ -738,6 +738,7 @@ impl Engine {
 pub struct Context {
     engine: Arc<Engine>,
     worker: Worker,
+    pub(crate) authentication: crate::authorization::Connection,
     embedded: Option<crate::operation::Connection>,
 }
 
@@ -747,6 +748,7 @@ impl Context {
         Ok(Self {
             engine,
             worker,
+            authentication: Default::default(),
             embedded: None,
         })
     }
@@ -770,6 +772,7 @@ impl Context {
             Ok(scope) => scope,
             Err(error) => return error.response(),
         };
+        self.authentication.begin(connection_id);
         let sample = self.engine.profiler.command(command);
         let reply = self.run_command(command, raw, has_document_sequences, connection_id);
         if let Some(event) = sample {
@@ -908,6 +911,17 @@ impl Context {
             )
             .unwrap_or_else(|error| error.response());
         }
+        if crate::authorization::AUTH_COMMANDS.contains(&name) {
+            return self
+                .authentication
+                .execute(
+                    command,
+                    raw,
+                    name,
+                    Some((&self.engine.store, &mut self.worker)),
+                )
+                .unwrap_or_else(|error| error.response());
+        }
         if crate::authorization::COMMANDS.contains(&name) {
             return crate::authorization::execute(
                 command,
@@ -935,6 +949,14 @@ impl Context {
                 name,
                 &self.engine.parameters,
             )
+            .and_then(|reply| {
+                if name == "connectionStatus" {
+                    self.authentication
+                        .status(reply, &self.engine.store, &mut self.worker)
+                } else {
+                    Ok(reply)
+                }
+            })
             .unwrap_or_else(|error| error.response());
         }
         if matches!(name, "commitTransaction" | "abortTransaction") {
@@ -966,6 +988,14 @@ impl Context {
                     "logicalSessionTimeoutMinutes",
                     self.engine.parameters.sessions.timeout_minutes,
                 );
+                if let Err(error) = self.authentication.hello(
+                    command,
+                    &mut response,
+                    &self.engine.store,
+                    &mut self.worker,
+                ) {
+                    return error.response();
+                }
             }
             return response;
         }

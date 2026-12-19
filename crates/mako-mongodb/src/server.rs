@@ -177,6 +177,11 @@ fn connection(
         .map(document::Context::new)
         .transpose()
         .map_err(io::Error::other)?;
+    if let Some(context) = &mut context {
+        context
+            .authentication
+            .socket(stream.peer_addr()?, stream.local_addr()?);
+    }
     while let Some((request, incoming)) = wire::read_metered(&mut stream)? {
         operations.metrics().incoming(incoming, request.compressor);
         let _operation = operations

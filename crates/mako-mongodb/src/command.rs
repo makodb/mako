@@ -147,6 +147,11 @@ pub(crate) fn execute_with_raw(
         return crate::cluster_parameters::execute(command, raw, name, help, None)
             .unwrap_or_else(|error| error.response());
     }
+    if crate::authorization::AUTH_COMMANDS.contains(&name) {
+        return crate::authorization::Connection::default()
+            .execute(command, raw, name, None)
+            .unwrap_or_else(|error| error.response());
+    }
     if crate::authorization::COMMANDS.contains(&name) {
         return crate::authorization::execute(command, raw, name, None)
             .unwrap_or_else(|error| error.response());
@@ -234,9 +239,6 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
             // protocol-only endpoint has no session cache or persistence.
             if let Some(compressors) = compressors {
                 crate::compression::append(&mut response, &compressors);
-            }
-            if command.contains_key("saslSupportedMechs") {
-                response.insert("saslSupportedMechs", Vec::<Bson>::new());
             }
             Ok(response)
         }

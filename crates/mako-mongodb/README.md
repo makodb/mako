@@ -2,11 +2,12 @@
 
 This crate implements a growing subset of the MongoDB 8.0 client API over Mako's
 native Rust STO/RocksDB storage. Full support is an active goal. The current
-server is a local development deployment without authentication or replication.
+server is a local development deployment. Clients can authenticate with SCRAM.
+Authorization is still open to every client. Replication remains unsupported.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
-lists 160 command reference entries, 32 query operators/modifiers and 22 update
+lists 162 command reference entries, 32 query operators/modifiers and 22 update
 operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
@@ -498,13 +499,20 @@ not claim full API support.
   from users in the same transaction. The development listener currently
   lets any client change users or request verifiers via `showCredentials`.
   Use disposable credentials and keep this endpoint on a trusted network.
-- `connectionStatus` reports empty authenticated-user and role arrays on this
-  unauthenticated endpoint, adding the privilege array when requested. Both
-  diagnostic commands support help, generic/session validation and tested error
-  ordering. They reject strict Stable API 1 and transaction metadata. Build-info
-  requests reject document sequences; connection-status requests ignore them.
-  Authentication, privilege population and complete metadata/resource audits
-  remain unfinished.
+- `hello` and its aliases negotiate `saslSupportedMechs` and speculative
+  SCRAM. Clients can authenticate over `saslStart` and `saslContinue` with
+  SCRAM-SHA-256 or SCRAM-SHA-1. The server bounds individual SCRAM
+  payloads at 64 KiB. It supports the optional final empty exchange,
+  client and server address restrictions, and database-scoped `logout`.
+  Authentication identifies the connection. Anonymous clients still have
+  full access. X.509, other mechanisms and TLS remain open.
+- `connectionStatus` reports the authenticated user, inherited roles and
+  requested privileges. It checks the current user UUID and origin restrictions
+  to catch deleted or replaced accounts. Both diagnostic commands support
+  help and generic/session validation. They reject strict Stable API 1 and
+  transaction metadata. Build-info requests reject document sequences.
+  Connection-status requests ignore them. Complete metadata and resource
+  audits remain unfinished.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.
@@ -1032,7 +1040,7 @@ Unsupported query shapes and options return errors. Geospatial predicates,
 projection metadata, remaining expressions, metadata sorts, automatic secondary planning,
 remaining pipeline expressions/options, specialized indexes, remaining aggregation stages,
 complete session lifecycle/expiration coverage, transactions spanning requests,
-authentication, TLS, change streams and distributed execution remain
+authorization, TLS, change streams and distributed execution remain
 pending. Deprecated BSON wire cases and full validation rules need further
 coverage. Positional match-tree optimizations, combined error ordering and
 intermediate computed-array sizes also need a wider audit. Read preferences

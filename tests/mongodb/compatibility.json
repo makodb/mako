@@ -672,8 +672,26 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/applyops/"
     },
     "authenticate": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/authenticate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/authenticate/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization/sasl.rs",
+        "crates/mako-mongodb/src/authorization/scram.rs",
+        "crates/mako-mongodb/src/authorization/exchange.rs",
+        "crates/mako-mongodb/src/authorization/identity.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/authentication.hex",
+        "tests/mongodb/authentication_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Validation and failure responses only. Successful X.509 authentication, speculation and certificate policy require TLS client identity support."
+      ]
     },
     "autoCompact": {
       "status": "partial",
@@ -1167,10 +1185,22 @@
         "tests/mongodb/connection_diagnostic_session_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
         "tests/mongodb/connection_diagnostic_observations_provenance.json",
-        "tests/mongodb/compression_observations_provenance.json"
+        "tests/mongodb/compression_observations_provenance.json",
+        "crates/mako-mongodb/src/authorization/sasl.rs",
+        "crates/mako-mongodb/src/authorization/scram.rs",
+        "crates/mako-mongodb/src/authorization/exchange.rs",
+        "crates/mako-mongodb/src/authorization/identity.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/authentication.hex",
+        "tests/mongodb/authentication_cases.py",
+        "tests/mongodb/smoke.py"
       ],
       "gaps": [
-        "authentication, authorization and role-aware replies",
+        "authorization enforcement, multiple identities and ordering of role and privilege sets",
         "remaining internal generic arguments and full validation, cancellation, resource and concurrency audits",
         "TLS, compressor configuration/metrics, replicated/distributed deployment and associated build or connection capabilities"
       ]
@@ -3278,7 +3308,7 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hello/",
       "gaps": [
         "awaitable hello",
-        "authentication negotiation",
+        "further speculative authentication and mechanism negotiation edge cases",
         "replica topology"
       ],
       "evidence": [
@@ -3298,7 +3328,20 @@
         "tests/mongodb/compression_observations_provenance.json",
         "tests/mongodb/wire_bson_observations_provenance.json",
         "tests/mongodb/legacy_bson_observations_provenance.json",
-        "tests/mongodb/raw_field_name_observations_provenance.json"
+        "tests/mongodb/raw_field_name_observations_provenance.json",
+        "crates/mako-mongodb/src/authorization/sasl.rs",
+        "crates/mako-mongodb/src/authorization/scram.rs",
+        "crates/mako-mongodb/src/authorization/exchange.rs",
+        "crates/mako-mongodb/src/authorization/identity.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/authentication.hex",
+        "tests/mongodb/authentication_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
       ]
     },
     "hostInfo": {
@@ -3849,8 +3892,26 @@
       ]
     },
     "logout": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logout/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logout/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization/sasl.rs",
+        "crates/mako-mongodb/src/authorization/scram.rs",
+        "crates/mako-mongodb/src/authorization/exchange.rs",
+        "crates/mako-mongodb/src/authorization/identity.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/authentication.hex",
+        "tests/mongodb/authentication_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Session and cursor cleanup, multi-database transitions, privilege enforcement and transaction interactions need further coverage."
+      ]
     },
     "logRotate": {
       "status": "partial",
@@ -4501,6 +4562,52 @@
       ],
       "gaps": [
         "No TLS configuration on the local listener. Certificate file loading, replacement, failure handling and privilege checks remain open."
+      ]
+    },
+    "saslContinue": {
+      "status": "partial",
+      "reference": "https://github.com/mongodb/specifications/blob/master/source/auth/auth.md",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization/sasl.rs",
+        "crates/mako-mongodb/src/authorization/scram.rs",
+        "crates/mako-mongodb/src/authorization/exchange.rs",
+        "crates/mako-mongodb/src/authorization/identity.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/authentication.hex",
+        "tests/mongodb/authentication_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Additional mechanisms, TLS client certificates, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
+        "A 64 KiB limit applies to SCRAM payloads. The endpoint still allows anonymous access."
+      ]
+    },
+    "saslStart": {
+      "status": "partial",
+      "reference": "https://github.com/mongodb/specifications/blob/master/source/auth/auth.md",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization/sasl.rs",
+        "crates/mako-mongodb/src/authorization/scram.rs",
+        "crates/mako-mongodb/src/authorization/exchange.rs",
+        "crates/mako-mongodb/src/authorization/identity.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/authentication.hex",
+        "tests/mongodb/authentication_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Additional mechanisms, TLS client certificates, complete SASL option and error precedence, unusual SASLprep and GS2 cases, rate limiting and operational audits remain open.",
+        "A 64 KiB limit applies to SCRAM payloads. The endpoint still allows anonymous access."
       ]
     },
     "serverStatus": {

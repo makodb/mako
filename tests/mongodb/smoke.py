@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from bson import Binary, Decimal128, Int64
+from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 from pymongo.server_api import ServerApi
 
@@ -97,6 +98,13 @@ def main():
                 assert observer["inheritedRoles"] == [{"role": "read", "db": "storage_smoke"}]
                 account, = events.database.command({"usersInfo": "storage-reader", "showPrivileges": True})["users"]
                 assert account["userId"] == user_id
+                for method in ["SCRAM-SHA-1", "SCRAM-SHA-256"]:
+                    with MongoClient(address, username="storage-reader", password="smoke-example-only",
+                                     authSource=events.database.name, authMechanism=method,
+                                     retryWrites=False, directConnection=True) as login:
+                        info = login.admin.command("connectionStatus")["authInfo"]
+                        assert info["authenticatedUsers"] == [{"user": "storage-reader", "db": events.database.name}]
+                        assert {r["role"] for r in info["authenticatedUserRoles"]} == {"read", "observer"}
                 assert {item["role"] for item in account["inheritedRoles"]} == {"read", "observer"}
                 assert "credentials" not in account
                 assert events.database.command({"profile": -1}) == {

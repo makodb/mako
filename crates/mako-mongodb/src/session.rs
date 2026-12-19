@@ -45,7 +45,7 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::new(72, "InvalidOptions", message)
 }
 
-fn subtype(value: BinarySubtype) -> &'static str {
+pub(crate) fn subtype(value: BinarySubtype) -> &'static str {
     match value {
         BinarySubtype::Generic => "general",
         BinarySubtype::Function => "function",

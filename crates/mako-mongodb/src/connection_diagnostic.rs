@@ -1,4 +1,4 @@
-//! Build metadata and the current unauthenticated connection's identity.
+//! Build metadata and diagnostics for the current connection.
 use crate::{administrative::Request, error::Result, parameters::Parameters, request_metadata};
 use bson::{doc, Document};
 
@@ -95,8 +95,8 @@ pub(crate) fn execute(
             .clone()
             .unwrap_or_else(|| doc! {"argv":[],"parsed":{},"ok":1.0}));
     }
-    // Authentication is not enabled by this endpoint. These arrays describe
-    // authenticated identities, not anonymous access granted by server policy.
+    // The document engine fills these arrays from the connection's current
+    // user record when a client has authenticated.
     let mut info = doc! {"authenticatedUsers":[],"authenticatedUserRoles":[]};
     if privileges {
         info.insert("authenticatedUserPrivileges", bson::Bson::Array(Vec::new()));
@@ -258,7 +258,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 123);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 127);
                     assert_eq!(actual.len(), 2);
                 }
             } else {

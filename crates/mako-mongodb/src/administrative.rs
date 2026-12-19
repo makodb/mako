@@ -1,4 +1,4 @@
-//! Shared envelope for administrative commands outside Stable API v1.
+//! Shared envelope for administrative commands.
 //! Command-specific field parsing runs before help and authorization.
 use crate::{
     ddl_request::missing,
@@ -23,7 +23,11 @@ impl<'a> Request<'a> {
         name: &'a str,
         unsupported_sequence: bool,
     ) -> Result<Self> {
-        Self::parse_with(command, raw, name, unsupported_sequence, false)
+        Self::parse_with(command, raw, name, unsupported_sequence, false, false)
+    }
+
+    pub fn stable(command: &'a Document, raw: Option<&'a [u8]>, name: &'a str) -> Result<Self> {
+        Self::parse_with(command, raw, name, false, false, true)
     }
 
     pub fn legacy(
@@ -32,7 +36,7 @@ impl<'a> Request<'a> {
         name: &'a str,
         sequences: bool,
     ) -> Result<Self> {
-        Self::parse_with(command, raw, name, sequences, true)
+        Self::parse_with(command, raw, name, sequences, true, false)
     }
 
     fn parse_with(
@@ -41,6 +45,7 @@ impl<'a> Request<'a> {
         name: &'a str,
         unsupported_sequence: bool,
         legacy: bool,
+        stable: bool,
     ) -> Result<Self> {
         let fields = match raw {
             Some(bytes) => Fields::raw(
@@ -55,7 +60,7 @@ impl<'a> Request<'a> {
             request_metadata::parse(&fields)?
         };
         request_metadata::api(&metadata.command)?;
-        if metadata.command.get_bool("apiStrict") == Ok(true) {
+        if !stable && metadata.command.get_bool("apiStrict") == Ok(true) {
             return Err(Error::new(323,"APIStrictError",format!("Provided apiStrict:true, but the command {name} is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api.")));
         }
         if let Some(field) = fields

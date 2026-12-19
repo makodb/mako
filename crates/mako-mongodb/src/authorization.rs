@@ -10,16 +10,22 @@ use bson::{doc, Bson, Document};
 use std::collections::{BTreeMap, HashSet};
 
 mod credentials;
+mod exchange;
 mod graph;
+mod identity;
 mod name;
 mod privilege;
+mod sasl;
+mod scram;
 #[cfg(test)]
 mod tests;
 mod users;
+pub(crate) use exchange::AUTH_COMMANDS;
 use graph::Graph;
 use name::role_array;
 pub(crate) use name::Name;
 use privilege::Grant;
+pub(crate) use sasl::Connection;
 
 pub(crate) const COMMANDS: &[&str] = &[
     "createRole",
@@ -42,6 +48,9 @@ pub(crate) const COMMANDS: &[&str] = &[
 ];
 
 pub(crate) fn descriptor(name: &str) -> Document {
+    if AUTH_COMMANDS.contains(&name) {
+        return exchange::descriptor(name);
+    }
     let mut info = doc! {"help":"no help defined","requiresAuth":true,"secondaryOk":name=="invalidateUserCache","adminOnly":false};
     if matches!(name, "rolesInfo" | "usersInfo") {
         info.insert("secondaryOverrideOk", true);

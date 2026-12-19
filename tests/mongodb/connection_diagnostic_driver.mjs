@@ -45,7 +45,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         if (index===0) {
             assert.equal(listing.commands.createUser.requiresAuth,true);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 124 : 123);
+                listing.commands.refreshLogicalSessionCacheNow ? 128 : 127);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
@@ -69,6 +69,26 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.deepEqual(users.users[0].inheritedPrivileges,info.roles[0].inheritedPrivileges);
             assert.deepEqual(users.users[0].mechanisms,['SCRAM-SHA-256']);
             assert.equal(users.users[0].credentials,undefined);
+            await directory.command({updateUser:'reports',pwd:'node-example-only',
+                                     mechanisms:['SCRAM-SHA-1','SCRAM-SHA-256']},{session});
+            for (const mechanism of [undefined,'SCRAM-SHA-1','SCRAM-SHA-256']) {
+                const login=new MongoClient(`mongodb://${address}`,{
+                    directConnection:true,retryWrites:false,maxPoolSize:1,
+                    auth:{username:'reports',password:'node-example-only'},
+                    authSource:directory.databaseName,
+                    ...(mechanism ? {authMechanism:mechanism} : {})
+                });
+                try {
+                    const db=login.db(directory.databaseName);
+                    const reply=await db.command({connectionStatus:1,showPrivileges:true});
+                    assert.deepEqual(reply.authInfo.authenticatedUsers,[{user:'reports',db:db.databaseName}]);
+                    assert.deepEqual(reply.authInfo.authenticatedUserRoles,[role]);
+                    assert.deepEqual(reply.authInfo.authenticatedUserPrivileges,info.roles[0].inheritedPrivileges);
+                    result.push(reply);
+                    await db.command({logout:1});
+                    assert.deepEqual((await db.command({connectionStatus:1})).authInfo.authenticatedUsers,[]);
+                } finally { await login.close(); }
+            }
             await directory.command({dropRole:'editor'},{session});
             const revoked=await directory.command({usersInfo:'reports',showPrivileges:true},{session});
             assert.deepEqual(revoked.users[0].roles,[]);

@@ -11,6 +11,43 @@ fn run(ctx: &mut Context, mut cmd: Document) -> Document {
 }
 
 #[test]
+fn sasl_challenges_are_bounded_and_owned_by_one_connection() {
+    use bson::{spec::BinarySubtype, Binary};
+    let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+    run(
+        &mut ctx,
+        doc! {"createUser":"reader","roles":[],"pwd":"example-only"},
+    );
+    let binary = |bytes| Binary {
+        subtype: BinarySubtype::Generic,
+        bytes,
+    };
+    let mut start = doc! {"saslStart":1,"mechanism":"SCRAM-SHA-256",
+    "payload":binary(b"n,,n=reader,r=examplenonce12345678".to_vec())};
+    let step =
+        doc! {"saslContinue":1,"conversationId":1,"payload":binary(Vec::new()),"$db":"tenant"};
+    let challenge = run(&mut ctx, start.clone());
+    assert!(!challenge.get_bool("done").unwrap());
+    assert_eq!(ctx.execute(&step, 2).get_i32("code"), Ok(17));
+    assert_eq!(ctx.execute(&step, 1).get_i32("code"), Ok(17));
+    let other = run(&mut ctx, start.clone());
+    assert_ne!(challenge.get("payload"), other.get("payload"));
+    assert_eq!(ctx.execute(&step, 1).get_i32("code"), Ok(18));
+    assert_eq!(ctx.execute(&step, 1).get_i32("code"), Ok(17));
+    start.insert("payload", binary(vec![b'x'; exchange::MAX_PAYLOAD + 1]));
+    start.insert("$db", "tenant");
+    assert_eq!(ctx.execute(&start, 1).get_i32("code"), Ok(18));
+    assert_eq!(ctx.execute(&step, 1).get_i32("code"), Ok(17));
+    let status = run(&mut ctx, doc! {"connectionStatus":1});
+    assert!(status
+        .get_document("authInfo")
+        .unwrap()
+        .get_array("authenticatedUsers")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn long_inheritance_and_shared_ancestors_are_iterative() {
     let store = Store::in_memory().unwrap();
     {

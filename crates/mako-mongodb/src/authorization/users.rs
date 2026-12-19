@@ -71,7 +71,7 @@ struct UserInfo<'a> {
     names: Option<Vec<Name>>,
 }
 
-fn selection(value: &Bson, db: &str) -> Result<Name> {
+pub(super) fn selection(value: &Bson, db: &str) -> Result<Name> {
     if let Some(d) = value.as_document() {
         for key in d.keys() {
             if !matches!(key.as_str(), Some("db" | "user")) {
