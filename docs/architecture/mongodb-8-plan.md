@@ -111,13 +111,18 @@ Mako operation has actually completed.
 
 Use `scripts/test_mongodb.sh focused FILTER` through the container wrapper for
 each edit. This runs matching library tests, including saved reference fixtures,
-without provisioning drivers or starting servers. For live comparisons,
+without provisioning drivers or starting servers. For changed aggregation
+cases, `capture window fill` verifies two captures per suite on a disposable
+MongoDB server and replays them against the in-memory store. To run the same
+traces again, use `replay /mako-target/mongodb-captures/window.hex`. The test
+loads files at runtime and reports each filename and case count. Review
+changes before updating checked-in fixtures. For live comparisons,
 `compare union_with lookup_pipelines` runs the named suites against both
 local servers using previously provisioned drivers. Run `native` and the small
 driver `smoke` suite at checkpoints, and `full` at compatibility milestones.
 The no-argument invocation retains the
 full suite for existing callers. Reuse Cargo's target directory and captured
-reference results; recapture only when the reference version or cases change.
+reference results. Recapture when the reference version or cases change.
 
 Keep one current full-suite run rather than starting overlapping runs for every
 increment. Focused tests do not establish a full-suite pass. Preserve failures
@@ -598,6 +603,23 @@ buffer cannot spill. Some sliding frames rescan inputs for each output.
 Range and time bounds, other window functions, nonfinite numeric behavior,
 ordering ties, nested variable binding, cancellation and distributed execution
 remain open.
+
+## Runtime aggregation replay
+
+`capture` starts only the pinned MongoDB reference server and checks that
+two captures of each requested suite produce the same ordered BSON. It
+then closes the server, runs the in-memory replay, and saves the traces in
+`$CARGO_TARGET_DIR/mongodb-captures` for reuse. `replay` uses only the Rust
+library tests and the requested files. It does not provision drivers, start
+a server or open native storage.
+
+All 12 checked-in aggregation fixtures at `538f10f3f` matched the new
+captures byte for byte. On this host a warm replay of 2,476 cases took
+4.71 seconds including Cargo. The 583 window cases took 1.62 seconds.
+Recapturing and replaying the 933 window and fill cases took 6.36 seconds
+with the library already built. These are measurements from one checkout.
+Rust changes still require compilation. The ordinary and strict driver
+smoke tests, live window and fill comparisons, formatting and Clippy passed.
 
 ## References
 

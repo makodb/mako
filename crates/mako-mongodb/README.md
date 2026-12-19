@@ -97,6 +97,12 @@ and pip. Tests run inside the container, as required by `CLAUDE.md`:
 # While editing: select a test module or test name.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh focused merge_explain_tests
 
+# Generate new aggregation traces on MongoDB and replay them in memory.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh capture window fill
+
+# Repeat a captured trace without starting a database server.
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay /mako-target/mongodb-captures/window.hex
+
 # Compare selected driver suites against the pinned MongoDB and Mako servers.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
 
@@ -118,6 +124,19 @@ that match no tests. Captured reference fixtures execute the real command code
 in process. They need neither a Mako cluster nor a running MongoDB reference
 server. Real-storage variants still exercise local STO/RocksDB.
 Reuse the same target directory to avoid rebuilding dependencies.
+
+For aggregation suites, `capture NAME...` calls `capture` from each
+`tests/mongodb/NAME_cases.py` twice on a disposable reference server.
+It checks the pinned server version and rejects empty or changing results.
+The in-memory executor compares ordered BSON, batch boundaries and errors.
+The files in `/mako-target/mongodb-captures` persist even when the Mako
+comparison fails. Capturing leaves the checked-in fixtures untouched.
+
+`replay FILE...` reads aggregation traces at runtime. It also works with
+checked-in files such as `crates/mako-mongodb/tests/fixtures/window.hex`.
+Changes to externally captured cases can reuse a compiled Rust test binary.
+Use `focused window_reference` to check the committed window cases on both
+the in-memory and native backends.
 
 After provisioning with the full suite, `compare` starts both servers in
 temporary directories and runs only the named suites. Use `compare --help`

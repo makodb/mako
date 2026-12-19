@@ -18,6 +18,7 @@ fn replay(store: Arc<Store>, fixture: &str, count: usize) {
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
     for line in fixture.lines() {
+        assert!(line.len().is_multiple_of(2), "incomplete hex byte");
         let bytes = line
             .as_bytes()
             .chunks_exact(2)
@@ -109,6 +110,21 @@ fn session_listing_reference_on_mako() {
     on_worker(|| {
         let directory = tempfile::tempdir().unwrap();
         replay(Store::open(directory.path()).unwrap(), SESSION_LISTING, 190);
+    });
+}
+
+#[test]
+#[ignore = "requires fixture paths supplied by scripts/test_mongodb.sh replay"]
+fn captured_files_in_memory() {
+    let paths = std::env::var_os("MAKO_MONGODB_REPLAY_FILES").expect("missing capture paths");
+    on_worker(move || {
+        for path in std::env::split_paths(&paths) {
+            let fixture = std::fs::read_to_string(&path).unwrap();
+            let count = fixture.lines().count();
+            assert!(count > 0, "empty capture");
+            println!("Replaying {count} cases from {}", path.display());
+            replay(Store::in_memory().unwrap(), &fixture, count);
+        }
     });
 }
 

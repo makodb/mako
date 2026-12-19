@@ -3,10 +3,13 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/test_mongodb.sh [focused FILTER | compare SUITE... | native | smoke | full]
+Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | capture NAME... | compare SUITE... | native | smoke | full]
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
+  replay FILE     Run aggregation traces in memory without either server.
+  capture NAME    Capture aggregation cases twice on the pinned reference
+                  server, then replay in memory. Requires provisioned tools.
   compare SUITE   Run selected PyMongo suites against Mako and MongoDB 8.0.
                   Requires the reference server and drivers from the full suite.
   native          Run formatting, native tests, Clippy, and the server build.
@@ -28,7 +31,7 @@ case "$mode" in
       exit 2
     fi
     ;;
-  compare)
+  compare|capture|replay)
     if [ "$#" -lt 2 ]; then
       usage >&2
       exit 2
@@ -48,13 +51,34 @@ if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ]; then
   exit 2
 fi
 
-if [ "$mode" = focused ]; then
+if [ "$mode" = capture ]; then
+  shift
+  exec "$CARGO_TARGET_DIR/mongo-tools/python/bin/python" tests/mongodb/capture_aggregation.py "$@"
+fi
+
+if [ "$mode" = focused ] || [ "$mode" = replay ]; then
+  if [ "$mode" = replay ]; then
+    shift
+    fixtures=()
+    for file in "$@"; do
+      if [[ ! -f "$file" || ! -s "$file" || "$file" == *:* ]]; then
+        echo "Invalid aggregation fixture: $file" >&2
+        exit 2
+      fi
+      fixtures+=("$(realpath -- "$file")")
+    done
+    MAKO_MONGODB_REPLAY_FILES=$(IFS=:; printf '%s' "${fixtures[*]}")
+    export MAKO_MONGODB_REPLAY_FILES
+    filters=(-- --ignored --exact document::aggregation_replay_tests::captured_files_in_memory --nocapture)
+  else
+    filters=("$2")
+  fi
   # A misspelled filter must not produce a successful zero-test run.
   output=$(mktemp)
   trap 'rm -f "$output"' EXIT
-  cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "$2" | tee "$output"
-  if ! grep -Eq '^running [1-9][0-9]* tests?$' "$output"; then
-    echo "No MongoDB library tests match: $2" >&2
+  cargo test --manifest-path crates/Cargo.toml -p mako-mongodb --lib --locked "${filters[@]}" | tee "$output"
+  if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$output"; then
+    echo "No MongoDB library tests ran for: ${filters[*]}" >&2
     exit 2
   fi
   exit 0
