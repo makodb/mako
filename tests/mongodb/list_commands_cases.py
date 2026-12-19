@@ -11,7 +11,8 @@ NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'coll
     'commitTransaction', 'connectionStatus', 'count', 'create', 'createIndexes', 'currentOp',
     'dataSize', 'dbStats', 'delete', 'distinct', 'drop', 'dropDatabase', 'dropIndexes',
     'endSessions', 'explain', 'filemd5', 'find', 'findAndModify', 'getCmdLineOpts', 'getMore', 'hello', 'insert', 'isMaster',
-    'killCursors', 'killOp', 'killSessions', 'listCollections', 'listCommands', 'listDatabases',
+    'killAllSessions', 'killAllSessionsByPattern', 'killCursors', 'killOp', 'killSessions',
+    'listCollections', 'listCommands', 'listDatabases',
     'listIndexes', 'ping', 'planCacheClear', 'refreshSessions', 'renameCollection',
     'getParameter', 'setParameter', 'startSession', 'update', 'whatsmyuri'])
 

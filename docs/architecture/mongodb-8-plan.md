@@ -49,7 +49,7 @@ or advertised wire version does not establish complete compatibility.
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
-| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
+| 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-seven aggregate stages, including `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
@@ -487,6 +487,26 @@ formatting, strict Clippy checks and the server build. The final live
 run passed 1,497 checks including 229 for parameters. Both drivers
 passed the ordinary and strict smoke tests with a durable restart.
 The inventory has 44 partial command entries and 116 pending.
+
+## Session interruption by user and pattern
+
+`killAllSessions` and `killAllSessionsByPattern` use the same selector for running
+operations and idle cursors. A UID takes precedence over an LSID in the same
+pattern. Users and roles in a pattern describe the caller. An empty selector
+includes every session and leaves sessionless cursors alone. A client can
+reuse an interrupted session ID.
+
+Two MongoDB 8.0.38 captures produced the same 308 command cases
+(`kill_all_sessions.tsv`, SHA-256
+`6cf59776c61f451c5e7db10e0808ba880bf9957c7d34611615f0107106664849`).
+The 1,867 live comparisons included 444 for these commands, covering cursor
+selection, reuse, and interruption during queries and getMore. The driver
+tests wait for the running operation to appear in currentOp before issuing
+the interrupt. The four native crates passed 482 tests.
+
+This development server has no authorization checks. Any connected client
+can interrupt other clients' sessions. Tenant IDs, authorization, distributed
+interruption, raw BSON variants and exhaustive race testing remain open.
 
 ## References
 

@@ -14,23 +14,28 @@ def expensive_filter():
         'initialValue': 0, 'in': {'$add': ['$$value', 1]}}}, -1]}}
 
 
-def wait_active(address, pending, reference, sid=None, cursor=None):
-    if reference:
-        stop = monotonic() + 10
-        while monotonic() < stop and not pending.done():
-            current = raw_command(address, 'admin', {'currentOp': 1, '$all': True})
-            if any((op.get('command', {}).get('getMore') == cursor if cursor else
-                    op.get('lsid', {}).get('id') == sid['id']) for op in current.get('inprog', [])):
-                break
-            sleep(.01)
-        else:
-            raise AssertionError('reference operation did not become observable')
-        sleep(.05)
+def wait_observed(address, pending, sid=None, cursor=None):
+    stop = monotonic() + 10
+    while monotonic() < stop and not pending.done():
+        current = raw_command(address, 'admin', {'currentOp': 1, '$all': True})
+        if any((op.get('command', {}).get('getMore') == cursor if cursor else
+                op.get('lsid', {}).get('id') == sid['id']) for op in current.get('inprog', [])):
+            break
+        sleep(.01)
     else:
-        # Mako does not yet implement currentOp. Successful Interrupted replies
-        # below prove that the submitted operation was attached when killed.
-        sleep(.15)
+        raise AssertionError('operation did not become observable')
+    sleep(.05)
     assert not pending.done(), dict(pending.result()) if pending.done() else None
+
+
+def wait_active(address, pending, reference, sid=None, cursor=None):
+    # Refresh and write-concurrency tests also exercise blocked storage
+    # workers. Preserve their timing while kill tests observe currentOp.
+    if reference:
+        wait_observed(address, pending, sid, cursor)
+    else:
+        sleep(.15)
+        assert not pending.done(), dict(pending.result()) if pending.done() else None
 
 
 def session_interrupt_operations(addresses, client):
@@ -57,7 +62,7 @@ def session_interrupt_operations(addresses, client):
                     sid = {'id': Binary(bytes([200+n])*16, 4)}
                     command = {**base, 'lsid': sid}
                     pending = executor.submit(raw_command, address, database, command)
-                    wait_active(address, pending, reference, sid=sid)
+                    wait_observed(address, pending, sid=sid)
                     started = monotonic()
                     killed = raw_command(address, 'admin', {'killSessions': [sid]})
                     reply = pending.result(timeout=30)
@@ -90,7 +95,7 @@ def session_interrupt_cursors(addresses, client):
                     cid = opened['cursor']['id']; assert cid
                     command = {'getMore': cid, 'collection': 'rows', **metadata}
                     pending = executor.submit(raw_command, address, 'session_interrupt_cursor', command)
-                    wait_active(address, pending, reference, cursor=cid)
+                    wait_observed(address, pending, cursor=cid)
                     busy = raw_command(address, 'session_interrupt_cursor', command)
                     assert dict(busy) == {'ok': 0., 'errmsg': f'cursor id {cid} is already in use', 'code': 143, 'codeName': 'CursorInUse'}
                     started = monotonic()

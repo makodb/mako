@@ -46,9 +46,24 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 45 : 44);
+                listing.commands.refreshLogicalSessionCacheNow ? 47 : 46);
         }
         result.push(['find','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
+        result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
+        const rows=client.db('driver_kill_probe').collection('rows');
+        await rows.insertMany([{_id:1},{_id:2}],{session});
+        try {
+            for (const name of ['killAllSessions','killAllSessionsByPattern']) {
+                const cursor=rows.find({},{session,batchSize:1});
+                await cursor.next();
+                assert.equal((await client.db('admin').command({[name]:[]},{session})).ok,1);
+                await assert.rejects(cursor.next(),error=>error.code===43);
+                assert.equal(await rows.countDocuments({},{session}),2);
+                await cursor.close();
+            }
+        } finally {
+            await rows.drop({session});
+        }
         const startup=await client.db('admin').command({getCmdLineOpts:1},{session});
         assert.deepEqual(Object.keys(startup),['argv','parsed','ok']);
         assert.equal(startup.ok,1);

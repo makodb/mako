@@ -184,6 +184,10 @@ impl Id {
         }
     }
 
+    pub(crate) fn uid(&self) -> &[u8; 32] {
+        &self.uid
+    }
+
     pub(crate) fn is_child(&self) -> bool {
         self.txn_uuid.is_some()
     }
@@ -378,7 +382,10 @@ impl Metadata {
                     "Cannot specify txnNumber in lsid without specifying txnUUID",
                 ));
             }
-            if name == "killSessions" {
+            if matches!(
+                name,
+                "killSessions" | "killAllSessions" | "killAllSessionsByPattern"
+            ) {
                 // The command deliberately does not attach its own session,
                 // so it cannot interrupt itself or vivify a supplied ID.
                 return Ok(());

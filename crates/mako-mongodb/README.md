@@ -270,6 +270,11 @@ not claim full API support.
   spilling disabled, pass `--setParameter allowDiskUseByDefault=false`.
   Runtime changes are lost on restart. Until authorization is implemented
   any connected client can change this setting.
+- `killAllSessions` can select users by name and authentication database.
+  `killAllSessionsByPattern` accepts a user digest or full session ID.
+  An empty list targets all sessions. Matching operations are interrupted
+  and their cursors close. Session IDs remain reusable. The development
+  server still lacks access control, so any client can interrupt sessions.
 - `buildInfo` and its `buildinfo` alias report this adapter's build, compiler,
   architecture and STO/RocksDB engine. `version` is `8.0.0-mako-<adapter version>`;
   `versionArray` denotes the MongoDB compatibility target. The native adapter

@@ -36,6 +36,8 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         catalog.insert("hello", doc! {"help": "Check if this server is primary for a replica set\n{ hello : 1 }", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("insert", doc! {"help": "insert documents", "requiresAuth": true, "secondaryOk": false, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("isMaster", doc! {"help": "Check if this server is primary for a replica set\n{ isMaster : 1 }", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
+        catalog.insert("killAllSessions", doc! {"help": "kill all logical sessions, for a user, and their operations", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
+        catalog.insert("killAllSessionsByPattern", doc! {"help": "kill logical sessions by pattern", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("killCursors", doc! {"help": "Kill a list of cursor ids", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": ["1"], "deprecatedApiVersions": []});
         catalog.insert("killOp", doc! {"help": "no help defined", "requiresAuth": true, "secondaryOk": true, "adminOnly": true, "apiVersions": [], "deprecatedApiVersions": []});
         catalog.insert("killSessions", doc! {"help": "kill a logical session and its operations", "requiresAuth": true, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});

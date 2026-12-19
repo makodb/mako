@@ -11,7 +11,7 @@ use crate::storage::Worker;
 use crate::storage::{DocumentTransaction, Store};
 use crate::MAX_WRITE_BATCH_SIZE;
 use bson::{doc, Bson, Document};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -54,11 +54,9 @@ struct Pinned {
 }
 
 impl Cursors {
-    fn kill_sessions(&mut self, ids: Option<&BTreeSet<crate::session::Id>>) {
+    fn kill_sessions(&mut self, selected: impl Fn(&crate::session::Id) -> bool) {
         let matches = |session: &Option<crate::session::Id>| {
-            session
-                .as_ref()
-                .is_some_and(|id| ids.is_none_or(|ids| ids.contains(&id.parent())))
+            session.as_ref().is_some_and(|id| selected(&id.parent()))
         };
         self.active.retain(|_, cursor| !matches(&cursor.session));
         for cursor in self.pinned.values() {
@@ -632,7 +630,7 @@ impl Engine {
         self.cursors
             .lock()
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
-            .kill_sessions(Some(&refreshed.killed));
+            .kill_sessions(|id| refreshed.killed.contains(id));
         refreshed.error.map_or(Ok(()), Err)
     }
 }
@@ -702,7 +700,12 @@ impl Context {
         }
         if matches!(
             name,
-            "startSession" | "endSessions" | "refreshSessions" | "killSessions"
+            "startSession"
+                | "endSessions"
+                | "refreshSessions"
+                | "killSessions"
+                | "killAllSessions"
+                | "killAllSessionsByPattern"
         ) || (name == "refreshLogicalSessionCacheNow"
             && self.engine.parameters.sessions.enable_test_commands)
         {
@@ -862,14 +865,13 @@ impl Context {
                 );
             }
             "endSessions" => self.engine.sessions.end(request.ids)?,
-            "killSessions" => {
-                let ids = (!request.ids.is_empty()).then_some(&request.ids);
-                self.engine.sessions.interrupt(ids)?;
+            "killSessions" | "killAllSessions" | "killAllSessionsByPattern" => {
+                self.engine.sessions.interrupt(|id| request.kills(id))?;
                 self.engine
                     .cursors
                     .lock()
                     .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
-                    .kill_sessions(ids);
+                    .kill_sessions(|id| request.kills(id));
             }
             "refreshSessions" => {
                 for id in request.ids {

@@ -280,6 +280,7 @@ from bucket_stage_cases import bucket_stage_cases
 from bucket_auto_cases import bucket_auto_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
+from kill_all_sessions_cases import kill_all_sessions
 from bucket_shape_cases import bucket_shapes
 from bucket_context_cases import bucket_contexts
 from switch_context_cases import switch_context
@@ -1078,6 +1079,7 @@ def main():
                     auto_checks = bucket_auto_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
+                    kill_all_checks = kill_all_sessions(addresses, client)
                     explain_count = (explain_envelopes(addresses, client) + explain_find(addresses, client)
                                      + explain_wire(addresses, client) + explain_nested_find(addresses, client)
                                      + explain_sort(addresses, client) + explain_sort_options(addresses, client)
@@ -2044,6 +2046,7 @@ def main():
                               "python_bucket_auto_cases": auto_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
+                              "python_kill_all_sessions": kill_all_checks,
                               "python_array_access_diagnostic_cases": array_diagnostic_checks,
                               "python_secondary_explain_error_cases": secondary_explain_error_checks,
                               "python_multikey_explain_cases": multikey_explain_checks,

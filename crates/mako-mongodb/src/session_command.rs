@@ -10,13 +10,24 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::{collections::BTreeSet, time::Instant};
 
+#[path = "session_targets.rs"]
+mod targets;
+
 pub(crate) struct Request {
     pub ids: BTreeSet<Id>,
+    targets: Option<targets::Targets>,
     pub help: bool,
     pub deadline: Option<Instant>,
 }
 
 impl Request {
+    pub fn kills(&self, id: &Id) -> bool {
+        match &self.targets {
+            Some(targets) => targets.matches(id),
+            None => self.ids.is_empty() || self.ids.contains(id),
+        }
+    }
+
     pub fn parse(command: &Document, name: &str) -> Result<Self> {
         let metadata = Metadata::parse(command)?;
         if let Some(value) = command.get("readConcern") {
@@ -24,6 +35,7 @@ impl Request {
                 return Err(wrong_type("request.readConcern", value, "object"));
             }
         }
+        crate::request_metadata::api(command)?;
         command::validate_api(command)?;
         let typed = matches!(name, "endSessions" | "refreshSessions");
         if !typed && command.get_bool("apiStrict") == Ok(true) {
@@ -51,6 +63,7 @@ impl Request {
             return Err(Error::new(73, "InvalidNamespace", problem));
         }
         let mut ids = BTreeSet::new();
+        let mut targets = None;
         if typed {
             for (key, value) in command {
                 field(
@@ -93,6 +106,9 @@ impl Request {
                     "Command does not support writeConcern",
                 ));
             }
+            if matches!(name, "killAllSessions" | "killAllSessionsByPattern") {
+                targets = Some(targets::Targets::parse(name, command.get(name))?);
+            }
             if name == "killSessions" {
                 let prefix = "KillSessionsCmd.killSessions";
                 let value = command
@@ -133,6 +149,7 @@ impl Request {
         };
         Ok(Self {
             ids,
+            targets,
             help,
             deadline,
         })
@@ -145,6 +162,8 @@ pub(crate) fn help(name: &str) -> Document {
         "endSessions" => "end a set of logical sessions",
         "refreshSessions" => "renew a set of logical sessions",
         "killSessions" => "kill a logical session and its operations",
+        "killAllSessions" => "kill all logical sessions, for a user, and their operations",
+        "killAllSessionsByPattern" => "kill logical sessions by pattern",
         "refreshLogicalSessionCacheNow" => {
             "force the logical session cache to refresh. Test command only."
         }
@@ -163,6 +182,32 @@ mod tests {
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
     }
+    #[test]
+    fn kill_all_sessions_reference() {
+        let mut differences = Vec::new();
+        let lines = include_str!("../tests/fixtures/kill_all_sessions.tsv").lines();
+        assert_eq!(lines.clone().count(), 308);
+        for (i, line) in lines.enumerate() {
+            let (command, expected) = line.split_once('\t').unwrap();
+            let command = crate::codec::decode(&unhex(command)).unwrap();
+            let name = command.keys().next().unwrap().as_str().unwrap();
+            let reply = match Request::parse(&command, name) {
+                Ok(request) if request.help => help(name),
+                Ok(_) => doc! {"ok":1.0},
+                Err(error) => error.response(),
+            };
+            if crate::codec::encode(&reply).unwrap() != unhex(expected) {
+                differences.push(format!("{i}: {reply:?}"));
+            }
+        }
+        assert!(
+            differences.is_empty(),
+            "{} differences: {:?}",
+            differences.len(),
+            &differences[..differences.len().min(6)]
+        );
+    }
+
     #[test]
     fn captured_lifecycle_validation_preserves_full_errors() {
         let mut count = 0;

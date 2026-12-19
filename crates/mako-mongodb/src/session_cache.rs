@@ -93,10 +93,10 @@ impl Cache {
 
     /// Mark the operations that exist now. A subsequent use of the same session
     /// gets its own token and remains usable; killing does not end the session.
-    pub fn interrupt(&self, ids: Option<&BTreeSet<Id>>) -> Result<()> {
+    pub fn interrupt(&self, selected: impl Fn(&Id) -> bool) -> Result<()> {
         let state = self.state.lock().map_err(|_| poisoned())?;
         for (id, operations) in &state.running {
-            if ids.is_none_or(|ids| ids.contains(id)) {
+            if selected(id) {
                 for operation in operations {
                     mark_interrupted(operation, 11601);
                 }
@@ -338,7 +338,7 @@ mod tests {
         attach(&a).unwrap();
         let nested = Scope::new(Arc::clone(&cache));
         attach(&b).unwrap();
-        cache.interrupt(Some(&BTreeSet::from([a.clone()]))).unwrap();
+        cache.interrupt(|id| id == &a).unwrap();
         check_interrupt().unwrap();
         drop(nested);
         assert_eq!(check_interrupt().unwrap_err().code, 11601);
@@ -346,7 +346,7 @@ mod tests {
         attach(&a).unwrap();
         check_interrupt().unwrap();
         assert_eq!(cache.state.lock().unwrap().running[&a].len(), 2);
-        cache.interrupt(None).unwrap();
+        cache.interrupt(|_| true).unwrap();
         assert_eq!(check_interrupt().unwrap_err().code, 11601);
         drop(reused);
         drop(outer);
@@ -389,7 +389,7 @@ mod tests {
                 })
             });
             wait_staged.recv_timeout(Duration::from_secs(5)).unwrap();
-            cache.interrupt(Some(&BTreeSet::from([a.clone()]))).unwrap();
+            cache.interrupt(|id| id == a).unwrap();
             resume.send(()).unwrap();
             assert_eq!(operation.join().unwrap().unwrap_err().code, 11601);
         });
@@ -426,7 +426,7 @@ mod tests {
                 result.send(error.code).unwrap();
             });
             wait_waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-            cache.interrupt(None).unwrap();
+            cache.interrupt(|_| true).unwrap();
             let result = wait_result.recv_timeout(Duration::from_secs(5));
             release.send(()).unwrap();
             assert_eq!(result.unwrap(), 11601);

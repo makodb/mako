@@ -2843,12 +2843,38 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/isdbgrid/"
     },
     "killAllSessions": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killallsessions/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killallsessions/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_command.rs",
+        "crates/mako-mongodb/src/session_targets.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/kill_all_sessions.tsv",
+        "tests/mongodb/kill_all_sessions_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "User matching uses the session identity stored by the local server. Authentication, user binding, tenancy and privilege checks remain pending.",
+        "Distributed interruption, transaction cleanup, races with storage waits, full raw BSON error ordering, cancellation and resource limits need more work."
+      ]
     },
     "killAllSessionsByPattern": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killallsessionsbypattern/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/killallsessionsbypattern/",
+      "evidence": [
+        "crates/mako-mongodb/src/session_command.rs",
+        "crates/mako-mongodb/src/session_targets.rs",
+        "crates/mako-mongodb/src/session_cache.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/tests/fixtures/kill_all_sessions.tsv",
+        "tests/mongodb/kill_all_sessions_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Local matching supports uid and lsid selectors. Impersonation metadata, authenticated sessions, tenancy and privilege enforcement remain pending.",
+        "Distributed interruption, transaction cleanup, races with storage waits, full raw BSON error ordering, cancellation and resource limits need more work."
+      ]
     },
     "killCursors": {
       "status": "partial",
