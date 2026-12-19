@@ -56,6 +56,7 @@ const REINDEX: &str = include_str!("../tests/fixtures/reindex.hex");
 const COMPACTION: &str = include_str!("../tests/fixtures/compaction.hex");
 const BACKUP_COMMANDS: &str = include_str!("../tests/fixtures/backup_commands.hex");
 const SERVER_ADMIN: &str = include_str!("../tests/fixtures/server_admin.hex");
+const SERVER_STATUS: &str = include_str!("../tests/fixtures/server_status.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -457,6 +458,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn server_status_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), SERVER_STATUS, 287));
+}
+
+#[test]
+fn server_status_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), SERVER_STATUS, 287);
     });
 }
 

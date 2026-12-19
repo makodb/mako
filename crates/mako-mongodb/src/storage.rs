@@ -176,6 +176,10 @@ impl Store {
         self.database.attach_worker().map_err(Into::into)
     }
 
+    pub(crate) fn persistent(&self) -> bool {
+        matches!(&self.database, Database::Rocks(_))
+    }
+
     /// Reclaim one small batch from a durably dropped collection. The marker
     /// remains until its data is gone, so interruption and restart are safe.
     pub fn reclaim_batch(&self, worker: &mut Worker) -> Result<bool> {

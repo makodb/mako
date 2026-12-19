@@ -3,18 +3,17 @@ use crate::{administrative::Request, error::Result, parameters::Parameters, requ
 use bson::{doc, Document};
 
 pub(crate) fn handles(name: &str) -> bool {
-    crate::server_admin::lookup(name).is_some()
-        || matches!(
-            name,
-            "buildInfo"
-                | "buildinfo"
-                | "connectionStatus"
-                | "whatsmyuri"
-                | "listCommands"
-                | "getCmdLineOpts"
-                | "getParameter"
-                | "setParameter"
-        )
+    matches!(
+        name,
+        "buildInfo"
+            | "buildinfo"
+            | "connectionStatus"
+            | "whatsmyuri"
+            | "listCommands"
+            | "getCmdLineOpts"
+            | "getParameter"
+            | "setParameter"
+    )
 }
 
 pub(crate) fn execute(
@@ -24,9 +23,6 @@ pub(crate) fn execute(
     name: &str,
     parameters: &Parameters,
 ) -> Result<Document> {
-    if let Some(command_spec) = crate::server_admin::lookup(name) {
-        return command_spec.execute(command, raw, has_document_sequences);
-    }
     let name = if name == "buildinfo" {
         "buildInfo"
     } else {
@@ -108,9 +104,11 @@ pub(crate) fn execute(
     Ok(doc! {"authInfo":info,"ok":1.0})
 }
 
+pub(crate) const VERSION: &str = concat!("8.0.0-mako-", env!("CARGO_PKG_VERSION"));
+
 fn build_info() -> Document {
     doc! {
-        "version":concat!("8.0.0-mako-",env!("CARGO_PKG_VERSION")),
+        "version":VERSION,
         "gitVersion":env!("MAKO_MONGODB_BUILD_REVISION"),
         "modules":[],
         "allocator":"system",
@@ -260,7 +258,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 96);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 99);
                     assert_eq!(actual.len(), 2);
                 }
             } else {

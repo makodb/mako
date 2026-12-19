@@ -9,8 +9,12 @@ use bson::{doc, Bson, Document};
 use std::collections::HashSet;
 
 mod address;
+mod host;
 mod logs;
+mod metrics;
+mod status;
 pub(crate) use logs::Logs;
+pub(crate) use metrics::{reads, writes, Clients, Metrics};
 
 pub(crate) struct Command {
     pub name: &'static str,
@@ -29,6 +33,9 @@ pub(crate) const COMMANDS:&[Command]=&[
     command("rotateCertificates","Rotate certificates for new SSL connections",true),
     command("logRotate","no help defined",true),
     command("getLog","{ getLog : '*' }  OR { getLog : 'global' }",true),
+    command("hostInfo","no help defined",false),
+    command("serverStatus","returns lots of administrative server statistics. Optionally set {..., all: 1} to retrieve all server status sections.",false),
+    command("top","usage by collection, in micros ",true),
 ];
 
 pub(crate) fn lookup(name: &str) -> Option<&'static Command> {
@@ -45,9 +52,10 @@ impl Command {
         command: &Document,
         raw: Option<&[u8]>,
         sequences: bool,
+        backend: Option<(&crate::document::Engine, &mut crate::storage::Worker)>,
     ) -> Result<Document> {
         let name = self.name;
-        let legacy = matches!(name, "connPoolStats" | "getLog");
+        let legacy = matches!(name, "connPoolStats" | "getLog" | "serverStatus" | "top");
         let req = if legacy {
             Request::legacy(command, raw, name, sequences)?
         } else {
@@ -60,7 +68,7 @@ impl Command {
         for field in &req.fields.0[1..] {
             let value = field.value.as_ref();
             match (name, field.name.as_str()) {
-                ("connPoolStats" | "getLog", _) => continue,
+                ("connPoolStats" | "getLog" | "serverStatus" | "top", _) => continue,
                 ("shutdown", Some("force")) => {
                     if field.is_null() {
                         continue;
@@ -103,7 +111,7 @@ impl Command {
         }
         match name {
             "dropConnections" if !hosts => return Err(missing("dropConnections.hostAndPort")),
-            "connPoolStats" | "getLog" => {
+            "connPoolStats" | "getLog" | "serverStatus" | "top" => {
                 if let Some(ns) = target.as_string_bytes() {
                     crate::deployment_command::legacy_name(ns)?;
                 }
@@ -130,6 +138,9 @@ impl Command {
                 registry.request_shutdown()?;
             }
             "connPoolStats" => return Ok(empty_pool()),
+            "hostInfo" => return Ok(host::info(registry.host())),
+            "serverStatus" => return status::describe(&registry, &req, backend),
+            "top" => return Ok(registry.metrics.top()),
             // There are no outgoing replica or shard connections on this
             // server. Never disconnect inbound clients or resolve a target.
             "dropConnections" => (),
@@ -205,11 +216,13 @@ mod tests {
             (None, false),
         ] {
             let stop = Arc::new(AtomicBool::new(false));
-            let registry = operation::Registry::listening("test".into(), Arc::clone(&stop));
+            let registry = operation::Registry::listening("test".into(), Arc::clone(&stop), 4);
             let connection = registry.connect(1, peer.map(String::from)).unwrap();
             let command = doc! {"shutdown":1,"comment":"127.0.0.1","force":true,"$db":"admin"};
             let _scope = connection.begin(&command).unwrap();
-            let result = lookup("shutdown").unwrap().execute(&command, None, false);
+            let result = lookup("shutdown")
+                .unwrap()
+                .execute(&command, None, false, None);
             if allowed {
                 assert!(result.is_ok(), "{peer:?}: {result:?}");
             } else {
@@ -222,7 +235,7 @@ mod tests {
     #[test]
     fn stop_interrupts_active_work_and_refuses_next_request() {
         let stop = Arc::new(AtomicBool::new(false));
-        let registry = operation::Registry::listening("test".into(), Arc::clone(&stop));
+        let registry = operation::Registry::listening("test".into(), Arc::clone(&stop), 4);
         let client = registry.connect(42, Some("127.0.0.1:4000".into())).unwrap();
         let cmd = doc! {"find":"c","$db":"test"};
         {

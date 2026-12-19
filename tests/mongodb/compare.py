@@ -63,6 +63,7 @@ from reindex_cases import reindex_cases
 from compaction_cases import compaction_cases
 from backup_commands_cases import backup_commands_cases
 from server_admin_cases import server_admin_cases
+from server_status_cases import server_status_cases
 from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
@@ -160,6 +161,7 @@ SUITES = {suite.__name__: suite for suite in (
     compaction_cases,
     backup_commands_cases,
     server_admin_cases,
+    server_status_cases,
     server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,

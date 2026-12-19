@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage, including proximity and standalone deployment errors. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence are implemented. See the inventory for remaining options and execution gaps. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, build, connections, live operations, database checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Local discovery, startup, shutdown, connections, logs, host and server metrics, database checksums, index maintenance, compaction, backup locks and selected runtime parameters. Standalone admission covers replica, cluster-default and sharding requests. Replication, router execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -1559,6 +1559,31 @@ interruption and buffer tests and strict Clippy passed. Executable
 `778d37212a8af4debccc0ea1db6184ca0543a1a1d060eef54cace68b340376a3`
 passed 2,051 live comparisons across six suites against MongoDB 8.0.38,
 including PyMongo lifecycle checks and Node command discovery.
+
+## Standalone listener statistics
+
+`serverStatus`, `hostInfo` and `top` share command admission and discovery.
+Each listener owns its metrics. Embedded connections keep their own registry.
+TCP traffic is measured before and after compression. Command counters, write
+results, cursor state, sessions and catalog totals use the current engine.
+Catalog queries reuse the attached worker and a committed read snapshot.
+The response identifies Mako and the actual storage backend. Host fields use
+available Linux and cgroup data. Mount details are omitted.
+
+The `server_status` fixture adds 287 stable replies and frames. PyMongo checks
+dynamic sections separately, including a 15-operation namespace workload,
+compressed traffic and exact changes in document and command counters. Node
+checks discovery and cursor activity. All 58 suites regenerated identically
+against MongoDB 8.0.38 and replayed 39,984 cases in memory. Native checks passed
+614 tests and strict Clippy. The pinned executable
+`5fb7bf6a2fbd70d82dd0b4ade8b7db422c8c55f3c5f090dfec6ed2d54e34a3df`
+passed 12,967 live comparisons across 24 suites, including lifecycle, backup,
+session and deployment checks, plus PyMongo and Node smoke with durable reopen.
+
+Lock attribution and latency distributions are approximate. The listener
+retains up to 8,192 namespace entries. Attribution during errors, bulk writes
+and concurrent renames, rejected frames, full platform data, nested exclusions,
+per-engine fields and deployment metrics remain partial.
 
 ## References
 

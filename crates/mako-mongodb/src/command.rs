@@ -133,6 +133,11 @@ pub(crate) fn execute_with_raw(
     if name == "setParameter" {
         return Error::unsupported("setParameter requires a configured server engine").response();
     }
+    if let Some(entry) = crate::server_admin::lookup(name) {
+        return entry
+            .execute(command, raw, has_document_sequences, None)
+            .unwrap_or_else(|error| error.response());
+    }
     if crate::connection_diagnostic::handles(name) {
         return crate::connection_diagnostic::execute(
             command,

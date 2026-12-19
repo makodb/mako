@@ -62,6 +62,10 @@ impl Cache {
         self.touch_locked(&mut state, id.parent(), now)
     }
 
+    pub fn active_count(&self) -> Result<i64> {
+        Ok(self.state.lock().map_err(|_| poisoned())?.recent.len() as i64)
+    }
+
     pub fn recent_ids(&self, accept: impl Fn(&Id) -> bool) -> Result<Vec<Id>> {
         let state = self.state.lock().map_err(|_| poisoned())?;
         let mut ids = Vec::new();

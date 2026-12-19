@@ -3,6 +3,18 @@
 use bson::{doc, Document};
 use std::sync::OnceLock;
 
+pub(crate) fn names() -> &'static [String] {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        response(false)
+            .get_document("commands")
+            .unwrap()
+            .keys()
+            .map(|name| name.as_str().expect("canonical command").to_owned())
+            .collect()
+    })
+}
+
 pub(crate) fn response(include_test_commands: bool) -> Document {
     static CATALOG: OnceLock<Document> = OnceLock::new();
     let mut commands = CATALOG.get_or_init(|| {

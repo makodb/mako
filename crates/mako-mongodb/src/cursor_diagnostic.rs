@@ -15,6 +15,9 @@ impl Diagnostic {
     pub fn is_new(&self) -> bool {
         self.batches == 0
     }
+    pub fn returned_second_batch(&self) -> bool {
+        self.batches == 2
+    }
     pub fn new(command: &Document) -> Self {
         let now = DateTime::now();
         Self {

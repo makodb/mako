@@ -41,9 +41,13 @@ pub struct Engine {
     parameters: crate::parameters::Parameters,
 }
 
+#[derive(Default)]
 struct Cursors {
     active: HashMap<i64, Cursor>,
     pinned: HashMap<i64, Pinned>,
+    opened: i64,
+    continued: i64,
+    timed_out: i64,
 }
 
 struct Pinned {
@@ -54,6 +58,13 @@ struct Pinned {
 }
 
 impl Cursors {
+    fn expire(&mut self) {
+        let before = self.active.len();
+        self.active
+            .retain(|_, cursor| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL);
+        self.timed_out += (before - self.active.len()) as i64;
+    }
+
     fn kill_sessions(&mut self, selected: impl Fn(&crate::session::Id) -> bool) {
         let matches = |session: &Option<crate::session::Id>| {
             session.as_ref().is_some_and(|id| selected(&id.parent()))
@@ -84,6 +95,13 @@ impl CursorPin {
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
         cursors.pinned.remove(&self.id);
         crate::session_cache::check_interrupt()?;
+        if self
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.diagnostic.returned_second_batch())
+        {
+            cursors.continued += 1;
+        }
         if more {
             cursors
                 .active
@@ -565,11 +583,33 @@ impl Engine {
             store,
             sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
             parameters,
-            cursors: Mutex::new(Cursors {
-                active: HashMap::new(),
-                pinned: HashMap::new(),
-            }),
+            cursors: Mutex::default(),
         })
+    }
+
+    pub(crate) fn cursor_metrics(&self) -> Result<Document> {
+        let cursors = self
+            .cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
+        let pinned = cursors.pinned.len() as i64;
+        let total = cursors.active.len() as i64 + pinned;
+        Ok(
+            doc! {"moreThanOneBatch":cursors.continued,"timedOut":cursors.timed_out,"totalOpened":cursors.opened,
+            "open":{"multiTarget":0_i64,"noTimeout":0_i64,"pinned":pinned,"queuedData":0_i64,"singleTarget":total,"total":total}},
+        )
+    }
+
+    pub(crate) fn catalog_counts(&self, worker: &mut Worker) -> Result<Document> {
+        self.store.catalog_counts(worker)
+    }
+
+    pub(crate) fn persistent(&self) -> bool {
+        self.store.persistent()
+    }
+
+    pub(crate) fn session_count(&self) -> Result<i64> {
+        self.sessions.active_count()
     }
 
     pub(crate) fn stop_backups(&self) {
@@ -592,10 +632,7 @@ impl Engine {
             self.cursors
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
-                .active
-                .retain(|_, cursor| {
-                    cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL
-                });
+                .expire();
             let reclaimed = self.store.reclaim_batch(&mut worker)?;
             let mut expiring = false;
             if Instant::now() >= next_expiration {
@@ -695,12 +732,17 @@ impl Engine {
 pub struct Context {
     engine: Arc<Engine>,
     worker: Worker,
+    embedded: Option<crate::operation::Connection>,
 }
 
 impl Context {
     pub fn new(engine: Arc<Engine>) -> Result<Self> {
         let worker = engine.store.attach_worker()?;
-        Ok(Self { engine, worker })
+        Ok(Self {
+            engine,
+            worker,
+            embedded: None,
+        })
     }
 
     pub fn execute(&mut self, command: &Document, connection_id: i64) -> Document {
@@ -714,10 +756,31 @@ impl Context {
         has_document_sequences: bool,
         connection_id: i64,
     ) -> Document {
-        let _operation = match crate::operation::Scope::ensure(command, connection_id) {
+        let embedded = match crate::operation::Connection::begin_embedded(
+            &mut self.embedded,
+            command,
+            connection_id,
+        ) {
             Ok(scope) => scope,
             Err(error) => return error.response(),
         };
+        let reply = self.run_command(command, raw, has_document_sequences, connection_id);
+        if embedded.is_some() {
+            self.embedded
+                .as_ref()
+                .expect("embedded scope has a connection")
+                .completed(command, &reply);
+        }
+        reply
+    }
+
+    fn run_command(
+        &mut self,
+        command: &Document,
+        raw: Option<&[u8]>,
+        has_document_sequences: bool,
+        connection_id: i64,
+    ) -> Document {
         let _session_scope = crate::session_cache::Scope::new(Arc::clone(&self.engine.sessions));
         let name = match command::command_name(command) {
             Ok(name) => name,
@@ -792,6 +855,16 @@ impl Context {
             )
             .and_then(|reply| self.engine.store.describe_backup(reply))
             .unwrap_or_else(|error| error.response());
+        }
+        if let Some(entry) = crate::server_admin::lookup(name) {
+            return entry
+                .execute(
+                    command,
+                    raw,
+                    has_document_sequences,
+                    Some((&self.engine, &mut self.worker)),
+                )
+                .unwrap_or_else(|error| error.response());
         }
         if crate::connection_diagnostic::handles(name) {
             return crate::connection_diagnostic::execute(
@@ -2753,9 +2826,7 @@ impl Context {
                 .cursors
                 .lock()
                 .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
-            cursors.active.retain(|_, cursor| {
-                cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL
-            });
+            cursors.expire();
             // Sort executors enforce their own memory budgets. An aggregate
             // registry cap would reject valid cursors based on unrelated work.
             let id = loop {
@@ -2770,6 +2841,7 @@ impl Context {
             };
             crate::session_cache::check_interrupt()?;
             cursor.remaining_time = crate::operation::remaining_time();
+            cursors.opened += 1;
             cursors.active.insert(id, cursor);
             id
         } else {
@@ -2905,9 +2977,7 @@ impl Context {
             .cursors
             .lock()
             .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
-        cursors
-            .active
-            .retain(|_, cursor| cursor.session.is_some() || cursor.touched.elapsed() < CURSOR_TTL);
+        cursors.expire();
         if cursors.pinned.contains_key(&id) {
             return Err(Error::new(
                 143,

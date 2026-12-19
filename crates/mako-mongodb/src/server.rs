@@ -53,6 +53,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
     let operations = crate::operation::Registry::listening(
         format!("{host}:{}", local.port()),
         Arc::clone(&shutdown),
+        config.max_connections,
     );
     let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
     if let Some(engine) = &config.engine {
@@ -96,6 +97,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
             match listener.accept() {
                 Ok((stream, peer)) => {
                     if workers.len() >= config.max_connections {
+                        operations.metrics.rejected();
                         let _ = stream.shutdown(Shutdown::Both);
                         continue;
                     }
@@ -175,7 +177,8 @@ fn connection(
         .map(document::Context::new)
         .transpose()
         .map_err(io::Error::other)?;
-    while let Some(request) = wire::read_request(&mut stream)? {
+    while let Some((request, incoming)) = wire::read_metered(&mut stream)? {
+        operations.metrics().incoming(incoming, request.compressor);
         let _operation = operations
             .begin(&request.command)
             .map_err(io::Error::other)?;
@@ -216,12 +219,14 @@ fn connection(
                     .map_err(io::Error::other)?;
             }
         }
-        wire::write_response(
+        operations.completed(&request.command, &response);
+        let outgoing = wire::write_metered(
             &mut stream,
             &request,
             responses.fetch_add(1, Ordering::Relaxed),
             &response,
         )?;
+        operations.metrics().outgoing(outgoing, request.compressor);
     }
     Ok(())
 }

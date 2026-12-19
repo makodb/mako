@@ -326,6 +326,7 @@ from reindex_cases import reindex_cases
 from compaction_cases import compaction_cases
 from backup_commands_cases import backup_commands_cases
 from server_admin_cases import server_admin_cases
+from server_status_cases import server_status_cases
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
@@ -1175,6 +1176,7 @@ def main():
                     compaction_checks = compaction_cases(addresses, client)
                     backup_commands_checks = backup_commands_cases(addresses, client)
                     server_admin_checks = server_admin_cases(addresses, client)
+                    server_status_checks = server_status_cases(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
@@ -2192,6 +2194,7 @@ def main():
                               "python_compaction_cases": compaction_checks,
                               "python_backup_commands_cases": backup_commands_checks,
                               "python_server_admin_cases": server_admin_checks,
+                              "python_server_status_cases": server_status_checks,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

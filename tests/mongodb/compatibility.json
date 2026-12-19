@@ -3059,8 +3059,23 @@
       ]
     },
     "hostInfo": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hostinfo/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/hostInfo/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/server_admin/metrics.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_status.hex",
+        "tests/mongodb/server_status_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/host.rs"
+      ],
+      "gaps": [
+        "Linux host and cgroup reporting is partial. Other platforms, filesystem mount details and privilege-dependent fields need coverage."
+      ]
     },
     "insert": {
       "status": "partial",
@@ -4134,8 +4149,25 @@
       ]
     },
     "serverStatus": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/serverstatus/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/server_admin/metrics.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_status.hex",
+        "tests/mongodb/server_status_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/status.rs",
+        "crates/mako-mongodb/src/storage/catalog_stage.rs"
+      ],
+      "gaps": [
+        "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
+        "Section selection and nested metric exclusions are partial. Replication, sharding, authentication, allocator and engine-specific data depend on deployment capabilities."
+      ]
     },
     "setAllowMigrations": {
       "status": "pending",
@@ -4336,8 +4368,23 @@
       ]
     },
     "top": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/top/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/top/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/server_admin/metrics.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/wire.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_status.hex",
+        "tests/mongodb/server_status_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/status.rs"
+      ],
+      "gaps": [
+        "The listener retains at most 8192 namespaces. Bulk suboperations, failed commands, lock attribution, latency and concurrent catalog changes need more coverage."
+      ]
     },
     "transitionFromDedicatedConfigServer": {
       "status": "pending",

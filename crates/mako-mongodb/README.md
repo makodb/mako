@@ -368,6 +368,12 @@ not claim full API support.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.
+- `serverStatus` reports listener traffic, connections, operations, document
+  and cursor counters, sessions and catalog totals. It identifies the actual
+  engine. `top` tracks activity for up to 8,192 namespaces per listener.
+  Lock attribution and timings are approximate. Section selection, nested
+  metric exclusions and per-operation accounting are partial. `hostInfo`
+  reads available Linux system and cgroup data and omits mount details.
 - `shutdown` on the unauthenticated listener requires a loopback peer and
   the admin database. Success closes the connection. The server interrupts
   active work, releases backup locks and joins its workers. Replica stepdown

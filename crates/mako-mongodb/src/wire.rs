@@ -55,6 +55,16 @@ fn invalid(message: impl Into<String>) -> io::Error {
 /// connection can wait for its next message across socket timeouts; once the
 /// first byte arrives, a timeout leaves an incomplete frame and is fatal.
 pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
+    Ok(read_metered(reader)?.map(|(request, _)| request))
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FrameSize {
+    pub logical: usize,
+    pub physical: usize,
+}
+
+pub(crate) fn read_metered(reader: &mut impl Read) -> io::Result<Option<(Request, FrameSize)>> {
     loop {
         let Some(frame) = read_frame(reader)? else {
             return Ok(None);
@@ -71,7 +81,13 @@ pub fn read_request(reader: &mut impl Read) -> io::Result<Option<Request>> {
         }
         let mut request = decode_plain(&plain)?;
         request.compressor = compressor;
-        return Ok(Some(request));
+        return Ok(Some((
+            request,
+            FrameSize {
+                logical: plain.len(),
+                physical: frame.len(),
+            },
+        )));
     }
 }
 
@@ -420,8 +436,17 @@ pub fn write_response(
     response_id: i32,
     body: &Document,
 ) -> io::Result<()> {
+    write_metered(writer, request, response_id, body).map(|_| ())
+}
+
+pub(crate) fn write_metered(
+    writer: &mut impl Write,
+    request: &Request,
+    response_id: i32,
+    body: &Document,
+) -> io::Result<FrameSize> {
     if request.more_to_come {
-        return Ok(());
+        return Ok(FrameSize::default());
     }
     let legacy_error = if request.reply == ReplyKind::LegacyFailure {
         Some(bson::doc! {
@@ -497,9 +522,17 @@ pub fn write_response(
         }
         envelope.push(algorithm as u8);
         envelope.extend_from_slice(&compressed);
-        writer.write_all(&envelope)
+        writer.write_all(&envelope)?;
+        Ok(FrameSize {
+            logical: frame.len(),
+            physical: envelope.len(),
+        })
     } else {
-        writer.write_all(&frame)
+        writer.write_all(&frame)?;
+        Ok(FrameSize {
+            logical: frame.len(),
+            physical: frame.len(),
+        })
     }
 }
 
@@ -603,6 +636,9 @@ impl<'a> Input<'a> {
                         | b"rotateCertificates"
                         | b"logRotate"
                         | b"getLog"
+                        | b"serverStatus"
+                        | b"hostInfo"
+                        | b"top"
                         | b"setQuerySettings"
                         | b"removeQuerySettings"
                         | b"planCacheListFilters"

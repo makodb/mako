@@ -44,12 +44,34 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         assert.deepEqual(listing.commands.listCommands.apiVersions,[]);
         if (index===0) {
             assert.equal(listing.commands.createUser,undefined);
-            assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 97 : 96);
+                listing.commands.refreshLogicalSessionCacheNow ? 100 : 99);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
+        result.push(['hostInfo','serverStatus','top'].map(name=>listing.commands[name]));
+        const initialStatus=await admin.command({serverStatus:1,none:true,connections:1,opcounters:1},{session});
+        assert.deepEqual(Object.keys(initialStatus),['host','version','process','service','pid','uptime',
+            'uptimeMillis','uptimeEstimate','localTime','connections','opcounters','ok']);
+        const host=await admin.command({hostInfo:1},{session});
+        assert.equal(host.system.hostname,initialStatus.host);
+        const statusDB=client.db('driver_status');
+        await statusDB.dropDatabase();
+        try {
+            const rows=statusDB.collection('items');
+            await rows.insertMany([{_id:1},{_id:2},{_id:3}],{session});
+            assert.equal((await rows.find({},{session,batchSize:1}).toArray()).length,3);
+            const status=await admin.command({serverStatus:1,none:1,opcounters:1,metrics:{document:{deleted:false}}},{session});
+            assert.equal(status.opcounters.insert-initialStatus.opcounters.insert,3);
+            assert.equal(status.opcounters.getmore-initialStatus.opcounters.getmore,3);
+            assert.equal(status.metrics.document.deleted,undefined);
+            const usage=(await admin.command({top:1},{session})).totals['driver_status.items'];
+            assert.equal(usage.insert.count,1);
+            assert.equal(usage.queries.count,1);
+            assert.equal(usage.getmore.count,3);
+        } finally {
+            await statusDB.dropDatabase();
+        }
         result.push(['getLog','logRotate','rotateCertificates','shutdown','connPoolStats','dropConnections']
             .map(name=>listing.commands[name]));
         result.push(await admin.command({getLog:'*'},{session}));

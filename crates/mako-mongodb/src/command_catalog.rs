@@ -4,9 +4,14 @@
 // Captured listCommands reply SHA-256: 7893534bb9a97249c39c407b48e13bb6a67aa0cae62d86d426a304e2e62c7f12
 
 pub(crate) fn contains(name: &[u8]) -> bool {
+    canonical(name).is_some()
+}
+
+pub(crate) fn canonical(name: &[u8]) -> Option<&'static str> {
     NAMES
         .binary_search_by(|known| known.as_bytes().cmp(name))
-        .is_ok()
+        .ok()
+        .map(|i| NAMES[i])
 }
 
 const NAMES: &[&str] = &[

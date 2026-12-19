@@ -134,3 +134,43 @@ impl Request {
         writer.finish()
     }
 }
+
+impl Store {
+    pub(crate) fn catalog_counts(&self, worker: &mut Worker) -> Result<Document> {
+        self.read_transaction(worker, |tx| {
+            let mut collections = 0_i32;
+            let mut internal = 0_i32;
+            let mut internal_views = 0_i32;
+            let mut views = 0_i32;
+            let mut profile = 0_i32;
+            let mut start = vec![0];
+            while let Some(database) = tx.next_catalog_database(&start)? {
+                crate::session_cache::check_interrupt()?;
+                let system = matches!(database.as_str(), "admin" | "config" | "local");
+                tx.visit_collections(&database, |_, name, _| {
+                    if name == "system.profile" {
+                        profile += 1;
+                    }
+                    if system || name.starts_with("system.") {
+                        internal += 1;
+                    } else {
+                        collections += 1;
+                    }
+                    Ok(())
+                })?;
+                let count = tx.view_definitions(&database)?.len() as i32;
+                if system {
+                    internal_views += count;
+                } else {
+                    views += count;
+                }
+                start = prefix_successor(&catalog_prefix(&database)?);
+            }
+            Ok(
+                doc! {"collections":collections,"capped":0,"clustered":0,"timeseries":0,
+                "views":views,"internalCollections":internal,"internalViews":internal_views,
+                "csfle":0,"queryableEncryption":0,"systemProfile":profile},
+            )
+        })
+    }
+}

@@ -34,6 +34,7 @@ struct Active {
     interrupted: Arc<AtomicI32>,
     checks: AtomicU64,
     waiting_for_backup: AtomicBool,
+    backup_wait_micros: AtomicU64,
     session: Mutex<Option<Document>>,
     cursor: Mutex<Option<Document>>,
     deadline: OnceLock<Instant>,
@@ -51,6 +52,7 @@ pub(crate) struct Registry {
     state: Mutex<State>,
     shutdown: Option<Arc<AtomicBool>>,
     pub(crate) logs: crate::server_admin::Logs,
+    pub(crate) metrics: crate::server_admin::Metrics,
 }
 
 fn poisoned() -> Error {
@@ -62,22 +64,54 @@ impl Registry {
         &self.host
     }
     pub fn new(host: String) -> Arc<Self> {
-        Self::configured(host, None)
+        Self::configured(host, None, 1)
     }
 
-    pub fn listening(host: String, shutdown: Arc<AtomicBool>) -> Arc<Self> {
-        let registry = Self::configured(host, Some(shutdown));
+    pub fn listening(host: String, shutdown: Arc<AtomicBool>, limit: usize) -> Arc<Self> {
+        let registry = Self::configured(host, Some(shutdown), limit);
         registry.logs.started();
         registry
     }
 
-    fn configured(host: String, shutdown: Option<Arc<AtomicBool>>) -> Arc<Self> {
+    fn configured(host: String, shutdown: Option<Arc<AtomicBool>>, limit: usize) -> Arc<Self> {
         Arc::new(Self {
             host,
             state: Mutex::new(State::default()),
             shutdown,
             logs: crate::server_admin::Logs::default(),
+            metrics: crate::server_admin::Metrics::new(limit),
         })
+    }
+
+    pub fn client_counts(&self) -> Result<crate::server_admin::Clients> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        let mut clients = crate::server_admin::Clients {
+            current: state.connections.len(),
+            ..Default::default()
+        };
+        for active in state
+            .connections
+            .values()
+            .filter_map(|client| client.operation.as_ref())
+        {
+            clients.active += 1;
+            if active.waiting_for_backup.load(Ordering::Acquire) {
+                clients.pending += 1;
+            } else {
+                let name = active
+                    .command
+                    .keys()
+                    .next()
+                    .and_then(bson::FieldName::as_str)
+                    .unwrap_or("");
+                if crate::server_admin::writes(name) {
+                    clients.writers += 1;
+                } else if crate::server_admin::reads(name) {
+                    clients.readers += 1;
+                }
+            }
+        }
+        Ok(clients)
     }
 
     pub fn request_shutdown(&self) -> Result<()> {
@@ -126,6 +160,7 @@ impl Registry {
                 operation: None,
             },
         );
+        self.metrics.connected();
         drop(state);
         if self.shutdown.is_some() {
             self.logs.connection(id, true);
@@ -295,6 +330,38 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
+    /// Give a direct caller the same cursor and storage counters as a TCP
+    /// connection. Keep the registry across calls on this context. There
+    /// is no listener address or shutdown authority on this path.
+    pub fn begin_embedded(
+        slot: &mut Option<Self>,
+        command: &Document,
+        id: i64,
+    ) -> Result<Option<Scope>> {
+        if CURRENT.with(|current| current.borrow().is_some()) {
+            return Ok(None);
+        }
+        if slot.as_ref().is_none_or(|connection| connection.id != id) {
+            let registry = Registry::new("embedded".into());
+            *slot = Some(registry.connect(id, None)?);
+        }
+        slot.as_ref().unwrap().begin(command).map(Some)
+    }
+
+    pub fn metrics(&self) -> &crate::server_admin::Metrics {
+        &self.registry.metrics
+    }
+
+    pub fn completed(&self, command: &Document, reply: &Document) {
+        CURRENT.with(|slot| {
+            if let Some(current) = slot.borrow().as_ref() {
+                let waited = current.active.backup_wait_micros.load(Ordering::Relaxed);
+                self.metrics()
+                    .completed(command, reply, current.active.started.elapsed(), waited);
+            }
+        });
+    }
+
     pub fn stopping(&self) -> bool {
         self.registry
             .shutdown
@@ -342,6 +409,7 @@ impl Connection {
             interrupted: Arc::new(AtomicI32::new(0)),
             checks: AtomicU64::new(0),
             waiting_for_backup: AtomicBool::new(false),
+            backup_wait_micros: AtomicU64::new(0),
             session: Mutex::new(None),
             cursor: Mutex::new(None),
             deadline: OnceLock::new(),
@@ -468,25 +536,32 @@ pub(crate) fn current_id() -> Option<i32> {
 }
 
 /// Expose a blocked write while its worker has released the catalog gate.
-pub(crate) struct BackupWait(Option<Arc<Active>>);
+pub(crate) struct BackupWait(Option<Arc<Active>>, Instant);
 
 impl BackupWait {
     pub fn enter() -> Self {
-        Self(CURRENT.with(|slot| {
-            slot.borrow().as_ref().map(|current| {
-                current
-                    .active
-                    .waiting_for_backup
-                    .store(true, Ordering::Release);
-                Arc::clone(&current.active)
-            })
-        }))
+        Self(
+            CURRENT.with(|slot| {
+                slot.borrow().as_ref().map(|current| {
+                    current
+                        .active
+                        .waiting_for_backup
+                        .store(true, Ordering::Release);
+                    Arc::clone(&current.active)
+                })
+            }),
+            Instant::now(),
+        )
     }
 }
 
 impl Drop for BackupWait {
     fn drop(&mut self) {
         if let Some(active) = &self.0 {
+            active.backup_wait_micros.fetch_add(
+                self.1.elapsed().as_micros().min(u64::MAX as u128) as u64,
+                Ordering::Relaxed,
+            );
             active.waiting_for_backup.store(false, Ordering::Release);
         }
     }
