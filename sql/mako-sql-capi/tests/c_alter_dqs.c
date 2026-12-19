@@ -181,9 +181,105 @@ static void drop_column(sqlite3 *db, const char *mode, const char *path) {
     assert(sqlite3_close(db) == SQLITE_OK);
 }
 
+static void objects(sqlite3 *db, const char *mode, const char *path) {
+    int rename = mode[0] == 'c';
+    const char *alter = rename ? "ALTER TABLE t RENAME x TO tag" : "ALTER TABLE t DROP COLUMN extra";
+    const char *insert = rename ? "INSERT INTO t VALUES('new',42)" : "INSERT INTO t VALUES('new')";
+    run(db, "CREATE TABLE t(x, extra)");
+    run(db, "CREATE TABLE log(v)");
+    run(db, "CREATE VIEW v AS SELECT x||\"tag\" AS val FROM t");
+    run(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES(new.x||\"tag\"); END");
+    run(db, "INSERT INTO t VALUES('yes','old')");
+    config(db, SQLITE_DBCONFIG_DQS_DML, mode[1]=='1', 1);
+    config(db, SQLITE_DBCONFIG_DQS_DDL, mode[2]=='1', 1);
+    run(db, "BEGIN");
+    run(db, alter);
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "SELECT val FROM v ORDER BY val");
+    run(db, "ROLLBACK");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, alter);
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, insert);
+    run(db, "SELECT val FROM v ORDER BY val");
+    run(db, "SELECT v FROM log ORDER BY rowid");
+    run(db, "PRAGMA integrity_check");
+    assert(sqlite3_close(db) == SQLITE_OK);
+    db = open_db(path);
+    config(db, SQLITE_DBCONFIG_DQS_DML, 0, 1);
+    config(db, SQLITE_DBCONFIG_DQS_DDL, 0, 1);
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, insert);
+    run(db, "SELECT val FROM v ORDER BY val");
+    run(db, "SELECT v FROM log ORDER BY rowid");
+    run(db, "PRAGMA integrity_check");
+    assert(sqlite3_close(db) == SQLITE_OK);
+}
+
+static void scopes(sqlite3 *db) {
+    run(db, "CREATE TABLE t(x, extra)");
+    run(db, "CREATE TABLE log(v)");
+    run(db, "CREATE TABLE src(tag)");
+    run(db, "INSERT INTO src VALUES('real')");
+    run(db, "CREATE VIEW v AS SELECT \"x\"||\"tag\"||\"O'Brien\" AS val FROM t /* \"tag\" */");
+    run(db, "CREATE VIEW w AS SELECT \"val\"||\"a\"\"b\" AS out FROM v ORDER BY \"out\"");
+    run(db, "CREATE VIEW z AS SELECT \"tag\" FROM src");
+    run(db, "CREATE TRIGGER tr AFTER INSERT ON t WHEN NEW.\"x\"<>\"skip\" BEGIN "
+            "INSERT INTO log SELECT NEW.\"x\"||\"tag\" FROM src; "
+            "INSERT INTO log VALUES(NEW.x||\"tag\"); END");
+    run(db, "INSERT INTO t VALUES('one',42)");
+    run(db, "ALTER TABLE t DROP COLUMN extra");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "ALTER TABLE t RENAME x TO tag");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    config(db, SQLITE_DBCONFIG_DQS_DML, 0, 1);
+    run(db, "INSERT INTO t VALUES('two')");
+    run(db, "INSERT INTO t VALUES('skip')");
+    run(db, "SELECT out FROM w ORDER BY out");
+    run(db, "SELECT tag FROM z");
+    run(db, "SELECT v FROM log ORDER BY rowid");
+    run(db, "PRAGMA integrity_check");
+}
+
+static void sources(sqlite3 *db, const char *mode) {
+    run(db, "CREATE TABLE t(x, extra)");
+    run(db, "CREATE TABLE log(v)");
+    run(db, "CREATE TABLE src(a)");
+    run(db, "CREATE VIEW z AS SELECT a AS val FROM src");
+    run(db, "INSERT INTO src VALUES('data')");
+    if (mode[0] == 'a')
+        run(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log SELECT \"a\"||\"tag\" AS out FROM src ORDER BY \"out\"; END");
+    if (mode[0] == 'z')
+        run(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log SELECT \"val\"||\"tag\" FROM z; END");
+    if (mode[0] == 's')
+        run(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log SELECT \"a\"||\"tag\" FROM (SELECT a FROM src); END");
+    if (mode[0] == 'w')
+        run(db, "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log WITH q(v) AS (SELECT a FROM src) SELECT \"v\"||\"tag\" FROM q; END");
+    run(db, "INSERT INTO t VALUES('yes','old')");
+    run(db, mode[1] == 'r' ? "ALTER TABLE t RENAME x TO tag" : "ALTER TABLE t DROP COLUMN extra");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "INSERT INTO t DEFAULT VALUES");
+    run(db, "SELECT v FROM log ORDER BY rowid");
+    run(db, "PRAGMA integrity_check");
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4);
     sqlite3 *db = open_db(argv[2]);
+    if ((argv[1][0] == 'v' || argv[1][0] == 'c') && strlen(argv[1]) == 3) {
+        objects(db, argv[1], argv[2]);
+        return 0;
+    }
+    if (!strncmp(argv[1], "source-", 7)) {
+        sources(db, argv[1] + 7);
+        assert(sqlite3_close(db) == SQLITE_OK);
+        return 0;
+    }
+    if (!strcmp(argv[1], "scopes")) {
+        scopes(db);
+        assert(sqlite3_close(db) == SQLITE_OK);
+        return 0;
+    }
     if (!strncmp(argv[1], "drop-", 5)) {
         drop_column(db, argv[1], argv[2]);
         return 0;

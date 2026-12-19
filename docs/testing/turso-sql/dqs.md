@@ -99,8 +99,6 @@ SQL_BUILD_DIR=/build bash ci/sql.sh dev-c-fixtures dqs trusted-schema object-con
 ```
 
 The [evidence](values-dqs-logs.sha256) covers frontend tree
-`88a88080a06a5993fe6536967af15f356bd38e2d`. Native checks for the four
-new modes are pending. The separate [schema probe](alter-dqs.md#dropping-columns)
-still differs in eight cases. The trigger now runs before ALTER TABLE,
-but schema changes can still lose the distinction between a quoted name
-and a string.
+`88a88080a06a5993fe6536967af15f356bd38e2d`. The [next checkpoint](alter-dqs.md#views-and-triggers)
+verified the four new modes on both engines and fixed eight differences
+in the schema probe.

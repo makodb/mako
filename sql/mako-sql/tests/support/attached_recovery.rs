@@ -54,6 +54,16 @@ fn sql_attached_drop_column_after_commit_recovers_smaller_rows_and_indexes() {
     recover(Outcome::Commit, Change::DropColumn);
 }
 
+#[test]
+fn sql_attached_view_trigger_before_prepare_restores_original_bodies() {
+    recover(Outcome::Abort, Change::ViewTrigger);
+}
+
+#[test]
+fn sql_attached_view_trigger_after_commit_recovers_rewrites_and_audit_rows() {
+    recover(Outcome::Commit, Change::ViewTrigger);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Change {
     Tables,
@@ -61,6 +71,7 @@ enum Change {
     LegacyRename,
     QuotedColumn,
     DropColumn,
+    ViewTrigger,
 }
 
 fn recover(expected: Outcome, change: Change) {
@@ -117,6 +128,23 @@ fn recover(expected: Outcome, change: Change) {
                CREATE INDEX main.by_suffix ON q(x||"suffix");
                CREATE TABLE aux.q(x TEXT CHECK(x<>"bad"),extra,y TEXT AS (x||"suffix") STORED);
                CREATE INDEX aux.by_suffix ON q(x||"suffix");
+               INSERT INTO main.q VALUES('old-main',10);
+               INSERT INTO aux.q VALUES('old-aux',20);
+               COMMIT"#,
+        )
+        .unwrap();
+    }
+    if change == Change::ViewTrigger {
+        seed.execute(
+            r#"BEGIN;
+               CREATE TABLE main.q(x,extra);
+               CREATE TABLE aux.q(x,extra);
+               CREATE TABLE main.audit(val);
+               CREATE TABLE aux.audit(val);
+               CREATE VIEW main.v AS SELECT x||"tag" AS val FROM q;
+               CREATE VIEW aux.v AS SELECT x||"tag" AS val FROM q;
+               CREATE TRIGGER main.tr AFTER INSERT ON q BEGIN INSERT INTO audit VALUES(new.x||"tag"); END;
+               CREATE TRIGGER aux.tr AFTER INSERT ON q BEGIN INSERT INTO audit VALUES(new.x||"tag"); END;
                INSERT INTO main.q VALUES('old-main',10);
                INSERT INTO aux.q VALUES('old-aux',20);
                COMMIT"#,
@@ -184,6 +212,18 @@ fn recover(expected: Outcome, change: Change) {
                      ALTER TABLE aux.q DROP COLUMN extra;
                      UPDATE main.q SET x='new-main';
                      UPDATE aux.q SET x='new-aux'",
+                )
+                .unwrap();
+            None
+        }
+        Change::ViewTrigger => {
+            writer
+                .execute(
+                    "BEGIN EXCLUSIVE;
+                     ALTER TABLE main.q DROP COLUMN extra;
+                     ALTER TABLE aux.q RENAME x TO tag;
+                     INSERT INTO main.q VALUES('new-main');
+                     INSERT INTO aux.q VALUES('new-aux',21)",
                 )
                 .unwrap();
             None
@@ -316,6 +356,40 @@ fn recover(expected: Outcome, change: Change) {
                 json!([[i32::from(renamed)]]),
             );
         }
+        if change == Change::ViewTrigger {
+            let committed = expected == Outcome::Commit;
+            let column = if committed && schema == "aux" {
+                "tag"
+            } else {
+                "x"
+            };
+            let literal = if committed { "'tag'" } else { r#""tag""# };
+            let view = format!("CREATE VIEW v AS SELECT {column}||{literal} AS val FROM q");
+            let trigger = format!(
+                "CREATE TRIGGER tr AFTER INSERT ON q BEGIN INSERT INTO audit VALUES(new.{column}||{literal}); END"
+            );
+            verify(
+                &format!(
+                    "SELECT sql FROM {schema}.sqlite_schema WHERE name IN ('tr','v') ORDER BY name"
+                ),
+                json!([[trigger], [view]]),
+            );
+            let old = format!("old-{schema}tag");
+            let new = format!("new-{schema}tag");
+            let rows = if committed {
+                json!([[old], [new]])
+            } else {
+                json!([[old]])
+            };
+            verify(
+                &format!("SELECT val FROM {schema}.v ORDER BY val DESC"),
+                rows.clone(),
+            );
+            verify(
+                &format!("SELECT val FROM {schema}.audit ORDER BY rowid"),
+                rows,
+            );
+        }
         if matches!(change, Change::QuotedColumn | Change::DropColumn) {
             let (column, prefix, index_sql, table_sql) = if change == Change::DropColumn {
                 if expected == Outcome::Commit {
@@ -377,6 +451,27 @@ fn recover(expected: Outcome, change: Change) {
         ))
         .unwrap();
     resolve_original(&db, id, expected);
+    if change == Change::ViewTrigger {
+        let aux_column = if expected == Outcome::Commit {
+            "tag"
+        } else {
+            "x"
+        };
+        fresh
+            .execute(format!(
+                "BEGIN EXCLUSIVE;
+                 INSERT INTO main.q(x) VALUES('again-main');
+                 INSERT INTO aux.q({aux_column}) VALUES('again-aux');
+                 COMMIT"
+            ))
+            .unwrap();
+        for schema in ["main", "aux"] {
+            verify(
+                &format!("SELECT val FROM {schema}.audit ORDER BY rowid DESC LIMIT 1"),
+                json!([[format!("again-{schema}tag")]]),
+            );
+        }
+    }
     let delta = i32::from(tables_changed) + 2;
     verify(
         &format!("SELECT a.v,b.v FROM main.{table} AS a JOIN aux.{table} AS b USING(id)"),

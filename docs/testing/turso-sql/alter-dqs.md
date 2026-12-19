@@ -109,6 +109,59 @@ python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
 
 The [DROP COLUMN evidence](drop-dqs-logs.sha256) covers Turso tree
 `1817ccca4c80ed72bad500c597709b4d7a3d7df1`. A separate exploratory
-probe still found eight differences involving view and trigger bodies.
-For example, renaming `x` to `tag` in a view containing `x || "tag"`
-can turn the string into a column reference and change the query result.
+probe found eight differences involving view and trigger bodies.
+
+## Views and triggers
+
+Patch 0205 resolves quoted names against the original schema before
+renaming or dropping a column. For example, renaming `x` to `tag` in
+`SELECT x || "tag" FROM t` must leave `tag || 'tag'`. An input of
+`yes` must still produce `yestag`. Before this change the result was
+`yesyes`.
+
+The view planner reports the tokens that resolved to legacy strings.
+Each expanded view has its own source positions. Trigger validation
+tracks the columns available in each command, including view columns,
+result aliases and common table expressions. The catalog update replaces
+only the affected tokens. In these tests disabling DQS_DML makes the
+schema change fail during execution and preserves the original SQL,
+independent of DQS_DDL.
+
+The first eight cases compare the stored SQL and returned values for
+each setting combination, including rollback and strict reopen. A ninth
+checks escaped quotes, comments and a trigger with two different bindings
+of `"tag"`. The first attempt also converted an ORDER BY alias and a
+column from a view to strings. Eight more cases cover those sources,
+subqueries and common table expressions. All 17 failed on patch 0204
+and passed after the fixes.
+
+The two new recovery histories drop a column in main and rename one in
+an attached catalog on another owner. Both operations fire audit triggers
+through subsequent inserts in the same transaction. The tests crash the
+remote owner before prepare or after the durable commit decision. Both
+connections verify view results, stored trigger and view SQL, audit rows
+and integrity after recovery. A new transaction fires both triggers again.
+
+| Check | Result |
+| --- | --- |
+| ALTER TABLE on mock, RocksDB and Masstree | 34 cases and 759 observations matched per backend |
+| Mock with five related suites | 109 cases and 1,885 observations matched |
+| Native with all DQS cases | 45 cases and 1,032 observations matched per engine |
+| Two-owner recovery | 12 passed per engine |
+| Turso logical storage | 279 passed |
+| Turso core | 1,906 passed, nine ignored |
+
+Use the mock and native C commands above. Run the new histories with
+each engine in the prepared SQL container.
+
+```sh
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+  --package mako-sql --features test-hooks,masstree-engine --test distributed \
+  --case attached_recovery::sql_attached_view_trigger_before_prepare_restores_original_bodies \
+  --case attached_recovery::sql_attached_view_trigger_after_commit_recovers_rewrites_and_audit_rows
+```
+
+The [evidence](view-trigger-dqs-logs.sha256) covers tree
+`dcb053b07c5a6e93f3b087078c79460ade68e192`. A follow-up probe found
+that renaming a column in main can leave a TEMP view referring to its
+old name and advance the TEMP schema version.

@@ -580,12 +580,16 @@ the old or new row layout according to the commit decision.
 
 [Nested VALUES expressions](../testing/turso-sql/dqs.md#nested-values-expressions)
 now follow DQS_DML in single-row inserts and triggers. All four new
-cases match SQLite on the KV mock. Include the expanded DQS suite in
-the next native schema checkpoint.
+cases match SQLite on the mock and both engines.
 
-Next, resolve legacy strings in views and triggers on DROP COLUMN and
-RENAME COLUMN. Check both stored SQL and query results when a column
-takes the name of a string.
+[Views and triggers](../testing/turso-sql/alter-dqs.md#views-and-triggers)
+now preserve quoted strings during column changes in 17 additional
+cases. The two-owner checks recover both the rewritten schema and
+trigger writes after a durable commit, or undo both before prepare.
+
+Next, correct column references in TEMP views that read another catalog.
+Check the TEMP schema version, lookup with same-named tables in main,
+TEMP and attached catalogs, and rollback.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
