@@ -479,12 +479,17 @@ prepared index owner after durable Commit on Mako. Twelve out-of-order
 ABORT histories still differ from pinned SQLite 3.50.4. The model agrees
 with both builds of upstream correction `793922f2568b80cc` in all 184 cases.
 
-Next, exercise the other side of the decision boundary. Lose the index
-owner before prepare on the last buffered writer, resolve the original
-ID to Abort and check old keys, new keys and later reuse from both owners.
-Keep the existing Commit history and check the exact recovered key names
-as well as index order and row values. Full compatibility and recovery
-qualification remain open.
+The [two failure schedules](../testing/turso-sql/buffered-writers.md#losing-the-index-owner-before-prepare)
+now cover participant loss before prepare and after durable Commit.
+Both engines resolve the original transaction twice, verify exact index
+keys from both owners and preserve subsequent key reuse.
+
+Next, extend MemoryBackend to model catalog alias reader exclusion for a
+Reserved writer. Check pending admission, refusal of new readers, retained
+reader release and cleanup on both decisions. Compare the supported subset
+with rollback-journal Mako before relying on it for SQL development. Keep
+unsupported connection exclusion and checkpoints explicit. Full SQLite
+compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.

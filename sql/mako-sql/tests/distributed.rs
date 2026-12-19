@@ -927,21 +927,60 @@ mod buffered_commit;
 #[test]
 #[cfg(feature = "test-hooks")]
 fn sql_buffered_writers_recover_after_index_owner_loses_commit_delivery() {
+    recover_buffered_writers(mako_kv::Outcome::Commit);
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn sql_buffered_writers_abort_after_index_owner_crashes_before_prepare() {
+    recover_buffered_writers(mako_kv::Outcome::Abort);
+}
+
+#[cfg(feature = "test-hooks")]
+fn recover_buffered_writers(outcome: mako_kv::Outcome) {
     use mako_kv::{ErrorKind, Outcome};
+    use mako_runtime::client::completion_pause;
+
     let (mut cluster, db, table, index) = split_index_cluster();
     let (writer_db, last_id) = cluster.observed_database();
     let writer = writer_db.connect().unwrap();
     let mut last = buffered_commit::stage(&writer, true);
     let id = last_id();
     assert_eq!(id.coordinator, 0);
-    let pause = mako_runtime::client::completion_pause::arm(id, 0).unwrap();
+    let pause = match outcome {
+        Outcome::Commit => completion_pause::arm(id, 0),
+        Outcome::Abort => completion_pause::before_prepare(id),
+    }
+    .unwrap();
     std::thread::scope(|scope| {
         let peer = &mut cluster.peer;
+        let backend = &cluster.backend;
         scope.spawn(move || {
             pause.wait(std::time::Duration::from_secs(10)).unwrap();
-            let saved = peer.ok(json!({"command":"participant","id":id}));
-            assert_eq!(saved["prepared"], true);
-            assert!(saved["outcome"].is_null());
+            let saved = backend.test_transaction_entry(id).unwrap().unwrap();
+            assert!(saved.begun);
+            assert_eq!(
+                saved
+                    .transaction
+                    .members
+                    .iter()
+                    .map(|m| m.owner)
+                    .collect::<Vec<_>>(),
+                [0, 1]
+            );
+            match outcome {
+                Outcome::Commit => {
+                    assert_eq!(saved.decision, Some(Outcome::Commit));
+                    assert_eq!(saved.participant.unwrap().outcome, Some(Outcome::Commit));
+                    let remote = peer.ok(json!({"command":"participant","id":id}));
+                    assert_eq!(remote["prepared"], true);
+                    assert!(remote["outcome"].is_null());
+                }
+                Outcome::Abort => {
+                    assert!(saved.decision.is_none());
+                    assert!(saved.participant.is_none());
+                }
+            }
             peer.crash();
             pause.resume();
         });
@@ -951,33 +990,57 @@ fn sql_buffered_writers_recover_after_index_owner_loses_commit_delivery() {
     assert_eq!(error.kind(), ErrorKind::UnknownCommit);
     assert_eq!(error.transaction_id(), Some(id));
     drop(last);
-    let installed = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
-    assert_eq!(installed.decision, Some(Outcome::Commit));
-    assert_eq!(
-        installed.participant.unwrap().outcome,
-        Some(Outcome::Commit)
-    );
     cluster.restart_peer();
-    resolve_original(&db, id, Outcome::Commit);
-    resolve_original(&db, id, Outcome::Commit);
+    resolve_original(&db, id, outcome);
+    resolve_original(&db, id, outcome);
+    let installed = cluster.backend.test_transaction_entry(id).unwrap().unwrap();
+    assert_eq!(installed.decision, Some(outcome));
+    let remote = cluster.peer.ok(json!({"command":"participant","id":id}));
+    assert_eq!(remote["id"], json!(id));
+    assert_eq!(remote["outcome"], json!(outcome));
+    if outcome == Outcome::Abort {
+        assert_eq!(remote["prepared"], false);
+    }
     assert_recovered_routes(&mut cluster, table, index);
     writer.execute("SELECT 1").unwrap_err();
     assert_eq!(last_id(), id);
+    assert_eq!(
+        writer.last_storage_error().unwrap().transaction_id(),
+        Some(id)
+    );
     let fresh = db.connect().unwrap();
     compare_scans(&fresh);
-    let expected = json!([[1, 11], [2, 22]]);
-    assert_eq!(json!(query(&fresh, buffered_commit::CHECK)), expected);
+    let (expected, keys, later) = match outcome {
+        Outcome::Commit => (
+            json!([[1, 11], [2, 22]]),
+            json!([[1, "first"], [2, "second"]]),
+            json!([[1, 12], [2, 22]]),
+        ),
+        Outcome::Abort => (
+            json!([[1, 10], [2, 20]]),
+            json!([[1, "k001"], [2, "k002"]]),
+            json!([[1, 11], [2, 20]]),
+        ),
+    };
+    let names = "SELECT id,k FROM t INDEXED BY t_k WHERE id<=2 ORDER BY id";
     cluster.peer.ok(json!({"command":"connect"}));
+    for (sql, rows) in [(buffered_commit::CHECK, expected), (names, keys)] {
+        assert_eq!(json!(query(&fresh, sql)), rows);
+        let result = cluster.peer.ok(json!({"command":"query","sql":sql}));
+        assert_eq!(result["rows"], rows);
+    }
+    // Reuse the key from the aborted statement and ensure resolving the old
+    // transaction again cannot overwrite this later change.
+    fresh
+        .execute("UPDATE t SET k='discarded',v=v+1 WHERE id=1")
+        .unwrap();
+    resolve_original(&db, id, outcome);
+    assert_eq!(json!(query(&fresh, buffered_commit::CHECK)), later);
     let result = cluster
         .peer
         .ok(json!({"command":"query","sql":buffered_commit::CHECK}));
-    assert_eq!(result["rows"], expected);
-    fresh.execute("UPDATE t SET v=v+1 WHERE id=1").unwrap();
-    resolve_original(&db, id, Outcome::Commit);
-    assert_eq!(
-        json!(query(&fresh, buffered_commit::CHECK)),
-        json!([[1, 12], [2, 22]])
-    );
+    assert_eq!(result["rows"], later);
+    compare_scans(&fresh);
 }
 
 #[test]

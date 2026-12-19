@@ -73,10 +73,33 @@ to rocksdb or masstree. Each case requires a fresh process.
 python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
   --package mako-sql --features test-hooks,masstree-engine --test distributed \
   --case sql_buffered_writers_recover_after_index_owner_loses_commit_delivery \
+  --case sql_buffered_writers_abort_after_index_owner_crashes_before_prepare \
   --case sql_interrupt_index_reader_and_returning_writer_across_owners \
   --case sql_prepared_index_participant_recovers_after_losing_commit_delivery \
   --case sql_restarted_processor_uses_recovered_routes_for_index_reads
 ```
+
+## Losing the index owner before prepare
+
+The [follow-up histories](buffered-recovery-logs.sha256) rerun the same
+SQL with two failure schedules. The test pauses the transaction before
+the first prepare or after durable Commit on owner 0. Both owners must
+be registered. The first schedule requires no decision or local prepare
+at the pause. The second requires a saved Commit and a prepared remote
+index. Both report UnknownCommit when the index owner is lost.
+
+| Failure point | Resolved decision | Recovered keys | Recovered values |
+| --- | --- | --- | --- |
+| Before first prepare | Abort | k001, k002 | 10, 20 |
+| After local Commit | Commit | first, second | 11, 22 |
+
+The coordinator and restarted peer each verify the exact keys and
+values. The aborted insert's key is then reused in a later committed
+update. Resolving the old ID again must leave this update intact. The
+two schedules passed in fresh processes on both engines. Strict Clippy
+passed on the distributed test target. These four runs extend the
+original qualification below. They do not resolve the separate historical
+local participant timeout.
 
 ## Qualification
 
