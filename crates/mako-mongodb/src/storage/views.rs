@@ -21,7 +21,7 @@ impl DocumentTransaction<'_> {
         .transpose()
     }
 
-    pub(super) fn reject_view(&mut self, database: &str, collection: &str) -> Result<()> {
+    pub(crate) fn reject_view(&mut self, database: &str, collection: &str) -> Result<()> {
         if self.view_definition(database, collection)?.is_some() {
             Err(crate::view::read_only(database, collection))
         } else {

@@ -468,7 +468,9 @@ fn concern_ordered(
         }
     }
     let abort = name == "abortTransaction";
-    let supported = if collection {
+    let supported = if stage == Some("$changeStream") {
+        level.is_none() || effective_level == "majority"
+    } else if collection {
         name != "count" || effective_level != "snapshot"
     } else {
         effective_level == "local" || (abort && matches!(effective_level, "majority" | "snapshot"))
@@ -488,7 +490,12 @@ fn concern_ordered(
         let mut message = format!("Command {name} does not support ").into_bytes();
         crate::bson_diagnostic::document(&mut message, &doc! {"readConcern": parsed})?;
         if let Some(stage) = stage {
-            message.extend(format!(" :: caused by :: Aggregation stage {stage} cannot run with a readConcern other than 'local'. Current readConcern: {effective_level}").as_bytes());
+            let required = if stage == "$changeStream" {
+                "majority"
+            } else {
+                "local"
+            };
+            message.extend(format!(" :: caused by :: Aggregation stage {stage} cannot run with a readConcern other than '{required}'. Current readConcern: {effective_level}").as_bytes());
         } else {
             message.extend_from_slice(if abort {
                 b" :: caused by :: only read concerns valid in transactions are supported"

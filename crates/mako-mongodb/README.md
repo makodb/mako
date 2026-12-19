@@ -403,6 +403,14 @@ not claim full API support.
   collection reports `sharded: false`. Setting `tracked` and `shards` to true
   adds `tracked: false` and an empty shard list. Balancing fields apply only to
   sharded collections. Use an explicit sort when order matters.
+- A standalone server rejects `watch()` on a client, database or collection.
+  It checks change stream options, resume token types, view restrictions
+  and read concern before returning the deployment error. It does not
+  produce change events. `$changeStreamSplitLargeEvent` requires a change
+  stream, and `$shardedDataDistribution` requires a router.
+- Search, vector search and search-index management return the reference
+  errors for an unconfigured search service. The server still supports
+  regular Mako indexes. `$rankFusion` reports the default feature restriction.
 - `$querySettings` on a database and `$queryStats` on `admin` start a
   collectionless pipeline. Both produce empty input on this standalone
   server. Settings require replication, and the reference's default query

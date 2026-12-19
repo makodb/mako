@@ -452,8 +452,17 @@ impl Pipeline {
         let mut stages = Vec::new();
         let mut parsed_classic = context.is_lookup_pipeline();
         let mut documents = Vec::new();
+        let mut split_event = false;
         for (index, value) in values.iter().enumerate() {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
+            if crate::deployment_stage::parse(
+                name.as_str().unwrap(),
+                operand,
+                context.api_strict(),
+            )? {
+                split_event = true;
+                continue;
+            }
             if let Some(key @ (crate::query_source::SETTINGS | crate::query_source::STATS)) =
                 name.as_str()
             {
@@ -680,6 +689,12 @@ impl Pipeline {
                     "$documents is only valid as the first stage in a pipeline",
                 ));
             }
+        }
+        if split_event {
+            return Err(crate::deployment_stage::split_error(
+                values,
+                !collection_source && !documents_source,
+            ));
         }
         Ok(stages)
     }

@@ -243,7 +243,7 @@ pub(crate) fn validate_envelope(values: &[Bson]) -> Result<()> {
                 "A pipeline stage specification object must contain exactly one field.",
             ));
         }
-        let name = stage.keys().next().unwrap();
+        let (name, operand) = stage.iter().next().unwrap();
         if !name.as_str().is_some_and(crate::aggregation_names::stage) {
             return Err(Error::new(
                 40324,
@@ -251,7 +251,8 @@ pub(crate) fn validate_envelope(values: &[Bson]) -> Result<()> {
                 format!("Unrecognized pipeline stage name: '{name}'"),
             ));
         }
-        crate::query_source::preliminary(name.as_str().unwrap(), stage.values().next().unwrap())?;
+        crate::query_source::preliminary(name.as_str().unwrap(), operand)?;
+        crate::deployment_stage::preliminary(name.as_str().unwrap(), operand)?;
     }
     Ok(())
 }

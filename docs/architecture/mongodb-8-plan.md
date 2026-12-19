@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirty-one aggregate stages, including `$setWindowFields`, `$fill`, `$listLocalSessions`, `$listSessions`, `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 46 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage. This includes standalone deployment errors for replication, sharding and search features. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. See the inventory for remaining options and execution gaps. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Database checksums use a single committed snapshot. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -1113,6 +1113,34 @@ passed 6,854 live comparisons in 17 suites and ordinary and strict PyMongo
 and Node smoke checks across restart. The run on `5133b2329` predates these
 changes. The inventory has 55 partial and 105 pending commands, plus 38
 partial and nine pending stages.
+
+## Standalone change streams and search
+
+`$changeStream` checks stream options, token field types, read concern and
+the target namespace, including whether the collection is a view. PyMongo
+and Node receive the standalone error from client, database and collection
+`watch()`. Stream execution, token resumption, pre-images, post-images and
+large event splitting need replication support. The pipeline parser checks
+the placement of `$changeStreamSplitLargeEvent`. The standalone also
+reports the router restriction for `$shardedDataDistribution` and the
+default feature restriction for `$rankFusion`.
+
+The search and vector search stages and search index commands address
+a deployment without a search service. The tests use the real driver
+helpers and check that failed search index operations leave documents
+and regular indexes intact. Search execution remains open.
+
+The 1,441-case stage trace from MongoDB 8.0.38 has SHA-256
+`8dfb43ea0b17a3b66c0a107d0d48972595cb14f1fa212c7bab90e8c0348cc940`.
+The 670-case command trace has SHA-256
+`f6ba9959650d3c1d52e621baf4e41702ac305b7032a387b8381416f0bdbc27cb`.
+All 34 traces regenerated identically and passed 15,200 in-memory cases.
+The native gate passed 546 tests and strict Clippy. Binary
+`0a9951db00d3053de3cd5494f4e4f886820a99490aeca7abbc1f5fc6e7087455`
+passed 10,666 live comparisons in 19 suites and ordinary and strict PyMongo
+and Node smoke checks across restart. The inventory has 58 partial and 102
+pending commands, plus 46 partial stages and one pending stage, `$geoNear`.
+The separate run on `5133b2329` predates these changes.
 
 ## References
 

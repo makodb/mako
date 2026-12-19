@@ -46,7 +46,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 56 : 55);
+                listing.commands.refreshLogicalSessionCacheNow ? 59 : 58);
         }
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
         result.push(['killAllSessions','killAllSessionsByPattern'].map(name=>listing.commands[name]));
@@ -83,6 +83,23 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         await rows.insertMany([{_id:1},{_id:2}],{session});
         try {
             const db=client.db('driver_kill_probe');
+            result.push(['createSearchIndexes','dropSearchIndex','updateSearchIndex']
+                .map(name=>listing.commands[name]));
+            for (const source of [rows,db,client]) {
+                const stream=source.watch([],{session,showExpandedEvents:true});
+                try {
+                    await assert.rejects(stream.next(),error=>error.code===40573);
+                } finally {
+                    await stream.close();
+                }
+            }
+            const model={name:'by_body',definition:{mappings:{dynamic:true}}};
+            for (const operation of [
+                ()=>rows.createSearchIndex(model,{session}),
+                ()=>rows.updateSearchIndex(model.name,model.definition,{session}),
+                ()=>rows.listSearchIndexes({session}).toArray(),
+                ()=>rows.dropSearchIndex(model.name,{session}),
+            ]) await assert.rejects(operation(),error=>error.code===31082);
             const [catalog]=await db.listCollections({name:'rows'},{session}).toArray();
             for (const scope of [db,client.db('admin')]) {
                 const items=await scope.aggregate([

@@ -718,6 +718,13 @@ impl Context {
             return crate::query_controls::execute(command, raw, has_document_sequences, name)
                 .unwrap_or_else(|error| error.response());
         }
+        if matches!(
+            name,
+            "createSearchIndexes" | "dropSearchIndex" | "updateSearchIndex"
+        ) {
+            return crate::search_index::execute(command, raw, has_document_sequences, name)
+                .unwrap_or_else(|error| error.response());
+        }
         if crate::operation_command::handles(name) {
             return crate::operation_command::execute(
                 command,
@@ -1791,11 +1798,8 @@ impl Context {
             ));
         }
         if !operation_source {
-            if values
-                .iter()
-                .any(|stage| stage.as_document().unwrap().contains_key("$planCacheStats"))
-            {
-                crate::read_metadata::stage_concern(command, raw, "$planCacheStats")?;
+            if let Some(stage) = crate::deployment_stage::concern(values) {
+                crate::read_metadata::stage_concern(command, raw, stage)?;
             } else {
                 crate::read_metadata::collection_concern(command, "aggregate", raw)?;
             }
@@ -1880,6 +1884,18 @@ impl Context {
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false))
             .bind_let(variables)?;
+        if let (Some(name), Some(options)) = (
+            collection,
+            values
+                .first()
+                .and_then(Bson::as_document)
+                .and_then(|stage| stage.get_document("$changeStream").ok()),
+        ) {
+            crate::deployment_stage::change_stream_api(options, context.api_strict())?;
+            self.engine
+                .store
+                .read_transaction(&mut self.worker, |tx| tx.reject_view(database, name))?;
+        }
         let (output, values) = out::Target::split(values, database, bypass_validation, &context)?;
         if let Some(target) = &output {
             target.validate(&self.engine.store, &mut self.worker)?;

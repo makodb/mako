@@ -301,6 +301,8 @@ from plan_cache_stats_cases import plan_cache_stats_cases
 from plan_cache_filters_cases import plan_cache_filters_cases
 from query_sources_cases import query_sources_cases
 from query_controls_cases import query_controls_cases
+from deployment_stages_cases import deployment_stages_cases
+from search_indexes_cases import search_indexes_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1124,6 +1126,8 @@ def main():
                     plan_cache_filters_checks = plan_cache_filters_cases(addresses, client)
                     query_sources_checks = query_sources_cases(addresses, client)
                     query_controls_checks = query_controls_cases(addresses, client)
+                    deployment_stages_checks = deployment_stages_cases(addresses, client)
+                    search_indexes_checks = search_indexes_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2115,6 +2119,8 @@ def main():
                               "python_plan_cache_filters_cases": plan_cache_filters_checks,
                               "python_query_sources_cases": query_sources_checks,
                               "python_query_controls_cases": query_controls_checks,
+                              "python_deployment_stages_cases": deployment_stages_checks,
+                              "python_search_indexes_cases": search_indexes_checks,
                               "python_startup_options": startup_checks,
                               "python_server_parameters": parameter_checks,
                               "python_kill_all_sessions": kill_all_checks,

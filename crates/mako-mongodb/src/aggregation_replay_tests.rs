@@ -31,6 +31,8 @@ const PLAN_CACHE_STATS: &str = include_str!("../tests/fixtures/plan_cache_stats.
 const PLAN_CACHE_FILTERS: &str = include_str!("../tests/fixtures/plan_cache_filters.hex");
 const QUERY_SOURCES: &str = include_str!("../tests/fixtures/query_sources.hex");
 const QUERY_CONTROLS: &str = include_str!("../tests/fixtures/query_controls.hex");
+const DEPLOYMENT_STAGES: &str = include_str!("../tests/fixtures/deployment_stages.hex");
+const SEARCH_INDEXES: &str = include_str!("../tests/fixtures/search_indexes.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -170,6 +172,36 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn search_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), SEARCH_INDEXES, 670));
+}
+
+#[test]
+fn search_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), SEARCH_INDEXES, 670);
+    });
+}
+
+#[test]
+fn deployment_stages_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), DEPLOYMENT_STAGES, 1441));
+}
+
+#[test]
+fn deployment_stages_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            DEPLOYMENT_STAGES,
+            1441,
+        );
     });
 }
 

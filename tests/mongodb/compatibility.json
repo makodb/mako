@@ -1362,8 +1362,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createrole/"
     },
     "createSearchIndexes": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createsearchindexes/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createSearchIndexes/",
+      "evidence": [
+        "crates/mako-mongodb/src/search_index.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/search_indexes.hex",
+        "tests/mongodb/search_indexes_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers command parsing and SearchNotEnabled on a standalone process. Management of external search indexes, service-specific validation, ordered duplicates and authorization are pending."
+      ]
     },
     "createUser": {
       "status": "pending",
@@ -1881,8 +1894,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/droprole/"
     },
     "dropSearchIndex": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropsearchindex/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropSearchIndex/",
+      "evidence": [
+        "crates/mako-mongodb/src/search_index.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/search_indexes.hex",
+        "tests/mongodb/search_indexes_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers command parsing and SearchNotEnabled on a standalone process. Management of external search indexes, service-specific validation, ordered duplicates and authorization are pending."
+      ]
     },
     "dropUser": {
       "status": "pending",
@@ -4030,8 +4056,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updaterole/"
     },
     "updateSearchIndex": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updatesearchindex/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updateSearchIndex/",
+      "evidence": [
+        "crates/mako-mongodb/src/search_index.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/command_listing.rs",
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/search_indexes.hex",
+        "tests/mongodb/search_indexes_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers command parsing and SearchNotEnabled on a standalone process. Management of external search indexes, service-specific validation, ordered duplicates and authorization are pending."
+      ]
     },
     "updateUser": {
       "status": "pending",
@@ -8306,12 +8345,44 @@
       ]
     },
     "$changeStream": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changestream/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers validation and the standalone deployment restriction. Nested pipelines, ordered duplicate fields, mixed error precedence and authorization still need audits.",
+        "Replication, event capture, start timestamps, resume token semantics, pre-images and post-images, stream invalidation, long-lived cursors and recovery are pending."
+      ]
     },
     "$changeStreamSplitLargeEvent": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changestreamsplitlargeevent/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStreamSplitLargeEvent/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers validation and the standalone deployment restriction. Nested pipelines, ordered duplicate fields, mixed error precedence and authorization still need audits.",
+        "Event framing, splitting, sequence metadata and resumption through a split event are pending."
+      ]
     },
     "$collStats": {
       "status": "partial",
@@ -8659,8 +8730,23 @@
       ]
     },
     "$listSearchIndexes": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listsearchindexes/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSearchIndexes/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The standalone server reports SearchNotEnabled. Atlas integration, execution using a search service, option validation, nested pipelines, views, error ordering and authorization remain pending."
+      ]
     },
     "$listSessions": {
       "status": "partial",
@@ -8899,8 +8985,23 @@
       ]
     },
     "$rankFusion": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rankfusion/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/rankFusion/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The pinned standalone server rejects this stage with its default feature configuration. Ranking, fusion pipelines, scores and enabled configurations remain pending."
+      ]
     },
     "$redact": {
       "status": "partial",
@@ -8992,12 +9093,42 @@
       ]
     },
     "$search": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/search/query/aggregation-stages/search/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/search/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The standalone server reports SearchNotEnabled. Atlas integration, execution using a search service, option validation, nested pipelines, views, error ordering and authorization remain pending."
+      ]
     },
     "$searchMeta": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/search/query/aggregation-stages/searchMeta/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/searchMeta/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The standalone server reports SearchNotEnabled. Atlas integration, execution using a search service, option validation, nested pipelines, views, error ordering and authorization remain pending."
+      ]
     },
     "$set": {
       "status": "partial",
@@ -9073,8 +9204,24 @@
       ]
     },
     "$shardedDataDistribution": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardeddatadistribution/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/shardedDataDistribution/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Covers validation and the standalone deployment restriction. Nested pipelines, ordered duplicate fields, mixed error precedence and authorization still need audits.",
+        "Returning per-shard data through a router is pending."
+      ]
     },
     "$skip": {
       "status": "partial",
@@ -9200,8 +9347,23 @@
       ]
     },
     "$vectorSearch": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/vector-search/query/aggregation-stages/vector-search-stage/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/vector-search/query/aggregation-stages/vector-search-stage/",
+      "evidence": [
+        "crates/mako-mongodb/src/deployment_stage.rs",
+        "crates/mako-mongodb/src/aggregate.rs",
+        "crates/mako-mongodb/src/aggregate_facet_parse.rs",
+        "crates/mako-mongodb/src/document.rs",
+        "crates/mako-mongodb/src/read_metadata.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/deployment_stages.hex",
+        "tests/mongodb/deployment_stages_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The standalone server reports SearchNotEnabled. Atlas integration, execution using a search service, option validation, nested pipelines, views, error ordering and authorization remain pending."
+      ]
     }
   },
   "known_reference_defects": [

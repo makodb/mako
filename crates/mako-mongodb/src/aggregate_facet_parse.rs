@@ -127,6 +127,9 @@ fn placement(name: &FieldName) -> Error {
 // These stages cannot execute in a facet. The validators for their standalone
 // execution remain separate work; recognize their ordinary valid operand forms.
 fn forbidden(name: &str, operand: &Bson, context: &Context) -> Result<bool> {
+    if crate::deployment_stage::parse(name, operand, context.api_strict())? {
+        return Ok(true);
+    }
     match name {
         "$documents" => {
             Expression::parse(operand, context)?;
@@ -168,11 +171,6 @@ fn forbidden(name: &str, operand: &Bson, context: &Context) -> Result<bool> {
             73,
             "InvalidNamespace",
             "$currentOp must be run against the 'admin' database with {aggregate: 1}",
-        )),
-        "$changeStream" if operand.as_document().is_some() => Err(Error::new(
-            40573,
-            "Location40573",
-            "The $changeStream stage is only supported on replica sets",
         )),
         _ => Ok(false),
     }

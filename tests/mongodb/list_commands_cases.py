@@ -16,6 +16,7 @@ NAMES = sorted(['abortTransaction', 'aggregate', 'buildInfo', 'bulkWrite', 'coll
     'listIndexes', 'ping', 'planCacheClear', 'planCacheClearFilters', 'planCacheListFilters',
     'planCacheSetFilter', 'refreshSessions', 'renameCollection',
     'configureQueryAnalyzer', 'removeQuerySettings', 'setQuerySettings',
+    'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex',
     'getParameter', 'setParameter', 'startSession', 'update', 'validate', 'validateDBMetadata', 'whatsmyuri'])
 
 
