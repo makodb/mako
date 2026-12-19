@@ -2917,5 +2917,22 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "dqs",
+    "source": "adapter",
+    "file": "c_dqs.c",
+    "modes": {
+      "00": 34,
+      "01": 34,
+      "10": 34,
+      "11": 34,
+      "expiry": 16,
+      "stored": 17,
+      "names": 16
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

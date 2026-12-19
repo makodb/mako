@@ -312,6 +312,12 @@ to `SQLITE_DBCONFIG_TRUSTED_SCHEMA` to limit which application functions
 can run from persistent schema objects. A change through the C API expires
 prepared statements on that connection immediately.
 
+[Double-quoted strings](../docs/testing/turso-sql/dqs.md) are enabled by
+default for compatibility with the pinned SQLite build. An existing column
+takes precedence. To catch misspelled identifiers, set both
+`SQLITE_DBCONFIG_DQS_DML` and `SQLITE_DBCONFIG_DQS_DDL` to zero on each
+connection. Use single quotes for string literals.
+
 Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
 SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite
 WAL frames, so this value never triggers a provider checkpoint. Mako retains

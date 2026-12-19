@@ -562,9 +562,15 @@ through both SQL and C. The mock and both native engines matched all 74
 observations in six C cases and all 1,770 statements across 596 callback
 scenarios with the C setting.
 
-Next, qualify `SQLITE_DBCONFIG_DQS_DML` and `SQLITE_DBCONFIG_DQS_DDL`.
-Check column precedence, statement expiration and legacy schema loading
-when double-quoted string literals are disabled.
+[Double-quoted strings](../testing/turso-sql/dqs.md) now follow separate
+connection settings for queries and schema expressions. Seven cases match
+SQLite across 185 observations per backend. A connection with both options
+off can still load stored expressions created with legacy quoting.
+
+Next, correct the eight ALTER TABLE probe failures recorded in
+[dqs.md](../testing/turso-sql/dqs.md#alter-table-follow-up). Start with
+ADD COLUMN checks, then compare rename errors and catalog text, including
+rollback and reopen.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

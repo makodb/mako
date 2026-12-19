@@ -199,3 +199,4 @@
 0198-honor-connection-foreign-key-configuration.patch
 0199-control-view-expansion-and-trigger-execution.patch
 0200-configure-trust-for-stored-schema-functions.patch
+0201-resolve-double-quoted-strings-by-sql-context.patch

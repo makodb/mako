@@ -4,9 +4,9 @@ Statements	ANALYZE	✅ Yes		unqualified
 Statements	ATTACH DATABASE	✅ Yes		partial	catalog-aliases.md
 Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md; wal-policy.md
 Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md; successor-writers.md
-Statements	CHECK	✅ Yes		partial	sql-differential.md
-Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
-Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
+Statements	CHECK	✅ Yes		partial	sql-differential.md; dqs.md
+Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; dqs.md
+Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; dqs.md
 Statements	CREATE TABLE ... STRICT	✅ Yes		unqualified	
 Statements	CREATE TRIGGER	✅ Yes		partial	sql-cli.md; sql-differential.md; legacy-alter.md; object-config.md
 Statements	CREATE VIEW	✅ Yes		partial	legacy-alter.md; object-config.md
@@ -316,7 +316,7 @@ Database Connection	sqlite3_open16	❌ No		unqualified
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
-Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md
 Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
 Database Connection	sqlite3_db_readonly	❌ No		unqualified	
 Database Connection	sqlite3_db_status	❌ No		unqualified	

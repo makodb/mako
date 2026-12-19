@@ -1,0 +1,372 @@
+From 3967a7c32724abc8d6fc1b89f1f3280c84f1cff8 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 11:49:00 +0000
+Subject: [PATCH] sqlite: resolve double-quoted strings by SQL context
+
+Expose independent C settings for DML and DDL. Bind schema literals after column lookup, preserve the original catalog SQL and allow legacy definitions to load on strict connections.
+---
+ bindings/c/src/lib.rs                |  2 +
+ core/connection.rs                   | 21 +++++++-
+ core/database.rs                     |  1 +
+ core/schema.rs                       | 80 ++++++++++++++++++++++++++--
+ core/translate/index.rs              | 35 ++++++------
+ core/translate/schema/mod.rs         |  5 +-
+ tests/integration/logical_storage.rs | 33 ++++++++++++
+ 7 files changed, 156 insertions(+), 21 deletions(-)
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index ffed9a5e9..97d260434 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2325,6 +2325,8 @@ pub unsafe extern "C" fn turso_db_config_int(
+             Connection::set_legacy_alter_table,
+             Connection::legacy_alter_table,
+         ),
++        SQLITE_DBCONFIG_DQS_DML => (Connection::set_dqs_dml, Connection::get_dqs_dml),
++        SQLITE_DBCONFIG_DQS_DDL => (Connection::set_dqs_ddl, Connection::get_dqs_ddl),
+         SQLITE_DBCONFIG_TRUSTED_SCHEMA => (
+             Connection::set_trusted_schema,
+             Connection::get_trusted_schema,
+diff --git a/core/connection.rs b/core/connection.rs
+index d84b4178e..591f25410 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -551,6 +551,8 @@ pub struct Connection {
+     /// SQLite DQS misfeature: when ON (default), unresolved double-quoted identifiers
+     /// in DML statements fall back to string literals instead of raising an error.
+     pub(super) dqs_dml: AtomicBool,
++    /// Double-quoted string fallback in newly defined schema expressions.
++    pub(super) dqs_ddl: AtomicBool,
+     /// Deprecated pragma: when ON, column names include table prefix (TABLE.COLUMN)
+     pub(super) full_column_names: AtomicBool,
+     /// Deprecated pragma: when ON (default), column refs use just the column name
+@@ -4637,8 +4639,23 @@ impl Connection {
+     }
+ 
+     pub fn set_dqs_dml(&self, value: bool) {
+-        self.dqs_dml.store(value, Ordering::SeqCst);
+-        self.bump_prepare_context_generation();
++        if self.dqs_dml.swap(value, Ordering::AcqRel) != value {
++            self.bump_prepare_context_generation();
++        }
++    }
++
++    pub fn get_dqs_ddl(&self) -> bool {
++        self.dqs_ddl.load(Ordering::Acquire)
++    }
++
++    pub fn set_dqs_ddl(&self, value: bool) {
++        if self.dqs_ddl.swap(value, Ordering::AcqRel) != value {
++            self.bump_prepare_context_generation();
++        }
++    }
++
++    pub(crate) fn allow_schema_strings(&self) -> bool {
++        self.dialect().name() == "sqlite" && (self.get_dqs_ddl() || self.is_nested_stmt())
+     }
+ 
+     pub fn get_full_column_names(&self) -> bool {
+diff --git a/core/database.rs b/core/database.rs
+index a4b440193..4125f6aec 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3177,6 +3177,7 @@ impl Database {
+             count_changes: AtomicBool::new(false),
+             fts_merge_threshold: AtomicI64::new(crate::index_method::DEFAULT_FTS_MERGE_THRESHOLD),
+             dqs_dml: AtomicBool::new(true),
++            dqs_ddl: AtomicBool::new(true),
+             sequence_inner_retries: AtomicU64::new(0),
+             #[cfg(feature = "test_helper")]
+             test_nondet_counter: AtomicI64::new(0),
+diff --git a/core/schema.rs b/core/schema.rs
+index cb6b14df5..adbf85a2a 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -6663,7 +6663,13 @@ impl BTreeTable {
+     ) -> Result<BTreeTable> {
+         let cmd = crate::dialect::parse_statement(dialect, sql)?;
+         match cmd {
+-            Some(Cmd::Stmt(Stmt::CreateTable { tbl_name, body, .. })) => {
++            Some(Cmd::Stmt(Stmt::CreateTable {
++                tbl_name, mut body, ..
++            })) => {
++                // SQLite always permits the legacy syntax when loading stored SQL.
++                if dialect.name() == "sqlite" {
++                    bind_table_strings(&mut body)?;
++                }
+                 Self::from_create_table_ast(&tbl_name, &body, root_page, supports_namespaces)
+             }
+             Some(Cmd::Stmt(Stmt::CreateVirtualTable(vtab))) => Err(LimboError::Corrupt(format!(
+@@ -7909,6 +7915,69 @@ fn constraint_column_collation(expr: &Expr) -> Result<(&Expr, Option<TextCollati
+     }
+ }
+ 
++// Bind legacy string literals before checking the schema expression. Its
++// meaning must not change when DML later uses a different DQS setting.
++fn bind_schema_strings(expr: &mut Expr, has_column: impl Fn(&str) -> bool) -> Result<()> {
++    walk_expr_mut(expr, &mut |node| {
++        if let Expr::Id(name) | Expr::Name(name) = node {
++            if name.quoted_with('"') && !has_column(name.as_str()) {
++                *node = Expr::Literal(Literal::String(name.as_literal()));
++            }
++        }
++        Ok(WalkControl::Continue)
++    })?;
++    Ok(())
++}
++
++pub(crate) fn bind_table_strings(body: &mut CreateTableBody) -> Result<()> {
++    let CreateTableBody::ColumnsAndConstraints {
++        columns,
++        constraints,
++        options,
++    } = body
++    else {
++        return Ok(());
++    };
++    // Collect all names first, including forward references.
++    let mut names = Vec::new();
++    let mut expressions = Vec::new();
++    for column in columns {
++        names.try_push(column.col_name.as_str())?;
++        for constraint in &mut column.constraints {
++            match &mut constraint.constraint {
++                ast::ColumnConstraint::Check { expr, .. }
++                | ast::ColumnConstraint::Generated { expr, .. } => expressions.try_push(expr)?,
++                _ => {}
++            }
++        }
++    }
++    for constraint in constraints {
++        if let ast::TableConstraint::Check { expr, .. } = &mut constraint.constraint {
++            expressions.try_push(expr)?;
++        }
++    }
++    for expr in expressions {
++        bind_schema_strings(expr, |name| {
++            names.iter().any(|col| col.eq_ignore_ascii_case(name))
++                || (!options.contains_without_rowid()
++                    && ROWID_STRS
++                        .iter()
++                        .any(|alias| alias.eq_ignore_ascii_case(name)))
++        })?;
++    }
++    Ok(())
++}
++
++pub(crate) fn bind_index_strings(table: &BTreeTable, expr: &mut Expr) -> Result<()> {
++    bind_schema_strings(expr, |name| {
++        table.get_column(name).is_some()
++            || (table.has_rowid
++                && ROWID_STRS
++                    .iter()
++                    .any(|alias| alias.eq_ignore_ascii_case(name)))
++    })
++}
++
+ /// `supports_namespaces` says whether the database supports namespaces, so that
+ /// a foreign key may name the mangled name of a table of one.
+ pub fn create_table(
+@@ -9847,16 +9916,21 @@ impl Index {
+                 tbl_name,
+                 columns,
+                 unique,
+-                where_clause,
++                mut where_clause,
+                 using,
+                 with_clause,
+                 ..
+             })) => {
++                let allow_strings = dialect.name() == "sqlite";
++                if let Some(expr) = where_clause.as_deref_mut().filter(|_| allow_strings) {
++                    bind_index_strings(table, expr)?;
++                }
+                 let index_name = normalize_ident(idx_name.name.as_str());
+                 let declared_name = dialect
+                     .stored_schema_name(idx_name.name.as_str(), &index_name)
+                     .to_string();
+-                let index_columns = resolve_sorted_columns(table, &columns, schema, syms)?;
++                let index_columns =
++                    resolve_sorted_columns(table, &columns, schema, syms, allow_strings)?;
+                 for column in &index_columns {
+                     if let Some(expr) = column.expression() {
+                         validate_loaded_schema_functions(
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index d8f38f7c8..b12d510c6 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -107,7 +107,7 @@ pub fn translate_create_index(
+         idx_name,
+         tbl_name,
+         columns,
+-        where_clause,
++        mut where_clause,
+         with_clause,
+         using,
+     } = stmt
+@@ -198,6 +198,10 @@ pub fn translate_create_index(
+     if !tbl.has_rowid && using.is_some() {
+         bail_parse_error!("custom index methods on WITHOUT ROWID tables are not supported");
+     }
++    let allow_strings = connection.allow_schema_strings();
++    if let Some(expr) = where_clause.as_deref_mut().filter(|_| allow_strings) {
++        crate::schema::bind_index_strings(&tbl, expr)?;
++    }
+     // Not checked when the schema loads or when a nested statement such as VACUUM
+     // replays the stored schema, so databases that already have such an index keep
+     // working.
+@@ -223,6 +227,7 @@ pub fn translate_create_index(
+             &columns,
+             Some(&resolver.catalog),
+             reject_qualified_columns_in_db,
++            allow_strings,
+             schema,
+             resolver.catalog.symbol_table,
+         )
+@@ -1087,8 +1092,9 @@ pub fn resolve_sorted_columns(
+     cols: &[SortedColumn],
+     schema: &Schema,
+     syms: &SymbolTable,
++    allow_strings: bool,
+ ) -> crate::Result<crate::alloc::Vec<IndexColumn>> {
+-    resolve_sorted_columns_with_catalog(table, cols, None, None, schema, syms)
++    resolve_sorted_columns_with_catalog(table, cols, None, None, allow_strings, schema, syms)
+ }
+ 
+ pub fn reject_explicit_nulls(cols: &[SortedColumn]) -> crate::Result<()> {
+@@ -1112,6 +1118,7 @@ fn resolve_sorted_columns_with_catalog(
+     cols: &[SortedColumn],
+     resolver: Option<&CatalogContext>,
+     reject_qualified_columns_in_db: Option<&str>,
++    allow_strings: bool,
+     schema: &Schema,
+     syms: &SymbolTable,
+ ) -> crate::Result<crate::alloc::Vec<IndexColumn>> {
+@@ -1150,6 +1157,16 @@ fn resolve_sorted_columns_with_catalog(
+                 expr,
+             }
+         } else {
++            // A bare single-quoted term must have resolved as a column above.
++            // An unresolved double-quoted name can still be a constant expression.
++            if matches!(unwrapped_expr, Expr::Literal(ast::Literal::String(_))) {
++                crate::bail_parse_error!("Error: invalid expression in CREATE INDEX: {}", sc.expr);
++            }
++            let mut expr = sc.expr.clone();
++            if allow_strings {
++                crate::schema::bind_index_strings(table, &mut expr)?;
++            }
++            let (_, unwrapped_expr) = extract_collation(&expr, resolver)?;
+             if !validate_index_expression(unwrapped_expr, table, resolver, syms)? {
+                 crate::bail_parse_error!("Error: invalid expression in CREATE INDEX: {}", sc.expr);
+             }
+@@ -1163,7 +1180,7 @@ fn resolve_sorted_columns_with_catalog(
+                 collation: collation.unwrap_or(CollationSeq::BINARY),
+                 explicit_collation,
+                 default: None,
+-                expr: Some(sc.expr.clone()),
++                expr: Some(expr),
+             }
+         };
+         // SQLite reports any other error in the same term instead of this one.
+@@ -1296,22 +1313,12 @@ fn resolve_index_column<'a>(
+ /// (a.k.a.: deterministic functions). Obviously, functions like random() will not work well in an index. But also functions like sqlite_version(), though they
+ /// are constant across any one database connection, are not constant across the life of the underlying database file, and hence may not be used in a CREATE INDEX statement.
+ /// Expressions in CREATE INDEX statements may not use subqueries.
+-/// Additionally, a standalone string literal is interpreted as a column name (for backwards
+-/// compatibility with SQLite), not as a string literal. It is rejected if no such column exists.
+ fn validate_index_expression(
+     expr: &Expr,
+     table: &BTreeTable,
+     resolver: Option<&CatalogContext>,
+     _syms: &SymbolTable,
+ ) -> crate::Result<bool> {
+-    // A top-level string literal would have been handled by resolve_index_column().
+-    // If we get here with a string literal, it means the column doesn't exist.
+-    // (SQLite interprets standalone string literals as column names for backwards compat.)
+-    // Note: extract_collation already unwraps parentheses, so we check the unwrapped expr.
+-    if matches!(expr, Expr::Literal(ast::Literal::String(_))) {
+-        return Ok(false);
+-    }
+-
+     let tbl_norm = normalize_ident(table.name.as_str());
+     let has_col = |name: &str| {
+         let n = normalize_ident(name);
+@@ -1341,8 +1348,6 @@ fn validate_index_expression(
+         }
+         match e {
+             // String literals inside expressions are allowed (e.g., `c0 || 'suffix'`).
+-            // Standalone string literals are handled by resolve_index_column() which interprets
+-            // them as column names (SQLite backwards compat quirk).
+             Expr::Literal(_) | Expr::RowId { .. } => {}
+             // must be a column of the target table
+             Expr::Id(n) | Expr::Name(n) => {
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index bd1ff598e..4d4fce4d6 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -1267,7 +1267,7 @@ pub fn translate_create_table(
+ 
+     // For CTAS, extract the SELECT, determine column info, and convert to a
+     // regular ColumnsAndConstraints body + separate SELECT for data insertion.
+-    let (body, ctas_info) = match body {
++    let (mut body, ctas_info) = match body {
+         ast::CreateTableBody::AsSelect(select) => {
+             let (info, col_defs) = derive_ctas_schema(
+                 select,
+@@ -1320,6 +1320,9 @@ pub fn translate_create_table(
+         check_ctas_column_types(&info.plan, &info.column_names, resolver, connection)?;
+     }
+ 
++    if connection.allow_schema_strings() {
++        crate::schema::bind_table_strings(&mut body)?;
++    }
+     // Like SQLite, the body is only checked when the table is really created,
+     // so IF NOT EXISTS on an existing table succeeds whatever the body says.
+     resolver.catalog.with_database_scope(
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index af43d9bc7..2c384e60a 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -83,6 +83,39 @@ fn logical_data_rollback_preserves_initialized_literals() {
+     ));
+ }
+ 
++#[test]
++fn logical_dqs_settings_let_existing_schema_keep_its_meaning() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.set_dqs_dml(false);
++    assert!(conn.prepare(r#"SELECT "absent""#).is_err());
++    conn.execute(
++        r#"CREATE TABLE t(x CHECK(x<>"no"), y AS ("x"+"3") STORED);
++           CREATE INDEX i ON t(x+"2");
++           CREATE INDEX p ON t(x) WHERE x<>"no";
++           INSERT INTO t VALUES(4)"#,
++    )
++    .unwrap();
++    drop(conn);
++
++    let conn = model.open();
++    conn.set_dqs_ddl(false);
++    let mut read = conn.prepare(r#"SELECT "absent" FROM t"#).unwrap();
++    conn.set_dqs_dml(false);
++    assert!(read.step().is_err());
++    assert!(conn.prepare(r#"CREATE TABLE u(x CHECK(x<>"no"))"#).is_err());
++    assert!(conn.prepare(r#"CREATE INDEX j ON t("missing")"#).is_err());
++    assert!(conn.execute("INSERT INTO t VALUES('no')").is_err());
++    conn.execute("INSERT INTO t VALUES(5); REINDEX i").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, r#"SELECT "y" FROM t ORDER BY rowid"#),
++        vec![
++            vec![rusqlite::types::Value::Integer(7)],
++            vec![rusqlite::types::Value::Integer(8)],
++        ]
++    );
++}
++
+ #[test]
+ fn logical_trusted_schema_controls_cached_view_callbacks() {
+     let model = Model::new();
+-- 
+2.43.0
+
