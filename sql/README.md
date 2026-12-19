@@ -183,6 +183,13 @@ assignments still need write permission and leave the version unchanged.
 DDL continues to advance it. Requests for journal mode OFF return the
 current mode. Changing the setting expires prepared statements.
 
+[Writable schema](../docs/testing/turso-sql/writable-schema.md) is off
+by default. Enable it with `SQLITE_DBCONFIG_WRITABLE_SCHEMA` or
+`PRAGMA writable_schema=ON` for direct catalog repairs. Defensive mode
+still blocks writes. Use `PRAGMA writable_schema=RESET` to disable writes
+and reload the edited definitions. Direct edits can make existing data
+unreadable. Use ordinary DDL for routine changes.
+
 `PRAGMA query_only` changes a connection flag. Writes can be prepared while the
 flag is enabled and fail with READONLY when executed. The failure preserves
 existing private writes and savepoints; a running writer can finish. IMMEDIATE
@@ -448,7 +455,7 @@ compatibility gate remains open.
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:
 
-- Writable schema configuration and remaining cancellation cases.
+- Malformed catalog handling and remaining cancellation cases.
 - Broader two-engine recovery, sanitizer coverage and writer scaling.
 - Larger records, storage-facing pragmas, the remaining SQL corpus failures,
   missing C APIs and external SQL session transport.

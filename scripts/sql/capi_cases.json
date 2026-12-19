@@ -3008,5 +3008,31 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "writable-schema",
+    "source": "adapter",
+    "file": "c_writable_schema.c",
+    "modes": {
+      "10": 27,
+      "11": 27,
+      "00": 27,
+      "01": 27,
+      "aliases": 23,
+      "aliases-defensive": 23,
+      "reset-commit": 25,
+      "reset-rollback": 25,
+      "off-commit": 25,
+      "off-rollback": 25,
+      "prepared": 17,
+      "attached": 18,
+      "repair-null": 13,
+      "repair-syntax": 13,
+      "repair-stmt": 13,
+      "view-row": 15
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

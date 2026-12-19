@@ -598,11 +598,16 @@ returns the current policy. Both TEMP catalog aliases follow the same
 write checks as the main catalog. Ten C cases match SQLite across 207
 observations each on the mock, RocksDB and Masstree.
 
-Next, implement writable schema controls. Four mock comparisons expose
-differences in the C flag, PRAGMA results and catalog write permissions.
-Test RESET, rollback and reopening after legitimate schema edits. Keep
-internal storage metadata protected and enforce defensive mode even
-when the C writable-schema flag is enabled.
+[Writable schema](../testing/turso-sql/writable-schema.md) now supports
+catalog DML, RESET and repair of missing or invalid table definitions.
+Sixteen C cases match SQLite on the mock and both engines. Two new
+two-owner recovery histories verify catalog and row changes together
+before prepare and after a durable commit.
+
+Next, check consistency between stored table definitions and their
+catalog names on reopen. Three mock comparisons expose missing checks
+on the object name, owner and name in the SQL. Include case folding and
+repair through writable schema.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

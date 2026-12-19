@@ -64,9 +64,20 @@ fn sql_attached_view_trigger_after_commit_recovers_rewrites_and_audit_rows() {
     recover(Outcome::Commit, Change::ViewTrigger);
 }
 
+#[test]
+fn sql_attached_writable_schema_before_prepare_restores_catalogs_and_rows() {
+    recover(Outcome::Abort, Change::WritableSchema);
+}
+
+#[test]
+fn sql_attached_writable_schema_after_commit_recovers_defaults_and_rows() {
+    recover(Outcome::Commit, Change::WritableSchema);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Change {
     Tables,
+    WritableSchema,
     Journal,
     LegacyRename,
     QuotedColumn,
@@ -228,6 +239,26 @@ fn recover(expected: Outcome, change: Change) {
                 .unwrap();
             None
         }
+        Change::WritableSchema => {
+            writer
+                .execute(
+                    "BEGIN EXCLUSIVE;
+                     UPDATE main.t SET k='new-main',v=v+1 WHERE id=1;
+                     UPDATE aux.t SET k='new-aux',v=v+1 WHERE id=1;
+                     PRAGMA writable_schema=ON;
+                     UPDATE main.sqlite_schema
+                        SET sql='CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v INTEGER DEFAULT 17)'
+                        WHERE name='t';
+                     UPDATE aux.sqlite_schema
+                        SET sql='CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v INTEGER DEFAULT 38)'
+                        WHERE name='t';
+                     PRAGMA main.schema_version=501;
+                     PRAGMA aux.schema_version=502;
+                     PRAGMA writable_schema=RESET",
+                )
+                .unwrap();
+            None
+        }
         Change::Journal => {
             let mut stmt = writer.prepare("PRAGMA journal_mode=WAL").unwrap();
             assert!(matches!(stmt.step().unwrap(), StepResult::Row));
@@ -313,6 +344,8 @@ fn recover(expected: Outcome, change: Change) {
         );
     };
     let tables_changed = change == Change::Tables && expected == Outcome::Commit;
+    let edited = change == Change::WritableSchema && expected == Outcome::Commit;
+    let rows_changed = tables_changed || edited;
     let renamed = change == Change::LegacyRename && expected == Outcome::Commit;
     let table = if renamed { "renamed" } else { "t" };
     if change == Change::LegacyRename {
@@ -325,8 +358,28 @@ fn recover(expected: Outcome, change: Change) {
     };
     for (schema, value, marker) in [("main", 10, 1), ("aux", 20, 2)] {
         verify(&format!("PRAGMA {schema}.journal_mode"), json!([[mode]]));
-        let key = format!("{}-{schema}", if tables_changed { "new" } else { "old" });
-        let row = json!([[1, key, value + i32::from(tables_changed)]]);
+        if change == Change::WritableSchema {
+            verify("PRAGMA writable_schema", json!([[0]]));
+            let version = if edited { 500 + marker } else { 2 };
+            verify(
+                &format!("PRAGMA {schema}.schema_version"),
+                json!([[version]]),
+            );
+            let default = if !edited {
+                ""
+            } else if schema == "main" {
+                " DEFAULT 17"
+            } else {
+                " DEFAULT 38"
+            };
+            let sql = format!("CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v INTEGER{default})");
+            verify(
+                &format!("SELECT sql FROM {schema}.sqlite_schema WHERE name='t'"),
+                json!([[sql]]),
+            );
+        }
+        let key = format!("{}-{schema}", if rows_changed { "new" } else { "old" });
+        let row = json!([[1, key, value + i32::from(rows_changed)]]);
         for index in ["INDEXED BY by_k", "NOT INDEXED"] {
             verify(
                 &format!("SELECT id,k,v FROM {schema}.{table} {index} ORDER BY k"),
@@ -472,9 +525,27 @@ fn recover(expected: Outcome, change: Change) {
             );
         }
     }
-    let delta = i32::from(tables_changed) + 2;
+    let delta = i32::from(rows_changed) + 2;
     verify(
         &format!("SELECT a.v,b.v FROM main.{table} AS a JOIN aux.{table} AS b USING(id)"),
         json!([[10 + delta, 20 + delta]]),
     );
+    if change == Change::WritableSchema {
+        fresh
+            .execute(
+                "BEGIN EXCLUSIVE;
+                 INSERT INTO main.t(id,k) VALUES(2,'again-main');
+                 INSERT INTO aux.t(id,k) VALUES(2,'again-aux');
+                 COMMIT",
+            )
+            .unwrap();
+        verify(
+            "SELECT a.v,b.v FROM main.t AS a JOIN aux.t AS b USING(id) WHERE a.id=2",
+            if edited {
+                json!([[17, 38]])
+            } else {
+                json!([[null, null]])
+            },
+        );
+    }
 }

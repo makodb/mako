@@ -118,7 +118,7 @@ Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second crea
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_trace	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA wal_autocheckpoint	✅ Yes		unqualified	
 [PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA wal_checkpoint	🚧 Partial	Not Needed calling with param (pragma-value)	unqualified	
-[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA writable_schema	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA writable_schema	❌ No		partial	writable-schema.md
 Expressions	literals	✅ Yes		unqualified	
 Expressions	schema.table.column	🚧 Partial	Schemas aren't supported	unqualified	
 Expressions	unary operator	✅ Yes		unqualified	
@@ -316,7 +316,7 @@ Database Connection	sqlite3_open16	❌ No		unqualified
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
-Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md; alter-dqs.md; defensive.md
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md; alter-dqs.md; defensive.md; writable-schema.md
 Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
 Database Connection	sqlite3_db_readonly	❌ No		unqualified	
 Database Connection	sqlite3_db_status	❌ No		unqualified	

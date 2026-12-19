@@ -76,11 +76,11 @@ engine at runtime.
 A separate four-case probe varied both defensive mode and writable
 schema. SQLite can report the C writable-schema flag as enabled while
 defensive mode blocks actual catalog edits. Enabling it with the PRAGMA
-while defensive mode is active leaves the flag unchanged. Mako still
-rejects that C setting, returns no row for `PRAGMA writable_schema` and
-blocks writes even after defensive mode is disabled. Direct catalog
-editing, schema reload after RESET and SQLite shadow-table behavior
-remain unqualified.
+while defensive mode is active leaves the flag unchanged. At this checkpoint
+Mako rejected the C setting and returned no row for `PRAGMA writable_schema`.
+The [writable schema checkpoint](writable-schema.md) adds both controls
+and tests direct edits and RESET. SQLite shadow-table behavior remains
+unqualified.
 
 ## TEMP catalog aliases
 
