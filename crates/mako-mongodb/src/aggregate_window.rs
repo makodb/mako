@@ -206,14 +206,13 @@ impl Column {
             }
             Some(
                 "$sum" | "$avg" | "$count" | "$stdDevPop" | "$stdDevSamp" | "$min" | "$max"
-                | "$first" | "$last" | "$push",
+                | "$first" | "$last" | "$push" | "$firstN" | "$lastN" | "$minN" | "$maxN",
             ) => Function::Accumulator(Box::new(super::grouping::frame::Frame::parse(
                 spec, key, operand, sort, context,
             )?)),
             Some(
                 "$bottom" | "$bottomN" | "$covariancePop" | "$covarianceSamp" | "$derivative"
-                | "$firstN" | "$integral" | "$lastN" | "$maxN" | "$median" | "$minN"
-                | "$percentile" | "$top" | "$topN" | "$addToSet",
+                | "$integral" | "$median" | "$percentile" | "$top" | "$topN" | "$addToSet",
             ) => {
                 return Err(Error::unsupported(format!(
                     "window function {key} is not implemented"

@@ -660,6 +660,37 @@ Validation passed 2,809 live comparisons, ordinary and strict driver checks,
 durable reopen, 495 native tests and strict Clippy. The remaining window
 gaps are tracked under `$setWindowFields` in the inventory.
 
+## Selection in document windows
+
+`$firstN`, `$lastN`, `$minN` and `$maxN` share the existing grouping and
+array selection code. A window evaluates `n` against an empty document
+when execution starts, including on empty input. With batch size zero an
+invalid `n` can therefore surface on `getMore`. The first replay exposed
+a difference for equal numeric values with different BSON tags. At the
+cutoff a running `$maxN` retains earlier ties. A sliding `$maxN` takes the
+latest tied values first. The expanded tests also cover empty sort objects
+and invalid initializers.
+
+Two MongoDB 8.0.38 captures of 406 cases matched (`window_selection.hex`,
+SHA-256 `8c4ff80fe2e6d71de5a3842e2692640c6d6dcb33703ff089be6bf54613491fa0`).
+The fixtures passed on both storage backends. All 15 aggregation captures
+matched the checked-in traces. A warm replay of their 3,235 cases without
+servers took 7.98 seconds on this host, including Cargo. Rust edits still
+require a build. Live validation passed 42,647 comparisons covering the
+four window operators, their group and array counterparts, and related
+pipelines. Ordinary and strict driver smoke tests, durable reopen, 497
+native tests and strict Clippy passed.
+
+The window stage remains partial. The next bounds work is numeric and
+time-based ranges, including sort validation, repeated keys and time units.
+Probes on 8.0.38 distinguish `["current", "current"]` (one row) from
+`[0, 0]` (all equal sort keys). A descending range sort returned 8947401.
+Missing and nonnumeric sort values returned 5429414 even for unbounded
+ranges. These observations are targets for the next differential suite.
+Wide sliding frames can require quadratic work and the 100 MiB window
+buffer cannot spill. The inventory also tracks the remaining operators,
+raw BSON, ties, nested bindings, metadata and distributed execution.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

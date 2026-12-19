@@ -194,11 +194,7 @@ impl Spec {
             kind,
             Kind::FirstN | Kind::LastN | Kind::MinimumN | Kind::MaximumN
         ) {
-            let (n, input) = bounded::parse(
-                operand,
-                context,
-                matches!(kind, Kind::MinimumN | Kind::MaximumN),
-            )?;
+            let (n, input) = bounded::parse(operand, context, operator.as_str().unwrap())?;
             initializer = Some(n);
             input
         } else if matches!(kind, Kind::Median | Kind::Percentile) {

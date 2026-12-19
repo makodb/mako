@@ -94,7 +94,7 @@ impl Bounds {
         if lo.is_none() && hi.is_none() {
             return Ok(Self::All);
         }
-        if sort.is_none_or(Document::is_empty) {
+        if sort.is_none() {
             return Err(Error::new(
                 5339901,
                 "Location5339901",
@@ -110,6 +110,7 @@ impl Bounds {
 }
 
 pub(in crate::aggregate) struct Frame {
+    initialized: bool,
     spec: Spec,
     bounds: Bounds,
     deviation: Option<bool>,
@@ -146,6 +147,7 @@ impl Frame {
         operation.insert(key.clone(), operand.clone());
         let spec = Spec::window(&Bson::Document(operation), context)?;
         Ok(Self {
+            initialized: false,
             spec,
             bounds,
             deviation: match key.as_str() {
@@ -162,7 +164,23 @@ impl Frame {
         &mut self.spec.expression
     }
 
+    // The window executor evaluates n against an empty document, once, even
+    // on empty input. Defer errors until execution (including getMore).
+    fn initialize(&mut self) -> Result<()> {
+        if self.initialized {
+            return Ok(());
+        }
+        if let Some(expr) = &mut self.spec.initializer {
+            let value = expr.evaluate(&Value::object(Vec::new()), None)?;
+            let n = crate::n_accumulator::validate(value.as_ref(), true, false)?;
+            *expr = Expression::Constant(Value::from_bson(Bson::Int64(n as i64))?);
+        }
+        self.initialized = true;
+        Ok(())
+    }
+
     pub fn push(&mut self, row: &Value) -> Result<(Option<Value>, usize)> {
+        self.initialize()?;
         if let (Bounds::Current, Some(sample)) = (self.bounds, self.deviation) {
             let input = self.spec.expression.evaluate(row, None)?;
             let result = MovingDeviation::new().advance(&[input], 0, 1, sample);
@@ -194,6 +212,7 @@ impl Frame {
         len: usize,
         mut emit: impl FnMut(usize, Value, usize) -> Result<()>,
     ) -> Result<()> {
+        self.initialize()?;
         let state = self.state.take();
         match self.bounds {
             Bounds::All => {
@@ -232,6 +251,9 @@ impl Frame {
                         Value::from_bson(deviation.advance(&inputs, start, end, sample))?
                     } else {
                         let mut state = State::new(&self.spec, &Value::null(), false)?;
+                        if let State::Selection(values) = &mut state {
+                            values.use_window_ties();
+                        }
                         add_inputs(&mut state, &self.spec, &inputs[start..end])?;
                         state.value()?
                     };
@@ -266,6 +288,8 @@ fn running_value(state: &State) -> Result<Value> {
         } => Value::from_bson(sum.average(*count, *classic)),
         State::Deviation { moments, sample } => Value::from_bson(moments.value(*sample)),
         State::Selected(value) => Ok(value.clone().unwrap_or_else(Value::null)),
+        State::Bounded(values) => Ok(values.partial()),
+        State::Selection(values) => values.clone().value(),
         State::Values { values, .. } => Ok(Value::array(values.clone())),
         _ => unreachable!("unsupported running accumulator"),
     }

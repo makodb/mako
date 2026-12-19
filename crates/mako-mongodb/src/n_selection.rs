@@ -16,12 +16,14 @@ struct Entry {
     sequence: u64,
 }
 
+#[derive(Clone)]
 pub(crate) struct Selection {
     heap: Vec<Entry>,
     capacity: usize,
     sequence: u64,
     bytes: usize,
     maximum: bool,
+    prefer_latest: bool,
     classic: bool,
 }
 
@@ -33,8 +35,16 @@ impl Selection {
             sequence: 0,
             bytes: 0,
             maximum,
+            prefer_latest: false,
             classic,
         }
+    }
+
+    // A sliding frame selects from all live entries in sorted order. At a
+    // tied maximum it reads backwards from the latest entry. A running
+    // accumulator retains the earlier entries once its heap is full.
+    pub fn use_window_ties(&mut self) {
+        self.prefer_latest = self.maximum;
     }
 
     pub fn memory(&self) -> usize {
@@ -49,13 +59,12 @@ impl Selection {
         let full = self.heap.len() == self.capacity;
         if full {
             let order = compare_values(&value, &self.heap[0].value)?;
-            if order
-                != if self.maximum {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                }
-            {
+            let better = if self.maximum {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+            if order != better && !(order == Ordering::Equal && self.prefer_latest) {
                 return Ok(());
             }
         }

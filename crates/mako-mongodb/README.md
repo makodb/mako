@@ -61,8 +61,9 @@ For an exponential moving average, specify `sortBy` and use
 one instead of `N`. Each partition starts with its first numeric value.
 Missing and nonnumeric values leave the average unchanged.
 
-For document windows use `$sum`, `$count`, `$avg`, `$min`,
-`$max`, `$first`, `$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. Omit
+For document windows use `$sum`, `$count`, `$avg`, `$min`, `$max`, `$first`,
+`$last`, `$push`, `$stdDevPop` or `$stdDevSamp`. To select several values,
+use `$firstN`, `$lastN`, `$minN` or `$maxN` with `{input: "$v", n: 3}`. Omit
 `window` for a whole partition. With a sort key, use
 `window: {documents: ["unbounded", "current"]}` for running totals.
 Other document offsets can buffer the whole partition and rescan inputs

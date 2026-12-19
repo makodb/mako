@@ -37,6 +37,7 @@ impl Function {
     }
 
     pub fn parse(operator: &str, operand: &Bson, context: &Context) -> Result<Self> {
+        let (n, input) = n_accumulator::parse(operand, context, operator)?;
         let operator = match operator {
             "$firstN" => Operator::First,
             "$lastN" => Operator::Last,
@@ -44,11 +45,6 @@ impl Function {
             "$maxN" => Operator::Maximum,
             _ => unreachable!("registered N expression"),
         };
-        let (n, input) = n_accumulator::parse(
-            operand,
-            context,
-            matches!(operator, Operator::Minimum | Operator::Maximum),
-        )?;
         // The pinned reference caches direct field operands independently of
         // the dependency leaves replaced by match/project rename rewrites.
         let dependency_n = matches!(n, Expression::Field(_)).then(|| n.clone());

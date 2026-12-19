@@ -16,7 +16,10 @@ from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_c
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
                          mako_server, merge_cases, metadata_cases, moving_average_cases, out_cases,
                          process, redact_cases, sample_cases,
-                         server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases)
+                         server_parameters, shift_cases, startup_options, union_with, wait_ready, window_cases,
+                         window_selection_cases)
+from expression_n_cases import expression_n_bounds, expression_n_parser, expression_n_values
+from group_n_cases import group_n_initializers, group_n_parser, group_n_values
 from session_interrupt_cases import session_interrupt_operations, session_interrupt_cursors
 from session_kill_cases import session_kill_commands, session_kill_cursors
 from session_listing_cases import session_listing_cases
@@ -40,6 +43,8 @@ SUITES = {suite.__name__: suite for suite in (
     merge_cases, moving_average_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,
     kill_all_sessions, session_interrupt_operations, session_interrupt_cursors,
     session_kill_commands, session_kill_cursors, session_listing_cases, shift_cases, window_cases,
+    window_selection_cases, expression_n_bounds, expression_n_parser, expression_n_values,
+    group_n_initializers, group_n_parser, group_n_values,
 )}
 
 

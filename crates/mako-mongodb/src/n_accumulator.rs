@@ -13,25 +13,37 @@ const MEMORY_LIMIT: usize = 100 * 1024 * 1024;
 pub(crate) fn parse(
     operand: &Bson,
     context: &Context,
-    selection: bool,
+    operator: &str,
 ) -> Result<(Expression, Expression)> {
-    let fields = operand.as_document().ok_or_else(|| {
-        error(
-            if selection { 5787900 } else { 5787801 },
-            "N accumulator requires an object",
-        )
-    })?;
+    let Some(fields) = operand.as_document() else {
+        let code = if matches!(operator, "$minN" | "$maxN") {
+            5787900
+        } else {
+            5787801
+        };
+        let mut failure = error(
+            code,
+            &format!("specification must be an object; found {operator}: "),
+        );
+        crate::bson_diagnostic::value(&mut failure.message, operand)?;
+        return Err(failure);
+    };
     let (mut initializer, mut input) = (None, None);
     for (name, value) in fields {
         match name.as_str() {
             Some("n") => initializer = Some(Expression::parse(value, context)?),
             Some("input") => input = Some(Expression::parse(value, context)?),
-            _ => return Err(error(5787901, "unknown N accumulator argument")),
+            _ => {
+                return Err(error(
+                    5787901,
+                    &format!("Unknown argument for 'n' operator: {name}"),
+                ))
+            }
         }
     }
     Ok((
-        initializer.ok_or_else(|| error(5787906, "N accumulator requires n"))?,
-        input.ok_or_else(|| error(5787907, "N accumulator requires input"))?,
+        initializer.ok_or_else(|| error(5787906, "Missing value for 'n'"))?,
+        input.ok_or_else(|| error(5787907, "Missing value for 'input'"))?,
     ))
 }
 
@@ -51,9 +63,18 @@ pub(crate) fn validate(value: Option<&Value>, classic: bool, constant: bool) -> 
                 )
             });
     }
-    let scalar = scalar
-        .filter(|value| crate::compare::rank(value) == 10)
-        .ok_or_else(|| error(5787902, "n must be numeric"))?;
+    let invalid = |code| -> Result<usize> {
+        let mut failure = error(code, "Value for 'n' must be of integral type, but found ");
+        if let Some(value) = value {
+            crate::bson_diagnostic::shared(&mut failure.message, value, false)?;
+        } else {
+            failure.message.extend_from_slice(b"MISSING");
+        }
+        Err(failure)
+    };
+    let Some(scalar) = scalar.filter(|value| crate::compare::rank(value) == 10) else {
+        return invalid(5787902);
+    };
     // Classic decimal coercion rounds to the nearest integer, then compares
     // that integer and the original value after converting both to double.
     // Fractions below double precision can therefore pass this validation.
@@ -64,7 +85,7 @@ pub(crate) fn validate(value: Option<&Value>, classic: bool, constant: bool) -> 
             if key::compare_numbers(scalar, &lower)? == Ordering::Less
                 || key::compare_numbers(scalar, &upper)? != Ordering::Less
             {
-                return Err(error(5787903, "n is outside the integral range"));
+                return invalid(5787903);
             }
             (
                 key::numeric_i64(scalar)?.unwrap(),
@@ -81,10 +102,13 @@ pub(crate) fn validate(value: Option<&Value>, classic: bool, constant: bool) -> 
         _ => unreachable!(),
     };
     if integer as f64 != double {
-        return Err(error(5787903, "n must be integral"));
+        return invalid(5787903);
     }
     if integer <= 0 {
-        return Err(error(5787908, "n must be positive"));
+        return Err(error(
+            5787908,
+            &format!("'n' must be greater than 0, found {integer}"),
+        ));
     }
     Ok(integer as usize)
 }
