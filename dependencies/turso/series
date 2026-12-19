@@ -197,3 +197,4 @@
 0196-resolve-temp-objects-before-table-rename.patch
 0197-scope-temp-table-renames-to-the-temp-catalog.patch
 0198-honor-connection-foreign-key-configuration.patch
+0199-control-view-expansion-and-trigger-execution.patch

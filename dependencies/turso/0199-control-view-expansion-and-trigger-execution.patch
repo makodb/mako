@@ -1,0 +1,358 @@
+From 0105286ceee9bda636af000e99d9a7591c6f7baa Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 11:25:34 +0000
+Subject: [PATCH] sqlite: control view expansion and trigger execution per
+ connection
+
+Match SQLite C configuration changes when preparing view reads, writing through triggers and reusing statements. Keep cross-schema TEMP triggers and foreign key actions active.
+---
+ bindings/c/src/lib.rs                         | 29 ++++++---
+ core/connection.rs                            | 31 +++++----
+ core/database.rs                              |  1 +
+ core/translate/insert.rs                      | 11 +++-
+ core/translate/planner.rs                     |  5 ++
+ core/translate/trigger_exec.rs                | 54 ++++++++--------
+ .../statements/create-trigger.mdx             |  7 +++
+ docs/sql-reference/statements/create-view.mdx |  8 +++
+ tests/integration/logical_storage.rs          | 63 +++++++++++++++++++
+ 9 files changed, 156 insertions(+), 53 deletions(-)
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 90c32b441..5ff62c6b8 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2309,21 +2309,30 @@ pub unsafe extern "C" fn turso_db_config_int(
+         return SQLITE_MISUSE;
+     }
+     match op {
+-        SQLITE_DBCONFIG_ENABLE_FKEY | SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => {
++        SQLITE_DBCONFIG_ENABLE_FKEY
++        | SQLITE_DBCONFIG_ENABLE_TRIGGER
++        | SQLITE_DBCONFIG_ENABLE_VIEW
++        | SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => {
+             let inner = unsafe { &*db }.inner.lock().unwrap();
+             let Some(conn) = inner.connection() else {
+                 return SQLITE_MISUSE;
+             };
+-            let enabled = if op == SQLITE_DBCONFIG_ENABLE_FKEY {
+-                if value >= 0 {
+-                    conn.set_foreign_keys_enabled(value != 0);
++            if value >= 0 {
++                let enable = value != 0;
++                match op {
++                    SQLITE_DBCONFIG_ENABLE_FKEY => conn.set_foreign_keys_enabled(enable),
++                    SQLITE_DBCONFIG_ENABLE_TRIGGER => conn.set_triggers_enabled(enable),
++                    SQLITE_DBCONFIG_ENABLE_VIEW => conn.set_views_enabled(enable),
++                    SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => conn.set_legacy_alter_table(enable),
++                    _ => unreachable!(),
+                 }
+-                conn.foreign_keys_enabled()
+-            } else {
+-                if value >= 0 {
+-                    conn.set_legacy_alter_table(value != 0);
+-                }
+-                conn.legacy_alter_table()
++            }
++            let enabled = match op {
++                SQLITE_DBCONFIG_ENABLE_FKEY => conn.foreign_keys_enabled(),
++                SQLITE_DBCONFIG_ENABLE_TRIGGER => conn.triggers_enabled(),
++                SQLITE_DBCONFIG_ENABLE_VIEW => conn.views_enabled(),
++                SQLITE_DBCONFIG_LEGACY_ALTER_TABLE => conn.legacy_alter_table(),
++                _ => unreachable!(),
+             };
+             if !p_out.is_null() {
+                 unsafe { *p_out = ffi::c_int::from(enabled) };
+diff --git a/core/connection.rs b/core/connection.rs
+index c84f4e1da..366b60624 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -634,13 +634,10 @@ pub struct Connection {
+     /// Whether pragma defer_foreign_keys=ON for this connection
+     pub(super) defer_fk_pragma: AtomicBool,
+     pub(crate) fk_deferred_violations: AtomicIsize,
+-    /// Whether non-TEMP triggers fire for statements prepared on this
+-    /// connection. TEMP triggers always fire, matching SQLite's
+-    /// `SQLITE_DBCONFIG_ENABLE_TRIGGER`. Not exposed as a PRAGMA: a SQL
+-    /// client must not be able to turn off triggers a database relies on
+-    /// for its own rules. Only a Rust API caller (the sync engine's row
+-    /// replay) can set it.
++    /// The trigger and view controls belong to the connection. SQL cannot
++    /// change these settings through a PRAGMA.
+     pub(super) triggers_enabled: AtomicBool,
++    pub(super) views_enabled: AtomicBool,
+     /// Whether INSERT and UPDATE statements prepared on this connection write
+     /// the values they are given to custom-type columns as stored values,
+     /// without ENCODE. Set only on the connection VACUUM builds its copy of
+@@ -2374,19 +2371,29 @@ impl Connection {
+         *self.namespace_being_dropped.read()
+     }
+ 
+-    /// Turns non-TEMP triggers on or off for statements prepared from now on.
+-    /// TEMP triggers keep firing either way (SQLite's
+-    /// `SQLITE_DBCONFIG_ENABLE_TRIGGER` rule). Already-prepared statements are
+-    /// unaffected until they are reprepared.
++    /// Disable triggers in the target table's schema. TEMP triggers on a
++    /// persistent table are separate and remain active.
+     pub fn set_triggers_enabled(&self, enable: bool) {
+-        self.triggers_enabled.store(enable, Ordering::Release);
+-        self.bump_prepare_context_generation();
++        if self.triggers_enabled.swap(enable, Ordering::AcqRel) != enable {
++            self.bump_prepare_context_generation();
++        }
+     }
+ 
+     pub fn triggers_enabled(&self) -> bool {
+         self.triggers_enabled.load(Ordering::Acquire)
+     }
+ 
++    /// Control expansion of persistent views on this connection.
++    pub fn set_views_enabled(&self, enable: bool) {
++        if self.views_enabled.swap(enable, Ordering::AcqRel) != enable {
++            self.bump_prepare_context_generation();
++        }
++    }
++
++    pub fn views_enabled(&self) -> bool {
++        self.views_enabled.load(Ordering::Acquire)
++    }
++
+     pub(crate) fn set_writes_stored_values(&self, enable: bool) {
+         self.writes_stored_values.store(enable, Ordering::Release);
+         self.bump_prepare_context_generation();
+diff --git a/core/database.rs b/core/database.rs
+index 3b8cf2095..a4b440193 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3218,6 +3218,7 @@ impl Database {
+             defer_fk_pragma: AtomicBool::new(false),
+             fk_deferred_violations: AtomicIsize::new(0),
+             triggers_enabled: AtomicBool::new(true),
++            views_enabled: AtomicBool::new(true),
+             writes_stored_values: AtomicBool::new(false),
+             n_active_writes: AtomicI32::new(0),
+             retired_sql_writes: Mutex::new(0),
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index a3c147a33..38ff8ba4c 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -4016,9 +4016,14 @@ pub(super) fn plan_insert_returning(
+     Vec<ResultSetColumn>,
+     Vec<NonFromClauseSubquery>,
+ )> {
+-    let mut table_references = if resolver.with_schema(namespace.database_id, |schema| {
+-        schema.get_view(namespace.id, table_name).is_some()
+-    }) {
++    // An INSTEAD OF INSERT can use the supplied row even when the view
++    // cannot be read. Bind RETURNING to the target layout in that case.
++    // Actual reads in subqueries still go through the view access check.
++    let mut table_references = if (connection.views_enabled()
++        || namespace.database_id == crate::TEMP_DB_ID)
++        && resolver.with_schema(namespace.database_id, |schema| {
++            schema.get_view(namespace.id, table_name).is_some()
++        }) {
+         super::view_dml::view_expression_references(
+             program, resolver, connection, namespace, table_name,
+         )?
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index 4f12d152e..224ef88cb 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -2427,6 +2427,11 @@ fn parse_table(
+         schema.get_view(namespace.id, table_name.as_str())
+     });
+     if let Some(view) = regular_view {
++        // Check expansion, not lookup. SQLite still permits metadata reads
++        // and an INSTEAD OF INSERT that does not read the view.
++        if database_id != crate::TEMP_DB_ID && !connection.views_enabled() {
++            crate::bail_parse_error!("access to view \"{}\" prohibited", view.name);
++        }
+         return parse_view_table(
+             table_references,
+             resolver,
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index ad0e90d12..073220cd6 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -1007,34 +1007,32 @@ pub fn get_triggers_including_temp(
+         return Vec::new();
+     }
+     let database_id = namespace.database_id;
+-    // Non-TEMP triggers are dropped entirely when triggers are off, same as
+-    // SQLite's SQLITE_DBCONFIG_ENABLE_TRIGGER=0 (trigger.c, triggersReallyExist).
+-    // Triggers that live in the TEMP schema (database_id == TEMP_DB_ID) always
+-    // fire; they are collected below, separately from this table's own schema.
+-    let mut triggers: Vec<Arc<Trigger>> =
+-        if database_id != crate::TEMP_DB_ID && !connection.triggers_enabled() {
+-            Vec::new()
+-        } else {
+-            resolver.with_schema(database_id, |s| {
+-                get_relevant_triggers_type_and_time(
+-                    s,
+-                    namespace.id,
+-                    event.clone(),
+-                    time,
+-                    updated_column_names,
+-                    table,
+-                )
+-                .filter(|trigger| {
+-                    // In the temp schema, triggers may target a different database.
+-                    // Only include triggers whose target matches this database.
+-                    match trigger.target_database_id {
+-                        Some(target_db) => target_db == database_id,
+-                        None => true, // unqualified → targets this schema's own table
+-                    }
+-                })
+-                .collect()
++    // SQLite omits the target table's own trigger list when disabled,
++    // including triggers on TEMP tables. Cross-schema TEMP triggers
++    // are collected separately below.
++    let mut triggers: Vec<Arc<Trigger>> = if !connection.triggers_enabled() {
++        Vec::new()
++    } else {
++        resolver.with_schema(database_id, |s| {
++            get_relevant_triggers_type_and_time(
++                s,
++                namespace.id,
++                event.clone(),
++                time,
++                updated_column_names,
++                table,
++            )
++            .filter(|trigger| {
++                // In the temp schema, triggers may target a different database.
++                // Only include triggers whose target matches this database.
++                match trigger.target_database_id {
++                    Some(target_db) => target_db == database_id,
++                    None => true, // unqualified → targets this schema's own table
++                }
+             })
+-        };
++            .collect()
++        })
++    };
+     if database_id != crate::TEMP_DB_ID && resolver.has_temp_database() {
+         let temp_triggers: Vec<Arc<Trigger>> = resolver.with_schema(crate::TEMP_DB_ID, |s| {
+             get_relevant_triggers_type_and_time(
+@@ -1087,7 +1085,7 @@ pub fn has_triggers_including_temp(
+         return false;
+     }
+     let database_id = namespace.database_id;
+-    let found = if database_id != crate::TEMP_DB_ID && !connection.triggers_enabled() {
++    let found = if !connection.triggers_enabled() {
+         false
+     } else {
+         resolver.with_schema(database_id, |s| {
+diff --git a/docs/sql-reference/statements/create-trigger.mdx b/docs/sql-reference/statements/create-trigger.mdx
+index 2c0bbba48..a1985b378 100644
+--- a/docs/sql-reference/statements/create-trigger.mdx
++++ b/docs/sql-reference/statements/create-trigger.mdx
+@@ -8,6 +8,13 @@ sidebarTitle: CREATE TRIGGER
+ 
+ Create a trigger that automatically executes one or more SQL statements when a row is inserted into, updated in, or deleted from a table.
+ 
++## Connection settings
++
++The C API option `SQLITE_DBCONFIG_ENABLE_TRIGGER` controls triggers on
++the current connection. When disabled, the table's own triggers do not run.
++A TEMP trigger on a persistent table still runs. Foreign key actions still
++apply when foreign keys are enabled.
++
+ ## AFTER triggers and RETURNING
+ 
+ For a table outside TEMP, TEMP AFTER triggers run before the statement captures
+diff --git a/docs/sql-reference/statements/create-view.mdx b/docs/sql-reference/statements/create-view.mdx
+index ea097df4c..b4cc804f1 100644
+--- a/docs/sql-reference/statements/create-view.mdx
++++ b/docs/sql-reference/statements/create-view.mdx
+@@ -8,6 +8,14 @@ sidebarTitle: CREATE VIEW
+ 
+ Create a named view that encapsulates a SELECT statement.
+ 
++## Connection settings
++
++The C API option `SQLITE_DBCONFIG_ENABLE_VIEW` controls reads of
++persistent views on the current connection. Disabling these reads leaves
++TEMP views available, subject to the same check on their source views.
++An INSTEAD OF INSERT trigger can still accept new rows when the insert
++does not read a disabled view.
++
+ ## Syntax
+ 
+ ```sql
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 3377ef5c7..77ef4126c 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7553,6 +7553,69 @@ fn logical_page_size_prepared_getter_checks_failed_completion() {
+     }
+ }
+ 
++#[test]
++fn logical_disabled_view_allows_row_images_but_rejects_reads() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute(
++        "CREATE TABLE t(k); CREATE VIEW v AS SELECT k FROM t;
++         CREATE TEMP VIEW local AS SELECT k FROM t;
++         CREATE TEMP VIEW nested AS SELECT k FROM main.v;
++         CREATE TRIGGER vi INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES(new.k); END",
++    )
++    .unwrap();
++    let mut read = conn.prepare("SELECT k FROM v").unwrap();
++    conn.set_views_enabled(false);
++    assert!(read.run_ignore_rows().is_err());
++    assert!(conn.prepare("SELECT k FROM nested").is_err());
++    assert!(conn
++        .prepare("INSERT INTO v VALUES(2) RETURNING (SELECT k FROM v)")
++        .is_err());
++    let expected = vec![vec![rusqlite::types::Value::Integer(4)]];
++    for sql in ["INSERT INTO v VALUES(4) RETURNING k", "SELECT k FROM local"] {
++        assert_eq!(super::common::limbo_exec_rows(&conn, sql), expected);
++    }
++    let other = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&other, "SELECT k FROM v"),
++        expected
++    );
++    conn.set_views_enabled(true);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM nested"),
++        expected
++    );
++}
++
++#[test]
++fn logical_disabled_triggers_keep_only_cross_schema_temp_programs() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute(
++        "CREATE TABLE t(k); CREATE TEMP TABLE tmp(k); CREATE TABLE log(k);
++         CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES(1); END;
++         CREATE TEMP TRIGGER cross_db AFTER INSERT ON main.t BEGIN INSERT INTO log VALUES(2); END;
++         CREATE TEMP TRIGGER own AFTER INSERT ON tmp BEGIN INSERT INTO log VALUES(3); END",
++    )
++    .unwrap();
++    let mut insert = conn.prepare("INSERT INTO t VALUES(10)").unwrap();
++    conn.set_triggers_enabled(false);
++    insert.run_ignore_rows().unwrap();
++    insert.reset().unwrap();
++    conn.execute("INSERT INTO tmp VALUES(11)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM log"),
++        vec![vec![rusqlite::types::Value::Integer(2)]],
++    );
++    conn.set_triggers_enabled(true);
++    insert.run_ignore_rows().unwrap();
++    conn.execute("INSERT INTO tmp VALUES(12)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM log ORDER BY k"),
++        [1, 2, 2, 3].map(|k| vec![rusqlite::types::Value::Integer(k)]),
++    );
++}
++
+ #[test]
+ fn logical_connection_fk_switch_preserves_pending_violations_until_undo_or_repair() {
+     let model = Model::new();
+-- 
+2.43.0
+

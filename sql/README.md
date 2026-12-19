@@ -300,6 +300,12 @@ a transaction. The C option `SQLITE_DBCONFIG_ENABLE_FKEY` can also change
 enforcement in a transaction. Disabling it preserves deferred violations
 already recorded by the transaction.
 
+[Trigger and view controls](../docs/testing/turso-sql/object-config.md)
+default to enabled. `SQLITE_DBCONFIG_ENABLE_TRIGGER` controls the target
+table's own triggers. A TEMP trigger on a persistent table can still fire.
+`SQLITE_DBCONFIG_ENABLE_VIEW` controls reads of persistent views. Disabling
+reads still permits an INSTEAD OF INSERT that only uses the supplied row.
+
 Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
 SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite
 WAL frames, so this value never triggers a provider checkpoint. Mako retains

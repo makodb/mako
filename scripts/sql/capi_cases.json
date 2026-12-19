@@ -2879,5 +2879,27 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "object-config",
+    "source": "adapter",
+    "file": "c_object_config.c",
+    "modes": {
+      "trigger": 16,
+      "view": 16,
+      "views": 15,
+      "write-view": 10,
+      "write-trigger": 10,
+      "triggers": 11,
+      "cascade": 11,
+      "attached": 12,
+      "temp-views": 10,
+      "expansion": 15,
+      "active": 7,
+      "returning": 9
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

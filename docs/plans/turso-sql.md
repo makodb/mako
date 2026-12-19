@@ -552,10 +552,15 @@ now distinguishes `SQLITE_DBCONFIG_ENABLE_FKEY` from `PRAGMA foreign_keys`
 inside an open transaction. The mock and both native engines match 56
 observations across six cases, including deferred failure and repair.
 
-Next, compare `SQLITE_DBCONFIG_ENABLE_TRIGGER` and
-`SQLITE_DBCONFIG_ENABLE_VIEW` with SQLite. Cover TEMP objects, persistent
-triggers, view writes, foreign key actions and statement reprepare.
-Verify that other connections retain their own settings.
+[Trigger and view controls](../testing/turso-sql/object-config.md) now
+apply per connection. All 142 observations across 12 C cases match SQLite
+on the mock and both native engines, including INSTEAD OF writes, active
+readers, cross-schema triggers and foreign key cascades.
+
+Next, qualify `SQLITE_DBCONFIG_TRUSTED_SCHEMA` alongside
+`PRAGMA trusted_schema`. Compare callback invocation and statement
+expiration for persistent and TEMP objects, including changes on
+connections with prepared statements.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
