@@ -332,8 +332,13 @@ reference functions.
 [Replica membership during an indexed scan](../testing/turso-sql/replication.md#removing-a-voter-during-an-indexed-scan)
 now covers follower removal, commit and rollback, and cold restart of the
 remaining voters. Both engines passed all 10 replication and 16 distributed
-tests. Next, check the outstanding SQL corpus differences with the shared
-KV model and qualify the reduced cases on both engines.
+tests.
+
+[Grouped corpus filters](../testing/turso-sql/corpus-filters.md) reduced
+fixture imports from four to two for six join cases. The KV model passed
+all six. Both native engines passed eleven focused cases before the probe
+deadline. Trace the join timeout without a rowid alias and rerun the group
+with the original query limit.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
@@ -716,6 +721,8 @@ filesystem, with their original paths preserved by symlinks. All failures,
 source captures, runners and histories remain retained. The next corpus task
 is to reduce the 253 failing/error occurrences to fixes, distinguishing SQLite
 behavior, logical-storage invariants, fixture import and Turso extensions.
+The [first grouped follow-up](../testing/turso-sql/corpus-filters.md)
+reports partial results independently of the original discovery audit.
 
 The final segment's journals identify six lateral-query timeouts at the
 unchanged 90-second limit and three legacy-view fixture import errors.
