@@ -357,9 +357,13 @@ in patch 0167 brought the rowid-alias variant of
 `where-random-checks-right-join-unmatched-rows` under the original deadline
 on both engines. Mainline remains current at `a265ba514`.
 
-Next, cover the separate primary-key index in the other fixture while
-preserving scan order and predicate evaluation. The large matched-row
-index case also remains over the native time limit.
+[Preserving index order](../testing/turso-sql/right-index.md) in patch
+0168 brought both fixtures under the same query deadline on both
+engines. All 1,544 right/full join cases passed on the shared KV model.
+
+Next, reduce the cost of the large matched-row index case. Both native
+engines exceeded the deadline for its combined load and three joins.
+The model profile separates setup reads and each query's validations.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
