@@ -503,6 +503,22 @@
     "void": false
   },
   {
+    "name": "select-resolution",
+    "file": "sqlite3_select_resolution_tests.c",
+    "modes": {
+      "diagnostics": 36,
+      "calls": 40,
+      "compound": 32,
+      "rows": 22,
+      "arguments": 32,
+      "clauses": 32,
+      "joins": 30
+    },
+    "guard": "SELECT_RESOLUTION_STANDALONE",
+    "paths": 1,
+    "void": false
+  },
+  {
     "name": "error-offset",
     "file": "sqlite3_error_offset_tests.c",
     "modes": {

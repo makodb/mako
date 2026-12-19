@@ -1,0 +1,1179 @@
+From d4bd9c5b014b8d197b19787cfcc994ac785e7cb6 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 07:32:18 +0000
+Subject: [PATCH] sqlite: resolve SELECT diagnostics in scope order
+
+---
+ .../c/tests/sqlite3_select_resolution_tests.c | 313 ++++++++++++++++++
+ core/translate/expr/binding.rs                | 183 +++++++++-
+ core/translate/expr/mod.rs                    |   1 +
+ core/translate/expr/walk.rs                   |  31 +-
+ core/translate/planner.rs                     |  63 ++--
+ core/translate/planner/source_expansion.rs    |  62 +++-
+ core/translate/select.rs                      | 236 ++++++++++---
+ 7 files changed, 787 insertions(+), 102 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_select_resolution_tests.c
+
+diff --git a/bindings/c/tests/sqlite3_select_resolution_tests.c b/bindings/c/tests/sqlite3_select_resolution_tests.c
+new file mode 100644
+index 000000000..74f4b1682
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_select_resolution_tests.c
+@@ -0,0 +1,313 @@
++#include <assert.h>
++#include <stdio.h>
++#include <sqlite3.h>
++#include <string.h>
++
++#ifdef SELECT_RESOLUTION_STANDALONE
++static const char *const diagnostics[] = {
++    "SELECT unknown(1) + unknown(2)",
++    "SELECT first_foo(1)+second_bar(2)",
++    "SELECT first_foo(1), second_bar(2)",
++    "SELECT first_foo(1) + missing",
++    "SELECT missing + first_foo(1)",
++    "SELECT first_foo(second_bar(1))",
++    "SELECT first_foo(missing)",
++    "SELECT abs(1,2)+second_bar(1)",
++    "SELECT first_foo(1)+abs(1,2)",
++    "SELECT first_foo(1)+second_bar(1)+third_fn(2)",
++    "SELECT first_foo(missing)+second_bar(1)",
++    "SELECT first_foo(1) WHERE second_bar(1)",
++    "SELECT 1 WHERE first_foo(1) AND second_bar(1)",
++    "SELECT first_foo(1) + (SELECT second_bar(1))",
++    "SELECT second_bar(1) FROM absent",
++    "SELECT CASE WHEN 1 THEN first_foo(1) ELSE second_bar(1) END",
++    "SELECT y FROM t UNION SELECT y FROM t",
++    "SELECT m1 FROM t UNION SELECT m2 FROM t",
++    "SELECT m1 FROM t UNION ALL SELECT m2 FROM t",
++    "SELECT m1 FROM t EXCEPT SELECT m2 FROM t",
++    "SELECT m1 FROM t INTERSECT SELECT m2 FROM t",
++    "SELECT m1 FROM t UNION SELECT x FROM t UNION SELECT m3 FROM t",
++    "SELECT m1 FROM t UNION SELECT m2 FROM t UNION SELECT x FROM t",
++    "SELECT m1 FROM t UNION SELECT x FROM t",
++    "SELECT m1 FROM t UNION SELECT m2 FROM absent",
++    "SELECT m1 FROM absent UNION SELECT m2 FROM t",
++    "SELECT * FROM absent1 UNION SELECT * FROM absent2",
++    "SELECT 1 UNION SELECT m2,m3 FROM t",
++    "SELECT m1 FROM t UNION SELECT m2,m3 FROM t",
++    "SELECT first_foo(x) FROM t UNION SELECT second_bar(x) FROM t",
++    "SELECT first_foo(x) FROM t UNION SELECT m2 FROM t",
++    "SELECT m1 FROM t UNION SELECT second_bar(x) FROM t",
++    "SELECT m1 FROM t UNION ALL SELECT x FROM t ORDER BY m3",
++    "WITH c AS (SELECT m1 FROM t) SELECT * FROM c UNION SELECT m2 FROM t",
++    "SELECT x FROM t UNION ALL SELECT x FROM t ORDER BY 1",
++    "SELECT x FROM t UNION SELECT x FROM t",
++};
++static const char *const calls[] = {
++    "SELECT f(1) + g(missing)",
++    "SELECT missing + f(g(1))",
++    "SELECT missing + missing2",
++    "SELECT missing + f(1) + g(1)",
++    "SELECT f(missing) + g(1) + h(1)",
++    "SELECT f(1) + g(2) + missing",
++    "SELECT f(1), (SELECT g(2))",
++    "SELECT f((SELECT g(2)))",
++    "SELECT f(1) + (SELECT 2)",
++    "SELECT f(1) + (SELECT missing)",
++    "SELECT (SELECT missing) + f(1)",
++    "SELECT f(1) + (SELECT g(1)) + h(1)",
++    "SELECT abs(missing,1)",
++    "SELECT a(abs(1,2))",
++    "SELECT f(1) FROM t WHERE missing",
++    "SELECT 1 FROM t WHERE f(1) AND missing",
++    "SELECT missing FROM t WHERE f(1)",
++    "SELECT 1 FROM t WHERE missing AND f(1)",
++    "SELECT f(1) FROM t ORDER BY missing",
++    "SELECT 1 FROM t ORDER BY f(1),g(2)",
++    "SELECT 1 WHERE f(1) OR g(1)",
++    "SELECT 1 WHERE f(1) AND 0",
++    "SELECT 1 WHERE 0 AND g(1)",
++    "SELECT f(1) AND 0",
++    "SELECT abs(1,2), g(1)",
++    "SELECT x FROM (SELECT 1 AS x,f(1))",
++    "SELECT 1 FROM (SELECT f(1))",
++    "SELECT count(*) FROM (SELECT f(1))",
++    "SELECT EXISTS(SELECT f(1))",
++    "SELECT f(*)+g(*)",
++    "SELECT f(1) FROM t JOIN u ON missing",
++    "SELECT f(1) FROM t JOIN u ON g(1)",
++    "SELECT x FROM t WHERE 1 IN (f(1),g(1))",
++    "SELECT a(1, b(2), c(3))",
++    "SELECT 1 WHERE EXISTS (SELECT g(1)) AND h(1)",
++    "SELECT coalesce(f(1),g(2))",
++    "SELECT iif(0,f(1),g(2))",
++    "SELECT coalesce(missing,f(1))",
++    "SELECT f(1) + missing + g(1)",
++    "SELECT 1 FROM t WHERE f(1) AND g(1) AND h(1)",
++};
++static const char *const compound[] = {
++    "SELECT m1 FROM t UNION SELECT m2 FROM t ORDER BY 1",
++    "SELECT foo(1) UNION SELECT 1 FROM absent",
++    "SELECT f(1) FROM absent UNION SELECT g(2)",
++    "SELECT missing FROM absent1 UNION SELECT missing FROM absent2",
++    "SELECT missing FROM absent1 UNION SELECT f(1) FROM absent2 UNION SELECT 1 FROM absent3",
++    "SELECT 1,2 UNION SELECT missing",
++    "SELECT 1,missing UNION SELECT 1",
++    "SELECT 1,2 UNION SELECT 1 UNION SELECT missing",
++    "SELECT 1,2 UNION SELECT 1 UNION SELECT 1 FROM absent",
++    "SELECT * FROM absent UNION SELECT *",
++    "SELECT * UNION SELECT * FROM absent",
++    "SELECT * FROM absent UNION SELECT missing",
++    "SELECT missing UNION SELECT 1 FROM absent",
++    "SELECT 1 FROM t UNION SELECT m2 FROM t UNION SELECT 1 FROM absent",
++    "SELECT m1 FROM t UNION SELECT x FROM t ORDER BY absent",
++    "SELECT m1 FROM t UNION SELECT m2 FROM t LIMIT m3",
++    "SELECT 1 FROM t UNION SELECT x FROM t ORDER BY absent",
++    "SELECT 1 UNION SELECT x FROM t LIMIT missing",
++    "SELECT 1 FROM t UNION SELECT 2 FROM u LIMIT f(1)",
++    "SELECT (SELECT missing) UNION SELECT f(1)",
++    "SELECT f(1) UNION SELECT (SELECT missing)",
++    "SELECT f(1) UNION SELECT 1 WHERE g(1)",
++    "SELECT f(1) UNION SELECT 1 ORDER BY g(1)",
++    "WITH c AS (SELECT 1 FROM absent) SELECT * FROM c UNION SELECT missing",
++    "SELECT m1 FROM t UNION ALL SELECT x FROM t JOIN u ON missing2",
++    "SELECT 1 FROM t UNION SELECT t.* FROM t,t",
++    "SELECT * FROM t,t UNION SELECT m2",
++    "SELECT m1 UNION SELECT * FROM t,t",
++    "SELECT * FROM t,t UNION SELECT * FROM absent",
++    "SELECT m1 FROM t UNION SELECT m2 FROM (SELECT missing FROM t)",
++    "SELECT x FROM t UNION SELECT x FROM u",
++    "SELECT * FROM t UNION ALL SELECT * FROM u",
++};
++static const char *const rows[] = {
++    "SELECT x AS a FROM t UNION ALL SELECT x AS b FROM u UNION ALL SELECT y AS c FROM w",
++    "SELECT x AS a FROM t UNION ALL SELECT x AS b FROM u UNION ALL SELECT y AS c FROM w ORDER BY b DESC LIMIT 2",
++    "SELECT 3 AS a UNION SELECT 1 UNION ALL SELECT 2 EXCEPT SELECT 1",
++    "SELECT 3 AS a UNION ALL SELECT 1 INTERSECT SELECT 3 UNION ALL SELECT 3",
++    "SELECT 1,2 UNION ALL SELECT 3,4 UNION ALL SELECT 5,6 LIMIT 1 OFFSET 1",
++    "SELECT 1,2 UNION ALL SELECT 3,4 UNION ALL SELECT 5,6 ORDER BY 2 DESC",
++    "SELECT x FROM t UNION ALL SELECT x FROM u EXCEPT SELECT x FROM u",
++    "SELECT x FROM t UNION ALL SELECT x FROM u INTERSECT SELECT x FROM u",
++    "SELECT (SELECT x FROM t UNION ALL SELECT x FROM u) AS a",
++    "SELECT (SELECT x FROM t UNION SELECT x FROM u ORDER BY 1 DESC) AS a",
++    "WITH c(a) AS (SELECT x FROM t UNION ALL SELECT x FROM u) SELECT a FROM c UNION ALL SELECT a*2 FROM c ORDER BY 1",
++    "WITH RECURSIVE c(a) AS (SELECT 1 UNION ALL SELECT a+1 FROM c WHERE a<3) SELECT a FROM c UNION ALL SELECT 4",
++    "SELECT ? UNION ALL SELECT ? UNION ALL SELECT ?",
++    "SELECT :a AS v UNION ALL SELECT :b UNION ALL SELECT :a ORDER BY v",
++    "SELECT ?3 AS v UNION ALL SELECT ?1 UNION ALL SELECT ?2 LIMIT ?4",
++    "SELECT ? AS v UNION ALL SELECT ? UNION ALL SELECT ? ORDER BY v DESC LIMIT ?",
++    "SELECT x FROM t WHERE x IN (SELECT ? UNION ALL SELECT ?)",
++    "SELECT x FROM t WHERE x IN (SELECT x FROM u UNION ALL SELECT x FROM t)",
++    "SELECT (SELECT x FROM u WHERE u.x>t.x UNION ALL SELECT t.x) AS val FROM t",
++    "SELECT 1 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 1",
++    "SELECT 'a' COLLATE NOCASE AS val UNION SELECT 'A'",
++    "SELECT 'a' COLLATE NOCASE AS val UNION SELECT 'A' ORDER BY 1",
++};
++static const char *const arguments[] = {
++    "SELECT f(missing) + g(1)",
++    "SELECT abs(missing) + g(1)",
++    "SELECT abs(missing,1) + g(1)",
++    "SELECT abs(missing+1)+g(2)",
++    "SELECT f(g(1),h(1))",
++    "SELECT f(1,g(1))",
++    "SELECT f(missing,g(1))",
++    "SELECT f(g(missing),h(1))",
++    "SELECT f(1+g(2))",
++    "SELECT f(1) + 1 + g(2)",
++    "SELECT f(1) + (1 + g(2))",
++    "SELECT f(1) + g(2) + h(3)",
++    "SELECT f(1) + g(2) + 1 + h(3)",
++    "SELECT f(1) + abs(1) + h(3)",
++    "SELECT f(1) + x + h(3) FROM t",
++    "SELECT f(x) + x + g(1) FROM t",
++    "SELECT f(1) + (g(2)+h(3))",
++    "SELECT abs(f(1),g(2))",
++    "SELECT coalesce(f(1),1,g(2))",
++    "SELECT f(x,g(1)) FROM t",
++    "SELECT f(g(1),x,h(1)) FROM t",
++    "SELECT f(missing) + (g(1))",
++    "SELECT f(missing) + missing2",
++    "SELECT missing + g(1)",
++    "SELECT missing+g(1) FROM t",
++    "SELECT f(1) + g(1) AS a WHERE missing",
++    "SELECT f(1) = g(1)",
++    "SELECT g(missing)+1+h(1)",
++    "SELECT NOT f(1) AND NOT g(1)",
++    "SELECT 1 WHERE f(1) AND x AND g(2)",
++    "SELECT 1 WHERE f(1) AND (g(1) AND h(1))",
++    "SELECT upper(missing) + g(2)",
++};
++static const char *const clauses[] = {
++    "SELECT x FROM absent UNION SELECT missing LIMIT bad",
++    "SELECT 1 FROM t UNION SELECT missing FROM absent LIMIT bad",
++    "SELECT missing FROM t UNION SELECT missing2 FROM u LIMIT foo(1)",
++    "SELECT 1 FROM t UNION SELECT missing FROM u LIMIT bad",
++    "SELECT * FROM absent UNION SELECT * FROM t,t",
++    "SELECT 1 FROM absent UNION SELECT 1 FROM u INDEXED BY bad",
++    "SELECT foo(1) UNION SELECT missing FROM u LIMIT 1",
++    "SELECT missing FROM t WHERE f(1) UNION SELECT missing2 FROM u",
++    "SELECT a(1) FROM t WHERE 0 UNION SELECT b(2) FROM u WHERE 0",
++    "SELECT 1 WHERE f(1) AND EXISTS(SELECT g(1))",
++    "SELECT 1 WHERE 0 AND (SELECT f(1))",
++    "SELECT 1 WHERE 1 OR (SELECT f(1))",
++    "SELECT f((SELECT x FROM t))",
++    "SELECT f(1) + (SELECT t.x) FROM t",
++    "SELECT 1 WHERE f(1) AND (SELECT missing)",
++    "SELECT f((SELECT missing FROM absent))",
++    "SELECT 1 FROM t WHERE 1 OR f(1)",
++    "SELECT 1 WHERE g(1) BETWEEN 1 AND 2",
++    "SELECT f(1) AS a FROM t GROUP BY g(1)",
++    "SELECT 1 FROM t GROUP BY f(1)+g(2)",
++    "SELECT 1 FROM t ORDER BY f(1)+g(2)",
++    "SELECT 1 FROM t LIMIT f(1)+g(2)",
++    "SELECT f(1) FROM t LIMIT missing",
++    "SELECT f(1) FROM t LIMIT g(1)",
++    "SELECT 1 FROM t JOIN u ON f(1)+g(2)",
++    "SELECT 1 FROM t WHERE f(1)+g(2)",
++    "SELECT 1 FROM t HAVING f(1)",
++    "SELECT count(*) FROM t HAVING f(1)+g(2)",
++    "SELECT count(*) FROM t ORDER BY f(1)+g(2)",
++    "SELECT f(1) IN (g(2),h(3))",
++    "SELECT x FROM t UNION SELECT x FROM u LIMIT 1+g(1)",
++    "SELECT x FROM t UNION SELECT x FROM u ORDER BY missing LIMIT bad",
++};
++static const char *const joins[] = {
++    "SELECT t.x FROM t JOIN u ON f(1)",
++    "SELECT 1 FROM t JOIN u ON f(1)",
++    "SELECT 1 FROM t JOIN u ON missing",
++    "SELECT 1 FROM t JOIN u ON f(x)",
++    "SELECT 1 FROM t JOIN u ON f(1) AND g(1)",
++    "SELECT 1 FROM t LEFT JOIN u ON f(1)",
++    "SELECT 1 FROM t JOIN u ON abs(1,2)",
++    "SELECT 1 FROM t JOIN u ON f(1) WHERE g(1)",
++    "SELECT 1 FROM t JOIN u ON f(1) WHERE missing",
++    "SELECT 1 FROM t JOIN u ON missing WHERE f(1)",
++    "SELECT 1 FROM t JOIN u ON f(1) WHERE 1",
++    "SELECT 1 WHERE (SELECT f(1)) AND 0",
++    "SELECT 1 WHERE 0 AND (SELECT missing)",
++    "SELECT 1 WHERE 0 AND (SELECT x FROM absent)",
++    "SELECT 1 WHERE 0 AND missing",
++    "SELECT 1 WHERE 0 AND (f(1))",
++    "SELECT 1 WHERE 0 AND (SELECT f(1) FROM absent)",
++    "SELECT 1 WHERE 0 AND EXISTS (SELECT f(1))",
++    "SELECT 1 WHERE 0 AND (SELECT 1+g(1))",
++    "SELECT 1 WHERE 0 AND (SELECT 1 WHERE f(1))",
++    "SELECT 1 WHERE 0 AND (SELECT x FROM t WHERE f(1))",
++    "SELECT 0 AND (SELECT f(1))",
++    "SELECT 1 WHERE 0 AND 1 IN (SELECT f(1))",
++    "SELECT 1 WHERE 0 AND (SELECT f(1) FROM t LIMIT 1)",
++    "SELECT f(1) FROM t LIMIT missing OFFSET g(1)",
++    "SELECT 1 FROM absent LIMIT foo(1)",
++    "SELECT 1 FROM t JOIN u ON missing LIMIT bad",
++    "SELECT 1 GROUP BY f(1) HAVING g(1)",
++    "SELECT * FROM absent UNION SELECT x FROM t INDEXED BY missing",
++    "SELECT 1 FROM absent UNION SELECT x FROM t INDEXED BY missing LIMIT bad",
++};
++
++static void hex(const char *p) {
++    while (*p) printf("%02x", (unsigned)(unsigned char)*p++);
++}
++
++static void check(sqlite3 *db, int id, const char *sql, int execute) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    printf("{\"id\":%d,\"rc\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           id, rc, sqlite3_error_offset(db), tail ? (int)(tail - sql) : -1);
++    hex(sqlite3_errmsg(db));
++    printf("\",\"result\":\"");
++    if (execute && rc == SQLITE_OK) {
++        for (int j = 1; j <= sqlite3_bind_parameter_count(s); ++j) {
++            const char *name = sqlite3_bind_parameter_name(s, j);
++            putchar(':');
++            if (name) hex(name);
++            assert(sqlite3_bind_int(s, j, j) == SQLITE_OK);
++        }
++        int n = sqlite3_column_count(s);
++        for (int j = 0; j < n; ++j) {
++            putchar('/');
++            hex(sqlite3_column_name(s, j));
++        }
++        while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++            putchar('|');
++            for (int j = 0; j < n; ++j) {
++                int type = sqlite3_column_type(s, j);
++                printf("/%d.", type);
++                if (type != SQLITE_NULL) hex((const char *)sqlite3_column_text(s, j));
++            }
++        }
++    }
++    printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++}
++
++#define CHECK_GROUP(group, execute) \
++    for (size_t i = 0; i < sizeof(group) / sizeof(group[0]); ++i) \
++        check(db, (int)i, group[i], execute)
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(!sqlite3_exec(db,
++        "CREATE TABLE t(x); CREATE TABLE u(x); CREATE TABLE w(y);"
++        "INSERT INTO t VALUES(1); INSERT INTO u VALUES(2); INSERT INTO w VALUES(3);"
++        "CREATE VIEW v AS SELECT x FROM t", NULL, NULL, NULL));
++    if (!strcmp(argv[1], "diagnostics")) {
++        CHECK_GROUP(diagnostics, 0);
++    } else if (!strcmp(argv[1], "calls")) {
++        CHECK_GROUP(calls, 0);
++    } else if (!strcmp(argv[1], "compound")) {
++        CHECK_GROUP(compound, 0);
++    } else if (!strcmp(argv[1], "arguments")) {
++        CHECK_GROUP(arguments, 0);
++    } else if (!strcmp(argv[1], "clauses")) {
++        CHECK_GROUP(clauses, 0);
++    } else if (!strcmp(argv[1], "joins")) {
++        CHECK_GROUP(joins, 0);
++    } else {
++        assert(!strcmp(argv[1], "rows"));
++        CHECK_GROUP(rows, 1);
++    }
++    assert(!sqlite3_close(db));
++    return 0;
++}
++#endif
+diff --git a/core/translate/expr/binding.rs b/core/translate/expr/binding.rs
+index 5f4a4ee3b..bc1874b07 100644
+--- a/core/translate/expr/binding.rs
++++ b/core/translate/expr/binding.rs
+@@ -137,30 +137,61 @@ pub fn bind_and_rewrite_expr<'a>(
+ /// Like [bind_and_rewrite_expr], but no name is ever a column of the tables in `excluded`.
+ #[turso_macros::trace_stack]
+ pub fn bind_and_rewrite_expr_except<'a>(
++    top_level_expr: &mut ast::Expr,
++    referenced_tables: Option<&'a mut TableReferences>,
++    result_columns: Option<&'a [ResultSetColumn]>,
++    resolver: &Resolver<'_>,
++    binding_behavior: BindingBehavior,
++    excluded: &[TableInternalId],
++) -> Result<()> {
++    bind_expr(
++        top_level_expr,
++        referenced_tables,
++        result_columns,
++        resolver,
++        binding_behavior,
++        excluded,
++        false,
++    )
++}
++
++/// Check function names in SELECT expressions before unused projections or
++/// constant WHERE terms can be discarded by the optimizer.
++pub(in crate::translate) fn bind_select_expr<'a>(
++    expr: &mut ast::Expr,
++    tables: Option<&'a mut TableReferences>,
++    columns: Option<&'a [ResultSetColumn]>,
++    resolver: &Resolver<'_>,
++    behavior: BindingBehavior,
++) -> Result<()> {
++    bind_expr(
++        expr,
++        tables,
++        columns,
++        resolver,
++        behavior,
++        &[],
++        resolver.catalog.dialect.name() == "sqlite",
++    )
++}
++
++fn bind_expr<'a>(
+     top_level_expr: &mut ast::Expr,
+     mut referenced_tables: Option<&'a mut TableReferences>,
+     result_columns: Option<&'a [ResultSetColumn]>,
+     resolver: &Resolver<'_>,
+     binding_behavior: BindingBehavior,
+     excluded: &[TableInternalId],
++    resolve_calls: bool,
+ ) -> Result<()> {
+     ast::sqlite_expression_depth::record_parent_heights(
+         top_level_expr,
+         resolver.catalog.expression_depth_origin.get(),
+     );
+-    // Binding rewrites names into column references. Capture the starting
+-    // token before the rewrite, including the first part of a qualified name.
+-    let mut token_offset = None;
+-    walk_expr_mut(
++    walk_bindings(
+         top_level_expr,
++        resolve_calls.then_some(resolver),
+         &mut |expr: &mut ast::Expr| -> Result<WalkControl> {
+-            token_offset = match expr {
+-                Expr::Id(name) | Expr::Qualified(name, _) | Expr::DoublyQualified(name, ..)
+-                | Expr::FunctionCall { name, .. } | Expr::FunctionCallStar { name, .. } => {
+-                    name.source_span().map(|span| span.start)
+-                }
+-                _ => None,
+-            };
+             let original_height = if matches!(
+                 expr,
+                 Expr::Id(_) | Expr::Qualified(..) | Expr::DoublyQualified(..)
+@@ -563,7 +594,9 @@ pub fn bind_and_rewrite_expr_except<'a>(
+                     }
+                 }
+                 Expr::FunctionCallStar { name, filter_over } => {
+-                    validate_view_function(name.as_str(), 0, resolver)?;
++                    if !resolve_calls {
++                        validate_view_function(name.as_str(), 0, resolver)?;
++                    }
+                     validate_function_tail(
+                         name.as_str(),
+                         0,
+@@ -657,7 +690,7 @@ pub fn bind_and_rewrite_expr_except<'a>(
+                         !order_by.is_empty(),
+                         &resolver.catalog,
+                     )?;
+-                    if within_group.is_empty() {
++                    if !resolve_calls && within_group.is_empty() {
+                         validate_view_function(name.as_str(), args.len(), resolver)?;
+                     }
+                     validate_custom_type_function_call(name.as_str(), args, resolver)?;
+@@ -671,11 +704,133 @@ pub fn bind_and_rewrite_expr_except<'a>(
+             }
+             Ok(WalkControl::Continue)
+         },
+-    ).map_err(|error| error.at_sql_offset(token_offset))?;
++    )?;
+     read_literal_operands(top_level_expr, referenced_tables.as_deref(), resolver)?;
+     check_custom_types(top_level_expr, referenced_tables.as_deref(), resolver)
+ }
+ 
++// SQLite folds integer zero AND an expression without a local function
++// before binding names. Calls in a subquery belong to a different SELECT.
++fn integer_zero(mut expr: &Expr) -> bool {
++    while let Expr::Parenthesized(items) = expr {
++        if items.len() != 1 {
++            return false;
++        }
++        expr = &items[0];
++    }
++    matches!(expr,Expr::Literal(ast::Literal::Numeric(n)) if n.bytes().all(|b|b==b'0'))
++}
++fn has_local_call(expr: &Expr) -> Result<bool> {
++    let mut found = false;
++    walk_expr(expr, &mut |node| {
++        found |= matches!(
++            node,
++            Expr::FunctionCall { .. } | Expr::FunctionCallStar { .. } | Expr::Like { .. }
++        );
++        Ok(if found {
++            WalkControl::SkipChildren
++        } else {
++            WalkControl::Continue
++        })
++    })?;
++    Ok(found)
++}
++
++fn walk_bindings<F>(expr: &mut Expr, select: Option<&Resolver>, func: &mut F) -> Result<WalkControl>
++where
++    F: FnMut(&mut Expr) -> Result<WalkControl>,
++{
++    let mut pending = None;
++    super::walk::walk_expr_mut_impl(
++        expr,
++        &mut |expr| {
++            // Capture the starting token before binding rewrites a name.
++            let offset = {
++                match expr {
++                    Expr::Id(n)
++                    | Expr::Qualified(n, _)
++                    | Expr::DoublyQualified(n, ..)
++                    | Expr::FunctionCall { name: n, .. }
++                    | Expr::FunctionCallStar { name: n, .. } => n.source_span().map(|s| s.start),
++                    _ => None,
++                }
++            };
++            if let Some(resolver) = select {
++                if let Expr::Binary(left, ast::Operator::And, right) = expr {
++                    if (integer_zero(left) && !has_local_call(right)?)
++                        || (integer_zero(right) && !has_local_call(left)?)
++                    {
++                        *expr = Expr::Literal(ast::Literal::Numeric("0".into()));
++                    }
++                }
++                let call = match expr {
++                    Expr::FunctionCall {
++                        name,
++                        args,
++                        within_group,
++                        ..
++                    } if within_group.is_empty() => Some((name, args.len())),
++                    Expr::FunctionCallStar { name, .. } => Some((name, 0)),
++                    Expr::Id(_)
++                    | Expr::Qualified(..)
++                    | Expr::DoublyQualified(..)
++                    | Expr::Column { .. }
++                    | Expr::RowId { .. } => None,
++                    Expr::Parenthesized(items) if items.len() == 1 => None,
++                    _ if pending.is_some() => {
++                        // SQLite's function callback walks its arguments
++                        // independently. An abort returns to its caller,
++                        // which may report a later sibling's diagnostic.
++                        return Ok(None);
++                    }
++                    _ => None,
++                };
++                if let Some((name, argc)) = call {
++                    match resolver.resolve_function(name.as_str(), argc) {
++                        Ok(Some(_)) => {}
++                        Ok(None) => {
++                            pending = Some(
++                                crate::LimboError::ParseError(format!(
++                                    "no such function: {}",
++                                    name.as_str()
++                                ))
++                                .at_sql_offset(offset),
++                            )
++                        }
++                        Err(err)
++                            if err.parse_error_message().is_some_and(|msg| {
++                                msg.starts_with("wrong number of arguments to function ")
++                            }) =>
++                        {
++                            pending = Some(err.at_sql_offset(offset))
++                        }
++                        Err(err) => return Err(err.at_sql_offset(offset)),
++                    }
++                }
++            }
++            match func(expr) {
++                Ok(control) => Ok(Some(control)),
++                Err(err)
++                    if select.is_some()
++                        && err.parse_error_message().is_some_and(|msg| {
++                            msg.starts_with("no such column:")
++                                || msg.starts_with("ambiguous column name:")
++                        }) =>
++                {
++                    pending = Some(err.at_sql_offset(offset));
++                    return Ok(None);
++                }
++                Err(err) => Err(err.at_sql_offset(offset)),
++            }
++        },
++        select.is_some(),
++    )?;
++    if let Some(err) = pending {
++        return Err(err);
++    }
++    Ok(WalkControl::Continue)
++}
++
+ /// Fails when `expr` uses an operator that no function of its operands' types
+ /// runs, such as `d * 2` for a date d, applies a COLLATE to a type that takes
+ /// none, or compares two types with different orders. This runs on every
+diff --git a/core/translate/expr/mod.rs b/core/translate/expr/mod.rs
+index b9650d664..f34720ae6 100644
+--- a/core/translate/expr/mod.rs
++++ b/core/translate/expr/mod.rs
+@@ -97,6 +97,7 @@ pub(crate) use arrays::{
+     emit_custom_type_encode_columns, ArrayInput,
+ };
+ pub(crate) use binary::{row_value_component_expr, row_value_len};
++pub(super) use binding::bind_select_expr;
+ pub(crate) use binding::check_custom_types;
+ pub use binding::{bind_and_rewrite_expr, bind_and_rewrite_expr_except, BindingBehavior};
+ pub(super) use binding::{find_unqualified_column, lookup_unqualified_column};
+diff --git a/core/translate/expr/walk.rs b/core/translate/expr/walk.rs
+index df9013c91..7fd06eb53 100644
+--- a/core/translate/expr/walk.rs
++++ b/core/translate/expr/walk.rs
+@@ -452,9 +452,23 @@ pub(super) fn expr_contains_function(
+ pub fn walk_expr_mut<'a, F>(expr: &'a mut ast::Expr, func: &mut F) -> Result<WalkControl>
+ where
+     F: FnMut(&mut ast::Expr) -> Result<WalkControl>,
++{
++    walk_expr_mut_impl(expr, &mut |node| func(node).map(Some), false)
++}
++
++/// A binding callback can end the current function's argument list with
++/// None and let resolution continue in the enclosing expression.
++pub(super) fn walk_expr_mut_impl<'a, F>(
++    expr: &'a mut Expr,
++    func: &mut F,
++    argument_scopes: bool,
++) -> Result<WalkControl>
++where
++    F: FnMut(&mut Expr) -> Result<Option<WalkControl>>,
+ {
+     enum WalkItem<'a> {
+         Expr(&'a mut ast::Expr),
++        EndArguments,
+         FrameBound(&'a mut ast::FrameBound),
+     }
+ 
+@@ -480,9 +494,19 @@ where
+     let mut stack: Stack<'a> = smallvec::smallvec![WalkItem::Expr(expr)];
+     while let Some(item) = stack.pop() {
+         match item {
++            WalkItem::EndArguments => {}
+             WalkItem::Expr(expr) => {
+-                if matches!(func(expr)?, WalkControl::SkipChildren) {
+-                    continue;
++                match func(expr)? {
++                    Some(WalkControl::SkipChildren) => continue,
++                    Some(WalkControl::Continue) => {}
++                    None => {
++                        while let Some(item) = stack.pop() {
++                            if matches!(item, WalkItem::EndArguments) {
++                                break;
++                            }
++                        }
++                        continue;
++                    }
+                 }
+                 match expr {
+                     ast::Expr::SubqueryResult { lhs, .. } => {
+@@ -542,6 +566,9 @@ where
+                         for sort_col in order_by.iter_mut().rev() {
+                             stack.push(WalkItem::Expr(&mut sort_col.expr));
+                         }
++                        if argument_scopes {
++                            stack.push(WalkItem::EndArguments);
++                        }
+                         for arg in args.iter_mut().rev() {
+                             stack.push(WalkItem::Expr(arg));
+                         }
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index 5f4c8714f..40d66c0f7 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -2596,6 +2596,16 @@ fn add_schema_table(
+             ast::Privilege::Select,
+             Object::Table(table.name.clone()),
+         )?;
++        if resolver.catalog.dialect.name() == "sqlite" {
++            if let Some(ast::Indexed::IndexedBy(index)) = &indexed {
++                source_expansion::check_index_name(
++                    resolver,
++                    namespace,
++                    &Table::BTree(table.clone()),
++                    index,
++                )?;
++            }
++        }
+         match resolver.table_overlay(namespace, &table.name) {
+             Some(overlay) => {
+                 // The statement reads the overlay, and its cursor reads the
+@@ -3721,26 +3731,37 @@ fn plan_join_constraint(
+ 
+     if let Some(constraint) = constraint {
+         match constraint {
+-            ast::JoinConstraint::On(expr) => {
++            ast::JoinConstraint::On(mut expr) => {
++                // SQLite moves ON predicates into WHERE without source
++                // positions. Preserve the join origin on every split term.
+                 let start_idx = out_where_clause.len();
+-                break_predicate_at_and_boundaries(*expr, out_where_clause);
+-                for predicate in out_where_clause[start_idx..].iter_mut() {
+-                    predicate.origin = WhereTermOrigin::Join(join_origin);
+-                    if let Err(error) = bind_and_rewrite_expr(
+-                        &mut predicate.expr,
+-                        Some(table_references),
+-                        None,
+-                        resolver,
+-                        BindingBehavior::TryResultColumnsFirst,
+-                    ) {
+-                        let Some(state) =
+-                            diagnostics.filter(|_| error.parse_error_message().is_some())
+-                        else {
+-                            return Err(error);
+-                        };
+-                        state.on_error.get_or_insert(error);
+-                        out_where_clause.truncate(start_idx);
+-                        break;
++                let sqlite = diagnostics.is_some() && resolver.catalog.dialect.name() == "sqlite";
++                let bind = if sqlite {
++                    super::expr::bind_select_expr
++                } else {
++                    bind_and_rewrite_expr
++                };
++                if let Err(err) = bind(
++                    &mut expr,
++                    Some(table_references),
++                    None,
++                    resolver,
++                    BindingBehavior::TryResultColumnsFirst,
++                ) {
++                    let Some(state) = diagnostics.filter(|_| err.parse_error_message().is_some())
++                    else {
++                        return Err(err);
++                    };
++                    let error = if sqlite {
++                        err.without_sql_offset()
++                    } else {
++                        err
++                    };
++                    state.on_error.get_or_insert(error);
++                } else {
++                    break_predicate_at_and_boundaries(*expr, out_where_clause);
++                    for term in &mut out_where_clause[start_idx..] {
++                        term.origin = WhereTermOrigin::Join(join_origin);
+                     }
+                 }
+             }
+@@ -4022,7 +4043,7 @@ pub fn parse_limit(
+         &mut limit,
+         resolver.catalog.expression_depth_origin.get(),
+     );
+-    bind_and_rewrite_expr(
++    super::expr::bind_select_expr(
+         &mut limit.expr,
+         None,
+         None,
+@@ -4030,7 +4051,7 @@ pub fn parse_limit(
+         BindingBehavior::TryResultColumnsFirst,
+     )?;
+     if let Some(ref mut off_expr) = limit.offset {
+-        bind_and_rewrite_expr(
++        super::expr::bind_select_expr(
+             off_expr,
+             None,
+             None,
+diff --git a/core/translate/planner/source_expansion.rs b/core/translate/planner/source_expansion.rs
+index 9ffa9171a..92ebd782d 100644
+--- a/core/translate/planner/source_expansion.rs
++++ b/core/translate/planner/source_expansion.rs
+@@ -87,6 +87,54 @@ pub(crate) fn expand_named_window_sources(
+     Ok(())
+ }
+ 
++/// INDEXED BY participates in source lookup, even when a later binding
++/// error prevents the optimizer from selecting an access path.
++pub(super) fn check_index_name(
++    resolver: &Resolver,
++    namespace: NamespaceRef,
++    source: &Table,
++    index: &ast::Name,
++) -> Result<()> {
++    let exists = source.btree().is_some_and(|table| {
++        table
++            .without_rowid_primary_index_name()
++            .is_some_and(|name| name.eq_ignore_ascii_case(index.as_str()))
++            || resolver.with_schema(namespace.database_id, |schema| {
++                schema
++                    .get_index(namespace.id, &table.name, &normalize_ident(index.as_str()))
++                    .is_some()
++            })
++    });
++    if !exists {
++        crate::bail_parse_error!("no such index: {}", index.as_str());
++    }
++    Ok(())
++}
++
++/// Check unplanned arms without binding expressions or producing execution plans.
++pub(crate) fn remaining_compound_sources(
++    first: &ast::OneSelect,
++    remaining: impl Iterator<Item = ast::CompoundSelect>,
++    with: Option<&With>,
++    outer: &[OuterQueryReference],
++    resolver: &Resolver,
++    program: &mut ProgramBuilder,
++    connection: &Arc<crate::Connection>,
++) -> Result<()> {
++    let mut expander = Expander {
++        resolver,
++        program,
++        connection,
++        active_ctes: Vec::new(),
++    };
++    let scope = expander.scope(with, outer)?;
++    for arm in remaining {
++        expander.arm(&arm.select, &scope, &[], None)?;
++    }
++    expander.arm(first, &scope, &[], None)?;
++    Ok(())
++}
++
+ impl Expander<'_, '_> {
+     fn scope(
+         &mut self,
+@@ -491,19 +539,7 @@ impl Expander<'_, '_> {
+             .last()
+             .expect("schema lookup supplied one table");
+         if let Some(ast::Indexed::IndexedBy(index)) = indexed {
+-            let exists = source.table.btree().is_some_and(|table| {
+-                table
+-                    .without_rowid_primary_index_name()
+-                    .is_some_and(|name| name.eq_ignore_ascii_case(index.as_str()))
+-                    || self.resolver.with_schema(namespace.database_id, |schema| {
+-                        schema
+-                            .get_index(namespace.id, &table.name, &normalize_ident(index.as_str()))
+-                            .is_some()
+-                    })
+-            });
+-            if !exists {
+-                crate::bail_parse_error!("no such index: {}", index.as_str());
+-            }
++            check_index_name(self.resolver, namespace, &source.table, index)?;
+         }
+         Ok(table_columns(&source.table))
+     }
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index e482e4bce..248e92ab2 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -315,6 +315,51 @@ pub fn prepare_select_plan(
+     )
+ }
+ 
++fn function_lookup_error(error: &crate::LimboError) -> bool {
++    error.parse_error_message().is_some_and(|msg| {
++        msg.starts_with("no such function:")
++            || msg.starts_with("wrong number of arguments to function ")
++    })
++}
++
++/// On a failed function lookup, SQLite still resolves subqueries in
++/// this expression. Only visit them early on the failing path. Successful
++/// statements continue to share the regular subquery plans.
++#[inline(never)]
++fn bind_select_expression(
++    expr: &mut Expr,
++    tables: &mut TableReferences,
++    results: Option<&[ResultSetColumn]>,
++    resolver: &Resolver,
++    behavior: BindingBehavior,
++    program: &mut ProgramBuilder,
++    connection: &Arc<crate::Connection>,
++) -> Result<()> {
++    let Err(error) = super::expr::bind_select_expr(expr, Some(tables), results, resolver, behavior)
++    else {
++        return Ok(());
++    };
++    if resolver.catalog.dialect.name() == "sqlite" && function_lookup_error(&error) {
++        walk_expr(expr, &mut |node| {
++            if let Expr::Subquery(query) | Expr::Exists(query) | Expr::InSelect { rhs: query, .. } =
++                node
++            {
++                let outer = super::subquery::outer_query_refs_for_correlated_subquery(tables)?;
++                prepare_select_plan(
++                    *query.clone(),
++                    resolver,
++                    program,
++                    &outer,
++                    QueryDestination::placeholder_for_subquery(),
++                    connection,
++                )?;
++            }
++            Ok(WalkControl::Continue)
++        })?;
++    }
++    Err(error)
++}
++
+ /// Plans a first SELECT arm followed by zero or more compound arms.
+ ///
+ /// Accepting the arms directly lets recursive CTE planning divide a stored
+@@ -323,7 +368,10 @@ pub fn prepare_select_plan(
+ #[turso_macros::trace_stack]
+ pub(crate) fn prepare_select_plan_from_arms(
+     first_arm: ast::OneSelect,
+-    compound_arms: impl IntoIterator<Item = CompoundSelect, IntoIter: ExactSizeIterator>,
++    compound_arms: impl IntoIterator<
++        Item = CompoundSelect,
++        IntoIter: ExactSizeIterator + DoubleEndedIterator,
++    >,
+     with: Option<ast::With>,
+     order_by: Vec<ast::SortedColumn>,
+     limit: Option<ast::Limit>,
+@@ -407,7 +455,7 @@ fn finish_prepared_select_plan(
+ #[inline(never)]
+ fn prepare_compound_select_plan(
+     first_arm: ast::OneSelect,
+-    compound_arms: impl ExactSizeIterator<Item = CompoundSelect>,
++    mut compound_arms: impl ExactSizeIterator<Item = CompoundSelect> + DoubleEndedIterator,
+     with: Option<ast::With>,
+     order_by: Vec<ast::SortedColumn>,
+     limit: Option<ast::Limit>,
+@@ -417,30 +465,29 @@ fn prepare_compound_select_plan(
+     query_destination: QueryDestination,
+     connection: &Arc<crate::Connection>,
+ ) -> Result<Plan> {
+-    // The WITH clause applies to every arm, so each arm needs its own copy
+-    // while names are resolved.
+-    let mut last = prepare_one_select_plan(
+-        first_arm,
+-        resolver,
+-        program,
+-        None,
+-        vec![],
+-        with.clone(),
+-        outer_query_refs,
+-        query_destination.clone(),
+-        connection,
+-        false,
+-    )?;
+-
++    let sqlite = resolver.catalog.dialect.name() == "sqlite";
++    // Even an invalid LIMIT is resolved after source expansion.
++    let limit = match limit.map_or(Ok((None, None)), |l| parse_limit(l, resolver)) {
++        Ok(limit) => limit,
++        Err(error) => {
++            if sqlite && error.parse_error_message().is_some() {
++                super::planner::source_expansion::remaining_compound_sources(
++                    &first_arm,
++                    compound_arms.rev(),
++                    with.as_ref(),
++                    outer_query_refs,
++                    resolver,
++                    program,
++                    connection,
++                )?;
++            }
++            return Err(error);
++        }
++    };
+     let mut left = Vec::with_capacity(compound_arms.len());
+-    for CompoundSelect {
+-        select: compound_select,
+-        operator,
+-    } in compound_arms
+-    {
+-        push_compound_arm(&mut left, last, operator);
+-        last = prepare_one_select_plan(
+-            compound_select,
++    let plan_arm = |arm, program: &mut ProgramBuilder| {
++        prepare_one_select_plan(
++            arm,
+             resolver,
+             program,
+             None,
+@@ -450,9 +497,50 @@ fn prepare_compound_select_plan(
+             query_destination.clone(),
+             connection,
+             false,
+-        )?;
+-    }
+-
++        )
++    };
++    // SQLite resolves names from the rightmost SELECT towards the first.
++    // Keep each operator attached to its left input and emit in SQL order.
++    let last = if sqlite {
++        let last_arm = compound_arms.next_back().expect("compound has a right arm");
++        let mut operator = last_arm.operator;
++        let mut plan_right = |arm, rest: &mut dyn DoubleEndedIterator<Item = CompoundSelect>| {
++            plan_arm(arm, program).or_else(|error| {
++                // Source expansion precedes name resolution across all arms.
++                // Only visit the remaining sources here if resolution failed.
++                if error.parse_error_message().is_some_and(|msg| {
++                    !msg.starts_with("no such table:") && !msg.starts_with("no such index:")
++                }) {
++                    super::planner::source_expansion::remaining_compound_sources(
++                        &first_arm,
++                        rest.rev(),
++                        with.as_ref(),
++                        outer_query_refs,
++                        resolver,
++                        program,
++                        connection,
++                    )?;
++                }
++                Err(error)
++            })
++        };
++        let last = plan_right(last_arm.select, &mut compound_arms)?;
++        while let Some(arm) = compound_arms.next_back() {
++            let plan = plan_right(arm.select, &mut compound_arms)?;
++            push_compound_arm(&mut left, plan, operator);
++            operator = arm.operator;
++        }
++        push_compound_arm(&mut left, plan_arm(first_arm, program)?, operator);
++        left.reverse();
++        last
++    } else {
++        let mut current = plan_arm(first_arm, program)?;
++        for arm in compound_arms {
++            push_compound_arm(&mut left, current, arm.operator);
++            current = plan_arm(arm.select, program)?;
++        }
++        current
++    };
+     finish_compound_select_plan(left, last, order_by, limit, resolver, program, connection)
+ }
+ 
+@@ -476,7 +564,7 @@ fn finish_compound_select_plan(
+     mut left: Vec<(SelectPlan, ast::CompoundOperator)>,
+     mut last: Box<SelectPlan>,
+     order_by: Vec<ast::SortedColumn>,
+-    limit: Option<ast::Limit>,
++    (mut limit, mut offset): (Option<Box<Expr>>, Option<Box<Expr>>),
+     resolver: &Resolver,
+     program: &mut ProgramBuilder,
+     connection: &Arc<crate::Connection>,
+@@ -490,8 +578,6 @@ fn finish_compound_select_plan(
+             );
+         }
+     }
+-    let (mut limit, mut offset) =
+-        limit.map_or(Ok((None, None)), |limit| parse_limit(limit, resolver))?;
+     let mut cse_map = Vec::new();
+     let mut same_query_map = Vec::new();
+     plan_limit_offset_subqueries(
+@@ -831,6 +917,11 @@ fn finish_select_plan(
+         }
+     }
+ 
++    // Parse the LIMIT/OFFSET clause
++    {
++        (plan.limit, plan.offset) = limit.map_or(Ok((None, None)), |l| parse_limit(l, resolver))?;
++    }
++
+     let long_names = connection.get_full_column_names() && !connection.get_short_column_names();
+     let mut aggregate_expressions = Vec::new();
+     {
+@@ -858,12 +949,14 @@ fn finish_select_plan(
+                     )?;
+                 }
+                 ResultColumn::Expr(mut expr, maybe_alias) => {
+-                    bind_and_rewrite_expr(
++                    bind_select_expression(
+                         &mut expr,
+-                        Some(&mut plan.table_references),
++                        &mut plan.table_references,
+                         None,
+                         resolver,
+                         BindingBehavior::ResultColumnsNotAllowed,
++                        program,
++                        connection,
+                     )?;
+                     // Bind arguments first so their errors precede errors in
+                     // inherited keys or frame specifications.
+@@ -906,9 +999,12 @@ fn finish_select_plan(
+         }
+     }
+ 
+-    if let Some(error) = diagnostics.on_error {
+-        return Err(error);
+-    }
++    // A missing WHERE column stops resolution. An unresolved call can
++    // instead be superseded by a call in a subsequent join predicate.
++    let on_call = match diagnostics.on_error {
++        Some(err) if !function_lookup_error(&err) => return Err(err),
++        error => error,
++    };
+     if plan.result_columns.len() > connection.limit(crate::limits::Limit::Column) {
+         crate::bail_parse_error!("too many columns in result set");
+     }
+@@ -939,13 +1035,43 @@ fn finish_select_plan(
+ 
+     // Parse the actual WHERE clause and add its conditions to the plan WHERE clause that already contains the join conditions.
+     {
+-        parse_where(
+-            where_clause,
+-            &mut plan.table_references,
+-            Some(&plan.result_columns),
+-            &mut plan.where_clause,
+-            resolver,
+-        )?;
++        if resolver.catalog.dialect.name() == "sqlite" {
++            if let Some(mut expr) = where_clause {
++                // Resolve the entire predicate before splitting AND terms.
++                ast::sqlite_expression_depth::record_parent_heights(
++                    &mut expr,
++                    resolver.catalog.expression_depth_origin.get(),
++                );
++                super::planner::rewrite_between_exprs(&mut expr, Some(resolver))?;
++                if let Err(err) = bind_select_expression(
++                    &mut expr,
++                    &mut plan.table_references,
++                    Some(&plan.result_columns),
++                    resolver,
++                    BindingBehavior::TryCanonicalColumnsFirst,
++                    program,
++                    connection,
++                ) {
++                    if function_lookup_error(&err) {
++                        return Err(on_call.unwrap_or(err));
++                    }
++                    return Err(err);
++                }
++                break_predicate_at_and_boundaries(*expr, &mut plan.where_clause);
++            }
++        } else {
++            parse_where(
++                where_clause,
++                &mut plan.table_references,
++                Some(&plan.result_columns),
++                &mut plan.where_clause,
++                resolver,
++            )?;
++        }
++    }
++
++    if let Some(err) = on_call {
++        return Err(err);
+     }
+ 
+     // This step can only be performed at this point, because all table references are now available.
+@@ -963,6 +1089,15 @@ fn finish_select_plan(
+             if group_by.exprs.len() > connection.limit(crate::limits::Limit::Column) {
+                 crate::bail_parse_error!("too many terms in GROUP BY clause");
+             }
++            // An aggregate used only by HAVING cannot make a simple SELECT
++            // aggregate. Reject the clause before binding its expression.
++            if resolver.catalog.dialect.name() == "sqlite"
++                && group_by.having.is_some()
++                && group_by.exprs.is_empty()
++                && aggregate_expressions.is_empty()
++            {
++                crate::bail_parse_error!("HAVING clause on a non-aggregate query");
++            }
+             // Process HAVING clause if present
+             let having_predicates = if let Some(having) = group_by.having {
+                 Some(process_having_clause(
+@@ -984,7 +1119,7 @@ fn finish_select_plan(
+                         &plan.result_columns,
+                         "GROUP BY",
+                     )?;
+-                    bind_and_rewrite_expr(
++                    super::expr::bind_select_expr(
+                         expr,
+                         Some(&mut plan.table_references),
+                         Some(&plan.result_columns),
+@@ -1071,12 +1206,14 @@ fn finish_select_plan(
+             &o.expr,
+             resolver.catalog.expression_depth_origin.get(),
+         ));
+-        bind_and_rewrite_expr(
++        bind_select_expression(
+             &mut o.expr,
+-            Some(&mut plan.table_references),
++            &mut plan.table_references,
+             Some(&plan.result_columns),
+             resolver,
+             binding,
++            program,
++            connection,
+         )?;
+         key.push((o.expr, o.order.unwrap_or(ast::SortOrder::Asc), o.nulls));
+     }
+@@ -1255,11 +1392,6 @@ fn finish_select_plan(
+         );
+     }
+ 
+-    // Parse the LIMIT/OFFSET clause
+-    {
+-        (plan.limit, plan.offset) = limit.map_or(Ok((None, None)), |l| parse_limit(l, resolver))?;
+-    }
+-
+     plan.sqlite_codegen_depth = Some(Box::new(super::sqlite_codegen_depth::SelectDepth {
+         roots: super::sqlite_codegen_depth::Roots::capture(
+             &plan,
+@@ -2437,7 +2569,7 @@ fn process_having_clause(
+     }
+ 
+     for expr in predicates.iter_mut() {
+-        bind_and_rewrite_expr(
++        super::expr::bind_select_expr(
+             expr,
+             Some(table_references),
+             Some(result_columns),
+-- 
+2.43.0
+

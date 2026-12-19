@@ -434,11 +434,17 @@ schema fixture. The five new cases matched 141 observations on the KV
 model and each native engine. The model passed 282 cases across three
 runs. Each engine passed 45 cases.
 
-Next, correct diagnostic order for functions and compound SELECTs
-(22 differences in 36 statements) and defer unused collation validation
-(12 differences in 24 statements). Use probes 07 and 06 from the
-CREATE TABLE checkpoint on the KV model before native qualification.
-The wider corpus and recovery checks remain open.
+[SELECT resolution](../testing/turso-sql/select-resolution.md) in
+patch 0182 matches 202 preparation and 22 execution observations on the
+model and each native engine. The model passed 222 C fixture cases and
+209 SQL corpus cases. Each engine passed 52 C fixture cases.
+
+Next, defer unused collation validation. Recheck all 64 statements
+with and without an index on t(x) using probes 08 through 11 from
+the SELECT checkpoint. There are 30 differences without the index and
+31 with it. Check ordering, grouping, comparisons, aggregate calls and
+subqueries on the model before native qualification. The wider corpus
+and recovery checks remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild
 physical allocation. Shared-cache table locking and remaining URI/VFS behavior are open.
