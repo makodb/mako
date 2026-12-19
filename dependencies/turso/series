@@ -160,3 +160,4 @@
 0159-read-column-and-callback-values-as-utf16.patch
 0160-report-value-encoding-and-apply-numeric-affinity.patch
 0161-enumerate-schema-names-in-attachment-order.patch
+0162-report-per-catalog-transaction-state.patch

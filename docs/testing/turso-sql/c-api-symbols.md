@@ -1,19 +1,19 @@
 # C API declarations and exports
 
 The [symbol inventory](c-api-symbols.tsv) compares pinned SQLite 3.50.4 with
-production RocksDB and Masstree libraries from the [database name
-checkpoint](database-names.md). Patch 0161 adds one function with a
+production RocksDB and Masstree libraries from the [transaction state
+checkpoint](transaction-state.md). Patch 0162 adds one function with a
 matching C declaration.
 
 | Surface | Functions | Globals |
 | --- | ---: | ---: |
 | SQLite header | 292 | 3 |
 | Pinned SQLite shared library | 278 | 3 |
-| Turso C header | 160 | 0 |
-| Each Mako shared library | 160 | 1 |
+| Turso C header | 161 | 0 |
+| Each Mako shared library | 161 | 1 |
 
-Both engines export the same set. All 160 functions are in the reference
-library. **118 reference functions and three globals are missing.** The one
+Both engines export the same set. All 161 functions are in the reference
+library. **117 reference functions and three globals are missing.** The one
 extra global is the private `sqlite3_search_count`. The previously recorded
 seven aborting macro stubs for backup and image transfer have been replaced.
 The scan detects no remaining uses of that macro. It cannot establish that
@@ -36,8 +36,8 @@ python3 scripts/sql/inventory_capi.py \
   --sqlite-library /build/sqlite-oracle/libsqlite3.so \
   --frontend-header build_sql/turso/bindings/c/include/sqlite3.h \
   --frontend-source build_sql/turso/bindings/c/src/lib.rs \
-  --library rocksdb=/build/artifacts/sql-dbnames-rocksdb-02/libmako_sql_capi.so \
-  --library masstree=/build/artifacts/sql-dbnames-masstree-01/libmako_sql_capi.so \
+  --library rocksdb=/build/artifacts/sql-txnstate-rocksdb-01/libmako_sql_capi.so \
+  --library masstree=/build/artifacts/sql-txnstate-masstree-01/libmako_sql_capi.so \
   --output /build/new-capi-inventory
 ```
 
@@ -47,8 +47,8 @@ It separates functions and globals, and declarations and exports. Optional APIs
 absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
-`/build/artifacts/sql-dbnames-inventory-01/inventory.json`.
-The [database name manifest](database-names-logs.sha256)
+`/build/artifacts/sql-txnstate-inventory-01/inventory.json`.
+The [transaction state manifest](transaction-state-logs.sha256)
 identifies the production builds and audit. The [database image manifest](deserialization-logs.sha256)
 retains the earlier builds, audits and native utility tests. The
 [earlier inventory manifest](c-api-inventory-logs.sha256) retains the previous

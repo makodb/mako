@@ -198,6 +198,10 @@ fresh-process C cases and 3,316 observations, plus ownership and component
 checks. The broader discovery comparisons retain 22 count-only differences
 outside that fixture. Full SQLite compatibility remains incomplete.
 
+Patch 0162 adds `sqlite3_txn_state` for individual catalogs and the whole
+connection. The [transaction state checks](../../docs/testing/turso-sql/transaction-state.md)
+cover deferred and reserved transactions, savepoints and retained readers.
+
 Patch 0161 adds `sqlite3_db_name`. The [database name checks](../../docs/testing/turso-sql/database-names.md)
 compare schema names with `PRAGMA database_list` before and after detach.
 

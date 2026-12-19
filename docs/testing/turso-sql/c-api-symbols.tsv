@@ -246,7 +246,7 @@
 "sqlite3_trace"	"function"	""	"missing_frontend_declaration"	"0"	"void *(sqlite3 *, void (*)(void *, const char *), void *)"	""	"function"	""	""
 "sqlite3_trace_v2"	"function"	"function"	"same"	"0"	"int (sqlite3 *, unsigned int, int (*)(unsigned int, void *, void *, void *), void *)"	"int (sqlite3 *, unsigned int, int (*)(unsigned int, void *, void *, void *), void *)"	"function"	"function"	"function"
 "sqlite3_transfer_bindings"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3_stmt *, sqlite3_stmt *)"	""	"function"	""	""
-"sqlite3_txn_state"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *, const char *)"	""	"function"	""	""
+"sqlite3_txn_state"	"function"	"function"	"same"	"0"	"int (sqlite3 *, const char *)"	"int (sqlite3 *, const char *)"	"function"	"function"	"function"
 "sqlite3_unlock_notify"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3 *, void (*)(void **, int), void *)"	""	""	""	""
 "sqlite3_update_hook"	"function"	""	"missing_frontend_declaration"	"0"	"void *(sqlite3 *, void (*)(void *, int, const char *, const char *, sqlite3_int64), void *)"	""	"function"	""	""
 "sqlite3_uri_boolean"	"function"	""	"missing_frontend_declaration"	"0"	"int (sqlite3_filename, const char *, int)"	""	"function"	""	""

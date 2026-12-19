@@ -990,6 +990,16 @@ impl Session {
     }
 }
 impl logical::Catalog for Session {
+    fn transaction_state(&self) -> logical::CatalogTransaction {
+        use logical::CatalogTransaction;
+        let state = self.state.lock().expect("SQL session");
+        match state.catalogs.get(&self.catalog_id) {
+            Some(catalog) if catalog.sql_write => CatalogTransaction::Write,
+            Some(catalog) if catalog.alias.is_some() => CatalogTransaction::Read,
+            _ => CatalogTransaction::None,
+        }
+    }
+
     fn reserve_writer(&self, mode: ReservationMode) -> Result<()> {
         self.begin_storage_access(match mode {
             ReservationMode::Immediate => Access::Immediate,

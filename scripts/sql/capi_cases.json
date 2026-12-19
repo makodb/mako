@@ -2406,5 +2406,22 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "transaction-state",
+    "file": "sqlite3_transaction_state_tests.c",
+    "modes": {
+      "transactions": 10,
+      "savepoint": 7,
+      "reserved": 6,
+      "readers": 7,
+      "retained": 5,
+      "failure": 4,
+      "private": 5,
+      "returning": 4
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

@@ -1411,4 +1411,14 @@ fixtures! {
         logical: "logical",
         callback: "callback",
     },
+    transaction_state: "transaction-state" {
+        transactions: "transactions",
+        savepoint: "savepoint",
+        reserved: "reserved",
+        readers: "readers",
+        retained: "retained",
+        failure: "failure",
+        private: "private",
+        returning: "returning",
+    },
 }
