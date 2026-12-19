@@ -18,15 +18,20 @@ crc32c = "0.6"
 mako-mongodb-calendar = { path = "../mako-mongodb-calendar" }
 mako-mongodb-compression = { path = "../mako-mongodb-compression" }
 mako-mongodb-decimal = { path = "../mako-mongodb-decimal" }
+md-5 = "0.10"
 murmur3 = "=0.5.2"
 num-bigint = "0.4"
 pcre2 = { version = "=0.2.11", path = "../../third-party/pcre2-0.2.11" }
 rand = "=0.9.5"
+ring = "0.17.14"
 rust-stemmers = "=1.2.0"
 s2rst = "=0.5.2"
 sha2 = "0.10"
 sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
+stringprep = "0.1.5"
+subtle = "2.6"
 tempfile = "3"
+zeroize = "1"
 
 [build-dependencies]
 pkg-config = "0.3"

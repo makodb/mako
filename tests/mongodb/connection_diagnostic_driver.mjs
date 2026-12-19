@@ -43,9 +43,9 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         assert.deepEqual(listing.commands.find.apiVersions,['1']);
         assert.deepEqual(listing.commands.listCommands.apiVersions,[]);
         if (index===0) {
-            assert.equal(listing.commands.createUser,undefined);
+            assert.equal(listing.commands.createUser.requiresAuth,true);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 117 : 116);
+                listing.commands.refreshLogicalSessionCacheNow ? 124 : 123);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
@@ -63,13 +63,23 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.deepEqual(info.roles[0].inheritedPrivileges,[{resource,actions:['find','update']}]);
             assert.deepEqual(info.roles[0].inheritedRoles,[role]);
             result.push(info);
+            await directory.command({createUser:'reports',pwd:'node-example-only',roles:[role],
+                                     mechanisms:['SCRAM-SHA-256']},{session});
+            const users=await directory.command({usersInfo:'reports',showPrivileges:true},{session});
+            assert.deepEqual(users.users[0].inheritedPrivileges,info.roles[0].inheritedPrivileges);
+            assert.deepEqual(users.users[0].mechanisms,['SCRAM-SHA-256']);
+            assert.equal(users.users[0].credentials,undefined);
             await directory.command({dropRole:'editor'},{session});
+            const revoked=await directory.command({usersInfo:'reports',showPrivileges:true},{session});
+            assert.deepEqual(revoked.users[0].roles,[]);
+            assert.deepEqual(revoked.users[0].inheritedPrivileges,[]);
             const after=await directory.command({rolesInfo:'supervisor',showPrivileges:true},{session});
             assert.deepEqual(after.roles[0].roles,[]);
             assert.deepEqual(after.roles[0].inheritedPrivileges,[]);
             result.push(after);
             await admin.command({invalidateUserCache:1});
         } finally {
+            await directory.command({dropAllUsersFromDatabase:1});
             await directory.command({dropAllRolesFromDatabase:1});
         }
         result.push(['setFeatureCompatibilityVersion','compactStructuredEncryptionData'].map(name=>listing.commands[name]));

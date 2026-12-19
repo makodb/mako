@@ -4,6 +4,7 @@ use super::*;
 use crate::authorization::Name;
 
 const ROLE: u8 = 14;
+const USER: u8 = 15;
 
 fn key(kind: u8, name: &Name) -> Result<Vec<u8>> {
     if name.db.contains('\0') || name.name.contains('\0') {
@@ -70,6 +71,22 @@ impl DocumentTransaction<'_> {
 
     pub(crate) fn visit_roles(&mut self, visit: impl FnMut(Document) -> Result<()>) -> Result<()> {
         self.visit_authorization(ROLE, visit)
+    }
+
+    pub(crate) fn visit_users(&mut self, visit: impl FnMut(Document) -> Result<()>) -> Result<()> {
+        self.visit_authorization(USER, visit)
+    }
+
+    pub(crate) fn user(&mut self, name: &Name) -> Result<Option<Document>> {
+        let key = key(USER, name)?;
+        self.inner
+            .get(self.table, &key)?
+            .map(|bytes| crate::codec::decode(&bytes))
+            .transpose()
+    }
+
+    pub(crate) fn save_user(&mut self, name: &Name, user: Option<&Document>) -> Result<()> {
+        self.save_authorization(USER, name, user)
     }
 
     pub(crate) fn save_role(&mut self, name: &Name, role: Option<&Document>) -> Result<()> {

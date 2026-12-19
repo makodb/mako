@@ -248,6 +248,7 @@ impl Graph {
             }
         }
         let removed = |name: &Name| single.map_or(name.db == db, |id| name == id);
+        users::remove_roles(tx, removed)?;
         let mut count = 0;
         for role in self.entries.values() {
             crate::session_cache::check_interrupt()?;

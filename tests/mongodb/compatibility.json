@@ -1637,8 +1637,24 @@
       ]
     },
     "createUser": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createuser/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/createUser/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+      ]
     },
     "currentOp": {
       "status": "partial",
@@ -2080,8 +2096,24 @@
       ]
     },
     "dropAllUsersFromDatabase": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropallusersfromdatabase/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropAllUsersFromDatabase/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+      ]
     },
     "dropConnections": {
       "status": "partial",
@@ -2239,8 +2271,24 @@
       ]
     },
     "dropUser": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropuser/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropUser/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+      ]
     },
     "enableSharding": {
       "status": "pending",
@@ -3206,8 +3254,24 @@
       ]
     },
     "grantRolesToUser": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantrolestouser/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/grantRolesToUser/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+      ]
     },
     "hello": {
       "status": "partial",
@@ -4379,8 +4443,24 @@
       ]
     },
     "revokeRolesFromUser": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokerolesfromuser/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/revokeRolesFromUser/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+      ]
     },
     "rolesInfo": {
       "status": "partial",
@@ -5104,8 +5184,24 @@
       ]
     },
     "updateUser": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updateuser/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/updateUser/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Authentication, privilege enforcement, password policy and mechanism options, authentication restriction enforcement, concurrent changes, administrative system collections and replication need more coverage."
+      ]
     },
     "updateZoneKeyRange": {
       "status": "pending",
@@ -5117,8 +5213,24 @@
       ]
     },
     "usersInfo": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/usersinfo/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/",
+      "evidence": [
+        "crates/mako-mongodb/src/authorization.rs",
+        "crates/mako-mongodb/src/authorization/credentials.rs",
+        "crates/mako-mongodb/src/authorization/users.rs",
+        "crates/mako-mongodb/src/authorization/graph.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/storage/authorization.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/user_commands.hex",
+        "tests/mongodb/user_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Complex inherited privilege and authentication restriction reporting, projected field ordering, filtering, advanced name forms, access control and distributed behavior need additional work."
+      ]
     },
     "validate": {
       "status": "partial",

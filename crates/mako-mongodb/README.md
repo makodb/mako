@@ -492,6 +492,12 @@ not claim full API support.
   reference cleanup. It is separate from ordinary collection documents.
   Access checks on client commands remain open. Do not rely on stored role
   definitions to restrict this development listener.
+- User administration supports create, update, drop, role grants and
+  revocations, mechanism selection and `usersInfo`. A private catalog stores
+  UUIDs and salted SCRAM verifiers. Dropping a role removes its references
+  from users in the same transaction. The development listener currently
+  lets any client change users or request verifiers via `showCredentials`.
+  Use disposable credentials and keep this endpoint on a trusted network.
 - `connectionStatus` reports empty authenticated-user and role arrays on this
   unauthenticated endpoint, adding the privilege array when requested. Both
   diagnostic commands support help, generic/session validation and tested error

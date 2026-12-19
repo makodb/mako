@@ -70,6 +70,10 @@ def main():
                     assert events.database[name].options()["temp"]
                 events.database.command({"convertToCapped": "converted", "size": 1024})
                 events.database.command({"createRole": "observer", "roles": ["read"], "privileges": []})
+                events.database.command({"createUser": "storage-reader", "roles": ["observer"],
+                                         "pwd": "smoke-example-only"})
+                account, = events.database.command({"usersInfo": "storage-reader"})["users"]
+                user_id = account["userId"]
                 events.database.command({"profile": 1, "filter": {"command.comment": "restart"}})
                 assert events.find_one({"_id": 1}, comment="restart")["_id"] == 1
                 connection.admin.command({"setClusterParameter": {"defaultMaxTimeMS": {
@@ -91,6 +95,10 @@ def main():
                 events = connection.storage_smoke.events
                 observer, = events.database.command({"rolesInfo": "observer"})["roles"]
                 assert observer["inheritedRoles"] == [{"role": "read", "db": "storage_smoke"}]
+                account, = events.database.command({"usersInfo": "storage-reader", "showPrivileges": True})["users"]
+                assert account["userId"] == user_id
+                assert {item["role"] for item in account["inheritedRoles"]} == {"read", "observer"}
+                assert "credentials" not in account
                 assert events.database.command({"profile": -1}) == {
                     "was": 0, "slowms": 100, "sampleRate": 1.0, "ok": 1.0}
                 history = events.database["system.profile"]

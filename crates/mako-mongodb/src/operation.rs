@@ -276,7 +276,7 @@ impl Registry {
                             .as_ref()
                             .map_or(namespace.as_str(), |phase| &phase.namespace),
                     );
-                    row.insert("redacted", false);
+                    row.insert("redacted", active_sensitive(command));
                     row.insert(
                         "command",
                         phase
@@ -370,7 +370,7 @@ impl Connection {
     }
 
     pub fn begin(&self, command: &Document) -> Result<Scope> {
-        let command = Arc::new(command.clone());
+        let command = Arc::new(diagnostic_command(command));
         let mut state = self.registry.state.lock().map_err(|_| poisoned())?;
         if self.stopping() {
             return Err(Error::new(
@@ -605,6 +605,31 @@ pub(crate) fn current_token() -> Option<Arc<AtomicI32>> {
     })
 }
 
+fn active_sensitive(command: &Document) -> bool {
+    matches!(
+        command.keys().next().and_then(bson::FieldName::as_str),
+        Some("createUser" | "updateUser" | "authenticate" | "saslStart" | "saslContinue")
+    ) || command.contains_key("speculativeAuthenticate")
+}
+
+fn diagnostic_command(command: &Document) -> Document {
+    if !active_sensitive(command) {
+        return command.clone();
+    }
+    // Never retain a copy of a password or a SASL message in the registry.
+    let mut redacted = Document::new();
+    if let Some(name) = command.keys().next() {
+        redacted.insert(name, "###");
+    }
+    if let Ok(db) = command.get_str("$db") {
+        redacted.insert("$db", db);
+    }
+    if command.contains_key("speculativeAuthenticate") {
+        redacted.insert("speculativeAuthenticate", "###");
+    }
+    redacted
+}
+
 pub(crate) fn current_command() -> Option<Arc<Document>> {
     CURRENT.with(|slot| {
         slot.borrow()
@@ -766,6 +791,27 @@ pub(crate) fn attach_session(id: &crate::session::Id) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authorization_secrets_are_removed_before_operation_registration() {
+        let registry = Registry::new("test:1".into());
+        let client = registry.connect(1, None).unwrap();
+        for command in [
+            doc! {"createUser":"example","pwd":"sensitive","$db":"test"},
+            doc! {"updateUser":"example","pwd":"sensitive","$db":"test"},
+            doc! {"saslStart":1,"payload":"sensitive","$db":"test"},
+            doc! {"saslContinue":1,"payload":"sensitive","$db":"test"},
+            doc! {"authenticate":1,"payload":"sensitive","$db":"test"},
+            doc! {"hello":1,"speculativeAuthenticate":{"payload":"sensitive"},"$db":"test"},
+        ] {
+            let _scope = client.begin(&command).unwrap();
+            let active = current_command().unwrap();
+            let rows = registry.snapshot(false).unwrap();
+            assert_eq!(rows[0].get_bool("redacted"), Ok(true));
+            assert_eq!(rows[0].get_document("command").unwrap(), active.as_ref());
+            assert!(!format!("{rows:?}").contains("sensitive"));
+        }
+    }
 
     #[test]
     fn operation_ids_and_cancellation_do_not_leak_between_requests() {

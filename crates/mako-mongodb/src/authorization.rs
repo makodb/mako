@@ -9,11 +9,13 @@ use crate::{
 use bson::{doc, Bson, Document};
 use std::collections::{BTreeMap, HashSet};
 
+mod credentials;
 mod graph;
 mod name;
 mod privilege;
 #[cfg(test)]
 mod tests;
+mod users;
 use graph::Graph;
 use name::role_array;
 pub(crate) use name::Name;
@@ -30,11 +32,18 @@ pub(crate) const COMMANDS: &[&str] = &[
     "revokeRolesFromRole",
     "rolesInfo",
     "updateRole",
+    "createUser",
+    "dropAllUsersFromDatabase",
+    "dropUser",
+    "grantRolesToUser",
+    "revokeRolesFromUser",
+    "updateUser",
+    "usersInfo",
 ];
 
 pub(crate) fn descriptor(name: &str) -> Document {
     let mut info = doc! {"help":"no help defined","requiresAuth":true,"secondaryOk":name=="invalidateUserCache","adminOnly":false};
-    if name == "rolesInfo" {
+    if matches!(name, "rolesInfo" | "usersInfo") {
         info.insert("secondaryOverrideOk", true);
     }
     info.insert("apiVersions", Bson::Array(Vec::new()));
@@ -130,6 +139,9 @@ pub(crate) fn execute(
     // These IDL commands ignore unrecognized OP_MSG document sequences.
     let req = Request::parse(command, raw, action, false)?;
     let db = command.get_str("$db").map_err(|_| missing("request.$db"))?;
+    if users::COMMANDS.contains(&action) {
+        return users::execute(&req, db, action, backend);
+    }
     let mut info = Info::default();
     let mut roles = None;
     let mut grants = None;
