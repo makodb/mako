@@ -2,7 +2,7 @@
 
 The [symbol inventory](c-api-symbols.tsv) compares pinned SQLite 3.50.4 with
 production RocksDB and Masstree libraries from the [transaction state
-checkpoint](transaction-state.md). Patch 0162 adds one function with a
+checkpoint](catalog-transaction-state.md). Patch 0162 adds one function with a
 matching C declaration.
 
 | Surface | Functions | Globals |
@@ -48,7 +48,7 @@ absent from a particular reference build remain visible in the header inventory.
 
 The latest report is
 `/build/artifacts/sql-txnstate-inventory-01/inventory.json`.
-The [transaction state manifest](transaction-state-logs.sha256)
+The [transaction state manifest](catalog-transaction-state-logs.sha256)
 identifies the production builds and audit. The [database image manifest](deserialization-logs.sha256)
 retains the earlier builds, audits and native utility tests. The
 [earlier inventory manifest](c-api-inventory-logs.sha256) retains the previous

@@ -323,7 +323,7 @@ and both native engines match SQLite on 222 focused observations. The
 `sqlite3_value_encoding`, `sqlite3_value_numeric_type` and byte counts
 after switching between BLOB and text. The [database name tests](../testing/turso-sql/database-names.md)
 cover `sqlite3_db_name` and `PRAGMA database_list` across detach and slot reuse.
-The [transaction state checks](../testing/turso-sql/transaction-state.md)
+The [transaction state checks](../testing/turso-sql/catalog-transaction-state.md)
 cover `sqlite3_txn_state` on the model and both engines, including TEMP,
 attachments, retained readers, writer reservations and rollback. The
 [C inventory](../testing/turso-sql/c-api-symbols.md) counts 161 of 278
