@@ -2412,6 +2412,57 @@ and strict restart scenarios. The same binary passed 625 authorization,
 login, scripting and TLS checks including X.509 and certificate rotation.
 Its SHA-256 was `245283862db7d033f0453000b9d69e818bc33d3671679b0b711018ea32c96126`.
 
+## Output collation, cache identity and faster reference replay
+
+[mapReduce](https://www.mongodb.com/docs/v8.0/reference/command/mapReduce/) applies the source's effective collation when
+selecting and sorting input and grouping emitted keys. Output tests
+exercise inline, replace, merge and reduce with an existing destination
+or a new collection. [An explicit $merge key](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/) on an existing
+destination requires a unique index covering those fields in the
+aggregation's collation. A hidden index qualifies. A partial index
+cannot establish uniqueness for the collection. Matching and update
+expressions use the destination's default collation. Tests include
+duplicate keys and output to views with and without input records.
+[$out](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/out/) carries the destination's default into the replacement.
+
+A plan's effective locale determines reuse. [Index filters](https://www.mongodb.com/docs/v8.0/reference/command/planCacheSetFilter/)
+and [targeted clears](https://www.mongodb.com/docs/v8.0/reference/command/planCacheClear/) use the collation supplied when recording
+the plan. Direct reads can omit a collection default. An aggregation
+passes its effective collation to the source query. The distinction
+is visible in `createdFromQuery` and affects which filter selects an
+index. Driver checks cover filters, eviction and the shape of the
+cache across direct and aggregate reads.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| collation_map_reduce | 516 | `ef4764784c6eb119c21979842195e6018cca32946a6caee8138092ca122bcb24` |
+| collation_outputs | 906 | `0b4d2e9b9c9de4fbf032e7dd3f1ff62e009ba2badaedb28ec56fdbe2a7cb292e` |
+| collation_plan_cache | 1,173 | `b557f886a2f76aa0f7dc08d111d6da8a3281c464d509183a85c17b3c713f4d33` |
+
+### Replaying independent stores concurrently
+
+`bash scripts/test_mongodb.sh replay --all` inside the development
+container snapshots registered traces before invoking Cargo. This keeps
+a running replay isolated from changes to the fixture files. Each trace
+gets a separate in-memory store. Commands within a trace remain ordered.
+The runner starts with larger traces and assigns work to up to four
+workers. `MAKO_MONGODB_REPLAY_JOBS=1` selects the serial path.
+
+A timed comparison used tree `7226edab691969563e635fa765ad6fb1193100d8`
+and prebuilt test binary SHA-256
+`f3f150295853512cb258cf173809d2ab5acf1089da1410d3e6bf4723bd22280f`.
+Both runs passed the same 88,285 cases from 99 traces. Elapsed wall time
+including fixture preparation and Cargo checks was 424.532 seconds for
+one worker and 97.923 seconds for four. These figures describe a single
+pair of runs on this host. Live driver, restart, storage and security
+checks still run separately.
+
+Remaining work includes concurrent cache changes, more unusual query
+shapes, JavaScript engine differences and output sets larger than one
+native transaction. Distributed output and failover are open.
+
+The checkpoint on staged tree `224108f8feca05cfcce36da0dfc38075c162a7a4` passed formatting, strict Clippy, 748 native tests and 44,576 comparisons against MongoDB 8.0.38 across 50 live suites. The same binary passed four PyMongo and Node.js smoke scenarios with durable restart and 625 security checks covering authorization, authentication settings, scripting, TLS and X.509. Binary SHA-256 was `27eb220cf7870733b4c8164acf6e24f4fde27d770a60912e2fddf9b6968e45aa`.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

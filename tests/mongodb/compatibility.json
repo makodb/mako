@@ -104,7 +104,9 @@
         "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths.",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include concurrent view changes, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -702,7 +704,19 @@
         "crates/mako-mongodb/src/find_modify_scan.rs",
         "crates/mako-mongodb/src/write_scan.rs",
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
-        "tests/mongodb/membership_hints_cases.py"
+        "tests/mongodb/membership_hints_cases.py",
+        "crates/mako-mongodb/tests/fixtures/collation_outputs.hex",
+        "tests/mongodb/collation_outputs_cases.py",
+        "tests/mongodb/aggregation_replay.py",
+        "crates/mako-mongodb/src/map_reduce.rs",
+        "crates/mako-mongodb/src/map_reduce/output.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
+        "tests/mongodb/collation_map_reduce_cases.py",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1502,7 +1516,8 @@
         "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits.",
         "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1684,7 +1699,13 @@
         "crates/mako-mongodb/src/find_modify_scan.rs",
         "crates/mako-mongodb/src/write_scan.rs",
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
-        "tests/mongodb/membership_hints_cases.py"
+        "tests/mongodb/membership_hints_cases.py",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py"
       ]
     },
     "create": {
@@ -2393,7 +2414,8 @@
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and mixed-collation coverage remain pending.",
         "Explicit locale reads use ICU 57.1. Query and cursor coverage includes equality, sorting, grouping, hints and validation. Remaining gaps include concurrent default changes, additional locales, optimizer behavior for non-string bounds, stale plan invalidation, resource limits and mixed write paths.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -2556,7 +2578,13 @@
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
         "tests/mongodb/membership_hints_cases.py",
         "tests/mongodb/hint_diagnostic_cases.py",
-        "tests/mongodb/hint_diagnostic_edge_cases.py"
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py"
       ]
     },
     "drop": {
@@ -3029,7 +3057,8 @@
         "Insert groups reserve local RecordIds for tested duplicate and index failures. Interruption, mixed bulkWrite retries, post-crash gaps and unusual capped or system collections need further coverage.",
         "Collection defaults, inherited indexes, identifier lookups and explicit binary overrides have reference coverage. Remaining gaps include concurrent view changes, additional metadata filters, option precedence, mixed locale planner choices, and concurrent namespace changes.",
         "Binary and locale-sensitive view defaults, dependencies and conflicting overrides have reference coverage. Additional nested plans, changes during cursor continuation, uncommon options, malformed catalog records and distributed behavior need auditing.",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3589,7 +3618,12 @@
         "crates/mako-mongodb/src/find_modify_scan.rs",
         "crates/mako-mongodb/src/write_scan.rs",
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
-        "tests/mongodb/membership_hints_cases.py"
+        "tests/mongodb/membership_hints_cases.py",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py"
       ]
     },
     "findAndModify": {
@@ -3604,7 +3638,8 @@
         "sessions, retryable writes, transactions, authorization and distributed deployments",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "crates/mako-mongodb/src/find_modify.rs",
@@ -3747,7 +3782,13 @@
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
         "tests/mongodb/membership_hints_cases.py",
         "tests/mongodb/hint_diagnostic_cases.py",
-        "tests/mongodb/hint_diagnostic_edge_cases.py"
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py"
       ]
     },
     "flushRouterConfig": {
@@ -4798,10 +4839,20 @@
         "tests/mongodb/javascript_driver.mjs",
         "tests/mongodb/authorization_cases.py",
         "tests/mongodb/scripting_settings_cases.py",
-        "crates/mako-mongodb/src/javascript/runtime.js"
+        "crates/mako-mongodb/src/javascript/runtime.js",
+        "crates/mako-mongodb/src/document_merge.rs",
+        "crates/mako-mongodb/src/document_out.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_outputs.hex",
+        "tests/mongodb/collation_outputs_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "tests/mongodb/aggregation_replay.py",
+        "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
+        "tests/mongodb/collation_map_reduce_cases.py"
       ],
       "gaps": [
-        "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Explain output, uncommon BSON and JavaScript types, system.js, nonbinary collation, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open."
+        "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Explain output, uncommon BSON and JavaScript types, system.js, mixed-locale catalog changes, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open.",
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations."
       ]
     },
     "mergeAllChunksOnShard": {
@@ -4880,11 +4931,12 @@
       "status": "partial",
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/plancacheclear/",
       "gaps": [
-        "nonbinary collation and remaining query/projection operators, canonical rewrites and cache keys",
+        "remaining locale-sensitive query/projection operators, canonical rewrites and cache keys",
         "Captured sorted and unsorted ordinary, sparse and partial-index trial families support cache promotion, reuse, replanning and shape clearing. Other secondary-index, covered, blocking-sort and SBE plan families and the complete cache-command key audit remain pending.",
         "remaining generic-option and comment-bound validation, arbitrary-byte namespaces and namespace lifecycle audits",
         "remaining session and nested query/option duplicate-field audits, replicated transactions, causal concerns, authorization and distributed cache administration",
-        "remaining resource, concurrent DDL, cancellation and failure audits"
+        "remaining resource, concurrent DDL, cancellation and failure audits",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "crates/mako-mongodb/src/plan_cache_clear.rs",
@@ -4952,7 +5004,14 @@
         "tests/mongodb/index_secondary_sorted_trial_provenance.json",
         "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_plans.hex",
         "crates/mako-mongodb/tests/fixtures/index_secondary_sorted_trial_work.hex",
-        "crates/mako-mongodb/src/secondary_trial.rs"
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ]
     },
     "planCacheClearFilters": {
@@ -4968,11 +5027,17 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/plan_cache_filters.hex",
         "tests/mongodb/plan_cache_filters_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ],
       "gaps": [
-        "Partial coverage of query canonicalization, projections, nonbinary collations, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
-        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work."
+        "Partial coverage of query canonicalization, projections, nested locale-sensitive expressions, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
+        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ]
     },
     "planCacheListFilters": {
@@ -4988,11 +5053,17 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/plan_cache_filters.hex",
         "tests/mongodb/plan_cache_filters_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ],
       "gaps": [
-        "Partial coverage of query canonicalization, projections, nonbinary collations, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
-        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work."
+        "Partial coverage of query canonicalization, projections, nested locale-sensitive expressions, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
+        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ]
     },
     "planCacheSetFilter": {
@@ -5008,11 +5079,17 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/plan_cache_filters.hex",
         "tests/mongodb/plan_cache_filters_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ],
       "gaps": [
-        "Partial coverage of query canonicalization, projections, nonbinary collations, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
-        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work."
+        "Partial coverage of query canonicalization, projections, nested locale-sensitive expressions, arbitrary-byte names, nested duplicate fields, error precedence and memory limits.",
+        "Index eligibility and query shape matching use the local classic planner. Complex competing plans, covered and partial indexes, views, nested pipelines, concurrent DDL, authorization, replication and distributed operation require further work.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ]
     },
     "profile": {
@@ -5878,7 +5955,8 @@
         "ordinary local writes support write concern parsing, unacknowledged results and validation bypass when no validator exists; replica-set concerns and the full collection validation audit remain open; namespace, statement-ID and generic-option audits remain open",
         "local write-concern parsing, provenance values and error precedence are covered; sessions, replicated acknowledgment, transactions, timeout/cancellation and full command-option audits remain open",
         "empty upsert selections retry conservatively after same-collection mutations; complete progress and starvation audit",
-        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open."
+        "Hint errors have membership, disjunction, collation and wildcard coverage. Additional eligibility rules, nested element matches and interactions with plan cache filters remain open.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ],
       "evidence": [
         "tests/mongodb/update_cases.py",
@@ -6238,7 +6316,13 @@
         "crates/mako-mongodb/tests/fixtures/membership_hints.hex",
         "tests/mongodb/membership_hints_cases.py",
         "tests/mongodb/hint_diagnostic_cases.py",
-        "tests/mongodb/hint_diagnostic_edge_cases.py"
+        "tests/mongodb/hint_diagnostic_edge_cases.py",
+        "crates/mako-mongodb/src/plan_cache.rs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/plan_cache/stats.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py"
       ]
     },
     "updateRole": {
@@ -11485,12 +11569,22 @@
         "crates/mako-mongodb/tests/fixtures/merge.hex",
         "tests/mongodb/merge_cases.py",
         "tests/mongodb/smoke.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_outputs.hex",
+        "tests/mongodb/collation_outputs_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "tests/mongodb/aggregation_replay.py",
+        "crates/mako-mongodb/src/map_reduce.rs",
+        "crates/mako-mongodb/src/map_reduce/output.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
+        "tests/mongodb/collation_map_reduce_cases.py"
       ],
       "gaps": [
         "An anonymous file holds the complete source before writes begin. Batch sizes, failures during the source read, partial progress, self-merges and large-job resource limits can differ.",
-        "Custom on fields require a supported visible unique index. Collation, multikey and hidden indexes, special BSON types, update expressions and all error payloads still need coverage.",
-        "Authorization, replicated and sharded execution, concurrent writes and catalog changes, interruption and crash recovery remain incomplete."
+        "Explicit on fields require a matching unique index under the aggregation collation. Multikey and mixed-type indexes, special BSON types, update expressions and all error payloads still need coverage.",
+        "Authorization, replicated and sharded execution, concurrent writes and catalog changes, interruption and crash recovery remain incomplete.",
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations."
       ]
     },
     "$out": {
@@ -11503,12 +11597,23 @@
         "crates/mako-mongodb/tests/fixtures/out.hex",
         "tests/mongodb/out_cases.py",
         "tests/mongodb/smoke.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/document_merge.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_outputs.hex",
+        "tests/mongodb/collation_outputs_cases.py",
+        "tests/mongodb/read_collation_driver.mjs",
+        "tests/mongodb/aggregation_replay.py",
+        "crates/mako-mongodb/src/map_reduce.rs",
+        "crates/mako-mongodb/src/map_reduce/output.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
+        "tests/mongodb/collation_map_reduce_cases.py"
       ],
       "gaps": [
         "An anonymous BSON snapshot holds the input. Replacing the target uses one native write transaction, with corresponding disk, memory and write contention limits.",
         "Time series and capped targets, $currentOp sources, authorization and distributed execution remain unsupported.",
-        "Physical order, concurrent catalog changes and writes, index options, malformed requests, failure messages, interruption and crash boundaries require further coverage."
+        "Physical order, concurrent catalog changes and writes, index options, malformed requests, failure messages, interruption and crash boundaries require further coverage.",
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations."
       ]
     },
     "$planCacheStats": {
@@ -11523,11 +11628,18 @@
         "crates/mako-mongodb/src/aggregation_replay_tests.rs",
         "crates/mako-mongodb/tests/fixtures/plan_cache_stats.hex",
         "tests/mongodb/plan_cache_stats_cases.py",
-        "tests/mongodb/connection_diagnostic_driver.mjs"
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/plan_cache_clear.rs",
+        "crates/mako-mongodb/src/plan_cache/filters.rs",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/tests/fixtures/collation_plan_cache.hex",
+        "tests/mongodb/collation_plan_cache_cases.py",
+        "tests/mongodb/read_collation_driver.mjs"
       ],
       "gaps": [
         "The local planner generates its own opaque shape, plan and solution identifiers, size estimates and candidate sets. Full bounds, filters, stage details, execution times, projection canonicalization and slot-based execution are incomplete.",
-        "Partial coverage for complex queries, lookup and foreign sources, missing debug details, nested pipelines, error precedence, concurrent DDL, explain, authorization, sharded deployments and resource limits."
+        "Partial coverage for complex queries, lookup and foreign sources, missing debug details, nested pipelines, error precedence, concurrent DDL, explain, authorization, sharded deployments and resource limits.",
+        "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state."
       ]
     },
     "$project": {

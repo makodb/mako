@@ -174,7 +174,12 @@ impl<'a> Output<'a> {
                 steps.extend(finalize.cloned());
                 Bson::Array(steps)
             };
-            stages.push(doc!{"$merge":{"into":into,"on":"_id","whenMatched":matched,"whenNotMatched":"insert"}}.into());
+            // Implicit _id matching uses the target's default even when the
+            // map stage groups its input with a different collation.
+            stages.push(
+                doc! {"$merge":{"into":into,"whenMatched":matched,"whenNotMatched":"insert"}}
+                    .into(),
+            );
         }
         Ok(())
     }

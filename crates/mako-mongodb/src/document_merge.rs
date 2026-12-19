@@ -37,6 +37,7 @@ pub(super) struct Merge {
     matched: Matched,
     unmatched: Unmatched,
     on: BTreeSet<String>,
+    explicit_on: bool,
     bindings: Vec<(FieldName, Expression)>,
     context: Context,
 }
@@ -300,6 +301,7 @@ impl Merge {
                 matched,
                 unmatched,
                 on,
+                explicit_on: spec.contains_key("on"),
                 bindings,
                 context: context.clone(),
             },
@@ -308,43 +310,20 @@ impl Merge {
         ))
     }
 
-    pub(super) fn by_id(&self) -> bool {
+    fn by_id(&self) -> bool {
         self.on.len() == 1 && self.on.contains("_id")
     }
 
-    // Verify the exact set of join fields before reading any input, even
-    // for an initially empty batch. Recheck inside each write transaction.
-    pub(super) fn index(
+    pub(super) fn validate(
         &self,
         tx: &mut DocumentTransaction<'_>,
         db: &str,
         coll: &str,
-    ) -> Result<Hint> {
-        if self.by_id() {
-            return Ok(Hint::None);
+    ) -> Result<()> {
+        if self.explicit_on {
+            tx.merge_index(db, coll, &self.on)?;
         }
-        for index in tx.ordered_read_indexes(db, coll)? {
-            if index.spec.get_bool("unique") != Ok(true) {
-                continue;
-            }
-            let Ok(pattern) = index.spec.get_document("key") else {
-                continue;
-            };
-            if pattern.len() == self.on.len()
-                && pattern
-                    .keys()
-                    .all(|k| k.as_str().is_some_and(|name| self.on.contains(name)))
-            {
-                return Ok(Hint::Index(
-                    index.spec.get("name").expect("catalog index name").clone(),
-                ));
-            }
-        }
-        Err(Error::new(
-            51183,
-            "Location51183",
-            "Cannot find index to verify that join fields will be unique",
-        ))
+        Ok(())
     }
 
     fn filter(&self, row: &mut Document) -> Result<Document> {
@@ -381,19 +360,19 @@ impl Merge {
         coll: &str,
         row: &Document,
         filter: &Document,
+        hint: &Hint,
     ) -> Result<Option<Document>> {
         if self.by_id() {
             return tx.get(db, coll, row.get("_id").expect("merge key was prepared"));
         }
-        let hint = self.index(tx, db, coll)?;
         let generation = tx.collection_generation(db, coll)?;
         let mut cursor = Pipeline::parse(
             &[Bson::Document(doc! {"$match":filter.clone()})],
             &self.context,
             true,
-            &hint,
+            hint,
         )?;
-        cursor.resolve_hint(tx, db, coll, &hint, generation.is_some())?;
+        cursor.resolve_hint(tx, db, coll, hint, generation.is_some())?;
         let (mut matches, _) = cursor.page(tx, db, coll, generation, 1)?;
         Ok(matches.pop())
     }
@@ -437,8 +416,15 @@ impl Merge {
         row: Document,
         filter: &Document,
     ) -> Result<()> {
+        // Recheck secondary uniqueness against the write snapshot before
+        // switching to the destination's matching and update semantics.
+        let hint = if self.by_id() {
+            Hint::None
+        } else {
+            tx.merge_index(db, coll, &self.on)?
+        };
+        let _destination = tx.namespace_ordering(db, coll)?.resolve(None)?.enter();
         if matches!(self.matched, Matched::Fail) {
-            self.index(tx, db, coll)?;
             return tx.insert_output(db, coll, &row).map_err(|error| {
                 if error.code == 11000 {
                     error.with_context(
@@ -454,7 +440,7 @@ impl Merge {
         } else {
             None
         };
-        let Some(old) = self.select(tx, db, coll, &row, filter)? else {
+        let Some(old) = self.select(tx, db, coll, &row, filter, &hint)? else {
             return match self.unmatched {
                 Unmatched::Insert => tx.insert_output(db, coll, &row),
                 Unmatched::Discard => Ok(()),
@@ -538,6 +524,11 @@ impl Merge {
                     if !matches!(error.code, 66 | 11000 | 121 | 13113) {
                         return Err(error);
                     }
+                    let error = if error.code == 11000 && !matches!(self.matched, Matched::Fail) {
+                        error.with_context("$merge failed due to a DuplicateKey error")
+                    } else {
+                        error
+                    };
                     failure.get_or_insert(error);
                 }
             }

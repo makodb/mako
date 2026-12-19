@@ -135,9 +135,6 @@ impl<'a> Options<'a> {
     }
 
     fn check(&self) -> Result<()> {
-        if let Some(v) = self.collation.filter(|v| !v.is_empty()) {
-            crate::collation::binary(v)?;
-        }
         if self.sort.is_some_and(Document::is_empty) {
             return Err(Error::new(
                 15976,
@@ -279,9 +276,8 @@ fn run(
     let stages = opts.stages()?;
     let context = ctx.engine.store.expression_context().with_database(db);
     let (output, values) = out::Target::split(&stages, db, opts.bypass, &context)?;
-    if let Some(target) = &output {
-        target.validate(&ctx.engine.store, &mut ctx.worker)?;
-    }
+    // MapReduce uses an implicit _id key. Unlike a user-supplied aggregation
+    // pipeline it checks a destination view only when publishing results.
     let mut pipeline = crate::aggregate::Pipeline::parse(values, &context, true, &Hint::None)?;
     if output.is_none() {
         return ctx.engine.store.read_transaction(&mut ctx.worker, |tx| {
@@ -334,6 +330,15 @@ pub(crate) fn execute(
         req.check_options(false, !matches!(options.out, Output::Inline))?,
     );
     crate::session_cache::check_interrupt()?;
+    let mut context = context;
+    let default = match context.as_deref_mut() {
+        Some(ctx) => ctx
+            .engine
+            .store
+            .namespace_ordering(&mut ctx.worker, db, Some(src))?,
+        None => Default::default(),
+    };
+    let _ordering = default.resolve(options.collation)?.for_pipeline().enter();
     options.check()?;
     let ctx = context.ok_or_else(|| Error::unsupported("mapReduce requires a document engine"))?;
     run(ctx, &req.metadata.command, db, src, &options).map_err(internal)

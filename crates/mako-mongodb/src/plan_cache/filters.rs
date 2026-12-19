@@ -32,7 +32,7 @@ pub(crate) struct Collection {
 
 impl Collection {
     pub(super) fn contains(&self, key: &Key) -> bool {
-        let mut shape = key.clone();
+        let mut shape = key.clone().for_filter();
         shape.api_strict = false;
         shape.secondary.clear();
         self.entries.contains_key(&shape)
@@ -119,12 +119,15 @@ impl Filter {
         if sort.contains_key("$natural") {
             sort.clear();
         }
-        let row = doc! {
+        let mut row = doc! {
             "query":object(command,"query")?,
             "sort":sort,
             "projection":object(command,"projection")?,
-            "indexes":patterns
         };
+        if let Some(value) = &key.collation {
+            row.insert("collation", crate::codec::decode(value)?);
+        }
+        row.insert("indexes", patterns);
         let bytes = crate::codec::encode(&row)?.len() + 12;
         Ok((
             key,
@@ -149,6 +152,7 @@ impl Filter {
             return Ok(true);
         }
         let mut error = None;
+        let _binary = crate::collation::Collation::default().enter();
         let found = patterns.binary_search_by(|value| {
             crate::compare::compare(value, key).unwrap_or_else(|e| {
                 error = Some(e);
@@ -225,7 +229,7 @@ impl DocumentTransaction<'_> {
             Some(sort) => Key::sorted(query, fields(), sort, false)?,
             None => Key::new(query, fields(), None, false)?,
         };
-        let Some(filter) = filters.entries.get(&key) else {
+        let Some(filter) = filters.entries.get(&key.for_filter()) else {
             return Ok(Policy::default());
         };
         // An unhinted point lookup can bypass the multi-plan optimizer.

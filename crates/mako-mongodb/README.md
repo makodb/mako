@@ -125,12 +125,15 @@ limited to 100 MiB and cannot spill to disk.
 
 A terminal `$out` replaces an ordinary collection in the same or another
 database. The source is read into an anonymous BSON file. The destination's
-indexes and validation options apply to the replacement. Publication uses
-one native write transaction, which limits the practical size of a job and
+indexes, default collation and validation options apply to the replacement.
+Publication uses one native write transaction, which limits the size of a job and
 can delay other writes. Use an explicit sort when reading back the results.
 
 A terminal `$merge` matches by `_id` or by fields covered by a unique index.
-It can merge, replace, keep or reject an existing document, or run an
+An explicit `on` requires a unique index with the aggregation's collation
+on an existing destination. A hidden index can establish uniqueness.
+The destination's default collation governs matching and update pipelines.
+The stage can merge, replace, keep or reject an existing document, or run an
 update pipeline with `$$new` bound to the incoming document. The source
 uses the same temporary file as `$out`. Each destination write commits
 independently, so a failed command can leave some rows updated.
@@ -172,6 +175,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay /mako-target/mo
 
 # Replay checked-in traces by suite name using the in-memory backend.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay tailable map_reduce js_accumulator
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh replay --all
 
 # Compare selected driver suites against the pinned MongoDB and Mako servers.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh compare union_with lookup_pipelines
@@ -249,6 +253,11 @@ to record duplicate fields and other requests that a driver would rewrite.
 
 `replay FILE...` reads these traces at runtime. A bare suite name such as
 `window` resolves to `crates/mako-mongodb/tests/fixtures/window.hex`.
+The runner snapshots the selected files before building. `replay --all`
+selects the registered command and cursor traces. Up to four workers
+run independent traces in fresh stores. Each worker preserves the order
+of commands within its trace. Use `env MAKO_MONGODB_REPLAY_JOBS=1`
+before `bash` inside the container for serial replay.
 The library tests also read large fixtures on demand. Edits to these
 files can reuse the compiled test binary.
 Use `focused window_reference` to check the committed window cases on both
@@ -399,10 +408,12 @@ accept string or Code functions, query, sort, limit, scope, and optional
 finalization. Inline mode returns a single `results` array. Collection
 output uses the aggregation engine for replacement, merging, or reducing
 against existing values. Explicit `out.db` selects a destination database
-and changes the response to include both names. Authorization checks read
-access on the source and write actions on the destination. Explain, sharded
-output, nonbinary collation, large-group reduction boundaries and exact
-JavaScript engine behavior remain open.
+and changes the response to include both names. Source filtering, sorting
+and key grouping use the explicit locale or the source default. Output
+updates use the destination's comparison rules. Authorization checks
+read access on the source and write actions on the destination. Explain,
+sharded output, large-group reduction boundaries and exact JavaScript
+engine behavior remain open.
 
 The interpreter runs in the server process with a 100 MiB heap limit, a
 512 KiB script stack limit and a 60 second per-call deadline. It checks
@@ -1605,15 +1616,21 @@ the process removes its filters. The size of a collection's filter list is
 bounded by one BSON response. Coverage still depends on Mako's shape
 canonicalization and supported index plans.
 
-`planCacheClear` removes all entries in a collection or entries matching the
-implemented query, projection-dependency and sort shape. Shape removal covers
-both strict API modes and inactive entries. Explicit binary collation matches
-the default, and `$natural` in either direction matches an unsorted shape.
-Other collections and open cursors retain their state. Missing collections
-succeed before shape parsing; malformed requests and help requests preserve
-cached choices. The command is outside Stable API version 1. Nonbinary
-collations, positive deadlines, remaining shape operators and generic options
-remain incomplete.
+Cached plans use the effective locale. A targeted `planCacheClear` or
+index filter uses the collation supplied by the command that recorded
+the plan. For direct reads, an omitted collation and an explicit simple
+collation match the same filter. Aggregation supplies the effective
+locale to its source query. Filter listings and `createdFromQuery`
+include normalized locale options.
+
+`planCacheClear` removes all entries in a collection or entries matching
+the query, projection dependencies, sort and command collation. Removal
+covers both strict API modes and inactive entries. A `$natural` sort in
+either direction matches an unsorted shape. Other collections and open
+cursors retain their state. Missing collections succeed before shape
+parsing. Malformed requests and help requests preserve cached choices.
+The command is outside Stable API version 1. Uncommon shape operators,
+generic options, concurrent replanning and deadline edges remain open.
 The collection-size work allowance currently counts index nodes after the fixed
 10,000-step budget; this avoids decoding documents but remains a linear traversal.
 Remaining per-operator index tightness, general Boolean/common predicate rewrites,

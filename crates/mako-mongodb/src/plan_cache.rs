@@ -11,6 +11,7 @@ pub(crate) mod stats;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Key {
     predicate: Vec<u8>,
+    collation: Option<Arc<[u8]>>,
     fields: Vec<bson::FieldName>,
     reverse: Option<bool>,
     pub api_strict: bool,
@@ -35,6 +36,7 @@ impl Key {
     ) -> Result<Self> {
         Ok(Self {
             predicate: query.cache_shape()?,
+            collation: crate::collation::cache_key(),
             fields,
             reverse,
             api_strict,
@@ -68,6 +70,13 @@ impl Key {
         });
         self
     }
+
+    fn for_filter(mut self) -> Self {
+        if crate::collation::inherited() {
+            self.collation = None;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -96,6 +105,7 @@ struct Entry {
     plan: Plan,
     active: bool,
     filtered: bool,
+    inherited: bool,
     touched: u64,
     info: Arc<stats::Info>,
 }
@@ -157,6 +167,8 @@ impl Cache {
             if plan.works <= entry.plan.works {
                 entry.plan = plan;
                 entry.active = true;
+                entry.filtered = filtered;
+                entry.inherited = crate::collation::inherited();
                 entry.info = info;
             } else if !entry.active {
                 entry.plan = Plan {
@@ -185,6 +197,7 @@ impl Cache {
                 plan,
                 active: false,
                 filtered,
+                inherited: crate::collation::inherited(),
                 touched,
                 info,
             },
@@ -210,8 +223,16 @@ impl Cache {
         if let Some(entries) = self.collections.get_mut(namespace) {
             // A command shape matches both Stable API modes, and removes
             // inactive entries as well as active choices.
-            entries.retain(|other, _| {
+            // Lookup shares plans by effective locale. A targeted clear
+            // uses the collation supplied when the plan was recorded.
+            entries.retain(|other, entry| {
+                let supplied = if entry.inherited {
+                    None
+                } else {
+                    other.collation.as_ref()
+                };
                 other.predicate != key.predicate
+                    || supplied != key.collation.as_ref()
                     || other.fields != key.fields
                     || other.reverse != key.reverse
                     || other.sort != key.sort

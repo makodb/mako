@@ -95,6 +95,9 @@ const COLLATION_VIEWS: &str = "collation_views.hex";
 const COLLATION_VIEW_READS: &str = "collation_view_reads.hex";
 const COLLATION_JOINS: &str = "collation_joins.hex";
 const MEMBERSHIP_HINTS: &str = "membership_hints.hex";
+const COLLATION_MAP_REDUCE: &str = "collation_map_reduce.hex";
+const COLLATION_OUTPUTS: &str = "collation_outputs.hex";
+const COLLATION_PLAN_CACHE: &str = "collation_plan_cache.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -299,11 +302,13 @@ fn observe(context: &mut Context, row: &Document) -> Document {
     if row.get_bool("normalizeCollectionUUID") == Ok(true) {
         assert!(command.contains_key("listCollections"));
         for row in &mut rows {
-            let info = row
-                .as_document_mut()
-                .unwrap()
-                .get_document_mut("info")
-                .unwrap();
+            let entry = row.as_document_mut().unwrap();
+            let view = entry.get_str("type") == Ok("view");
+            let info = entry.get_document_mut("info").unwrap();
+            if view {
+                assert!(!info.contains_key("uuid"));
+                continue;
+            }
             let _: bson::Uuid = bson::from_bson(info.get("uuid").unwrap().clone()).unwrap();
             info.insert("uuid", bson::Uuid::from_bytes([0; 16]));
         }
@@ -559,14 +564,37 @@ fn session_listing_reference_on_mako() {
 #[test]
 #[ignore = "requires fixture paths supplied by scripts/test_mongodb.sh replay"]
 fn captured_files_in_memory() {
+    use std::sync::Mutex;
+    use std::thread;
     let paths = std::env::var_os("MAKO_MONGODB_REPLAY_FILES").expect("missing capture paths");
-    on_worker(move || {
-        for path in std::env::split_paths(&paths) {
-            let fixture = std::fs::read_to_string(&path).unwrap();
-            let count = fixture.lines().count();
-            assert!(count > 0, "empty capture");
-            println!("Replaying {count} cases from {}", path.display());
-            replay_rows(Store::in_memory().unwrap(), &fixture, count);
+    let mut traces: Vec<_> = std::env::split_paths(&paths).collect();
+    // Start large traces first. Each trace owns a fresh store and its
+    // commands still run in capture order on the same worker.
+    traces.sort_by_cached_key(|p| p.metadata().expect("missing trace").len());
+    let workers = std::env::var("MAKO_MONGODB_REPLAY_JOBS")
+        .map(|s| s.parse::<usize>().expect("invalid replay job count"))
+        .unwrap_or(4)
+        .min(thread::available_parallelism().map_or(1, usize::from))
+        .min(traces.len());
+    assert!(workers > 0, "expected at least one replay worker");
+    println!("Replaying {} traces on {workers} workers", traces.len());
+    let pending = Mutex::new(traces);
+    thread::scope(|scope| {
+        for i in 0..workers {
+            thread::Builder::new()
+                .name(format!("replay-{i}"))
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, || loop {
+                    let Some(path) = pending.lock().unwrap().pop() else {
+                        break;
+                    };
+                    let fixture = std::fs::read_to_string(&path).unwrap();
+                    let count = fixture.lines().count();
+                    assert!(count > 0, "empty capture: {}", path.display());
+                    println!("Replaying {count} cases from {}", path.display());
+                    replay_rows(Store::in_memory().unwrap(), &fixture, count);
+                })
+                .unwrap();
         }
     });
 }
@@ -663,6 +691,57 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn collation_plan_cache_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_PLAN_CACHE, 1173));
+}
+
+#[test]
+fn collation_plan_cache_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_PLAN_CACHE,
+            1173,
+        );
+    });
+}
+
+#[test]
+fn collation_outputs_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_OUTPUTS, 906));
+}
+
+#[test]
+fn collation_outputs_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_OUTPUTS,
+            906,
+        );
+    });
+}
+
+#[test]
+fn collation_map_reduce_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), COLLATION_MAP_REDUCE, 516));
+}
+
+#[test]
+fn collation_map_reduce_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            COLLATION_MAP_REDUCE,
+            516,
+        );
     });
 }
 

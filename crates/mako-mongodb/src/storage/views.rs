@@ -106,6 +106,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
     ) -> Result<crate::collation::Collation> {
         Ok(crate::collation::current()
+            .for_pipeline()
             .with_identifier(self.namespace_ordering(database, collection)?))
     }
 

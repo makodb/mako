@@ -14,6 +14,9 @@ pub(crate) struct Collation {
     // The primary index always uses the collection's default, even when
     // a statement explicitly selects a different locale.
     identifier: Option<Arc<Locale>>,
+    // A find command can inherit a comparison order while retaining an
+    // empty collation field for index-filter matching and targeted clears.
+    inherited: bool,
 }
 
 #[derive(Debug)]
@@ -21,10 +24,11 @@ struct Locale {
     collator: Collator,
     requested: Options,
     spec: Document,
+    cache_key: Arc<[u8]>,
 }
 
 thread_local! {
-    static ACTIVE: RefCell<Collation> = const { RefCell::new(Collation { locale: None, identifier: None }) };
+    static ACTIVE: RefCell<Collation> = const { RefCell::new(Collation { locale: None, identifier: None, inherited: false }) };
     // Catalog lookups and FETCH can reopen the same index for each row.
     // Share only successfully initialized, immutable handles. An evicted
     // handle remains valid for cursors that still own it.
@@ -47,6 +51,19 @@ pub(crate) fn current() -> Collation {
 
 pub(crate) fn simple() -> bool {
     ACTIVE.with_borrow(|current| current.locale.is_none())
+}
+
+pub(crate) fn cache_key() -> Option<Arc<[u8]>> {
+    ACTIVE.with_borrow(|current| {
+        current
+            .locale
+            .as_ref()
+            .map(|locale| locale.cache_key.clone())
+    })
+}
+
+pub(crate) fn inherited() -> bool {
+    ACTIVE.with_borrow(|current| current.inherited)
 }
 
 pub(crate) fn matches_identifier() -> bool {
@@ -75,6 +92,7 @@ pub(crate) fn identifier_key(id: &Bson) -> Result<Document> {
             let _scope = Collation {
                 locale: Some(locale),
                 identifier: None,
+                inherited: false,
             }
             .enter();
             comparison_value(id)?
@@ -152,6 +170,13 @@ impl Collation {
         self
     }
 
+    /// Aggregation supplies the effective collation when it builds the
+    /// underlying find, even if the user omitted the field.
+    pub(crate) fn for_pipeline(mut self) -> Self {
+        self.inherited = false;
+        self
+    }
+
     pub(crate) fn enter(&self) -> Scope {
         Scope(ACTIVE.replace(self.clone()), PhantomData)
     }
@@ -161,11 +186,13 @@ impl Collation {
     }
 
     pub(crate) fn resolve(&self, requested: Option<&Document>) -> Result<Self> {
-        let locale = match requested.filter(|spec| !spec.is_empty()) {
+        let requested = requested.filter(|spec| !spec.is_empty());
+        let locale = match requested {
             Some(spec) => Self::parse(spec)?.locale,
             None => self.locale.clone(),
         };
         Ok(Self {
+            inherited: requested.is_none() && locale.is_some(),
             locale,
             identifier: self.locale.clone(),
         })
@@ -199,6 +226,7 @@ impl Collation {
                 return Ok(Self {
                     locale: Some(found),
                     identifier: None,
+                    inherited: false,
                 });
             }
         }
@@ -284,6 +312,7 @@ impl Collation {
         let entry = Arc::new(Locale {
             collator,
             requested: options,
+            cache_key: crate::codec::encode(&spec)?.into(),
             spec,
         });
         RECENT.with_borrow_mut(|entries| {
@@ -295,6 +324,7 @@ impl Collation {
         Ok(Self {
             locale: Some(entry),
             identifier: None,
+            inherited: false,
         })
     }
 }
@@ -344,15 +374,6 @@ pub(crate) fn creation_options(document: &Document, path: &str) -> Result<Docume
         normalized.insert("version", version);
     }
     Ok(normalized)
-}
-
-pub(crate) fn binary(document: &Document) -> Result<()> {
-    if Collation::parse(document)?.spec().is_some() {
-        return Err(Error::unsupported(
-            "nonbinary collation is unsupported for this operation",
-        ));
-    }
-    Ok(())
 }
 
 /// Find requires an object even for an explicit null. The aggregation IDL

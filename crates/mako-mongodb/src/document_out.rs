@@ -24,14 +24,20 @@ impl Target {
         store: &crate::storage::Store,
         worker: &mut crate::storage::Worker,
     ) -> Result<()> {
-        if let Some(merge) = self.merge.as_deref().filter(|merge| !merge.by_id()) {
-            store.read_transaction(worker, |tx| {
-                merge
-                    .index(tx, &self.database, &self.collection)
-                    .map(|_| ())
-            })?;
-        }
-        Ok(())
+        store.read_transaction(worker, |tx| {
+            if let Some(merge) = &self.merge {
+                merge.validate(tx, &self.database, &self.collection)?;
+            }
+            // A dollar sign in a database name fails at publication.
+            // Opening its view catalog here would report a different error.
+            if self.database.contains('$') {
+                return Ok(());
+            }
+            if let Some(view) = tx.view_definition(&self.database, &self.collection)? {
+                view.check_ordering(Some(&self.database))?;
+            }
+            Ok(())
+        })
     }
 
     pub(super) fn split<'a>(

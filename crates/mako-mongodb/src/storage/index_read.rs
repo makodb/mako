@@ -10,6 +10,68 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    /// An explicit $merge key requires a unique index under the aggregation's
+    /// collation. A hidden index still proves uniqueness. Only return a scan
+    /// hint if that same index is visible and matches the destination default.
+    pub(crate) fn merge_index(
+        &mut self,
+        database: &str,
+        collection: &str,
+        fields: &BTreeSet<String>,
+    ) -> Result<crate::hint::Hint> {
+        use crate::hint::Hint;
+        let missing = || {
+            Error::new(
+                51183,
+                "Location51183",
+                "Cannot find index to verify that join fields will be unique",
+            )
+        };
+        let by_id = fields.len() == 1 && fields.contains("_id");
+        // A view has no physical uniqueness constraint. For _id, defer
+        // rejection until a write actually reaches the view.
+        let target = match self.lookup_collection(database, collection) {
+            Err(error) if error.code == 166 => None,
+            result => result?,
+        };
+        let Some(metadata) = target else {
+            return if by_id {
+                Ok(Hint::None)
+            } else {
+                Err(missing())
+            };
+        };
+        if by_id && crate::collation::matches_index(&metadata.identifier_spec()) {
+            return Ok(Hint::None);
+        }
+        for entry in &metadata.indexes {
+            let spec = &entry.spec;
+            if entry.build.is_some()
+                || spec.get_bool("unique") != Ok(true)
+                || spec.contains_key("partialFilterExpression")
+                || !crate::collation::matches_index(spec)
+            {
+                continue;
+            }
+            let pattern = spec.get_document("key").expect("normalized index");
+            if pattern.len() == fields.len()
+                && pattern
+                    .keys()
+                    .all(|k| k.as_str().is_some_and(|name| fields.contains(name)))
+            {
+                if spec.get_bool("hidden").unwrap_or(false)
+                    || spec.get_document("collation").ok() != metadata.collation()
+                {
+                    return Ok(Hint::None);
+                }
+                return Ok(Hint::Index(
+                    spec.get("name").expect("catalog index name").clone(),
+                ));
+            }
+        }
+        Err(missing())
+    }
+
     /// Planner diagnostics consider indexes rejected before scan selection,
     /// including hidden indexes. Only look them up on the error path.
     pub(crate) fn mismatched_indexes(

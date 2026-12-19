@@ -140,15 +140,14 @@ impl Selection {
         let sort_spec = object(command, "sort")?;
         let projection_spec = object(command, "projection")?;
         let collation = object(command, "collation")?;
-        if command.contains_key("collation") {
-            if collation.is_empty() {
-                return Err(Error::bad_value(
-                    "optional field collation cannot be an empty object",
-                ));
-            }
-            crate::collation::binary(&collation)
-                .map_err(|e| e.with_context("unable to parse collation"))?;
+        if command.contains_key("collation") && collation.is_empty() {
+            return Err(Error::bad_value(
+                "optional field collation cannot be an empty object",
+            ));
         }
+        let _ordering = crate::collation::Collation::for_read(Some(&collation))
+            .map_err(|e| e.with_context("unable to parse collation"))?
+            .enter();
         let mut query = Query::parse_unoptimized(&filter, context)?;
         let mut projection = Projection::parse_unoptimized(&projection_spec, context)?;
         if projection.needs_position() && query.uses_expression() {

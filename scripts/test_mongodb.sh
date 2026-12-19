@@ -7,8 +7,9 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
 
   focused FILTER  Run matching MongoDB library tests in process, including
                   captured reference fixtures. No server or driver provisioning.
-  replay FILE     Run traces in memory without either server. A suite name
-                  selects the checked-in .hex trace, e.g. replay tailable.
+  replay FILE...  Snapshot and replay traces in memory without either server.
+                  Use a name, e.g. replay tailable, or replay --all for every
+                  registered trace. MAKO_MONGODB_REPLAY_JOBS sets parallelism.
   record NAME     Record stable reference traces without building or running Mako.
                   Requires the pinned reference server and drivers.
   capture NAME    Capture command or cursor cases twice on the pinned reference
@@ -70,8 +71,25 @@ if [ "$mode" = capture ] || [ "$mode" = record ]; then
 fi
 
 if [ "$mode" = focused ] || [ "$mode" = replay ]; then
+  scratch=$(mktemp -d)
+  trap 'rm -rf -- "$scratch"' EXIT
   if [ "$mode" = replay ]; then
     shift
+    if [ "$#" -eq 1 ] && [ "$1" = --all ]; then
+      # Only these fixtures use the command/cursor replay format. Other
+      # .hex files in the same directory belong to dedicated test readers.
+      mapfile -t registered < <(sed -nE 's/^const [A-Z0-9_]+: \&str = "([a-z0-9_]+\.hex)";$/crates\/mako-mongodb\/tests\/fixtures\/\1/p' \
+        crates/mako-mongodb/src/aggregation_replay_tests.rs)
+      if [ "${#registered[@]}" -eq 0 ]; then
+        echo 'No registered replay fixtures found' >&2
+        exit 2
+      fi
+      set -- "${registered[@]}"
+    fi
+    if ! [[ "${MAKO_MONGODB_REPLAY_JOBS:-4}" =~ ^[1-9][0-9]*$ ]]; then
+      echo 'MAKO_MONGODB_REPLAY_JOBS must be a positive integer' >&2
+      exit 2
+    fi
     fixtures=()
     for file in "$@"; do
       if [[ ! -e "$file" && "$file" =~ ^[a-zA-Z0-9_]+$ ]]; then
@@ -81,7 +99,12 @@ if [ "$mode" = focused ] || [ "$mode" = replay ]; then
         echo "Invalid replay fixture: $file" >&2
         exit 2
       fi
-      fixtures+=("$(realpath -- "$file")")
+      # An incremental build may overlap another capture or a fixture update.
+      # Freeze the inputs before waiting for Cargo or dispatching any tests.
+      folder="$scratch/${#fixtures[@]}"
+      mkdir "$folder"
+      cp --reflink=auto -- "$file" "$folder/"
+      fixtures+=("$(realpath -- "$folder/${file##*/}")")
     done
     MAKO_MONGODB_REPLAY_FILES=$(IFS=:; printf '%s' "${fixtures[*]}")
     export MAKO_MONGODB_REPLAY_FILES
@@ -90,8 +113,7 @@ if [ "$mode" = focused ] || [ "$mode" = replay ]; then
     filters=("$2")
   fi
   # A misspelled filter must not produce a successful zero-test run.
-  output=$(mktemp)
-  trap 'rm -f "$output"' EXIT
+  output="$scratch/results"
   if [ -n "${MAKO_MONGODB_FAST_TARGET_DIR:-}" ]; then
     # Keep tools, traces, the server and the full suite in the primary
     # target. The capture helper also invokes this branch for replay.

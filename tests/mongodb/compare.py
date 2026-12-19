@@ -36,6 +36,8 @@ from catalog_stage_cases import catalog_stage_cases
 from index_stats_cases import index_stats_cases
 from index_hashed_definition_cases import index_hashed_definition
 from plan_cache_stats_cases import plan_cache_stats_cases
+from plan_cache_session_cases import plan_cache_session_metadata
+from index_partial_plan_cache_cases import index_partial_plan_cache
 from plan_cache_filters_cases import plan_cache_filters_cases
 from query_sources_cases import query_sources_cases
 from query_controls_cases import query_controls_cases
@@ -103,6 +105,9 @@ from collation_views_cases import collation_views_cases
 from collation_view_reads_cases import collation_view_reads_cases
 from collation_joins_cases import collation_joins_cases
 from membership_hints_cases import membership_hints_cases
+from collation_map_reduce_cases import collation_map_reduce_cases
+from collation_outputs_cases import collation_outputs_cases
+from collation_plan_cache_cases import collation_plan_cache_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -212,6 +217,8 @@ SUITES = {suite.__name__: suite for suite in (
     index_stats_cases,
     index_hashed_definition,
     plan_cache_stats_cases,
+    plan_cache_session_metadata,
+    index_partial_plan_cache,
     plan_cache_filters_cases,
     query_sources_cases,
     query_controls_cases,
@@ -279,6 +286,9 @@ SUITES = {suite.__name__: suite for suite in (
     collation_view_reads_cases,
     collation_joins_cases,
     membership_hints_cases,
+    collation_map_reduce_cases,
+    collation_outputs_cases,
+    collation_plan_cache_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

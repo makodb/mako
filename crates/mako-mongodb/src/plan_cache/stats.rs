@@ -66,10 +66,17 @@ impl Info {
             + std::mem::size_of::<Self>()
             + std::mem::size_of::<Key>()
             + key.predicate.len()
+            + key.collation.as_deref().map_or(0, <[u8]>::len)
             + key.fields.iter().map(|f| f.as_bytes().len()).sum::<usize>()
             + details.as_ref().map_or(0, |d| d.0.len());
         Arc::new(Self {
-            shape: hash((&key.predicate, &key.fields, key.reverse, &key.sort)) as u32,
+            shape: hash((
+                &key.predicate,
+                &key.fields,
+                key.reverse,
+                &key.sort,
+                &key.collation,
+            )) as u32,
             key: hash(key) as u32,
             created: bson::DateTime::now(),
             estimate: bytes as i64,
@@ -200,7 +207,11 @@ fn origin() -> Option<Document> {
     } else {
         return None;
     };
-    Some(doc! {"query":query,"sort":sort,"projection":projection})
+    let mut origin = doc! {"query":query,"sort":sort,"projection":projection};
+    if let Some(spec) = crate::collation::current().spec() {
+        origin.insert("collation", spec);
+    }
+    Some(origin)
 }
 
 fn access_plan(

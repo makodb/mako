@@ -2244,6 +2244,7 @@ impl Context {
             .store
             .namespace_ordering(&mut self.worker, database, collection)?
             .resolve(collation)?
+            .for_pipeline()
             .enter();
         let mut operation_options = None;
         if operation_source {

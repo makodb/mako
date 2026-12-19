@@ -63,6 +63,38 @@ for (const address of JSON.parse(process.argv[2])) {
             assert.equal(await names.findOne({name: 'a2'}, {hint: 'binary'}), null);
             const ordered = await names.find({}).hint('english').collation(english).sort({name: 1}).toArray();
             assert.deepEqual(ordered.map(row => row._id), [1, 2]);
+            const sink = await db.createCollection('sink', {collation: english});
+            await sink.createIndex({name: 1}, {unique: true});
+            await sink.insertOne({_id: 10, name: 'a2'});
+            const publish = [
+                {$match: {_id: 1}}, {$unset: '_id'},
+                {$merge: {into: 'sink', on: 'name', whenMatched: [{$set: {
+                    same: {$eq: ['$name', '$$new.name']},
+                }}]}},
+            ];
+            await assert.rejects(names.aggregate(publish).toArray(), {code: 51183});
+            await names.aggregate(publish, {collation: english}).toArray();
+            assert.deepEqual(await sink.findOne({name: 'A02'}), {_id: 10, name: 'a2', same: true});
+            await names.aggregate([{$out: 'sink'}]).toArray();
+            assert.equal((await sink.findOne({name: 'A02'}))._id, 1);
+            if (!strict) {
+                const result = await db.command({
+                    mapReduce: 'sink', query: {name: 'A2'},
+                    map: 'function(){emit(this.name,1)}',
+                    reduce: 'function(k,values){return Array.sum(values)}', out: {inline: 1},
+                });
+                assert.deepEqual(result.results, [{_id: 'Á02', value: 1}]);
+                const shape = {query: {name: 'X'}, collation: english};
+                await db.command({planCacheSetFilter: 'sink', ...shape, indexes: [{name: 1}]});
+                const list = () => db.command({planCacheListFilters: 'sink'});
+                assert.equal((await list()).filters[0].collation.version, '57.1');
+                const forced = () => sink.find({name: 'A2'}).hint('absent').collation(english).toArray();
+                assert.equal((await forced())[0]._id, 1);
+                await db.command({planCacheClearFilters: 'sink', query: shape.query});
+                assert.equal((await list()).filters.length, 1);
+                await db.command({planCacheClearFilters: 'sink', ...shape});
+                await assert.rejects(forced(), {code: 2});
+            }
             const indexes = await names.listIndexes({batchSize: 1}).toArray();
             assert.equal(indexes.find(index => index.name === 'english').collation.version, '57.1');
             assert.equal(indexes.find(index => index.name === 'binary').collation, undefined);
@@ -107,4 +139,4 @@ for (const address of JSON.parse(process.argv[2])) {
         }
     }
 }
-console.log('Node collation reads, writes, indexes, cursor continuation and Stable API passed');
+console.log('Node collation reads, writes, indexes, outputs, filters, cursor continuation and Stable API passed');

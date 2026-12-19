@@ -365,6 +365,9 @@ from collation_views_cases import collation_views_cases
 from collation_view_reads_cases import collation_view_reads_cases
 from collation_joins_cases import collation_joins_cases
 from membership_hints_cases import membership_hints_cases
+from collation_map_reduce_cases import collation_map_reduce_cases
+from collation_outputs_cases import collation_outputs_cases
+from collation_plan_cache_cases import collation_plan_cache_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1254,6 +1257,9 @@ def main():
                     collation_view_reads_checks = collation_view_reads_cases(addresses, client)
                     collation_joins_checks = collation_joins_cases(addresses, client)
                     membership_hints_checks = membership_hints_cases(addresses, client)
+                    collation_map_reduce_checks = collation_map_reduce_cases(addresses, client)
+                    collation_outputs_checks = collation_outputs_cases(addresses, client)
+                    collation_plan_cache_checks = collation_plan_cache_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2311,6 +2317,9 @@ def main():
                               "python_collation_view_reads_cases": collation_view_reads_checks,
                               "python_collation_joins_cases": collation_joins_checks,
                               "python_membership_hints_cases": membership_hints_checks,
+                              "python_collation_map_reduce_cases": collation_map_reduce_checks,
+                              "python_collation_outputs_cases": collation_outputs_checks,
+                              "python_collation_plan_cache_cases": collation_plan_cache_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,
