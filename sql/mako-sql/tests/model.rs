@@ -544,10 +544,88 @@ fn journal_wait_retains_reservation_and_resolves_original_cleanup() {
 }
 
 #[test]
+fn journal_initial_capture_requires_confirmed_cleanup_before_retry() {
+    use mako_kv::{ErrorKind, Outcome};
+    use mako_sql::{JournalPolicy, StepResult};
+    for lose_reply in [false, true] {
+        let backend = Arc::new(MemoryBackend::new([1]));
+        let db = Database::new(backend.clone(), 1, [7; 16]);
+        db.initialize_with_policy(JournalPolicy::Rollback).unwrap();
+        let a = db.connect().unwrap();
+        a.execute("CREATE TABLE t(v); INSERT INTO t VALUES(11)")
+            .unwrap();
+        let b = db.connect().unwrap();
+        let mut stmt = a.prepare("PRAGMA journal_mode=WAL").unwrap();
+        b.execute("BEGIN EXCLUSIVE").unwrap();
+        let peer = backend.active_writers();
+        assert_eq!(peer.len(), 1);
+        a.set_busy_handler(Some(Box::new(move |n| {
+            assert!(!lose_reply, "an uncertain rollback cannot be retried");
+            assert_eq!(n, 0);
+            1
+        })));
+        if lose_reply {
+            backend.lose_next_rollback_reply();
+            stmt.step().unwrap_err();
+            let error = a.last_storage_error().unwrap();
+            assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+            assert_eq!(
+                db.resolve(error.transaction_id().unwrap()).unwrap(),
+                Outcome::Abort
+            );
+            assert_eq!(backend.active_writers(), peer);
+            b.execute("ROLLBACK").unwrap();
+            a.execute("PRAGMA journal_mode").unwrap_err();
+        } else {
+            let StepResult::Sleep { duration } = stmt.step().unwrap() else {
+                panic!("expected blocked initial capture");
+            };
+            let error = a.last_storage_error().unwrap();
+            assert_eq!(error.kind(), ErrorKind::Busy);
+            let aborted = error.transaction_id().unwrap();
+            assert_eq!(db.resolve(aborted).unwrap(), Outcome::Abort);
+            assert_eq!(backend.active_writers(), peer);
+            b.execute("ROLLBACK").unwrap();
+            std::thread::sleep(duration);
+            assert!(matches!(stmt.step().unwrap(), StepResult::Row));
+            let active = backend.active_writers();
+            assert_eq!(active.len(), 1);
+            assert_ne!(active[0].0, aborted);
+            assert!(matches!(stmt.step().unwrap(), StepResult::Done));
+            assert_eq!(db.resolve(active[0].0).unwrap(), Outcome::Commit);
+        }
+        drop(stmt);
+        assert!(backend.active_writers().is_empty());
+        let fresh = db.connect().unwrap();
+        let mut mode = fresh.prepare("PRAGMA journal_mode").unwrap();
+        assert!(matches!(mode.step().unwrap(), StepResult::Row));
+        assert_eq!(
+            mode.row().unwrap().get::<String>(0).unwrap(),
+            if lose_reply { "delete" } else { "wal" }
+        );
+        drop(mode);
+        assert_eq!(integers(&fresh, "SELECT v FROM t"), [vec![11]]);
+        assert!(backend.unavailable_contracts().is_empty());
+    }
+}
+
+#[test]
 fn attached_journal_headers_share_one_decision() {
     use mako_kv::{ErrorKind, Outcome};
     use mako_sql::{JournalPolicy, StepResult};
-    for action in ["commit", "interrupt", "decline", "lost", "reset", "drop"] {
+    for action in [
+        "commit",
+        "interrupt",
+        "decline",
+        "lost",
+        "reset",
+        "drop",
+        "capture-release",
+        "capture-reset",
+        "capture-lost",
+        "capture-drop",
+        "capture-interrupt",
+    ] {
         let backend = Arc::new(MemoryBackend::new([1, 2]));
         let main = Database::new(backend.clone(), 1, [7; 16]);
         let aux = Database::new(backend.clone(), 2, [8; 16]);
@@ -562,12 +640,18 @@ fn attached_journal_headers_share_one_decision() {
         let a = main.connect().unwrap();
         a.execute("ATTACH 'aux' AS aux").unwrap();
         let b = main.connect().unwrap();
-        let waiting = matches!(action, "decline" | "reset" | "drop");
+        let mut stmt = a.prepare("PRAGMA journal_mode=WAL").unwrap();
+        let capture = action.starts_with("capture-");
+        let waiting = capture || matches!(action, "decline" | "reset" | "drop");
         if waiting {
-            b.execute("BEGIN; SELECT * FROM t").unwrap();
+            b.execute(if capture {
+                "BEGIN EXCLUSIVE"
+            } else {
+                "BEGIN; SELECT * FROM t"
+            })
+            .unwrap();
             a.set_busy_handler(Some(Box::new(|n| i32::from(n == 0))));
         }
-        let mut stmt = a.prepare("PRAGMA journal_mode=WAL").unwrap();
         let first = stmt.step().unwrap();
         let delay = match first {
             StepResult::Row if !waiting => None,
@@ -576,10 +660,31 @@ fn attached_journal_headers_share_one_decision() {
         };
         let claims = backend.active_writers();
         assert_eq!(claims.len(), 2);
-        assert_eq!(claims[0].0, claims[1].0);
+        assert_eq!(claims[0].0 != claims[1].0, capture);
         assert_ne!(claims[0].1, claims[1].1);
-        let id = claims[0].0;
+        let id = claims
+            .iter()
+            .find(|(_, scope)| scope.table() == 2)
+            .unwrap()
+            .0;
         match action {
+            "capture-release" => {
+                b.execute("ROLLBACK").unwrap();
+                std::thread::sleep(delay.unwrap());
+                assert!(matches!(stmt.step().unwrap(), StepResult::Row));
+                let resumed = backend.active_writers();
+                assert_eq!(resumed.len(), 2);
+                assert!(resumed.iter().all(|(owner, _)| *owner == id));
+                assert!(matches!(stmt.step().unwrap(), StepResult::Done));
+            }
+            "capture-lost" => {
+                backend.lose_next_rollback_reply();
+                stmt.reset().unwrap_err();
+                let error = a.last_storage_error().unwrap();
+                assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+                assert_eq!(error.transaction_id(), Some(id));
+                a.execute("SELECT 1").unwrap_err();
+            }
             "lost" => {
                 backend.lose_next_commit_reply();
                 stmt.step().unwrap_err();
@@ -589,23 +694,26 @@ fn attached_journal_headers_share_one_decision() {
                 a.execute("SELECT 1").unwrap_err();
             }
             "commit" => assert!(matches!(stmt.step().unwrap(), StepResult::Done)),
-            "interrupt" => {
+            "interrupt" | "capture-interrupt" => {
                 a.interrupt();
+                if let Some(duration) = delay {
+                    std::thread::sleep(duration);
+                }
                 assert!(matches!(stmt.step().unwrap(), StepResult::Interrupt));
             }
             "decline" => {
                 std::thread::sleep(delay.unwrap());
                 assert!(matches!(stmt.step().unwrap(), StepResult::Busy));
             }
-            "reset" => stmt.reset().unwrap(),
-            "drop" => (),
+            "reset" | "capture-reset" => stmt.reset().unwrap(),
+            "drop" | "capture-drop" => (),
             _ => unreachable!(),
         }
         drop(stmt);
-        if waiting {
+        if waiting && action != "capture-release" {
             b.execute("ROLLBACK").unwrap();
         }
-        let publish = matches!(action, "commit" | "lost");
+        let publish = matches!(action, "commit" | "lost" | "capture-release");
         assert!(backend.active_writers().is_empty());
         for db in [&main, &aux] {
             assert_eq!(

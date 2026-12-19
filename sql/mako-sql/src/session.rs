@@ -742,7 +742,9 @@ impl Session {
             if matches!(state.source, Source::Retained(_)) {
                 self.continue_catalog_reader(state)?;
             }
-            self.capture_added_catalog(state)?;
+            if !self.try_capture_added_catalog(state)? {
+                return Err(LimboError::Busy);
+            }
         }
         self.select_catalog(state)?;
         if state.catalog(self.catalog_id).journal.effective.is_none() {

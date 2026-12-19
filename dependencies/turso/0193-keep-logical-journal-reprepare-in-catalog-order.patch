@@ -1,0 +1,60 @@
+From ab953e22a966c3b7ed867253f357a522e65ae187 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 10:12:19 +0000
+Subject: [PATCH] sqlite: keep logical journal reprepare in catalog order
+
+---
+ core/connection/logical.rs | 11 +++++++++++
+ core/storage/logical.rs    | 11 ++++++-----
+ 2 files changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 49c88361c..f5b5d13c6 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -146,6 +146,17 @@ impl Connection {
+         let (crate::ast::Cmd::Stmt(stmt)
+         | crate::ast::Cmd::Explain(stmt)
+         | crate::ast::Cmd::ExplainQueryPlan { stmt, .. }) = cmd;
++        // Once initialized, journal opcodes use connection state and the
++        // attached database list. A schema refresh on reprepare would try
++        // to lock main before any attached journal opcode can run. Check
++        // provider health without acquiring a new catalog read view.
++        if self.logical_schema_initialized.load(Ordering::SeqCst)
++            && matches!(stmt, crate::ast::Stmt::Pragma { name, .. }
++                if name.name.as_str().eq_ignore_ascii_case("journal_mode"))
++        {
++            self.check_logical_connection()?;
++            return Ok(true);
++        }
+         // This connection setting must be established before loading the
+         // first schema, including when recovering from a refused schema load.
+         if matches!(stmt, crate::ast::Stmt::Pragma { name, .. }
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 9cf403eb0..2cdfd3d3e 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -147,14 +147,15 @@ pub struct JournalContext {
+     pub can_change_class: bool,
+     /// An earlier catalog in the same statement owns a logical transaction.
+     pub continuing: bool,
+-    /// On Busy, return the pending reservation only when entering WAL can
+-    /// wait for readers. Other refusals must release their candidate.
++    /// On Busy, entering WAL may wait for a read lock or for existing
++    /// readers to drain. Other refusals must release their candidate.
+     pub pending: Option<Box<dyn JournalWait>>,
+ }
+ 
+-/// A journal change waiting for readers holds its reservation while the
+-/// handler runs and across sleeps. Resume the same candidate or cancel it
+-/// before releasing the VM. Drop must abandon any unfinished reservation.
++/// Resume the blocked catalog only. A wait for initial read access has
++/// no reservation yet. Any earlier headers remain on the VM transaction.
++/// A wait for readers to drain keeps its reservation across the handler
++/// and sleeps. Drop must abandon any unfinished reservation.
+ pub trait JournalWait: Send {
+     fn resume(self: Box<Self>, context: &mut JournalContext) -> Result<JournalMode>;
+     fn cancel(self: Box<Self>) -> Result<()>;
+-- 
+2.43.0
+

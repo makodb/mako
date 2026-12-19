@@ -2762,5 +2762,40 @@
     "guard": null,
     "paths": 2,
     "void": false
+  },
+  {
+    "name": "journal-mixed",
+    "source": "adapter",
+    "file": "c_journal_transitions.c",
+    "modes": {
+      "delete-free-enter": 8,
+      "delete-free-leave": 8,
+      "delete-main-enter": 8,
+      "delete-main-leave": 8,
+      "delete-aux-enter": 8,
+      "delete-aux-leave": 8,
+      "delete-twin-enter": 9,
+      "delete-twin-leave": 9,
+      "wal-free-enter": 8,
+      "wal-free-leave": 8,
+      "wal-main-enter": 8,
+      "wal-main-leave": 8,
+      "wal-aux-enter": 8,
+      "wal-aux-leave": 8,
+      "wal-twin-enter": 9,
+      "wal-twin-leave": 9,
+      "wal-twin-retry-enter": 9,
+      "both-main-block-enter": 8,
+      "both-main-release-enter": 8,
+      "both-aux-block-enter": 8,
+      "both-aux-release-enter": 8,
+      "wal-aux-block-enter": 8,
+      "wal-aux-release-enter": 8,
+      "delete-main-block-enter": 8,
+      "delete-main-release-enter": 8
+    },
+    "guard": null,
+    "paths": 2,
+    "void": false
   }
 ]

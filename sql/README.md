@@ -46,7 +46,7 @@ name during development. Omit the names for bindings, owners and raw callbacks.
 
 ```sh
 bash ci/sql.sh dev-c-fixtures client-data string-utilities
-bash ci/sql.sh dev-c-fixtures journal-transitions journal-attached
+bash ci/sql.sh dev-c-fixtures journal-transitions journal-attached journal-mixed
 ```
 
 The [journal tests](../docs/testing/turso-sql/journal-busy.md) cover

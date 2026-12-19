@@ -122,7 +122,9 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn capture_added_catalog(&self, state: &mut State) -> Result<()> {
+    /// False means a read gate refused the new catalog. No view was
+    /// exposed, and the existing writer still owns all previous aliases.
+    pub(super) fn try_capture_added_catalog(&self, state: &mut State) -> Result<bool> {
         let scope = SqlScope::new(self.database.table, self.database.catalog.scope_prefix())
             .map_err(kv_error)?;
         let Source::Active(writer) = &mut state.source else {
@@ -137,20 +139,24 @@ impl Session {
                 .to_vec();
             if !scopes.contains(&scope) {
                 scopes.push(scope.clone());
-                if writer
+                match writer
                     .session
                     .extend_catalog_scopes(SqlScopes::new(scopes)?)?
-                    != CatalogAdmission::Admitted
                 {
-                    return Err(Error::new(
-                        ErrorKind::TryAgain,
-                        "SQL catalog extension is unavailable",
-                    ));
+                    CatalogAdmission::Admitted => (),
+                    CatalogAdmission::Blocked => return Ok(None),
+                    CatalogAdmission::Capacity => {
+                        return Err(Error::new(
+                            ErrorKind::TryAgain,
+                            "SQL catalog extension capacity exhausted",
+                        ))
+                    }
                 }
             }
             match writer.session.capture_catalog_alias(scope)? {
-                AliasCapture::Ready(alias) => Ok(alias),
-                AliasCapture::Blocked | AliasCapture::Capacity => Err(Error::new(
+                AliasCapture::Ready(alias) => Ok(Some(alias)),
+                AliasCapture::Blocked => Ok(None),
+                AliasCapture::Capacity => Err(Error::new(
                     ErrorKind::TryAgain,
                     "SQL catalog alias is unavailable",
                 )),
@@ -162,10 +168,16 @@ impl Session {
             state.error(&error);
             kv_error(error)
         })?;
+        let Some(alias) = alias else {
+            state.error(
+                &Error::new(ErrorKind::TryAgain, "SQL catalog is blocked").with_transaction(id),
+            );
+            return Ok(false);
+        };
         // A captured view survives even if later metadata validation fails.
         // Retrying can validate that same view, never silently recapture it.
         state.catalog(self.catalog_id).alias = Some(alias);
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn observe_added_catalog(&self, state: &mut State) -> Result<()> {

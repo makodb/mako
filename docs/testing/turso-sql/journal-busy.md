@@ -194,3 +194,69 @@ Clippy passed for the distributed and native SQL targets. The
 [recovery manifest](journal-recovery-logs.sha256) identifies commands,
 logs and source files. These tests do not cover loss of the coordinator
 or every replicated failover schedule.
+
+## Mixed modes and repeated attachments
+
+Run `bash ci/sql.sh dev-c-fixtures journal-transitions journal-attached journal-mixed`
+in the prepared build container. For the native command pass the three names
+with separate `--suite` options. The 25 mixed cases compare 205 observations
+with SQLite 3.50.4. Each checks the statement result, per-alias transaction
+state, busy handler calls, reset, connection-local modes, a second execution
+and durable modes and rows on fresh connections.
+
+An unqualified change visits attached databases in reverse order, then
+main. Three cases show why order matters.
+
+* Both catalogs start in DELETE mode. A peer holds an exclusive lock on
+  main. If the handler declines, the auxiliary connection cache reports
+  WAL, even though the statement rolled back. Repeating the statement
+  skips the cached WAL entry. Fresh connections report WAL on main and
+  DELETE on the auxiliary database.
+* When the handler releases that peer, the original statement succeeds.
+  Both changes use the transaction that already staged the auxiliary
+  header. A blocked first read instead starts a new attempt after the
+  failed capture has rolled back.
+* The same auxiliary catalog is attached as `aux` and `twin`. The
+  later attachment stages WAL and blocks the earlier alias. The handler
+  can decline immediately or retry once. The same lock prevents both
+  attempts. Detaching `twin` lets the next execution succeed.
+
+The first expanded comparison differed in ten cases. Tracing showed that
+reprepare could acquire a main schema reader before running the first
+journal opcode. Patch 0193 reuses initialized schema state and checks
+connection health. The first draft queried the journal provider during
+prepare and failed seven Turso model tests. The revised patch leaves
+the journal callback at execution time, including for TEMP statements.
+
+The adapter distinguishes waiting for read access from waiting for
+readers to drain. During a wait for an additional catalog, the VM keeps
+the original transaction. Resume validates the session generation,
+catalog and transaction identity. Cancellation leaves rollback to the
+VM. The existing reader-drain path retains the writer reservation.
+
+The model fault tests distinguish two lost rollback replies. A lost
+reply during initial capture prevents callback replay. A lost reply
+during reset of a later wait fences the connection on the original
+auxiliary transaction. Both IDs resolve to Abort. Tests also cover
+drop, reset, interrupt and peer release. The interrupt test honors the
+VM's requested sleep before stepping again.
+
+| Check at patch 0193 | Result |
+| --- | --- |
+| Turso core | 1,906 passed, nine ignored |
+| Logical storage | 266 passed |
+| SQL and C API components | 164 passed |
+| In-memory KV contract | 20 passed |
+| Model C comparisons including rollback publication | 72 cases, 610 observations matched |
+| Journal C comparisons on each engine | 57 cases, 410 observations matched |
+| Native Rust journal histories on each engine | Ten passed |
+
+Strict Clippy passed for the owned SQL, C API and mock KV targets.
+The [manifest](journal-mixed-logs.sha256) includes the initial mismatches,
+the failed fixture cleanup and interrupt timing checks, both frontend
+drafts and final checks. The verified frontend tree is
+`4ddbe0b6b1ec33017124452f76a58bd84ecb8cdb`. A warm run of
+`bash ci/sql.sh dev journal` followed by the mixed C suite took 17.1
+seconds with concurrent builds on this machine. The five Rust tests
+themselves took 0.61 seconds. These commands use the in-memory KV
+provider. Native checks still cover real lock admission and completion.

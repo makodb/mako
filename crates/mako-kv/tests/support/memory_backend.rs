@@ -774,8 +774,16 @@ impl Session for Attempt {
                     &mut self.base_readers,
                 );
                 if result != CatalogAdmission::Admitted {
-                    return Err(Error::new(ErrorKind::TryAgain, "SQL read view unavailable")
-                        .with_transaction(self.id));
+                    // Match native scoped capture. Only a blocked reader is
+                    // eligible for a journal busy callback.
+                    let kind = if result == CatalogAdmission::Blocked {
+                        ErrorKind::Busy
+                    } else {
+                        ErrorKind::InvalidArgument
+                    };
+                    return Err(
+                        Error::new(kind, "SQL read view unavailable").with_transaction(self.id)
+                    );
                 }
             }
             self.snapshot = Some(state.image.clone());

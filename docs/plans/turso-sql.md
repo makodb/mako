@@ -518,9 +518,17 @@ now covers loss of the attached owner before prepare and after durable
 commit. RocksDB and Masstree pass both cases and both existing attached
 DDL and DML controls. Both owners agree on the recovered headers and rows.
 
-Next, compare mixed initial modes and repeated attachment of one physical
-catalog under two names. Check per-alias state at the journal result row,
-refusal, retry and visibility on a fresh connection with pinned SQLite.
+[Mixed journal modes](../testing/turso-sql/journal-busy.md#mixed-modes-and-repeated-attachments)
+now cover repeated attachment of one physical catalog, exclusive peers,
+callback retry and cancellation. Patch 0193 preserves catalog order on
+reprepare. All 57 journal C cases and 410 observations match SQLite
+on the mock and both engines. Lost rollback tests resolve the original
+attempt and check that an uncertain outcome prevents replay.
+
+Next, qualify `PRAGMA journal_size_limit` against pinned SQLite. Check
+per-connection and per-catalog state, preparation, rollback, TEMP,
+detach and numeric arguments. Mako continues to control the size and
+retention of its own recovery logs.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

@@ -85,8 +85,17 @@ impl Session {
         requested: Option<&str>,
         context: &mut JournalContext,
     ) -> Result<JournalMode> {
-        use mako_sql_storage::Error as E;
         let mut state = self.lock_state()?;
+        self.change_journal_locked(&mut state, requested, context)
+    }
+
+    fn change_journal_locked(
+        &self,
+        state: &mut State,
+        requested: Option<&str>,
+        context: &mut JournalContext,
+    ) -> Result<JournalMode> {
+        use mako_sql_storage::Error as E;
         state.healthy()?;
         let current = state.catalog(self.catalog_id).journal_name();
         let unchanged = |mode| JournalMode {
@@ -151,8 +160,10 @@ impl Session {
                     "journal transition requires a new alias on the original attempt".into(),
                 ));
             }
-            self.capture_added_catalog(&mut state)?;
-            self.select_catalog(&mut state)?;
+            if !self.try_capture_added_catalog(state)? {
+                return Err(self.capture_busy(state, target, context));
+            }
+            self.select_catalog(state)?;
             let Source::Active(writer) = std::mem::take(&mut state.source) else {
                 unreachable!("selected journal alias retains its writer");
             };
@@ -165,26 +176,26 @@ impl Session {
             }
             self.database.begin_alias_storage().map_err(|error| {
                 state.error(&error);
-                kv_error(error)
+                if error.kind() == ErrorKind::Busy && error.transaction_id().is_some() {
+                    self.capture_busy(state, target, context)
+                } else {
+                    kv_error(error)
+                }
             })?
         };
         if let Some(member) = &state.catalog(self.catalog_id).journal.membership {
             if let Err(error) = writer.bind_connection(member.lease.clone()) {
-                return Err(self.cancel_candidate(
-                    &mut state,
-                    writer,
-                    E::Backend(Failure::Kv(error)),
-                ));
+                return Err(self.cancel_candidate(state, writer, E::Backend(Failure::Kv(error))));
             }
         }
         let actual = match self.database.catalog.journal_policy(&mut writer) {
             Ok(policy) => policy,
-            Err(error) => return Err(self.cancel_candidate(&mut state, writer, error)),
+            Err(error) => return Err(self.cancel_candidate(state, writer, error)),
         };
         if actual == target {
             // A rolled-back transition can leave the cache different from the
             // header. Correcting it owns a read transaction until normal Halt.
-            self.adopt_candidate(&mut state, writer, Access::Read, true, false)?;
+            self.adopt_candidate(state, writer, Access::Read, true, false)?;
             if let Some(mode) = rollback {
                 state.catalog(self.catalog_id).rollback_mode = mode;
             }
@@ -202,18 +213,39 @@ impl Session {
         }
         if self.readonly {
             return Err(self.cancel_candidate(
-                &mut state,
+                state,
                 writer,
                 E::Backend(Failure::Sql(LimboError::ReadOnly)),
             ));
         }
         if let Err(error) = state.advance() {
-            return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Sql(error))));
+            return Err(self.cancel_candidate(state, writer, E::Backend(Failure::Sql(error))));
         }
         if let Err(error) = writer.admit_write(WriteMode::Reserved) {
-            return Err(self.cancel_candidate(&mut state, writer, E::Backend(Failure::Kv(error))));
+            return Err(self.cancel_candidate(state, writer, E::Backend(Failure::Kv(error))));
         }
-        self.finish_transition(&mut state, writer, target, rollback, context)
+        self.finish_transition(state, writer, target, rollback, context)
+    }
+
+    fn capture_busy(
+        &self,
+        state: &State,
+        target: JournalPolicy,
+        context: &mut JournalContext,
+    ) -> LimboError {
+        if target == JournalPolicy::Wal {
+            let prior = match &state.source {
+                Source::Active(writer) => Some(writer.session.id()),
+                Source::Empty => None,
+                Source::Retained(_) => unreachable!("journal requires an idle connection"),
+            };
+            context.pending = Some(Box::new(PendingCapture {
+                owner: self.clone(),
+                generation: state.generation,
+                prior,
+            }));
+        }
+        LimboError::Busy
     }
 
     fn finish_transition(
@@ -282,6 +314,40 @@ impl Session {
             mode: state.catalog(self.catalog_id).journal_name(),
             transaction: JournalTransaction::Write,
         })
+    }
+}
+
+// An initial blocked read has already been rolled back. During a
+// multi-catalog change the VM still owns the earlier headers, so retry
+// only this catalog and only against that same transaction.
+struct PendingCapture {
+    owner: Session,
+    generation: u64,
+    prior: Option<TransactionId>,
+}
+
+impl logical::JournalWait for PendingCapture {
+    fn resume(self: Box<Self>, context: &mut JournalContext) -> Result<JournalMode> {
+        let mut state = self.owner.lock_state()?;
+        let same_owner = match (&state.source, self.prior) {
+            (Source::Empty, None) => true,
+            (Source::Active(writer), Some(id)) => writer.session.id() == id,
+            _ => false,
+        };
+        if !context.can_change_class
+            || context.continuing != self.prior.is_some()
+            || state.generation != self.generation
+            || !same_owner
+        {
+            return Err(LimboError::Busy);
+        }
+        self.owner
+            .change_journal_locked(&mut state, Some("wal"), context)
+    }
+
+    fn cancel(self: Box<Self>) -> Result<()> {
+        // No private candidate. Normal VM abort rolls back earlier headers.
+        Ok(())
     }
 }
 

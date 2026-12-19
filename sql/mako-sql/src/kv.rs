@@ -50,7 +50,11 @@ impl Writer {
             .capture_catalog_alias(scope)
             .and_then(|capture| match capture {
                 AliasCapture::Ready(alias) => Ok(alias),
-                AliasCapture::Blocked | AliasCapture::Capacity => Err(Error::new(
+                AliasCapture::Blocked => {
+                    Err(Error::new(ErrorKind::Busy, "SQL catalog alias is blocked")
+                        .with_transaction(id))
+                }
+                AliasCapture::Capacity => Err(Error::new(
                     ErrorKind::TryAgain,
                     "SQL catalog alias is unavailable",
                 )

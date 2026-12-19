@@ -44,9 +44,10 @@ static int on_busy(void *arg, int count) {
 static void attempt(sqlite3 *db, sqlite3_stmt *stmt, const char *phase) {
     calls = 0;
     int rc = sqlite3_step(stmt);
-    printf("{\"phase\":\"%s\",\"step\":%d,\"aux_txn\":%d,\"busy\":%d,\"txn\":%d,"
+    printf("{\"phase\":\"%s\",\"step\":%d,\"aux_txn\":%d,\"twin_txn\":%d,\"busy\":%d,\"txn\":%d,"
            "\"calls\":%d,\"autocommit\":%d,\"mode\":\"%s\"}\n",
-           phase, rc, sqlite3_txn_state(db, "aux"), sqlite3_stmt_busy(stmt), sqlite3_txn_state(db, "main"),
+           phase, rc, sqlite3_txn_state(db, "aux"), sqlite3_txn_state(db, "twin"),
+           sqlite3_stmt_busy(stmt), sqlite3_txn_state(db, "main"),
            calls, sqlite3_get_autocommit(db),
            rc == SQLITE_ROW ? (const char *)sqlite3_column_text(stmt, 0) : "");
     int end = rc == SQLITE_ROW ? sqlite3_step(stmt) : rc;
@@ -63,13 +64,72 @@ static void report(sqlite3 *db, const char *sql) {
     assert(sqlite3_finalize(s) == SQLITE_OK);
 }
 
+static void verify_catalog(const char *path, int expected) {
+    sqlite3 *fresh = connect_db(path);
+    report(fresh, "PRAGMA journal_mode");
+    sqlite3_stmt *read = prepare(fresh, "SELECT v FROM t");
+    assert(sqlite3_step(read) == SQLITE_ROW && sqlite3_column_int(read, 0) == expected);
+    assert(sqlite3_step(read) == SQLITE_DONE);
+    assert(sqlite3_finalize(read) == SQLITE_OK);
+    assert(sqlite3_close(fresh) == SQLITE_OK);
+}
+
+static void attach_catalog(sqlite3 *db, const char *path, const char *sql) {
+    sqlite3_stmt *s = prepare(db, sql);
+    assert(sqlite3_bind_text(s, 1, path, -1, SQLITE_TRANSIENT) == SQLITE_OK);
+    assert(sqlite3_step(s) == SQLITE_DONE);
+    assert(sqlite3_finalize(s) == SQLITE_OK);
+}
+
+static int mixed(const char *mode, const char *main_path, const char *aux_path) {
+    int main_wal = !strncmp(mode, "wal-", 4);
+    int duplicate = strstr(mode, "-twin-") != NULL;
+    int blocked = strstr(mode, "-block-") || strstr(mode, "-release-");
+    int enter = strstr(mode, "-enter") != NULL;
+    const char *sql = enter ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE";
+    sqlite3 *db = connect_db(main_path);
+    attach_catalog(db, aux_path, "ATTACH ?1 AS aux");
+    execute(db, main_wal ? "PRAGMA main.journal_mode=WAL" : "PRAGMA main.journal_mode=DELETE");
+    execute(db, main_wal || !strncmp(mode, "both-", 5)
+                    ? "PRAGMA aux.journal_mode=DELETE" : "PRAGMA aux.journal_mode=WAL");
+    execute(db, "CREATE TABLE main.t(v); INSERT INTO main.t VALUES(11);"
+                "CREATE TABLE aux.t(v); INSERT INTO aux.t VALUES(22)");
+    sqlite3 *peer = NULL;
+    sqlite3_stmt *stmt = blocked ? prepare(db, sql) : NULL;
+    if (duplicate) {
+        attach_catalog(db, aux_path, "ATTACH ?1 AS twin");
+        execute(db, "SELECT * FROM twin.t");
+    } else if (!strstr(mode, "-free-")) {
+        peer = connect_db(strstr(mode, "-aux-") ? aux_path : main_path);
+        execute(peer, blocked ? "BEGIN EXCLUSIVE" : "BEGIN; SELECT * FROM t");
+        if (strstr(mode, "-release-")) blocker = peer;
+    }
+    void *retry = strstr(mode, "-retry-") ? db : NULL;
+    assert(sqlite3_busy_handler(db, on_busy, retry) == SQLITE_OK);
+    if (!stmt) stmt = prepare(db, sql);
+    attempt(db, stmt, "first");
+    report(db, "PRAGMA main.journal_mode");
+    report(db, "PRAGMA aux.journal_mode");
+    if (duplicate) {
+        report(db, "PRAGMA twin.journal_mode");
+        execute(db, "DETACH twin");
+    }
+    if (peer) {
+        if (!sqlite3_get_autocommit(peer)) execute(peer, "ROLLBACK");
+        assert(sqlite3_close(peer) == SQLITE_OK);
+    }
+    attempt(db, stmt, "retry");
+    assert(sqlite3_finalize(stmt) == SQLITE_OK);
+    assert(sqlite3_close(db) == SQLITE_OK);
+    verify_catalog(main_path, 11);
+    verify_catalog(aux_path, 22);
+    return 0;
+}
+
 static int attached(const char *mode, const char *main_path, const char *aux_path) {
     int wal = !strncmp(mode, "wal-", 4);
     sqlite3 *db = connect_db(main_path);
-    sqlite3_stmt *attach = prepare(db, "ATTACH ?1 AS aux");
-    assert(sqlite3_bind_text(attach, 1, aux_path, -1, SQLITE_TRANSIENT) == SQLITE_OK);
-    assert(sqlite3_step(attach) == SQLITE_DONE);
-    assert(sqlite3_finalize(attach) == SQLITE_OK);
+    attach_catalog(db, aux_path, "ATTACH ?1 AS aux");
     execute(db, wal ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode=DELETE");
     execute(db, "CREATE TABLE main.t(v); INSERT INTO main.t VALUES(11);"
                 "CREATE TABLE aux.t(v); INSERT INTO aux.t VALUES(22)");
@@ -93,19 +153,17 @@ static int attached(const char *mode, const char *main_path, const char *aux_pat
     attempt(db, stmt, "closed");
     assert(sqlite3_finalize(stmt) == SQLITE_OK);
     assert(sqlite3_close(db) == SQLITE_OK);
-    for (int i = 0; i < 2; ++i) {
-        sqlite3 *fresh = connect_db(i ? aux_path : main_path);
-        report(fresh, "PRAGMA journal_mode");
-        sqlite3_stmt *read = prepare(fresh, "SELECT v FROM t");
-        assert(sqlite3_step(read) == SQLITE_ROW && sqlite3_column_int(read, 0) == (i ? 22 : 11));
-        assert(sqlite3_finalize(read) == SQLITE_OK);
-        assert(sqlite3_close(fresh) == SQLITE_OK);
-    }
+    verify_catalog(main_path, 11);
+    verify_catalog(aux_path, 22);
     return 0;
 }
 
 int main(int argc, char **argv) {
-    if (argc == 4) return attached(argv[1], argv[2], argv[3]);
+    if (argc == 4) {
+        if (strstr(argv[1], "-enter") || strstr(argv[1], "-leave"))
+            return mixed(argv[1], argv[2], argv[3]);
+        return attached(argv[1], argv[2], argv[3]);
+    }
     assert(argc == 3);
     const char *access = strchr(argv[1], '-');
     assert(access);
