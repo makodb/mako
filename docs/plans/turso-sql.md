@@ -513,9 +513,14 @@ passes all 32 journal C cases and 205 observations on the mock and both
 engines. The native fault test resolves a lost final commit reply through
 both catalogs. Fresh connections verify the durable modes separately.
 
-Next, place the two persistent catalogs on different owners. Kill the
-participant before prepare and after durable commit, then verify both
-headers, unchanged rows and the original decision after restart.
+[Split-owner journal recovery](../testing/turso-sql/journal-busy.md#separate-storage-owners)
+now covers loss of the attached owner before prepare and after durable
+commit. RocksDB and Masstree pass both cases and both existing attached
+DDL and DML controls. Both owners agree on the recovered headers and rows.
+
+Next, compare mixed initial modes and repeated attachment of one physical
+catalog under two names. Check per-alias state at the journal result row,
+refusal, retry and visibility on a fresh connection with pinned SQLite.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

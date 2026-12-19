@@ -146,8 +146,8 @@ previously injected reply loss at the first intermediate commit. It now
 checks that peers on both catalogs get SQLITE_BUSY at the result row,
 then drops the reply at the shared decision. The original ID resolves
 to Commit through each catalog, the owner remains fenced against replay
-and fresh connections see WAL on both. This covers lost replies. A crash
-across separate storage owners still needs its own recovery history.
+and fresh connections see WAL on both. This covers lost replies. The separate
+crash tests below cover failure of the attached owner.
 
 | Check at patch 0192 | Result |
 | --- | --- |
@@ -165,3 +165,32 @@ by the integration tests. Exposing the same workspace dependency directory
 to the isolated build fixed the path. Both runs used the original pin.
 The native Rust tests used the draft with the same Rust sources verified
 during installation. The C tests ran on the installed adapter.
+
+## Separate storage owners
+
+The [distributed test](../../../sql/mako-sql/tests/support/attached_recovery.rs)
+moves the entire auxiliary catalog to owner 1. Main remains on owner 0.
+Both begin in DELETE mode. A connection requests WAL for both and reads
+the result row. The test captures the original transaction ID and checks
+that both owners participate in the decision.
+
+| Loss of owner 1 | State at crash | Result after restart |
+| --- | --- | --- |
+| Before prepare | Coordinator has begun, with no decision | Abort, both headers retain DELETE |
+| After the coordinator commits | Owner 1 has prepared and has no outcome yet | Commit, both headers report WAL |
+
+The connection that lost the reply stays fenced. The test verifies
+that attempting another query captures no replacement transaction.
+After restart the coordinator resolves the original ID and the remote
+participant reports the same outcome. Fresh connections on both owners
+check the two journal modes, exact rows through both index and table
+scans, integrity and the absence of unrelated schema changes. A later
+write to both databases succeeds. The original ID still resolves to
+its initial outcome.
+
+The two schedules also run with the existing table, index and schema
+changes. All four histories passed on RocksDB and Masstree. Strict owned
+Clippy passed for the distributed and native SQL targets. The
+[recovery manifest](journal-recovery-logs.sha256) identifies commands,
+logs and source files. These tests do not cover loss of the coordinator
+or every replicated failover schedule.
