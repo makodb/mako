@@ -112,19 +112,10 @@ impl Sorting {
                 signature.push((vec!["\0meta".into(), name.into()], false));
                 continue;
             }
-            let direction = crate::key::numeric_i64(direction)?.ok_or_else(|| {
-                Error::new(15974, "Location15974", "sort direction must be numeric")
-            })?;
-            if !matches!(direction, -1 | 1) {
-                return Err(Error::new(
-                    15975,
-                    "Location15975",
-                    "sort direction must be 1 or -1",
-                ));
-            }
+            let ascending = crate::sort::ascending(name, direction)?;
             let path = field_path(name)?;
-            signature.push((path.clone(), direction == 1));
-            fields.push((path, direction == 1));
+            signature.push((path.clone(), ascending));
+            fields.push((path, ascending));
         }
         let mut prefixes = BTreeSet::new();
         let ranked_shared_prefix = fields

@@ -50,7 +50,7 @@ or advertised wire version does not establish complete compatibility.
 | 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass; remaining options, operators and mutations pending |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered `_id` and secondary trees, partial-filter membership and hinted reads, ordinary create/drop commands, ready-index visibility, TTL and uniqueness changes, binary-collation hashed indexes, durable builds, unique enforcement, multikey history, explicit find and aggregation hints, compound ranges, same-element array bounds and exploded sorted scans implemented; remaining multikey candidate planning, additional index families/options and full audits pending |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
-| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-nine aggregate stages, including `$listLocalSessions`, `$listSessions`, `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
+| 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, thirty aggregate stages, including `$fill`, `$listLocalSessions`, `$listSessions`, `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
 | 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Database checksums use a single committed snapshot. Six parameters can be read and the disk-use default can be updated. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
@@ -553,6 +553,27 @@ after updating the discovery assertions for the new command.
 The inventory now tracks 47 partial commands and 113 pending commands.
 Open work includes lock behavior, capped, clustered and temporary collections,
 unreplicated system namespaces, cancellation races and replica sets.
+
+## Missing values and interpolation
+
+`$fill` supports expressions, last observation carried forward and linear
+interpolation. Partitioning accepts an expression or an array of field names.
+The executor reads the original numeric or date sort field for interpolation
+and keeps incomplete rows across cursor batches. Value-only replacements
+preserve the input order. The shared sort can spill. Rows awaiting a later
+observation have a 100 MiB memory limit.
+
+Two MongoDB 8.0.38 captures matched across 350 cases (`fill.hex`, SHA-256
+`8e0402aa9452e62ec682c9f0a9d6175c9f0af3c6467f9decafcb27f986899a6a`).
+Replays passed on both backends. One additional test forced sort runs to
+disk and verified independently overlapping gaps in two partitions. All
+489 native tests passed. The 4,014 live comparisons covered `$fill`, sorting,
+automatic buckets, facets and literal sources. Both driver smoke suites
+passed with restart, including Node.js strict API rejection of `$fill`.
+
+The inventory tracks 30 partial and 17 pending stages. Extreme numeric
+values, unusual paths, conflicting outputs, equal-key ordering after spills
+and distributed execution need more work.
 
 ## References
 

@@ -11,7 +11,7 @@ import tempfile
 
 from integration import (aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases,
                          client, coll_stats_stage_cases, collection_stats, database_hash_cases, data_size,
-                         documents_source_cases, facet_stage_cases, filemd5_cases, graph_lookup,
+                         documents_source_cases, facet_stage_cases, filemd5_cases, fill_cases, graph_lookup,
                          gridfs_cases, index_merge_explain, kill_all_sessions, list_commands_envelopes,
                          list_commands_wire, lookup_envelopes, lookup_pipelines,
                          mako_server, merge_cases, metadata_cases, out_cases, process, redact_cases, sample_cases,
@@ -33,7 +33,7 @@ def node_discovery(addresses, client):
 SUITES = {suite.__name__: suite for suite in (
     aggregate_sort_cases, bucket_auto_cases, bucket_stage_cases, coll_stats_stage_cases,
     collection_stats, database_hash_cases, data_size, documents_source_cases,
-    facet_stage_cases, filemd5_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
+    facet_stage_cases, filemd5_cases, fill_cases, graph_lookup, gridfs_cases, list_commands_envelopes,
     list_commands_wire, node_discovery,
     index_merge_explain, lookup_envelopes, lookup_pipelines, metadata_cases, redact_cases,
     merge_cases, out_cases, sample_cases, server_parameters, startup_options, union_with,

@@ -43,6 +43,13 @@ Use `output` for accumulators and `granularity` for preferred numeric
 boundaries. Order-sensitive accumulators use the original input order
 within each bucket. Sorting can spill to disk when disk use is enabled.
 
+`$fill` replaces missing or null values with an expression, the previous
+non-null value (`locf`), or a linear interpolation between two observed
+values. Use a single numeric or date sort field for linear interpolation.
+Partition boundaries reset the observations. A value-only fill preserves
+the incoming order. Sorts can spill to disk, but rows awaiting an
+interpolation endpoint have a 100 MiB memory limit.
+
 A terminal `$out` replaces an ordinary collection in the same or another
 database. The source is read into an anonymous BSON file. The destination's
 indexes and validation options apply to the replacement. Publication uses

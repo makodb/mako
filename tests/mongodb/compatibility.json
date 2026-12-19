@@ -8284,8 +8284,20 @@
       ]
     },
     "$fill": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/fill/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/fill/",
+      "evidence": [
+        "crates/mako-mongodb/src/aggregate_fill.rs",
+        "crates/mako-mongodb/src/aggregate_sort.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/fill.hex",
+        "tests/mongodb/fill_cases.py",
+        "tests/mongodb/smoke.mjs"
+      ],
+      "gaps": [
+        "Sorting can spill. Rows waiting for a linear interpolation endpoint are limited to a 100 MiB in-memory buffer.",
+        "Tie ordering across sort runs, nonfinite and extreme numeric values, array paths, conflicting outputs, nested variable binding, raw BSON, distributed execution and exact error timing still need broader coverage."
+      ]
     },
     "$geoNear": {
       "status": "pending",

@@ -22,6 +22,8 @@ mod diagnostic;
 mod external;
 #[path = "aggregate_facet.rs"]
 mod facet;
+#[path = "aggregate_fill.rs"]
+mod fill;
 #[path = "aggregate_graph_lookup.rs"]
 mod graph_lookup;
 #[path = "aggregate_group.rs"]
@@ -98,6 +100,7 @@ enum Stage {
     Sort(Box<sorting::Sorting>),
     Group(Box<grouping::Grouping>),
     BucketAuto(Box<grouping::bucket_auto::BucketAuto>),
+    Fill(Box<fill::Fill>),
     Lookup(Box<lookup::Lookup>),
     GraphLookup(Box<graph_lookup::GraphLookup>),
     Union(Box<union_with::Union>),
@@ -463,6 +466,14 @@ impl Pipeline {
                 documents.push(index);
                 continue;
             }
+            if name == "$fill" {
+                for stage in fill::parse(operand, context, allow_disk)? {
+                    stages.push(stage);
+                    after_stage(index);
+                }
+                parsed_classic = true;
+                continue;
+            }
             if let Some(transform) = Transform::parse(name, operand, context)? {
                 parsed_classic |= transform.parsed_classic_group();
                 stages.push(Stage::Transform(Box::new(transform)));
@@ -784,6 +795,7 @@ impl Pipeline {
                 Stage::Transform(transform) => transform.optimize().map_err(optimization_error)?,
                 Stage::Group(group) => group.optimize().map_err(optimization_error)?,
                 Stage::BucketAuto(bucket) => bucket.optimize().map_err(optimization_error)?,
+                Stage::Fill(fill) => fill.optimize().map_err(optimization_error)?,
                 Stage::Facet(facet) => facet.optimize().map_err(optimization_error)?,
                 Stage::Union(union) => union.optimize().map_err(optimization_error)?,
                 Stage::Redact(redact) => redact.optimize().map_err(optimization_error)?,
@@ -866,6 +878,7 @@ impl Pipeline {
                 | Stage::Union(_)
                 | Stage::Sample(_)
                 | Stage::BucketAuto(_)
+                | Stage::Fill(_)
                 | Stage::Redact(_) => classic = true,
             }
         }
@@ -1153,6 +1166,7 @@ impl Pipeline {
                         Stage::Sort(sort) | Stage::Sample(sort) => sort.clear(),
                         Stage::Group(group) => group.clear(),
                         Stage::BucketAuto(bucket) => bucket.clear(),
+                        Stage::Fill(fill) => fill.clear(),
                         Stage::Lookup(lookup) => lookup.clear(),
                         Stage::GraphLookup(graph) => graph.clear(),
                         Stage::Facet(facet) => facet.clear(),
@@ -1182,6 +1196,7 @@ impl Pipeline {
                 Stage::Unwind(unwind) => unwind.next()?,
                 Stage::Group(group) => group.next()?,
                 Stage::BucketAuto(bucket) => bucket.next()?,
+                Stage::Fill(fill) => fill.next()?,
                 Stage::Facet(facet) => facet.next(),
                 Stage::Sample(sort) => sort.next_sample()?,
                 Stage::Union(union) => {
@@ -1260,6 +1275,10 @@ impl Pipeline {
                     group.push(value)?;
                     return Ok(None);
                 }
+                Stage::Fill(fill) => match fill.push(value)? {
+                    Some(output) => value = output,
+                    None => return Ok(None),
+                },
                 Stage::BucketAuto(bucket) => {
                     bucket.push(value)?;
                     return Ok(None);
@@ -1685,6 +1704,7 @@ impl Pipeline {
                 Stage::Sort(sort) | Stage::Sample(sort) => sort.finish()?,
                 Stage::Group(group) => group.finish()?,
                 Stage::BucketAuto(bucket) => bucket.finish()?,
+                Stage::Fill(fill) => fill.finish()?,
                 Stage::Union(union) => {
                     union.start(storage.as_mut().map(|(tx, db)| (&mut **tx, *db)))?
                 }

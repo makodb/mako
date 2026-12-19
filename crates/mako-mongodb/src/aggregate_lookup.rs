@@ -314,6 +314,7 @@ impl Lookup {
                 super::Stage::Sample(_) => dependencies.random = true,
                 super::Stage::Group(group) => group.dependencies(&mut dependencies),
                 super::Stage::BucketAuto(bucket) => bucket.dependencies(&mut dependencies),
+                super::Stage::Fill(fill) => fill.dependencies(&mut dependencies),
                 super::Stage::Lookup(lookup) => {
                     for (_, expression) in &mut lookup.bindings {
                         dependencies.random |= expression.uses_random();
@@ -429,6 +430,7 @@ impl Lookup {
                         super::Stage::Sample(_) => dependencies.random = true,
                         super::Stage::Group(group) => group.dependencies(&mut dependencies),
                         super::Stage::BucketAuto(bucket) => bucket.dependencies(&mut dependencies),
+                        super::Stage::Fill(fill) => fill.dependencies(&mut dependencies),
                         super::Stage::Lookup(lookup) => {
                             for (_, expression) in &mut lookup.bindings {
                                 dependencies.random |= expression.uses_random();

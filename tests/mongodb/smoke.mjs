@@ -28,6 +28,18 @@ for (const stable of [false, true]) {
       { $project: { _id: 1 } },
     ], { batchSize: 1 }).toArray();
     assert.deepEqual(combined.map(row => row._id).sort(), [1, 2, 2]);
+    const fill = collection.aggregate([
+      { $fill: { sortBy: { _id: 1 }, output: { wide: { method: 'locf' }, filled: { value: '$k' } } } },
+      { $project: { _id: 0, wide: 1, filled: 1 } },
+    ], { batchSize: 1, promoteLongs: false });
+    if (stable) {
+      await assert.rejects(fill.toArray(), error => error.code === 323);
+    } else {
+      const values = await fill.toArray();
+      assert.deepEqual(values.map(row => [row.filled, row.wide.toString()]), [
+        ['a', '9007199254740993'], ['b', '9007199254740993'],
+      ]);
+    }
     const buckets = await collection.aggregate([
       { $bucketAuto: { groupBy: '$k', buckets: 2, output: { total: { $sum: '$n' } } } },
     ], { batchSize: 1 }).toArray();
