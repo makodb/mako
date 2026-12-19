@@ -1456,7 +1456,17 @@ written and reclaimed with their documents. Buffered references and continuation
 keys grow with the branch count; the complete memory and concurrency audit is
 still pending.
 
-New record identities use a durable 96-bit increasing sequence, allocated in
+Version 5 collection catalogs store documents by a collection-local 96-bit
+insertion number. The unique identifier tree maps each BSON `_id` to its
+record address. Updates preserve that address. Reinsertion allocates a new
+one. The high water mark commits with the insert under storage key prefix
+13 and travels with a renamed collection. Forward natural multi-writes stop
+at the initial high water mark, including after a yield. Validation checks
+both the address and the identifier tree. Older ordinary collections retain
+their original `_id` addresses through catalog rewrites, index rebuilds and
+upgrades. Version 5 databases require a reader that understands that format.
+
+Record incarnations use a separate durable 96-bit increasing sequence, allocated in
 the document's native transaction. The global sequence survives deletion,
 namespace cleanup and restart. It also supplies new locators for legacy records
 without generation tokens, while preserving their missing-token identity.
@@ -1551,9 +1561,9 @@ Remaining per-operator index tightness, general Boolean/common predicate rewrite
 multiple OR choices, covered and blocking-sort candidates, canonical query and
 aggregation dependency rewrites, query settings,
 automatic secondary planning, collation and the broader resource audit remain separate work.
-Natural-scan tests use each engine's own physical order, as the API does not
-require natural order to agree between instances. Snapshot point reads
-retain only a range observation in STO and preserve conflict certification.
+Natural-scan tests verify insertion order and its reverse on new standalone
+collections. A unique explicit sort key is still required for portable ordering
+across instances and storage engines.
 
 Explicit `find` and `aggregate` hints can use ordinary secondary indexes by name
 or key pattern.

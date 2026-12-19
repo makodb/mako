@@ -2127,6 +2127,32 @@ The incremental runs against the pre-upgrade store passed both new suites.
 The next storage checkpoint reran them on new catalogs as part of a combined
 native and live comparison pass.
 
+## Record addresses and natural order
+
+New standalone collections use catalog version 5 with a 12-byte big-endian
+insertion number scoped to each collection. The counter shares the storage
+range and reclamation rules of the capped counters. A global incarnation
+continues to identify locators and buffered records. The identifier tree
+resolves point reads, including deep BSON aliases. Updates retain their
+physical address. Reinsertions receive a fresh address. A forward natural
+write records the original upper bound so that a yield cannot cause it to
+revisit a replacement. Copying a sequenced collection to a capped destination
+numbers the new rows in scan order.
+
+Existing ordinary catalogs retain their original identifier encoding through
+restart and index changes. Earlier capped catalogs continue using sequence
+keys. A version 5 catalog requires the new executable. There is no in-place
+rewrite of pre-existing rows. On error, Mako rolls back address allocation
+with the transaction. MongoDB may consume numbers on failed inserts.
+
+Storage tests include address rollback, repeated writes, rename, restart,
+collection recreation and validation after counter damage. Both 96-case
+record-order runs passed, including a four-start upgrade from the previous
+binary `baf5f49a`. Separately, the incremental binary `a3c40ff4` passed
+7,360 comparisons, Python and Node smoke tests and durable restart.
+
+Staged tree `772b3d59d` (followed by documentation changes) passed 688 native tests, formatting, strict Clippy, 30,360 live comparisons in 38 suites, four PyMongo and Node smoke scenarios with durable restart, and 625 security and scripting checks including TLS and X.509. Full compatibility remains open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

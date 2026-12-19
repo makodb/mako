@@ -24,6 +24,7 @@ pub(crate) struct DeleteCursor {
     query: Query,
     generation: Option<[u8; 12]>,
     after: Option<Vec<u8>>,
+    last: Option<Vec<u8>>,
     staged: Vec<Staged>,
     staged_bytes: usize,
     exhausted: bool,
@@ -53,6 +54,7 @@ impl DeleteCursor {
             query: scan,
             generation,
             after: None,
+            last: None,
             staged: Vec::new(),
             staged_bytes: 0,
             exhausted: false,
@@ -267,7 +269,17 @@ impl DeleteCursor {
                 tx.lookup_record(metadata, id)?
             }
         } else {
-            let (start, upper) = scan_range(&metadata.id, self.after.as_deref())?;
+            if self.after.is_none() {
+                self.last = tx.sequence_end(metadata)?;
+            }
+            let (start, mut upper) = scan_range(&metadata.id, self.after.as_deref())?;
+            if let Some(last) = &self.last {
+                upper = exclusive_after(last);
+                if start >= upper {
+                    self.exhausted = true;
+                    return Ok(());
+                }
+            }
             tx.inner.scan(tx.table, &start, Some(&upper), 1)?.pop()
         };
         let Some((key, bytes)) = candidate else {

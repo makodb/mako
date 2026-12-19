@@ -54,6 +54,7 @@ mod index_stats;
 mod key_upgrade;
 mod oplog;
 mod profiler;
+mod record_address;
 mod record_sequence;
 pub(crate) mod reindex;
 mod sessions;
@@ -2225,8 +2226,8 @@ mod tests {
                         false,
                     )?
                     .unwrap();
-                let namespace = tx.collection("count", "rows", false)?.unwrap();
-                let (key, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(1))?)?;
+                let metadata = tx.metadata("count", "rows", false)?.unwrap();
+                let key = tx.key_for_record(&metadata, &1.into())?;
                 tx.inner.put(tx.table, &key, b"unreadable BSON")?;
                 Ok((index, key))
             })
@@ -3025,9 +3026,15 @@ mod tests {
         let mut worker = store.attach_worker().unwrap();
         let record = store
             .transaction(&mut worker, |tx| {
+                let mut metadata = tx.metadata("legacy", "rows", true)?.unwrap();
+                metadata.sequence_keys = false;
+                tx.inner.put(
+                    tx.table,
+                    &catalog_key("legacy", "rows")?,
+                    &metadata.encode()?,
+                )?;
                 tx.insert("legacy", "rows", &doc! {"_id":1,"a":2})?;
-                let namespace = tx.collection("legacy", "rows", false)?.unwrap();
-                let (record, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(1))?)?;
+                let record = tx.key_for_record(&metadata, &1.into())?;
                 tx.inner
                     .delete(tx.table, &record_generation_key(&record)?)?;
                 Ok(record)
@@ -4728,8 +4735,8 @@ mod tests {
                 }
                 // An excluded document is deliberately unreadable. Bounds must
                 // seek past it using index keys, before attempting BSON decoding.
-                let namespace = tx.collection("bounded", "rows", false)?.unwrap();
-                let (key, _) = tx.locate(&namespace, &encode_id(&Bson::Int32(0))?)?;
+                let metadata = tx.metadata("bounded", "rows", false)?.unwrap();
+                let key = tx.key_for_record(&metadata, &0.into())?;
                 tx.inner.put(tx.table, &key, b"bad BSON")?;
                 Ok(())
             })
@@ -4826,8 +4833,8 @@ mod tests {
                 .transaction(&mut worker, |tx| {
                     tx.insert("identity", collection, &doc! {"_id": 1, "value": "before"})?;
                     if legacy {
-                        let id = tx.collection("identity", collection, false)?.unwrap();
-                        let (key, _) = tx.locate(&id, &encode_id(&Bson::Int32(1))?)?;
+                        let metadata = tx.metadata("identity", collection, false)?.unwrap();
+                        let key = tx.key_for_record(&metadata, &1.into())?;
                         tx.inner.delete(tx.table, &record_generation_key(&key)?)?;
                     }
                     Ok(())

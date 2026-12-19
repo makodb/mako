@@ -124,7 +124,7 @@ impl Store {
             ],
             request,
         )?;
-        if metadata.capped() {
+        if metadata.sequenced() {
             add(
                 &mut storage,
                 ranges(&usage, &metadata.id, &[CAPPED_USAGE_KIND], request)?,

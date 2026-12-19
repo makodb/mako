@@ -170,7 +170,7 @@ fn ranges(metadata: &Collection) -> Vec<(Vec<u8>, Vec<u8>)> {
     ] {
         add(kind, &metadata.id);
     }
-    if metadata.capped() {
+    if metadata.sequenced() {
         add(CAPPED_USAGE_KIND, &metadata.id);
     }
     for id in std::iter::once(&metadata.identifier).chain(

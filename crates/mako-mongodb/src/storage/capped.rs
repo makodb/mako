@@ -45,42 +45,6 @@ impl DocumentTransaction<'_> {
         }
     }
 
-    fn capped_key(&mut self, metadata: &Collection, id: &Bson) -> Result<Option<Vec<u8>>> {
-        let bounds = crate::index_bounds::Bounds::point(crate::ordered_key::encode(id)?);
-        let snapshot = self.inner.has_read_snapshot();
-        let mut tree = Tree::new(&mut self.inner, self.table, metadata.identifier, snapshot);
-        let Some((_, key)) = tree.first_reference(&bounds, None, false)? else {
-            return Ok(None);
-        };
-        if key.len() != 25 || !key.starts_with(&document_key(&metadata.id, &[])) {
-            return Err(invalid());
-        }
-        Ok(Some(key))
-    }
-
-    /// Keep a collection-local RecordId for capped scans. The generation
-    /// stored alongside the document remains the global incarnation used
-    /// by indexes. Legacy and converted records used the global sequence as
-    /// their address, so start above all existing keys in that case.
-    pub(super) fn capped_address(
-        &mut self,
-        id: &[u8; 12],
-        generation: [u8; 12],
-    ) -> Result<Vec<u8>> {
-        let mut counter = identifier_index::prefix(CAPPED_USAGE_KIND, id);
-        counter.push(b'R');
-        let sequence = match self.inner.get(self.table, &counter)? {
-            Some(bytes) => {
-                let last: [u8; 12] = bytes.try_into().map_err(|_| invalid())?;
-                super::record_sequence::successor(last)?
-            }
-            None if self.capped_usage(id)?.count != 0 => generation,
-            None => super::record_sequence::successor([0; 12])?,
-        };
-        self.inner.put(self.table, &counter, &sequence)?;
-        Ok(document_key(id, &sequence))
-    }
-
     pub(crate) fn tail_info(
         &mut self,
         db: &str,
@@ -102,57 +66,6 @@ impl DocumentTransaction<'_> {
             .inner
             .get_read_only(self.table, &record_generation_key(key)?)?
             .is_some())
-    }
-
-    pub(super) fn key_for_insert(
-        &mut self,
-        metadata: &Collection,
-        id: &Bson,
-    ) -> Result<Option<(Vec<u8>, [u8; 12])>> {
-        if metadata.capped() {
-            if self.capped_key(metadata, id)?.is_some() {
-                return Ok(None);
-            }
-            let generation = self.allocate_record_id()?;
-            return Ok(Some((
-                self.capped_address(&metadata.id, generation)?,
-                generation,
-            )));
-        }
-        let (key, existing) = self.locate(&metadata.id, &encode_id(id)?)?;
-        if existing.is_some() {
-            return Ok(None);
-        }
-        Ok(Some((key, self.allocate_record_id()?)))
-    }
-
-    pub(super) fn lookup_record(
-        &mut self,
-        metadata: &Collection,
-        id: &Bson,
-    ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
-        if metadata.capped() {
-            let Some(key) = self.capped_key(metadata, id)? else {
-                return Ok(None);
-            };
-            let bytes = if self.inner.has_read_snapshot() {
-                self.inner.get_read_only(self.table, &key)?
-            } else {
-                self.inner.get(self.table, &key)?
-            }
-            .ok_or_else(invalid)?;
-            return Ok(Some((key, bytes)));
-        }
-        let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
-        Ok(value.map(|bytes| (key, bytes)))
-    }
-
-    pub(super) fn key_for_record(&mut self, metadata: &Collection, id: &Bson) -> Result<Vec<u8>> {
-        if metadata.capped() {
-            self.capped_key(metadata, id)?.ok_or_else(invalid)
-        } else {
-            Ok(self.locate(&metadata.id, &encode_id(id)?)?.0)
-        }
     }
 
     pub(super) fn remove_capped(

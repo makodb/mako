@@ -959,7 +959,9 @@
         "crates/mako-mongodb/tests/fixtures/capped_conversion.hex",
         "tests/mongodb/capped_conversion_cases.py",
         "tests/mongodb/maintenance_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "tests/mongodb/natural_cases.py"
       ],
       "gaps": [
         "Concurrent copy, interruption and cleanup timing, special namespaces, privileges, replication and distributed DDL need coverage.",
@@ -1285,7 +1287,9 @@
         "crates/mako-mongodb/tests/fixtures/capped_conversion.hex",
         "tests/mongodb/capped_conversion_cases.py",
         "tests/mongodb/maintenance_driver.mjs",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "tests/mongodb/natural_cases.py"
       ],
       "gaps": [
         "Concurrent replacement, legacy insertion order, special namespaces, UUIDs, authorization and distributed DDL need coverage.",
@@ -2019,7 +2023,10 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
         "tests/mongodb/text_commands_cases.py",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/natural_cases.py"
       ]
     },
     "distinct": {
@@ -2567,7 +2574,8 @@
         "Hashed equality and IN reads, original-value filtering and key-pattern hints have captured binary-collation coverage. Full explain, broader planning and collation remain pending.",
         "Capped tailable scans, awaitData deadlines and wakeup, cancellation and eviction have reference coverage. Remaining gaps include exact legacy and converted RecordIds, metadata projections, oplog-specific behavior and validation, large-batch, disconnect and concurrency audits.",
         "Wildcard path scans and key-pattern hints have binary-collation reference coverage. Remaining gaps include additional planner choices, numeric array paths, exact explain and cache behavior, metadata projections and resource limits.",
-        "returnKey and equal-key find sort ordering have captured coverage. Exact key selection on all plans, metadata combinations, spill ordering and resource accounting remain open."
+        "returnKey and equal-key find sort ordering have captured coverage. Exact key selection on all plans, metadata combinations, spill ordering and resource accounting remain open.",
+        "New standalone collections use insertion order for natural reads. Ordinary older catalogs keep their original physical keys. Allocation gaps on aborted or failed writes and cross-engine ordering guarantees remain outside the tested behavior."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -3062,7 +3070,9 @@
         "crates/mako-mongodb/tests/fixtures/return_keys.hex",
         "tests/mongodb/return_keys_cases.py",
         "crates/mako-mongodb/tests/fixtures/find_sort_ties.hex",
-        "tests/mongodb/find_sort_ties_cases.py"
+        "tests/mongodb/find_sort_ties_cases.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/catalog.rs"
       ]
     },
     "findAndModify": {
@@ -3615,7 +3625,10 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
         "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/natural_cases.py"
       ]
     },
     "invalidateUserCache": {
@@ -5475,7 +5488,10 @@
         "tests/mongodb/array_access_diagnostic_provenance.json",
         "tests/mongodb/text_commands_cases.py",
         "crates/mako-mongodb/src/storage/backup.rs",
-        "tests/mongodb/backup_commands_cases.py"
+        "tests/mongodb/backup_commands_cases.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/natural_cases.py"
       ]
     },
     "updateRole": {
@@ -5604,7 +5620,10 @@
         "crates/mako-mongodb/src/identifier_index/wildcard.rs",
         "crates/mako-mongodb/src/storage/index_multikey.rs",
         "crates/mako-mongodb/tests/fixtures/wildcard_indexes.hex",
-        "tests/mongodb/wildcard_indexes_cases.py"
+        "tests/mongodb/wildcard_indexes_cases.py",
+        "crates/mako-mongodb/src/storage/record_address.rs",
+        "crates/mako-mongodb/src/catalog.rs",
+        "tests/mongodb/natural_cases.py"
       ],
       "gaps": [
         "Repair of damaged collections, complete corruption diagnostics, index entry and record details, metadata coverage and exact BSON conformance checks.",

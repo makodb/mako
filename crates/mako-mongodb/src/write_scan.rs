@@ -31,6 +31,7 @@ enum Plan {
     Natural {
         reverse: bool,
         after: Option<Vec<u8>>,
+        last: Option<Vec<u8>>,
     },
     Identifier(crate::index_scan::Scan),
     Branches(Box<crate::index_branches::Cursor>),
@@ -178,6 +179,7 @@ impl Cursor {
                     Plan::Natural {
                         reverse: natural.unwrap_or(false),
                         after: None,
+                        last: tx.natural_write_end(database, collection)?,
                     }
                 }
             } else {
@@ -332,7 +334,11 @@ impl Cursor {
                     },
                 );
             }
-            Plan::Natural { reverse, after } => {
+            Plan::Natural {
+                reverse,
+                after,
+                last,
+            } => {
                 let mut selected = None;
                 tx.visit_documents_after(
                     database,
@@ -344,7 +350,9 @@ impl Cursor {
                         branches: None,
                     },
                     |key, document| {
-                        selected = Some((key.to_vec(), document));
+                        if last.as_deref().is_none_or(|end| key <= end) {
+                            selected = Some((key.to_vec(), document));
+                        }
                         Ok(false)
                     },
                 )?;

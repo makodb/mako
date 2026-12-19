@@ -124,6 +124,7 @@ impl Store {
 
 struct CopyState {
     source: [u8; 12],
+    sequenced: bool,
     output: Collection,
     after: Option<Vec<u8>>,
     evicted: Option<[u8; 12]>,
@@ -166,6 +167,7 @@ impl Conversion<'_> {
             return Err(Error::bad_value("size cannot exceed 1 PB"));
         }
         let mut replacement = Collection::new();
+        replacement.sequence_keys = source.sequenced();
         replacement.database_epoch = source.database_epoch;
         let mut options = doc! {"capped":true,"size":crate::capped::number(self.size)};
         for field in ["max", "autoIndexId"] {
@@ -188,6 +190,7 @@ impl Conversion<'_> {
         Tree::new(&mut tx.inner, tx.table, replacement.identifier, false).initialize(true)?;
         Ok(CopyState {
             source: source.id,
+            sequenced: source.sequenced(),
             output: replacement,
             after: None,
             evicted: None,
@@ -250,14 +253,18 @@ impl CopyState {
                 // collide with their generated record addresses.
                 tx.allocate_record_id()?
             };
-            // Uncapped data is physically keyed by _id. An older row cannot
+            // Legacy uncapped data uses _id keys. An older row cannot
             // re-enter the retained suffix after a newer row was evicted,
             // even if a later, smaller record would fit in the unused space.
-            if self.evicted.is_some_and(|last| sequence <= last) {
+            if !self.sequenced && self.evicted.is_some_and(|last| sequence <= last) {
                 continue;
             }
             let row = decode_document(&value)?;
-            let address = document_key(&self.output.id, &sequence);
+            let address = if self.sequenced {
+                tx.next_address(&self.output.id, sequence)?
+            } else {
+                document_key(&self.output.id, &sequence)
+            };
             tx.inner.insert(tx.table, &address, &value)?;
             tx.inner
                 .put(tx.table, &record_generation_key(&address)?, &sequence)?;

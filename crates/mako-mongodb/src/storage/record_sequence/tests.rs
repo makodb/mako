@@ -1,8 +1,8 @@
 use super::*;
 
 fn record(tx: &mut DocumentTransaction<'_>, id: i32) -> Result<Vec<u8>> {
-    let namespace = tx.collection("sequence", "rows", false)?.unwrap();
-    Ok(tx.locate(&namespace, &encode_id(&id.into())?)?.0)
+    let metadata = tx.metadata("sequence", "rows", false)?.unwrap();
+    tx.key_for_record(&metadata, &id.into())
 }
 
 fn generation(tx: &mut DocumentTransaction<'_>, id: i32) -> Result<Option<Vec<u8>>> {
@@ -182,6 +182,13 @@ fn upgrade_preserves_legacy_generations_and_locators_before_index_backfill() {
             let mut worker = store.attach_worker().unwrap();
             store
                 .transaction(&mut worker, |tx| {
+                    let mut legacy = tx.metadata("sequence", "rows", true)?.unwrap();
+                    legacy.sequence_keys = false;
+                    tx.inner.put(
+                        tx.table,
+                        &catalog_key("sequence", "rows")?,
+                        &legacy.encode()?,
+                    )?;
                     for id in [1, 2, 3] {
                         tx.insert("sequence", "rows", &doc! {"_id":id,"n":0})?;
                         let key = record(tx, id)?;

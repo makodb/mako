@@ -1,4 +1,4 @@
-"""Natural collection scans use each engine's own physical order."""
+"""New standalone collections preserve insertion order through natural scans."""
 from bson import BSON, Binary, Decimal128, Int64
 from pymongo.errors import OperationFailure
 from sort_cases import drain
@@ -31,7 +31,7 @@ def natural_cases(addresses, client):
             database = connection.natural_compatibility
             database.rows.insert_many(rows)
             baseline = list(database.rows.find({}))
-            assert len(baseline) == len(rows)
+            assert baseline == rows
             actual_parser = []
             for index, command in enumerate(parser_cases):
                 try:

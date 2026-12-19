@@ -7,6 +7,9 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
 pub(crate) struct Collection {
     pub id: [u8; 12],
+    // Version 5 stores ordinary rows in insertion order. Older catalogs
+    // keep their original _id layout through option and index rewrites.
+    pub(super) sequence_keys: bool,
     // Legacy catalogs kept the _id tree under the record namespace. A
     // rebuild publishes a new tree without moving or rewriting records.
     pub identifier: [u8; 12],
@@ -247,6 +250,7 @@ impl Collection {
         let id = ObjectId::new().bytes();
         Self {
             id,
+            sequence_keys: true,
             identifier: id,
             generation: ObjectId::new().bytes(),
             database_epoch: [0; 12],
@@ -266,6 +270,7 @@ impl Collection {
             uuid[8] = (uuid[8] & 63) | 0x80;
             return Ok(Self {
                 id,
+                sequence_keys: false,
                 identifier: id,
                 generation: id,
                 database_epoch: [0; 12],
@@ -277,11 +282,12 @@ impl Collection {
         let invalid = || Error::new(1, "InternalError", "invalid collection catalog record");
         let document = crate::codec::decode(value).map_err(|_| invalid())?;
         let version = document.get_i32("version").map_err(|_| invalid())?;
-        if !matches!(version, 1..=4) {
+        if !matches!(version, 1..=5) {
             return Err(invalid());
         }
         let id = document.get_object_id("id").map_err(|_| invalid())?.bytes();
         let identifier = match (version, document.get("identifier")) {
+            (5, Some(Bson::ObjectId(key))) => key.bytes(),
             (4, Some(Bson::ObjectId(key))) if key.bytes() != id => key.bytes(),
             (1..=3, None) => id,
             _ => return Err(invalid()),
@@ -357,6 +363,7 @@ impl Collection {
         };
         Ok(Self {
             options,
+            sequence_keys: version == 5,
             id,
             identifier,
             generation,
@@ -367,7 +374,9 @@ impl Collection {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let version = if self.identifier != self.id {
+        let version = if self.sequence_keys {
+            5
+        } else if self.identifier != self.id {
             4
         } else if !self.options.is_empty() {
             3
@@ -379,7 +388,7 @@ impl Collection {
         let mut value = doc! { "version": version, "id": ObjectId::from_bytes(self.id),
         "generation": ObjectId::from_bytes(self.generation), "uuid": self.uuid,
         "databaseEpoch": ObjectId::from_bytes(self.database_epoch) };
-        if version == 4 {
+        if version >= 4 {
             value.insert("identifier", ObjectId::from_bytes(self.identifier));
         }
         if version >= 3 {
@@ -408,6 +417,10 @@ impl Collection {
 
     pub fn capped(&self) -> bool {
         self.options.get_bool("capped") == Ok(true)
+    }
+
+    pub fn sequenced(&self) -> bool {
+        self.sequence_keys || self.capped()
     }
 
     pub fn information(&self, name: &str) -> Document {
@@ -485,6 +498,7 @@ mod tests {
     #[test]
     fn versioned_index_catalog_preserves_identity_specs_and_build_progress() {
         let mut collection = Collection::new();
+        collection.sequence_keys = false;
         let old = collection.encode().unwrap();
         assert_eq!(
             bson::from_slice::<Document>(&old)
@@ -554,7 +568,8 @@ mod tests {
 
     #[test]
     fn index_catalog_rejects_conflicting_identities_and_malformed_build_state() {
-        let collection = Collection::new();
+        let mut collection = Collection::new();
+        collection.sequence_keys = false;
         let mut base = bson::from_slice::<Document>(&collection.encode().unwrap()).unwrap();
         base.insert("version", 2);
         let id = ObjectId::new();

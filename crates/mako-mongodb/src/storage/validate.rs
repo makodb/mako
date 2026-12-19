@@ -25,6 +25,7 @@ struct Records {
     schema_warning: bool,
     bson_warning: bool,
     wrong_key: bool,
+    last_address: Option<Vec<u8>>,
 }
 
 fn conforming(document: &Document) -> bool {
@@ -68,10 +69,12 @@ impl Records {
             self.invalid += 1;
             return Ok(());
         };
-        let same_record = if collection.capped() {
-            // A capped record uses a 12-byte insertion sequence. The _id
+        let same_record = if collection.sequenced() {
+            // A record address uses a 12-byte insertion sequence. The _id
             // tree independently checks the identifier and record address.
-            key.len() == 25 && key[13..] != [0u8; 12]
+            key.len() == 25
+                && key[13..] != [0u8; 12]
+                && self.last_address.as_deref().is_none_or(|last| key <= last)
         } else if identifier.len() <= MAX_KEY_BYTES - 13 {
             key[13..] == identifier
         } else {
@@ -336,6 +339,7 @@ impl DocumentTransaction<'_> {
                 .transpose()?
         };
 
+        records.last_address = self.sequence_end(&collection)?;
         let prefix = identifier_index::prefix(1, &collection.id);
         let mut failure = None;
         self.inner.visit_read_only(
@@ -486,7 +490,7 @@ mod tests {
         store
             .transaction(&mut worker, |tx| {
                 let collection = tx.lookup_collection("check", "rows")?.unwrap();
-                let (key, _) = tx.locate(&collection.id, &encode_id(&Bson::Int32(1))?)?;
+                let key = tx.key_for_record(&collection, &Bson::Int32(1))?;
                 damage(tx, &collection, &key)
             })
             .unwrap();
@@ -510,6 +514,22 @@ mod tests {
             .unwrap()
             .get_bool("valid")
             .unwrap()
+    }
+
+    #[test]
+    fn detects_a_missing_record_counter_before_key_reuse() {
+        let (store, mut worker) = with_damage(|tx, collection, _| {
+            tx.inner.delete(
+                tx.table,
+                &super::super::record_address::counter_key(&collection.id),
+            )?;
+            Ok(())
+        });
+        let result = store
+            .validate(&mut worker, &command(doc! {}), None)
+            .unwrap();
+        assert_eq!(result.get_bool("valid"), Ok(false));
+        assert!(!index_ok(&result, "_id_"));
     }
 
     #[test]

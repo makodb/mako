@@ -139,7 +139,13 @@ impl Store {
         let id = Bson::String(format!("{database}.{collection}"));
         let encoded = encode_id(&id)?;
         let mut found = None;
-        if encoded.len() <= MAX_KEY_BYTES - 13 {
+        if metadata.sequenced() {
+            if let Some(key) =
+                record_address::identifier_key(transaction, self.table, &metadata, &id)?
+            {
+                found = transaction.get_read_only(self.table, &key)?;
+            }
+        } else if encoded.len() <= MAX_KEY_BYTES - 13 {
             found = transaction.get_read_only(self.table, &document_key(&metadata.id, &encoded))?;
         } else {
             let prefix = large_identifier_prefix(&metadata.id, &encoded);

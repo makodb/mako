@@ -110,7 +110,7 @@ impl DocumentTransaction<'_> {
                     range_size(usage, kind, &collection.id)?,
                 )?;
             }
-            if collection.capped() {
+            if collection.sequenced() {
                 add(
                     &mut result.storage_bytes,
                     range_size(usage, CAPPED_USAGE_KIND, &collection.id)?,
