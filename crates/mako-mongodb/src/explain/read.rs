@@ -397,6 +397,21 @@ impl Source {
         matches!(&self.path, Path::Index(index) if index.count)
     }
 
+    /// A pushed skip or limit can still use just the index entries, but
+    /// needs the regular IXSCAN with its original order and bounds.
+    pub fn count_index_entries(&mut self, query: &Query) -> Result<()> {
+        if let Path::Index(index) = &mut self.path {
+            let exact = match &index.secondary {
+                Some((key, bounds)) => query.count_secondary_exact(bounds, key)?,
+                None => query.count_identifier_exact() || query.match_all(),
+            };
+            if exact && self.filter.is_empty() {
+                index.fetch = false;
+            }
+        }
+        Ok(())
+    }
+
     pub fn record_scan(&self) -> bool {
         matches!(self.path, Path::Documents { .. })
     }

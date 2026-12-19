@@ -4,6 +4,34 @@ use crate::{error::Result, storage::DocumentTransaction};
 use bson::{doc, Bson, Document};
 
 impl Request<'_> {
+    pub(crate) fn into_view_pipeline(
+        self,
+        command: &Document,
+    ) -> (Vec<Bson>, crate::hint::Hint, crate::collation::Collation) {
+        let mut stages = Vec::new();
+        if let Ok(query) = command.get_document("query") {
+            if !query.is_empty() {
+                stages.push(doc! {"$match":query}.into());
+            }
+        }
+        let key = Bson::from(bson::FieldName::from(self.key));
+        stages.push(
+            doc! {"$replaceRoot":{"newRoot":{"_internalUnwoundArray":{
+                "$_internalFindAllValuesAtPath":key
+            }}}}
+            .into(),
+        );
+        stages.push(
+            doc! {"$unwind":{"path":"$_internalUnwoundArray","preserveNullAndEmptyArrays":true}}
+                .into(),
+        );
+        stages.push(
+            doc! {"$group":{"_id":Bson::Null,"distinct":{"$addToSet":"$_internalUnwoundArray"}}}
+                .into(),
+        );
+        (stages, self.hint, self.ordering)
+    }
+
     pub(crate) fn execute_view(
         &self,
         tx: &mut DocumentTransaction<'_>,

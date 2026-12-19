@@ -8,6 +8,47 @@ pub(super) struct Runs {
     executor: Executor,
 }
 
+/// A version 2 group can consume the winner of a classic plan trial.
+/// Retain both the selected executor and its snapshots so the winning
+/// read is resumed once and the alternatives keep their original plans.
+pub(super) struct Winner {
+    runs: Runs,
+    rejected: Vec<Document>,
+    attempts: Vec<Document>,
+    clustered: bool,
+    top: Option<u64>,
+}
+
+impl Winner {
+    pub(super) fn record(self, reply: &mut Response<'_>) {
+        reply.alternatives(self.rejected, self.attempts);
+    }
+
+    pub(super) fn drain(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        metrics: &mut Metrics,
+        mut output: impl FnMut(Value) -> Result<()>,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let trace = Execution::new();
+        let Runs { indexes, executor } = &mut self.runs;
+        let result = (|| {
+            while let Some(row) = executor.next_across(tx, indexes)? {
+                output(row)?;
+                metrics.returned += 1;
+            }
+            Ok(())
+        })();
+        metrics.read = executor.sorted_winner_stats(self.clustered);
+        metrics.read.ms = start.elapsed().as_millis() as u64;
+        metrics.sorted = metrics.read.matched.min(self.top.unwrap_or(u64::MAX));
+        metrics.spills = trace.counters().sort_spills;
+        metrics.spilled_bytes = trace.counters().sort_spilled_bytes;
+        result
+    }
+}
+
 impl Pipeline {
     fn trial_sort(&self) -> Option<&Sorting> {
         match self.stages.get(self.source_sort?) {
@@ -38,6 +79,7 @@ impl Pipeline {
                     &[0, 1],
                     output,
                     cardinality,
+                    self.native_group_count == 0,
                 )?;
                 if let Some(sort) = self.trial_sort() {
                     executor.order_choices(
@@ -198,16 +240,30 @@ impl Pipeline {
             }
             plans.push(plan);
         }
-        let mut reply = Response::plan(
-            request,
-            ns,
-            Some(query.explain_secondary_parsed()?),
-            false,
-            started,
-            plans[0].render(None),
-        );
+        let mut plans = plans.into_iter();
+        let plan = plans.next().expect("the trial selected a plan");
+        let mut winner = Winner {
+            runs: Runs { indexes, executor },
+            rejected: plans.map(|p| p.render(None)).collect(),
+            attempts,
+            clustered,
+            top,
+        };
+        let parsed = query.explain_secondary_parsed()?;
+        if self.native_group_count != 0 {
+            return self.explain_groups(
+                tx,
+                ns,
+                request,
+                (plan, Some(winner)),
+                (parsed, false),
+                terminal,
+            );
+        }
+        let mut reply =
+            Response::plan(request, ns, Some(parsed), false, started, plan.render(None));
         let mut descriptions = if residual {
-            plans[0].source.cursor_access(tx, ns)?;
+            plan.source.cursor_access(tx, ns)?;
             self.prepare_explain_stages(request, terminal)?
         } else {
             reply.optimized_pipeline();
@@ -216,45 +272,26 @@ impl Pipeline {
         let mut final_run = Metrics::default();
         let mut failure = None;
         if request.verbosity != Verbosity::QueryPlanner {
-            let start = Instant::now();
-            let trace = Execution::new();
             // An empty consumer can leave the cursor unopened. Once it
             // requests a batch, count reads even past a downstream limit.
             if !residual || !self.source_done {
-                loop {
-                    match executor.next_across(tx, &indexes) {
-                        Ok(None) => break,
-                        Ok(Some(row)) => {
-                            if residual && self.needs_input() {
-                                self.feed_explain(Some(row))?;
-                            }
-                            final_run.returned += 1;
+                failure = winner
+                    .drain(tx, &mut final_run, |row| {
+                        if residual && self.needs_input() {
+                            self.feed_explain(Some(row))?;
                         }
-                        Err(error) => {
-                            failure = Some(error);
-                            break;
-                        }
-                    }
-                }
+                        Ok(())
+                    })
+                    .err();
             }
-            final_run.read = executor.sorted_winner_stats(clustered);
-            final_run.read.ms = start.elapsed().as_millis() as u64;
-            final_run.sorted = final_run.read.matched.min(top.unwrap_or(u64::MAX));
-            final_run.spills = trace.counters().sort_spills;
-            final_run.spilled_bytes = trace.counters().sort_spilled_bytes;
-        }
-        if request.verbosity != Verbosity::QueryPlanner {
             reply.execution(
                 &final_run.read,
                 final_run.returned,
-                plans[0].render(Some(&final_run)),
+                plan.render(Some(&final_run)),
                 if residual { None } else { failure.take() },
             );
         }
-        reply.alternatives(
-            plans.iter().skip(1).map(|p| p.render(None)).collect(),
-            attempts,
-        );
+        winner.record(&mut reply);
         if residual {
             if request.verbosity != Verbosity::QueryPlanner {
                 if let Some(error) = failure {

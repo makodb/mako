@@ -154,6 +154,9 @@ from explain_group_stages_cases import explain_group_stages_cases
 from explain_groups_cases import explain_groups_cases
 from explain_group_distinct_cases import explain_group_distinct_cases
 from group_distinct_cases import group_distinct_cases
+from explain_view_reads_cases import explain_view_reads_cases
+from distinct_path_expression_cases import distinct_path_expression_cases
+from explain_group_trials_cases import explain_group_trials_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -391,6 +394,9 @@ SUITES = {suite.__name__: suite for suite in (
     explain_groups_cases,
     explain_group_distinct_cases,
     group_distinct_cases,
+    explain_view_reads_cases,
+    distinct_path_expression_cases,
+    explain_group_trials_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

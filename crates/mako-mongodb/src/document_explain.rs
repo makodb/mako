@@ -109,6 +109,35 @@ impl Context {
             .with_database(db)
             .with_api_strict(command.get_bool("apiStrict") == Ok(true));
         self.engine.store.read_transaction(&mut self.worker, |tx| {
+            if let crate::index_catalog::Target::Name(name) = &target {
+                if let Some(view) = tx.view_definition(db, name)? {
+                    let _default = view.ordering()?.enter();
+                    let (stages, hint, ordering) = if distinct {
+                        let parsed =
+                            crate::distinct::Request::parse(&command, &context.for_query(), None)?;
+                        if parsed.requires_text_index() {
+                            tx.text_entry(db, name)?;
+                        }
+                        parsed.into_view_pipeline(&command)
+                    } else {
+                        crate::count::Request::parse_view(&command, &context.for_query())?
+                            .into_view_pipeline(&command)
+                    };
+                    let _effective = ordering.enter();
+                    let (source, mut prefix) = tx.resolve_view(db, name)?;
+                    // The nested count's maxTimeMS is retained in the command
+                    // echo. The outer explain owns the actual time budget.
+                    let mut aggregate = request.command.clone();
+                    aggregate.insert("pipeline", stages.clone());
+                    let rewritten = views::expanded_explain(request, &aggregate, &source, &prefix)?;
+                    let _physical = tx.source_ordering(db, &source)?.enter();
+                    prefix.extend(stages);
+                    let mut pipeline =
+                        crate::aggregate::Pipeline::parse(&prefix, &context, true, &hint)?;
+                    pipeline.set_api_strict(context.api_strict());
+                    return pipeline.explain(tx, (db, &source), &hint, &rewritten, None);
+                }
+            }
             let resolved = tx.resolve_collection_name(db, &target)?;
             let name = match (&target, &resolved) {
                 (_, Some(name)) | (crate::index_catalog::Target::Name(name), None) => name.as_str(),
@@ -120,11 +149,6 @@ impl Context {
                     ))
                 }
             };
-            if tx.view_definition(db, name)?.is_some() {
-                return Err(Error::unsupported(
-                    "view explanation requires aggregation planning",
-                ));
-            }
             let _default = tx.namespace_ordering(db, name)?.enter();
             if distinct {
                 let parsed = crate::distinct::Request::parse_options(

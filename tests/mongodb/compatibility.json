@@ -115,10 +115,12 @@
         "Aggregate explain covers optimized scans, sorted trials and selected remaining stages. Open work includes additional grouping plans, joins, specialized indexes, metadata, late errors and exact stage, memory and spill counters.",
         "Working coverage includes strict API rejection of the inline field and successful strict outer explain. Complete duplicate field, concern, session, namespace, collation, cache, resource and interruption audits remain open.",
         "Explain supports document streams and selected diagnostic sources. Remaining work includes all source options, global and concurrent state, cache contents, exact batch boundaries, resource usage and additional planning rewrites.",
-        "Find and aggregate explain can expand views and evaluate selected pairs of bounded scans, including identifier intersections. More catalog, option and collation interactions, larger trials, specialized indexes and exact counters remain open.",
+        "Find, count, distinct and aggregate explain can expand views and evaluate selected pairs of bounded scans, including identifier intersections. More catalog, option and collation interactions, larger trials, specialized indexes and exact counters remain open.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Group explain includes classic stages, selected version 2 plans, indexed counts and chained groups. Exact slot instructions, memory and spill sizes, full optimizer coverage, additional index plans and concurrent execution need more work.",
-        "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL."
+        "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL.",
+        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
+        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -805,7 +807,16 @@
         "crates/mako-mongodb/src/explain/read_merge.rs",
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_distinct.hex",
-        "tests/mongodb/explain_group_distinct_cases.py"
+        "tests/mongodb/explain_group_distinct_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
+        "tests/mongodb/explain_group_trials_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1656,9 +1667,10 @@
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
-        "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, views, errors and precise work accounting remain open.",
+        "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, additional view options, errors and precise work accounting remain open.",
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
-        "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing."
+        "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
+        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1877,7 +1889,15 @@
         "crates/mako-mongodb/src/query.rs",
         "crates/mako-mongodb/src/aggregate_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_point_collations.hex",
-        "tests/mongodb/explain_point_collations_cases.py"
+        "tests/mongodb/explain_point_collations_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/aggregate_explain_native.rs",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
+        "tests/mongodb/explain_group_trials_cases.py",
+        "tests/mongodb/explain_groups_cases.py"
       ]
     },
     "create": {
@@ -2662,9 +2682,10 @@
         "Plan and filter tests distinguish inherited, explicit simple and normalized locale shapes. Remaining work includes complex nested plans, exact cache identifiers and eviction, concurrent replanning and distributed cache state.",
         "Clustered writes, duplicate errors, hints and bounded sorts under differing collations have differential coverage. Broader expression and disjunction plans, multi-key trials and concurrent write races remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
-        "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, views and exact work counters still need testing.",
+        "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, additional view options and exact work counters still need testing.",
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
-        "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing."
+        "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
+        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing."
       ],
       "evidence": [
         "crates/mako-mongodb/src/distinct.rs",
@@ -2865,7 +2886,16 @@
         "crates/mako-mongodb/src/aggregate_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_point_collations.hex",
         "tests/mongodb/explain_point_collations_cases.py",
-        "crates/mako-mongodb/src/index_scan.rs"
+        "crates/mako-mongodb/src/index_scan.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py"
       ]
     },
     "drop": {
@@ -3388,7 +3418,19 @@
         "crates/mako-mongodb/src/explain/read_merge.rs",
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_distinct.hex",
-        "tests/mongodb/explain_group_distinct_cases.py"
+        "tests/mongodb/explain_group_distinct_cases.py",
+        "crates/mako-mongodb/src/count_view.rs",
+        "crates/mako-mongodb/src/distinct_view.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
+        "tests/mongodb/explain_group_trials_cases.py"
       ],
       "gaps": [
         "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, trial plans and merge shapes beyond the verified hinted point-prefix products",
@@ -3400,18 +3442,20 @@
         "Text plans with alternate OR branches, larger resource and failure cases, precise work counters, and complete plan-cache metadata.",
         "Clustered find explain includes real visits, direction, projection, sorts and stopping limits. More trial plans, cache details, conflicting collations and exact work counters remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
-        "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, views, errors and precise work accounting remain open.",
-        "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, views and exact work counters still need testing.",
+        "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, additional view options, errors and precise work accounting remain open.",
+        "Distinct explain covers prefix seeks, projection, FETCH, point lookups and scan fallbacks. Additional disjunctions, mixed collations, index competition, specialized indexes, additional view options and exact work counters still need testing.",
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
         "Write plans simulate a single statement against the current snapshot. Remaining gaps include views, specialized indexes, mixed collations, complete option and error ordering, precise work counters and distributed writes.",
         "Sorted single writes cover reverse index scans, tie order and competing plans. More than two candidates, multikey and disjunction plans, yield and retry behavior and cache promotion still need testing.",
         "Aggregate explain covers optimized scans, sorted trials and selected remaining stages. Open work includes additional grouping plans, joins, specialized indexes, metadata, late errors and exact stage, memory and spill counters.",
         "Working coverage includes strict API rejection of the inline field and successful strict outer explain. Complete duplicate field, concern, session, namespace, collation, cache, resource and interruption audits remain open.",
         "Explain supports document streams and selected diagnostic sources. Remaining work includes all source options, global and concurrent state, cache contents, exact batch boundaries, resource usage and additional planning rewrites.",
-        "Find and aggregate explain can expand views and evaluate selected pairs of bounded scans, including identifier intersections. More catalog, option and collation interactions, larger trials, specialized indexes and exact counters remain open.",
+        "Find, count, distinct and aggregate explain can expand views and evaluate selected pairs of bounded scans, including identifier intersections. More catalog, option and collation interactions, larger trials, specialized indexes and exact counters remain open.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
         "Group explain includes classic stages, selected version 2 plans, indexed counts and chained groups. Exact slot instructions, memory and spill sizes, full optimizer coverage, additional index plans and concurrent execution need more work.",
-        "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL."
+        "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL.",
+        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
+        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open."
       ]
     },
     "filemd5": {
@@ -11531,7 +11575,22 @@
         "tests/mongodb/aggregate_source_cases.py",
         "tests/mongodb/explain_aggregate_stages_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
-        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/count_view.rs",
+        "crates/mako-mongodb/src/distinct_view.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$bucket": {
@@ -11655,7 +11714,8 @@
       "gaps": [
         "composition and optimizer behavior with remaining aggregation stages and indexed sources",
         "nested pipelines, collectionless sources, views and distributed execution",
-        "complete command-option, cancellation, concurrency and resource audit"
+        "complete command-option, cancellation, concurrency and resource audit",
+        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -11676,7 +11736,13 @@
         "crates/mako-mongodb/src/aggregate_explain_slots.rs",
         "crates/mako-mongodb/src/aggregate_explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_groups.hex",
-        "tests/mongodb/explain_groups_cases.py"
+        "tests/mongodb/explain_groups_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/secondary_intersection.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
+        "tests/mongodb/explain_group_trials_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "$currentOp": {
@@ -11919,7 +11985,8 @@
         "Additional distinct and count plans, including collation, multikey, sparse, partial and competing indexes",
         "full parsing, numeric, spill memory accounting, cancellation and concurrency audit",
         "nonbinary collation, sessions, transactions and distributed grouping",
-        "newer-executor expression type naming for deprecated BSON values, including symbol $type results in projections after grouping"
+        "newer-executor expression type naming for deprecated BSON values, including symbol $type results in projections after grouping",
+        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open."
       ],
       "evidence": [
         "crates/mako-mongodb/src/aggregate_group.rs",
@@ -11988,7 +12055,12 @@
         "crates/mako-mongodb/src/explain/read.rs",
         "crates/mako-mongodb/src/secondary_bounds.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_distinct.hex",
-        "tests/mongodb/explain_group_distinct_cases.py"
+        "tests/mongodb/explain_group_distinct_cases.py",
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/secondary_intersection.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
+        "tests/mongodb/explain_group_trials_cases.py",
+        "tests/mongodb/text_explain_cases.py"
       ]
     },
     "$indexStats": {
@@ -12440,7 +12512,21 @@
         "crates/mako-mongodb/src/aggregate_explain_stages.rs",
         "tests/mongodb/explain_aggregate_pairs_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_pairs.hex",
-        "crates/mako-mongodb/src/aggregate_explain_trial.rs"
+        "crates/mako-mongodb/src/aggregate_explain_trial.rs",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/count_view.rs",
+        "crates/mako-mongodb/src/distinct_view.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$querySettings": {
@@ -12551,7 +12637,22 @@
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
         "crates/mako-mongodb/src/aggregate_explain_stages.rs",
         "tests/mongodb/explain_documents_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_documents.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_documents.hex",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/count_view.rs",
+        "crates/mako-mongodb/src/distinct_view.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$replaceWith": {
@@ -12662,7 +12763,22 @@
         "tests/mongodb/aggregate_source_cases.py",
         "tests/mongodb/explain_aggregate_stages_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
-        "crates/mako-mongodb/src/aggregate_explain_stages.rs"
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/count_view.rs",
+        "crates/mako-mongodb/src/distinct_view.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$setWindowFields": {
@@ -12924,7 +13040,22 @@
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_stages.hex",
         "crates/mako-mongodb/src/aggregate_explain_stages.rs",
         "tests/mongodb/explain_documents_cases.py",
-        "crates/mako-mongodb/tests/fixtures/explain_documents.hex"
+        "crates/mako-mongodb/tests/fixtures/explain_documents.hex",
+        "crates/mako-mongodb/src/expression_distinct_path.rs",
+        "crates/mako-mongodb/src/expression_paths.rs",
+        "crates/mako-mongodb/src/expression_serialization.rs",
+        "crates/mako-mongodb/src/distinct_values.rs",
+        "crates/mako-mongodb/src/pipeline_stage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/document_views.rs",
+        "crates/mako-mongodb/src/count_view.rs",
+        "crates/mako-mongodb/src/distinct_view.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
+        "tests/mongodb/explain_view_reads_cases.py",
+        "tests/mongodb/explain_aggregate_driver.mjs"
       ]
     },
     "$vectorSearch": {

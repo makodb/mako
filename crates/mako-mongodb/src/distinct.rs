@@ -15,6 +15,7 @@ mod scan;
 pub(crate) mod seek;
 #[path = "distinct_values.rs"]
 mod values;
+pub(crate) use values::values_at_path;
 
 #[path = "distinct_view.rs"]
 mod view;

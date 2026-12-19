@@ -30,6 +30,33 @@ impl<'a> Request<'a> {
         })
     }
 
+    fn view_stages(&self, command: &Document) -> Vec<Bson> {
+        let mut stages = Vec::new();
+        if let Ok(query) = command.get_document("query") {
+            if !query.is_empty() {
+                stages.push(doc! {"$match":query}.into());
+            }
+        }
+        if command
+            .get("skip")
+            .is_some_and(|value| !matches!(value, Bson::Null | Bson::Undefined))
+        {
+            stages.push(doc! {"$skip":self.skip as i64}.into());
+        }
+        if let Some(limit) = self.limit {
+            stages.push(doc! {"$limit":limit as i64}.into());
+        }
+        stages.push(doc! {"$count":"count"}.into());
+        stages
+    }
+
+    pub(crate) fn into_view_pipeline(
+        self,
+        command: &Document,
+    ) -> (Vec<Bson>, Hint, crate::collation::Collation) {
+        (self.view_stages(command), self.hint, self.ordering)
+    }
+
     pub(crate) fn execute_view(
         &self,
         tx: &mut DocumentTransaction<'_>,
@@ -41,18 +68,7 @@ impl<'a> Request<'a> {
         let _ordering = self.ordering.enter();
         let (source, mut stages) = tx.resolve_view(database, view)?;
         let _physical = tx.source_ordering(database, &source)?.enter();
-        if let Ok(query) = command.get_document("query") {
-            if !query.is_empty() {
-                stages.push(doc! {"$match":query}.into());
-            }
-        }
-        if self.skip != 0 {
-            stages.push(doc! {"$skip":self.skip as i64}.into());
-        }
-        if let Some(limit) = self.limit {
-            stages.push(doc! {"$limit":limit as i64}.into());
-        }
-        stages.push(doc! {"$count":"count"}.into());
+        stages.extend(self.view_stages(command));
         let mut pipeline = crate::aggregate::Pipeline::parse(
             &stages,
             &context.clone().with_database(database),

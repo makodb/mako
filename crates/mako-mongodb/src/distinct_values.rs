@@ -10,6 +10,19 @@ pub(super) const LIMIT: usize = crate::MAX_BSON_BYTES - 4096;
 pub(super) struct Values {
     values: BTreeMap<Vec<u8>, Bson>,
     size: usize,
+    expression: bool,
+}
+
+/// A per-row expression returns an intermediate array. Its parent stage
+/// enforces the relevant BSON and memory limits, so there is no command
+/// reply header or distinct response budget to reserve here.
+pub(crate) fn values_at_path(value: &Bson, tail: &[bson::FieldName]) -> Result<Vec<Bson>> {
+    let mut result = Values {
+        expression: true,
+        ..Default::default()
+    };
+    result.value("", value, tail)?;
+    Ok(result.values.into_values().collect())
 }
 
 impl Values {
@@ -17,7 +30,7 @@ impl Values {
         let key = crate::collation::key(value)?;
         if let std::collections::btree_map::Entry::Vacant(entry) = self.values.entry(key) {
             self.size += crate::codec::value_size(value)? + name.as_ref().len() + 2;
-            if self.size >= LIMIT {
+            if !self.expression && self.size >= LIMIT {
                 return Err(Error::new(
                     17217,
                     "Location17217",

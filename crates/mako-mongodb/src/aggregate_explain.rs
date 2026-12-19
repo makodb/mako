@@ -80,6 +80,7 @@ impl Pipeline {
             _ => Query::parse(&Document::new())?,
         };
         query.normalize_explain_point();
+        self.prepare_explain_projection()?;
         let mut choice = self
             .choose_scan(tx, db, name, hint, exists)
             .map_err(|error| {
@@ -104,7 +105,14 @@ impl Pipeline {
         let parsed = query.explain_secondary_parsed()?;
         let mut plan = self.explain_prefix(query, choice, exists, clustered, None)?;
         if self.native_group_count != 0 && !matches!(plan.access, Access::Express { .. }) {
-            return self.explain_groups(tx, ns, request, plan, (parsed, filtered), terminal);
+            return self.explain_groups(
+                tx,
+                ns,
+                request,
+                (plan, None),
+                (parsed, filtered),
+                terminal,
+            );
         }
         let mut reply = Response::plan(
             request,
@@ -185,6 +193,27 @@ impl Pipeline {
         Ok(reply.pipeline(tail, rows.as_deref(), start.elapsed().as_millis() as i64))
     }
 
+    // A sort field needed inside the query executor is not itself a
+    // dependency of the stages after the cursor. Remove it before
+    // enumerating competing plans, especially for a unique point lookup.
+    fn prepare_explain_projection(&mut self) -> Result<()> {
+        if self.source_projection.is_some() && self.source_sort.is_some() {
+            let mut dependencies = crate::expression::Dependencies::default();
+            super::plan::residual_dependencies(
+                &mut self.stages[self.source_end..],
+                &mut dependencies,
+            );
+            if !dependencies.whole && !dependencies.paths.is_empty() {
+                self.source_projection =
+                    Some(Box::new(Projection::from_dependencies(dependencies)?));
+            } else if !dependencies.whole && self.native_group_count != 0 {
+                self.source_projection = None;
+                self.source_batch = source::SourceBatch::new(true);
+            }
+        }
+        Ok(())
+    }
+
     fn explain_prefix(
         &mut self,
         mut query: Query,
@@ -194,29 +223,13 @@ impl Pipeline {
         trial_source: Option<Source>,
     ) -> Result<Plan> {
         let mut projection = self.source_projection.as_deref().cloned();
-        let mut no_payload = matches!(self.source_batch, source::SourceBatch::Empty { .. });
-        if projection.is_some() && self.source_sort.is_some() {
-            // A sort field needed inside the query executor is not itself
-            // a dependency of the stages after the cursor.
-            let mut dependencies = crate::expression::Dependencies::default();
-            super::plan::residual_dependencies(
-                &mut self.stages[self.source_end..],
-                &mut dependencies,
-            );
-            if !dependencies.whole && !dependencies.paths.is_empty() {
-                projection = Some(Projection::from_dependencies(dependencies)?);
-            } else if !dependencies.whole && self.native_group_count != 0 {
-                projection = None;
-                no_payload = true;
-            }
-        }
+        let no_payload = matches!(self.source_batch, source::SourceBatch::Empty { .. });
         let (skip, end) = self.source_cardinality();
         let mut sort = None;
         let direction = self.source_sort.and_then(|i| self.identifier_direction(i));
         let count_scan = skip == 0
             && end.is_none()
             && (self.source_sort.is_none() || direction.is_some())
-            && self.native_group_count != 0
             && no_payload
             && trial_source.is_none();
         for stage in &mut self.stages[..self.source_end] {
@@ -299,6 +312,9 @@ impl Pipeline {
         }
         if ordered || empty {
             sort = None;
+        }
+        if no_payload && projection.is_none() && sort.is_none() && !count_scan {
+            source.count_index_entries(&query)?;
         }
         let projection = if let Some(projection) = projection {
             let mut spec = projection.explain_pipeline()?;

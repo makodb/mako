@@ -2971,6 +2971,62 @@ executable identifier caused just that group's 280 checks to run
 again while the other 696 were reused. Ordered lifecycle and Node
 driver tests still run on every invocation.
 
+## Count and distinct explain on views
+
+A [standard view](https://www.mongodb.com/docs/v8.0/core/views/)
+is resolved before looking up a physical collection. Explaining
+[`count`](https://www.mongodb.com/docs/v8.0/reference/command/count/) or
+[`distinct`](https://www.mongodb.com/docs/v8.0/reference/command/distinct/)
+now expands nested definitions into an aggregation on the source.
+The command field preserves the unoptimized pipeline and the
+effective collation. A count adds the user's filter, skip and
+positive limit before counting. A distinct inserts a path
+collector, unwind and set accumulator. The internal path expression
+also handles numeric components, nested arrays, missing values,
+collation-aware sets and validation of its literal argument. This
+is an internal expression, outside the inventory of public operators.
+
+A group inside the [query executor](https://www.mongodb.com/docs/v8.0/core/aggregation-pipeline-optimization/)
+can consume the winner of a classic index trial. The executor
+keeps buffered rows and trial statistics, then drains the winner.
+The version 2 winning plan includes the group. The rejected plans
+and individual trials still describe the original scans. Count
+plans with a pushed skip or limit can read just the index entries.
+A Node test checks both the expanded plan and the actual distinct
+values as a set. Driver checks also cover the separate Stable API
+rules for an outer explain and a direct command.
+
+Further work includes larger candidate sets, additional hints and
+collations, text predicates, concurrent view changes, exact physical
+instructions and resource accounting.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_view_reads | 3,388 | `b814b1de33da2b2cbf7ecb1fd020cb28ae61f01497e2c2763823203667ced77b` |
+| distinct_path_expression | 297 | `6001d8140e68d33dc08769ceb48fbc491568a0945adbcf0edd88ffd3fbc45ffe` |
+| explain_group_trials | 2,520 | `86c737275d1e9a450da246ce84185d3f57e921ca8356484fb4e122fc72eb8fd1` |
+
+Four workers replayed 147,455 cases in 133 traces and 213
+independent groups in 257.78s. A separate live run of the three
+new traces and the Node aggregation checks passed 6,206 comparisons
+with binary SHA-256
+`b1e1668418c8fcd22b95a870f73d62c5b200060903357d5a1ba146f07296725a`.
+
+The first serial native replay exposed a fixture setup problem.
+The view trace reused namespaces across 11 test groups. Resetting
+the database at each boundary left all 3,388 requests and expected
+BSON replies byte-identical. Both storage backends passed the
+corrected trace. Parallel replay took 6.98s.
+
+Tree `f25ab3ffac0b025ab89d511ac8f2e4df71f66b04` passed formatting,
+strict Clippy and 823 native tests. Binary SHA-256
+`62919b6dc096929110b9fc946aa25c5a609f218b08388f70065b279eb3a07e68`
+passed 175,693 comparisons across 147 live suites, including the
+bulk deletion and yield regressions. Python and Node clients passed
+the restart tests. The security run passed 655 authentication,
+authorization, scripting and TLS checks.
+The checkpoint completed in 43m27s.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

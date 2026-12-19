@@ -5,6 +5,7 @@ from explain_aggregate_cases import LIMIT, SKIP, PROJECT, SORT, BY_ID, KEY, plan
 from explain_group_stages_cases import GROUP, COUNT, FREQUENCY, BASIC, N, RANK, P, PLAIN, ADD, UNWIND
 from explain_group_stages_cases import normalize as classic, measured
 from explain_count_cases import SCHEMAS, prepare
+from text_explain_cases import stage as classic_plan, trials
 
 DB = "explain_groups"
 GLOBAL = {"$group": {"_id": None, "sum": {"$sum": "$n"}}}
@@ -34,7 +35,7 @@ def execution(stage):
 def query(db, body, response, run):
     planner = response["queryPlanner"]
     assert planner["namespace"] == f'{db.name}.{body["aggregate"]}'
-    assert planner["indexFilterSet"] is False and planner["rejectedPlans"] == []
+    assert planner["indexFilterSet"] is False and isinstance(planner["rejectedPlans"], list)
     plan = planner["winningPlan"]
     assert plan["isCached"] is False
     slots = plan["slotBasedPlan"]
@@ -42,12 +43,16 @@ def query(db, body, response, run):
     logical = plan["queryPlan"]
     result = {"parsedQuery": planner["parsedQuery"],
               "winningPlan": {"isCached": False, "queryPlan": logical}}
+    if planner["rejectedPlans"]:
+        result["rejectedPlans"] = [classic_plan(plan) for plan in planner["rejectedPlans"]]
     assert ("executionStats" in response) == run
     if run:
         stats = response["executionStats"]
-        assert stats["executionSuccess"] and not stats.get("allPlansExecution")
+        assert stats["executionSuccess"]
         result.update({key: stats[key] for key in ("nReturned", "totalKeysExamined", "totalDocsExamined")})
         result["executionStages"] = execution(stats["executionStages"])
+        if "allPlansExecution" in stats:
+            trials(result, stats)
     return result
 
 

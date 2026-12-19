@@ -8,6 +8,33 @@ from text_query_cases import BY_ID, CASE, DIACRITIC, LANG, MATCH, RANK, SCORE, S
 DB = "native_text_explain"
 
 
+def stage(node):
+    result = {}
+    for key, value in node.items():
+        # Local engine accounting differs in scheduling, elapsed time and allocated bytes.
+        if key in ("executionTimeMillisEstimate", "works", "advanced", "needTime", "needYield",
+                   "saveState", "restoreState", "totalDataSizeSorted", "spilledDataStorageSize"):
+            assert isinstance(value, int) and value >= 0
+            continue
+        if key == "inputStage":
+            value = stage(value)
+        if key == "inputStages":
+            value = [stage(child) for child in value]
+        result[key] = value
+    return result
+
+def trials(normalized, execution):
+    if execution["allPlansExecution"]:
+        normalized["allPlansExecution"] = []
+        for trial in execution["allPlansExecution"]:
+            assert isinstance(trial["score"], float) and trial["score"] >= 0
+            assert trial["executionTimeMillisEstimate"] >= 0
+            entry = {key: trial[key] for key in ("nReturned", "totalKeysExamined",
+                                                "totalDocsExamined", "score")}
+            entry["executionStages"] = stage(trial["executionStages"])
+            normalized["allPlansExecution"].append(entry)
+
+
 def normalize(db, command, reply):
     if "queryPlanner" not in reply:
         return
@@ -24,21 +51,6 @@ def normalize(db, command, reply):
     write = next(iter(nested)) in {"update", "delete", "findAndModify", "findandmodify"}
     if not write:
         assert BSON.encode(reply["command"]) == BSON.encode(expected), (reply["command"], expected)
-
-    def stage(node):
-        result = {}
-        for key, value in node.items():
-            # Local engine accounting differs in scheduling, elapsed time and allocated bytes.
-            if key in ("executionTimeMillisEstimate", "works", "advanced", "needTime", "needYield",
-                       "saveState", "restoreState", "totalDataSizeSorted", "spilledDataStorageSize"):
-                assert isinstance(value, int) and value >= 0
-                continue
-            if key == "inputStage":
-                value = stage(value)
-            if key == "inputStages":
-                value = [stage(child) for child in value]
-            result[key] = value
-        return result
 
     normalized = {}
     if write:
@@ -61,15 +73,7 @@ def normalize(db, command, reply):
             normalized[key] = execution[key]
         normalized["executionStages"] = stage(execution["executionStages"])
         if command.get("verbosity", "allPlansExecution") == "allPlansExecution":
-            if execution["allPlansExecution"]:
-                normalized["allPlansExecution"] = []
-                for trial in execution["allPlansExecution"]:
-                    assert isinstance(trial["score"], float) and trial["score"] >= 0
-                    assert trial["executionTimeMillisEstimate"] >= 0
-                    entry = {key: trial[key] for key in ("nReturned", "totalKeysExamined",
-                                                        "totalDocsExamined", "score")}
-                    entry["executionStages"] = stage(trial["executionStages"])
-                    normalized["allPlansExecution"].append(entry)
+            trials(normalized, execution)
     reply.clear()
     reply.update(normalized)
 

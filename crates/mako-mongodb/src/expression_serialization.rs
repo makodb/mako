@@ -79,6 +79,10 @@ impl Expression {
                     object([("$const", value.clone())])
                 }
             }
+            Self::DistinctPath(path) => unary(
+                "$_internalFindAllValuesAtPath",
+                &Self::Constant(string(path.serialize())?),
+            )?,
             Self::Field(path)
             | Self::Variable(_, path)
             | Self::BoundVariable(_, path)

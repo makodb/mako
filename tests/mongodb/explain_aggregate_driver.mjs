@@ -91,7 +91,29 @@ for (const address of JSON.parse(process.argv[2])) {
             const expanded = await view.aggregate([{$unwind: '$items'}]).explain('executionStats');
             assert.equal(expanded.command.aggregate, 'events');
             assert.deepEqual(expanded.stages.map(stage => stage.nReturned), [6, 12]);
+            const viewPlan = explain => db.command({explain, verbosity: 'allPlansExecution'});
+            const viewCount = await viewPlan({count: 'category', skip: 1, limit: -2});
+            assert.deepEqual(viewCount.command.pipeline, [match, {$skip: 1}, {$limit: 2}, {$count: 'count'}]);
+            const countStats = viewCount.stages[0].$cursor.executionStats;
+            assert.equal(countStats.totalKeysExamined, 3);
+            assert.equal(countStats.totalDocsExamined, 0);
+            const values = await viewPlan({distinct: 'category', key: 'items.0'});
+            assert.equal(values.command.aggregate, 'events');
+            assert.deepEqual(values.stages.map(s => s.nReturned), [6, 6, 6, 1]);
+            if (strict) {
+                await assert.rejects(view.distinct('items.0'), {code: 323});
+            } else {
+                // A view collects the values with $addToSet. Its order is unspecified.
+                const ids = await view.distinct('items.0');
+                assert.deepEqual(ids.sort((a, b) => a - b), [6, 7, 8, 9, 10, 11]);
+            }
             const group = {$group: {_id: '$k', n: {$sum: 1}}};
+            const paired = await rows.aggregate([{$match: {k: 1, _id: {$gt: 3}}}, group])
+                .explain('allPlansExecution');
+            assert.equal(paired.explainVersion, '2');
+            assert.equal(paired.queryPlanner.rejectedPlans.length, 1);
+            assert.equal(paired.executionStats.allPlansExecution.length, 2);
+            assert.equal(paired.executionStats.nReturned, 1);
             const grouped = await rows.aggregate([group]).explain('executionStats');
             assert.equal(grouped.explainVersion, '2');
             assert.equal(grouped.queryPlanner.winningPlan.queryPlan.stage, 'GROUP');

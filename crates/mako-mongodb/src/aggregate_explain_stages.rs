@@ -159,7 +159,11 @@ impl Pipeline {
             } else {
                 plan.run(tx, ns, &mut m, |value| {
                     if self.needs_input() {
-                        self.feed_explain(value)?;
+                        // Count-only scans supply an empty document for
+                        // each match. None is reserved for end of input.
+                        self.feed_explain(Some(
+                            value.unwrap_or_else(|| Value::object(Vec::new())),
+                        ))?;
                     }
                     Ok(())
                 })?;

@@ -192,7 +192,9 @@ impl Expression {
         visitor: &mut impl FnMut(&mut Vec<bson::FieldName>),
     ) {
         self.visit(&mut |expression| {
-            if let Self::Field(path) = expression {
+            if let Self::DistinctPath(path) = expression {
+                visitor(&mut path.root);
+            } else if let Self::Field(path) = expression {
                 if empty_root && path.is_empty() {
                     *expression = Self::EmptyGroupRoot;
                 } else {
@@ -215,6 +217,7 @@ impl Expression {
         }
         match self {
             Self::Field(_)
+            | Self::DistinctPath(_)
             | Self::BoundVariable(_, _)
             | Self::Variable(_, _)
             | Self::Constant(_)

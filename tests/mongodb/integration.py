@@ -400,6 +400,9 @@ from explain_group_stages_cases import explain_group_stages_cases
 from explain_groups_cases import explain_groups_cases
 from explain_group_distinct_cases import explain_group_distinct_cases
 from group_distinct_cases import group_distinct_cases
+from explain_view_reads_cases import explain_view_reads_cases
+from distinct_path_expression_cases import distinct_path_expression_cases
+from explain_group_trials_cases import explain_group_trials_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1805,6 +1808,9 @@ def main():
                     explain_groups_checks = explain_groups_cases(addresses, client)
                     explain_group_distinct_checks = explain_group_distinct_cases(addresses, client)
                     group_distinct_checks = group_distinct_cases(addresses, client)
+                    explain_view_reads_checks = explain_view_reads_cases(addresses, client)
+                    distinct_path_expression_checks = distinct_path_expression_cases(addresses, client)
+                    explain_group_trials_checks = explain_group_trials_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -1995,6 +2001,9 @@ def main():
                               "python_explain_groups_cases": explain_groups_checks,
                               "python_explain_group_distinct_cases": explain_group_distinct_checks,
                               "python_group_distinct_cases": group_distinct_checks,
+                              "python_explain_view_reads_cases": explain_view_reads_checks,
+                              "python_distinct_path_expression_cases": distinct_path_expression_checks,
+                              "python_explain_group_trials_cases": explain_group_trials_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

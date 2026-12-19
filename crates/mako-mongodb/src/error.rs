@@ -6,6 +6,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 enum Phase {
     Execution,
     Preparation,
+    ExpressionValidation,
 }
 
 #[derive(Debug, Clone)]
@@ -181,6 +182,21 @@ impl Error {
     pub(crate) fn before_execution(mut self) -> Self {
         self.phase = Phase::Preparation;
         self
+    }
+
+    pub(crate) fn expression_validation(mut self) -> Self {
+        self.phase = Phase::ExpressionValidation;
+        self
+    }
+
+    pub(crate) fn with_projection_context(self, name: &str) -> Self {
+        // $set and $addFields finish parsing before a constant path is
+        // validated. $project validates it while building the projection.
+        if self.code == 40218 || (name != "$project" && self.phase == Phase::ExpressionValidation) {
+            self
+        } else {
+            self.with_context(&format!("Invalid {name}"))
+        }
     }
 
     pub(crate) fn during_execution(mut self) -> Self {

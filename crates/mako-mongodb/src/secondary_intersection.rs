@@ -74,7 +74,7 @@ impl Executor {
         positions: &[usize],
         output: Output,
     ) -> Result<Self> {
-        Self::read_choices_with_limits(query, indexes, positions, output, Vec::new())
+        Self::read_choices_with_limits(query, indexes, positions, output, Vec::new(), true)
     }
 
     pub(crate) fn read_choices_with_limits(
@@ -83,6 +83,7 @@ impl Executor {
         positions: &[usize],
         output: Output,
         cardinality: Vec<Cardinality>,
+        allow_intersection: bool,
     ) -> Result<Self> {
         let mut plans = Vec::new();
         let mut assignments = Vec::new();
@@ -112,7 +113,8 @@ impl Executor {
         let intersection = if let [(left, ..), (right, ..)] = plans.as_slice() {
             let point = |plan: &Plan| matches!(plan.components.as_slice(), [c] if !c.hashed && c.logical.is_point());
             let rhs = &indexes[assignments[1]];
-            if point(left)
+            if allow_intersection
+                && point(left)
                 && point(right)
                 && left.components[0].name != right.components[0].name
                 && indexes[assignments[0]].wildcard.is_none()

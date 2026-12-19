@@ -132,6 +132,9 @@ const EXPLAIN_GROUP_STAGES: &str = "explain_group_stages.hex";
 const EXPLAIN_GROUPS: &str = "explain_groups.hex";
 const EXPLAIN_GROUP_DISTINCT: &str = "explain_group_distinct.hex";
 const GROUP_DISTINCT: &str = "group_distinct.hex";
+const EXPLAIN_VIEW_READS: &str = "explain_view_reads.hex";
+const DISTINCT_PATH_EXPRESSION: &str = "distinct_path_expression.hex";
+const EXPLAIN_GROUP_TRIALS: &str = "explain_group_trials.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -986,6 +989,57 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_group_trials_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_GROUP_TRIALS, 2520));
+}
+
+#[test]
+fn explain_group_trials_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_GROUP_TRIALS,
+            2520,
+        );
+    });
+}
+
+#[test]
+fn distinct_path_expression_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), DISTINCT_PATH_EXPRESSION, 297));
+}
+
+#[test]
+fn distinct_path_expression_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            DISTINCT_PATH_EXPRESSION,
+            297,
+        );
+    });
+}
+
+#[test]
+fn explain_view_reads_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_VIEW_READS, 3388));
+}
+
+#[test]
+fn explain_view_reads_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_VIEW_READS,
+            3388,
+        );
     });
 }
 

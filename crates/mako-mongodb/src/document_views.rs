@@ -307,6 +307,8 @@ pub(super) fn expanded_explain(
     prefix: &[Bson],
 ) -> Result<crate::explain::Request> {
     let find = request.command.contains_key("find");
+    let distinct = request.command.contains_key("distinct");
+    let count = request.command.contains_key("count");
     let mut pipeline = prefix.to_vec();
     pipeline.extend_from_slice(aggregate.get_array("pipeline").unwrap());
     let mut command = doc! {"aggregate":collection,"pipeline":pipeline,"cursor":{}};
@@ -314,7 +316,9 @@ pub(super) fn expanded_explain(
         command.insert("allowDiskUse", value);
     }
     if let Some(value) = aggregate.get("maxTimeMS") {
-        if let Some(ms) = crate::key::numeric_i64(value)?.filter(|ms| !find || *ms != 0) {
+        if let Some(ms) =
+            crate::key::numeric_i64(value)?.filter(|ms| !(find || distinct || count) || *ms != 0)
+        {
             command.insert("maxTimeMS", ms);
         }
     }
@@ -322,7 +326,9 @@ pub(super) fn expanded_explain(
         command.insert("bypassDocumentValidation", value);
     }
     if let Ok(value) = aggregate.get_document("readConcern") {
-        command.insert("readConcern", value);
+        if !(count || distinct) || !value.is_empty() {
+            command.insert("readConcern", value);
+        }
     }
     command.insert("collation", crate::collation::description());
     match aggregate.get("hint") {
@@ -334,7 +340,7 @@ pub(super) fn expanded_explain(
         }
         _ => (),
     }
-    if find {
+    if find || distinct {
         command.insert("querySettings", doc! {});
     }
     if let Ok(value) = aggregate.get_document("let") {

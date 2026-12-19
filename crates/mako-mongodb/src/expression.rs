@@ -32,6 +32,8 @@ mod control;
 mod conversion;
 #[path = "expression_date_arithmetic.rs"]
 mod date_arithmetic;
+#[path = "expression_distinct_path.rs"]
+mod distinct_path;
 pub(crate) use date_arithmetic::{add_millis, time_unit};
 #[path = "expression_date_diff.rs"]
 mod date_diff;
@@ -125,6 +127,7 @@ pub(crate) enum Expression {
     // Operators that defer child optimization must not serialize their values.
     BoundVariable(Option<Value>, Reference),
     Field(Reference),
+    DistinctPath(Box<distinct_path::Path>),
     Variable(usize, Reference),
     Let(Box<local::Function>),
     Iteration(Box<iteration::Function>),
@@ -258,6 +261,7 @@ impl Expression {
             | Self::Iteration(_)
             | Self::Zip(_)
             | Self::Javascript(_)
+            | Self::DistinctPath(_)
             | Self::Cast(_)
             | Self::FieldFunction(_) => true,
             Self::Inspect(inspection::Operator::Type, _) => true,
@@ -481,6 +485,7 @@ impl Expression {
         match self {
             Self::Constant(_) | Self::Remove => true,
             Self::Field(_)
+            | Self::DistinctPath(_)
             | Self::BoundVariable(_, _)
             | Self::Variable(_, _)
             | Self::Let(_)
@@ -709,6 +714,9 @@ impl Expression {
                         "$type" | "$isNumber" | "$isArray" => {
                             inspection::parse(operator, value, context)
                         }
+                        "$_internalFindAllValuesAtPath" => {
+                            distinct_path::Path::parse(value, context)
+                        }
                         "$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" | "$cmp" => {
                             comparison::parse(operator, value, context)
                         }
@@ -861,6 +869,7 @@ impl Expression {
                     format!("Builtin variable '$${}' is not available", name.name),
                 ))
             }
+            Self::DistinctPath(path) => Some(path.evaluate(root.root)?),
             Self::Field(path) => {
                 if path.is_empty() {
                     Some(root.root.owned())

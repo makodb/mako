@@ -105,7 +105,7 @@ impl Pipeline {
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
         request: &Request,
-        mut plan: Plan,
+        (mut plan, mut winner): (Plan, Option<trial::Winner>),
         (parsed, filtered): (Document, bool),
         terminal: Option<Document>,
     ) -> Result<Document> {
@@ -134,7 +134,14 @@ impl Pipeline {
         let mut failure = None;
         if execute {
             failure = self
-                .run_groups(tx, ns, &mut plan, &mut groups, &mut metrics, residual)
+                .run_groups(
+                    tx,
+                    ns,
+                    (&mut plan, winner.as_mut()),
+                    &mut groups,
+                    &mut metrics,
+                    residual,
+                )
                 .err();
             if residual {
                 if let Some(e) = failure.take() {
@@ -152,6 +159,9 @@ impl Pipeline {
                 rendered.execution,
                 failure,
             );
+        }
+        if let Some(winner) = winner {
+            winner.record(&mut reply);
         }
         if !residual {
             reply.optimized_pipeline();
@@ -174,13 +184,27 @@ impl Pipeline {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         ns: (&str, &str),
-        plan: &mut Plan,
+        (plan, winner): (&mut Plan, Option<&mut trial::Winner>),
         groups: &mut [Group],
         metrics: &mut Metrics,
         residual: bool,
     ) -> Result<()> {
-        plan.source.prepare_point_seeks();
-        plan.run(tx, ns, metrics, |row| groups[0].push(row))?;
+        if let Some(winner) = winner {
+            winner.drain(tx, metrics, |row| groups[0].push(Some(row)))?;
+        } else {
+            plan.source.prepare_point_seeks();
+            if plan.limit == Some(0) && plan.skip != 0 {
+                // The slot-based executor opens the skip and consumes
+                // its input even when no row can reach the group.
+                plan.limit = Some(plan.skip);
+                plan.skip = 0;
+                plan.skip_keys = 0;
+                plan.run(tx, ns, metrics, |_| Ok(()))?;
+                metrics.returned = 0;
+            } else {
+                plan.run(tx, ns, metrics, |row| groups[0].push(row))?;
+            }
+        }
         // The native index seek counts reads separately from keys. In
         // particular, the read that reached EOF did not examine a key.
         if plan.source.count_scan() && !metrics.read.stopped {

@@ -106,15 +106,8 @@ impl Transform {
                     }
                 })?;
                 Self::Project(
-                    Projection::parse_pipeline(document, name != "$project", context).map_err(
-                        |error| {
-                            if error.code == 40218 {
-                                error
-                            } else {
-                                error.with_context(&format!("Invalid {name}"))
-                            }
-                        },
-                    )?,
+                    Projection::parse_pipeline(document, name != "$project", context)
+                        .map_err(|error| error.with_projection_context(name))?,
                 )
             }
             "$unset" => {
