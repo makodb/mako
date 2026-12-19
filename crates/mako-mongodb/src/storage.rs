@@ -712,7 +712,7 @@ impl DocumentTransaction<'_> {
         }
     }
 
-    fn database_exists(&mut self, database: &str) -> Result<bool> {
+    pub(crate) fn database_exists(&mut self, database: &str) -> Result<bool> {
         if let Some(present) = self.database_changes.get(database) {
             return Ok(*present);
         }

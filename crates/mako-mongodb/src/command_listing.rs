@@ -87,6 +87,9 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         for &(name,help) in crate::cluster_parameters::COMMANDS {
             catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":name=="getClusterParameter","adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
         }
+        for &(name,help,admin) in crate::feature_commands::COMMANDS {
+            catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":false,"adminOnly":admin,"apiVersions":[],"deprecatedApiVersions":[]});
+        }
         for entry in crate::server_admin::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }

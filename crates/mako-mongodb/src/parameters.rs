@@ -10,10 +10,12 @@ use bson::{doc, Bson, Document};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const DISK: &str = "allowDiskUseByDefault";
-const NAMES: [&str; 6] = [
+const FCV: &str = "featureCompatibilityVersion";
+const NAMES: [&str; 7] = [
     DISK,
     "disableLogicalSessionCacheRefresh",
     "enableTestCommands",
+    FCV,
     "localLogicalSessionTimeoutMinutes",
     "logicalSessionRefreshMillis",
     "maxSessions",
@@ -67,7 +69,7 @@ impl Parameters {
         let selector = command.get("getParameter").expect("dispatched by name");
         let mut all = selector.as_str() == Some("*");
         let mut details = false;
-        let mut runtime = false;
+        let mut set_at = None;
         if let Bson::Document(args) = selector {
             for (name, value) in args {
                 match name.as_str() {
@@ -89,9 +91,8 @@ impl Parameters {
                         let at = value.as_str().ok_or_else(|| {
                             crate::ddl_request::wrong_type("getParameter.setAt", value, "string")
                         })?;
-                        runtime = match at {
-                            "startup" => false,
-                            "runtime" => true,
+                        set_at = match at {
+                            "startup" | "runtime" => Some(at),
                             _ => return Err(Error::bad_value(format!(
                                 "Enumeration value '{at}' for field 'getParameter.setAt' is not a valid value."
                             ))),
@@ -103,11 +104,15 @@ impl Parameters {
         }
         let mut reply = Document::new();
         for name in NAMES {
-            if (!all && !command.contains_key(name)) || (runtime && name != DISK) {
+            if (!all && !command.contains_key(name))
+                || (set_at == Some("runtime") && name != DISK)
+                || (set_at.is_some() && name == FCV)
+            {
                 continue;
             }
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
+                FCV => Bson::Document(doc! {"version":"8.0"}),
                 "disableLogicalSessionCacheRefresh" => Bson::Boolean(self.sessions.disable_refresh),
                 "enableTestCommands" => Bson::Boolean(self.sessions.enable_test_commands),
                 "localLogicalSessionTimeoutMinutes" => Bson::Int32(self.sessions.timeout_minutes),
@@ -120,7 +125,7 @@ impl Parameters {
             if details {
                 reply.insert(
                     name,
-                    doc! {"value":value,"settableAtRuntime":name==DISK,"settableAtStartup":true},
+                    doc! {"value":value,"settableAtRuntime":name==DISK,"settableAtStartup":name!=FCV},
                 );
             } else {
                 reply.insert(name, value);

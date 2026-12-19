@@ -8,6 +8,7 @@ from transaction_generic_cases import rawdoc
 
 DISK = "allowDiskUseByDefault"
 NAMES = [DISK, "disableLogicalSessionCacheRefresh", "enableTestCommands",
+         "featureCompatibilityVersion",
          "localLogicalSessionTimeoutMinutes", "logicalSessionRefreshMillis", "maxSessions"]
 COMMANDS = ("getParameter", "setParameter")
 

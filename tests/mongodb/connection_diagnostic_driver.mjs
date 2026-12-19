@@ -45,10 +45,19 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
         if (index===0) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 102 : 101);
+                listing.commands.refreshLogicalSessionCacheNow ? 104 : 103);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
         const admin=client.db('admin');
+        result.push(['setFeatureCompatibilityVersion','compactStructuredEncryptionData'].map(name=>listing.commands[name]));
+        const features=await admin.command({getParameter:{showDetails:true},featureCompatibilityVersion:1},{session});
+        assert.deepEqual(features.featureCompatibilityVersion,{
+            value:{version:'8.0'},settableAtRuntime:false,settableAtStartup:false,
+        });
+        result.push(features);
+        await assert.rejects(admin.command({setFeatureCompatibilityVersion:'8.0'},{session}),
+            error=>error.code===7369100);
+        assert.deepEqual(await admin.command({setFeatureCompatibilityVersion:'8.0',confirm:true},{session}),{ok:1});
         result.push(['getClusterParameter','setClusterParameter'].map(name=>listing.commands[name]));
         const readName='defaultMaxTimeMS';
         const config=client.db('config');

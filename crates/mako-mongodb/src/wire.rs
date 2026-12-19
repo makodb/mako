@@ -641,6 +641,8 @@ impl<'a> Input<'a> {
                         | b"top"
                         | b"getClusterParameter"
                         | b"setClusterParameter"
+                        | b"setFeatureCompatibilityVersion"
+                        | b"compactStructuredEncryptionData"
                         | b"setQuerySettings"
                         | b"removeQuerySettings"
                         | b"planCacheListFilters"

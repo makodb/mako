@@ -420,11 +420,17 @@ not claim full API support.
   port of zero stays zero in this reply. Embedded engines report empty
   settings. Authentication is still unavailable, so any connected client
   can read these settings, including the data directory.
-- `getParameter` on `admin` exposes `allowDiskUseByDefault` and the five
+- `getParameter` on `admin` exposes `allowDiskUseByDefault`, the read-only
+  `featureCompatibilityVersion` and the five
   startup settings `enableTestCommands`, `disableLogicalSessionCacheRefresh`,
   `localLogicalSessionTimeoutMinutes`, `logicalSessionRefreshMillis` and
-  `maxSessions`. The wildcard and `allParameters` list those six settings.
+  `maxSessions`. The wildcard and `allParameters` list those seven settings.
   Use `showDetails` to inspect their mutability.
+- `setFeatureCompatibilityVersion` accepts a confirmed 8.0 request.
+  Mako remains at 8.0. A confirmed 7.0 downgrade returns
+  `CommandNotSupported`. `compactStructuredEncryptionData` checks request
+  syntax, missing namespaces, views and unencrypted collections. Queryable
+  Encryption storage and compaction remain unavailable.
 - `setParameter` changes `allowDiskUseByDefault` for subsequent queries on
   the same engine. It returns the previous value in `was`. Explicit
   `allowDiskUse` on `find` or `aggregate` takes precedence. To start with

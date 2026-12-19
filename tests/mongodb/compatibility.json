@@ -1084,8 +1084,23 @@
       ]
     },
     "compactStructuredEncryptionData": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/compactstructuredencryptiondata/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/compactStructuredEncryptionData/",
+      "evidence": [
+        "crates/mako-mongodb/src/feature_commands.rs",
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/feature_commands.hex",
+        "tests/mongodb/feature_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/parameter_cases.py"
+      ],
+      "gaps": [
+        "The command checks the standalone envelope, missing namespaces, ordinary collections and views. Queryable Encryption collection metadata, token processing and compaction of encrypted collections remain unimplemented.",
+        "Authorization and deployment behavior require separate coverage."
+      ]
     },
     "configureCollectionBalancing": {
       "status": "pending",
@@ -3010,10 +3025,12 @@
         "crates/mako-mongodb/tests/fixtures/parameters.tsv",
         "tests/mongodb/parameter_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/list_commands_cases.py"
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/feature_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/feature_commands.hex"
       ],
       "gaps": [
-        "Six parameters are available. The wildcard and help descriptors cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
+        "Seven parameters are available. The wildcard and help descriptors cover the supported subset. Additional server, storage, feature and topology parameters remain pending.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
       ]
@@ -4234,8 +4251,23 @@
       ]
     },
     "setFeatureCompatibilityVersion": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setfeaturecompatibilityversion/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/setFeatureCompatibilityVersion/",
+      "evidence": [
+        "crates/mako-mongodb/src/feature_commands.rs",
+        "crates/mako-mongodb/src/parameters.rs",
+        "crates/mako-mongodb/src/administrative.rs",
+        "crates/mako-mongodb/src/storage.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/feature_commands.hex",
+        "tests/mongodb/feature_commands_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/parameter_cases.py"
+      ],
+      "gaps": [
+        "This endpoint runs at 8.0. A confirmed 7.0 downgrade returns CommandNotSupported. Schema migration, feature gating and recovery across version changes remain open.",
+        "Standalone command admission is covered. Internal config-server coordination, authorization, write concern and replicated transitions still need work."
+      ]
     },
     "setIndexCommitQuorum": {
       "status": "partial",
@@ -4265,10 +4297,12 @@
         "crates/mako-mongodb/tests/fixtures/parameters.tsv",
         "tests/mongodb/parameter_cases.py",
         "tests/mongodb/connection_diagnostic_driver.mjs",
-        "tests/mongodb/list_commands_cases.py"
+        "tests/mongodb/list_commands_cases.py",
+        "tests/mongodb/feature_commands_cases.py",
+        "crates/mako-mongodb/tests/fixtures/feature_commands.hex"
       ],
       "gaps": [
-        "Only allowDiskUseByDefault can be changed at runtime. Five session settings are startup only. Additional parameters and multi-setting behavior remain pending.",
+        "Only allowDiskUseByDefault can be changed at runtime. Five session settings are startup only. The feature compatibility version is read-only through setParameter. Additional parameters and multi-setting behavior remain pending.",
         "Authorization, full request ordering, duplicate fields, wire, cancellation, concurrency and distributed configuration audits remain open.",
         "Disk settings govern the supported find and aggregation plans. Resource limits and complete coverage of nested, indexed, explain and spill paths remain open."
       ]

@@ -258,7 +258,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 101);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 103);
                     assert_eq!(actual.len(), 2);
                 }
             } else {

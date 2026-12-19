@@ -41,6 +41,7 @@ mod explain;
 mod explain_work;
 mod expression;
 mod expression_value;
+mod feature_commands;
 mod filemd5;
 mod find_modify;
 mod geo;
