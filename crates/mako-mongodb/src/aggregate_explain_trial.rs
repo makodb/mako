@@ -261,8 +261,8 @@ impl Pipeline {
                     return Err(error);
                 }
                 self.feed_explain(None)?;
-                self.stage_stats(&mut descriptions);
             }
+            self.finish_descriptions(&mut descriptions);
             Ok(reply.pipeline(
                 descriptions,
                 self.explain_rows.as_deref(),

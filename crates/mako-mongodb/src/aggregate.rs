@@ -101,6 +101,9 @@ pub(crate) struct Pipeline {
     lookup_input_cache: Option<source::LookupInputCache>,
     group_replay: bool,
     native_source_expressions: bool,
+    // Eligibility before the point shortcut. A missing collection or
+    // an explicit equality with a pushed projection may bypass it.
+    native_group_count: usize,
     classic_group_input: Option<usize>,
     // For explain, count each row arriving at the next stage. This also
     // accounts for rows returned by a blocking stage or an unwind.
@@ -722,41 +725,45 @@ impl Pipeline {
                 }
                 Some("$count") => {
                     let field = operand.as_string_bytes().ok_or_else(|| {
-                        Error::new(40156, "Location40156", "$count requires a string")
+                        Error::new(
+                            40156,
+                            "Location40156",
+                            "the count field must be a non-empty string",
+                        )
                     })?;
                     if field.is_empty() {
                         return Err(Error::new(
                             40157,
                             "Location40157",
-                            "$count field must not be empty",
+                            "the count field must be a non-empty string",
                         ));
                     }
                     if field.starts_with(b"$") {
                         return Err(Error::new(
                             40158,
                             "Location40158",
-                            "$count field must not start with '$'",
+                            "the count field cannot be a $-prefixed path",
                         ));
                     }
                     if field.contains(&0) {
                         return Err(Error::new(
                             40159,
                             "Location40159",
-                            "$count field must not contain NUL",
+                            "the count field cannot contain a null byte",
                         ));
                     }
                     if field.contains(&b'.') {
                         return Err(Error::new(
                             40160,
                             "Location40160",
-                            "$count field must not contain '.'",
+                            "the count field cannot contain '.'",
                         ));
                     }
                     if field == b"_id" {
                         return Err(Error::new(
                             15948,
                             "Location15948",
-                            "$count field must not be '_id'",
+                            "a group's _id may only be specified once",
                         ));
                     }
                     Stage::Count {
@@ -1095,6 +1102,19 @@ impl Pipeline {
                 }
             }
         }
+        let mut native_group_count = 0;
+        for stage in &stages[source_end..] {
+            match stage {
+                Stage::Group(group) if !group.classic => native_group_count += 1,
+                // The final projection ends the prefix. The count's
+                // internal group can still consume a preceding group.
+                Stage::Count { .. } if native_count || native_group_count != 0 => {
+                    native_group_count += 1;
+                    break;
+                }
+                _ => break,
+            }
+        }
         let point_group = collection_source && !hint.explicit()
             && source_plan.sort.is_none_or(|index| matches!(&stages[index], Stage::Sort(sort) if sort.identifier_direction().is_some()))
             && matches!(stages.first(), Some(Stage::Match(query)) if query.fast_point_id().is_some()
@@ -1280,6 +1300,7 @@ impl Pipeline {
             lookup_input_cache,
             group_replay,
             native_source_expressions: group_replay || native_count,
+            native_group_count,
             classic_group_input,
             explain_rows: None,
         };

@@ -788,6 +788,15 @@ and exact syntax and stack diagnostics remain open.
   sources, views, resource statistics and failure cases remain partial.
   Run `bash scripts/test_mongodb.sh compare explain_aggregate_cases explain_aggregate_sorts_cases explain_aggregate_stages_cases explain_aggregate_options_cases node_explain_aggregate`
   inside the test container to exercise these paths.
+- Eligible `$group` stages in an aggregation plan use explain version 2.
+  These plans show the input scan, projections and grouping steps.
+  An indexed count can use `COUNT_SCAN`. Classic plans show accumulator
+  expressions and their memory estimates, the group output count and
+  spill statistics. The local slot numbers, instructions and storage
+  sizes can differ from MongoDB's. Further work includes indexed first
+  and last plans, more optimizer rules and exact resource accounting.
+  Run `bash scripts/test_mongodb.sh compare explain_groups_cases explain_group_stages_cases node_explain_aggregate`
+  in the test container to exercise this behavior.
 - Plans for `find` and `aggregate` on a view show the expanded pipeline,
   source collection and effective collation. Two bounded indexes can
   compete with a record ID intersection, including a point scan on

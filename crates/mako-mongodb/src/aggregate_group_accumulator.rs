@@ -12,6 +12,8 @@ use std::{cmp::Ordering, collections::HashMap};
 
 #[path = "aggregate_group_n.rs"]
 mod bounded;
+#[path = "aggregate_accumulator_explain.rs"]
+mod explain;
 #[path = "aggregate_group_javascript.rs"]
 mod javascript;
 #[path = "aggregate_group_quantile.rs"]

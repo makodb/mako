@@ -30,6 +30,16 @@ fn body(name: &str, value: &Bson, context: &Context) -> Result<String> {
 }
 
 impl Scripts {
+    pub(super) fn describe(&self, init: Bson, args: Bson) -> Bson {
+        let mut spec = bson::doc! {"init":&self.initialize, "initArgs":init,
+        "accumulate":&self.accumulate, "accumulateArgs":args, "merge":&self.merge};
+        if let Some(finalize) = &self.finalize {
+            spec.insert("finalize", finalize);
+        }
+        spec.insert("lang", "js");
+        Bson::Document(spec)
+    }
+
     pub(super) fn parse(
         value: &Bson,
         context: &Context,

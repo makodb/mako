@@ -2850,6 +2850,49 @@ This measures the selected suites only. Long resource tests, server
 startup, memory limits and work on the shared host can change the
 result for a full run.
 
+## Group stages and index counts in aggregation explain
+
+MongoDB 8.0 can run [grouping inside the query executor](https://www.mongodb.com/docs/v8.0/core/aggregation-pipeline-optimization/)
+or use a separate [`$group` stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/group/).
+The [explain output](https://www.mongodb.com/docs/v8.0/reference/explain-results/) distinguishes
+the two. Mako now describes consecutive eligible groups in a
+version 2 query plan. It evaluates their accumulators against the
+selected input, drains blocking groups and accounts for early
+limits applied to the resulting cursor. Projection dependencies
+determine when an index can provide all the needed values.
+A group that only counts matching records can use a bounded
+`COUNT_SCAN`.
+
+A classic group reports the canonical accumulator arguments and
+the measured number of output rows. Memory estimates track each
+accumulator's high water mark and output values. Spilling records
+the number of runs, records and bytes written to local storage.
+[`$count`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/count/) has a group and
+projection in its stage description. [`$sortByCount`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sortByCount/)
+includes the frequency sort. The replay checks logical plans,
+physical group stages and output counts. Slot numbers, physical
+instructions, work estimates and byte sizes depend on the engine.
+Tests check their structure or range where exact comparisons would
+depend on the implementation. Broader optimizer rules, distinct
+index plans, spill behavior under load and error timing remain open.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_group_stages | 2,684 | `e2e6015efd3f4b2c6b5b1d6ff442283c81b4d5303d176865975606c757653d8d` |
+| explain_groups | 3,144 | `554fdff96056b4c68784ea69c7cd0ab17a1a8e468a19fb5511853c52dec402b2` |
+
+All 135,781 cases in 128 saved traces passed in 148 groups across
+four workers in 179.10s of replay time. A separate live run passed
+28,841 comparisons in 24 suites, including 192 group cursor cases
+and the Node driver in ordinary and strict API modes.
+
+Staged tree `9b12612dae5b64f9b9c014a31a6078a81658cfcc` passed
+formatting, strict Clippy and 812 native tests. The binary with
+SHA-256 `bc7a3f12845170b8ac7f806b5d135d60b600540e4a0161fb5390d26c7cd410d1`
+passed 144,558 comparisons across 125 live suites, Python and
+Node restart checks and 655 security, scripting and TLS checks.
+The checkpoint took 21m26s.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

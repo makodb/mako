@@ -14,6 +14,8 @@ use std::{
 
 #[path = "aggregate_group_accumulator.rs"]
 mod accumulator;
+#[path = "aggregate_group_explain.rs"]
+mod explain;
 use accumulator::{Spec, State};
 
 #[path = "aggregate_bucket_auto.rs"]
@@ -42,6 +44,7 @@ pub(super) struct Grouping {
     output: Option<VecDeque<Record>>,
     pending: Option<Value>,
     finished: bool,
+    metrics: Option<Box<explain::Metrics>>,
 }
 
 struct Record {
@@ -87,7 +90,7 @@ impl Grouping {
     pub fn parse(operand: &Bson, context: &Context, allow_disk: bool) -> Result<Self> {
         let object = operand
             .as_document()
-            .ok_or_else(|| error(15947, "$group needs an object"))?;
+            .ok_or_else(|| error(15947, "a group's fields must be specified in an object"))?;
         let mut key = None;
         let mut key_field = None;
         let mut named_key = false;
@@ -126,7 +129,7 @@ impl Grouping {
             }
         }
         Ok(Self {
-            key: key.ok_or_else(|| error(15955, "$group requires an _id expression"))?,
+            key: key.ok_or_else(|| error(15955, "a group specification must include an _id"))?,
             key_field,
             named_key,
             accumulators,
@@ -143,6 +146,7 @@ impl Grouping {
             output: None,
             pending: None,
             finished: false,
+            metrics: None,
         })
     }
 
@@ -280,21 +284,34 @@ impl Grouping {
                     .iter()
                     .map(|spec| State::new(spec, &key, self.named_key))
                     .collect::<Result<_>>()?;
-                for state in &states {
-                    self.bytes = self.bytes.saturating_add(state.memory());
+                for (slot, state) in states.iter().enumerate() {
+                    let bytes = state.memory();
+                    self.bytes = self.bytes.saturating_add(bytes);
+                    if let Some(metrics) = &mut self.metrics {
+                        metrics.resize(slot, 0, bytes);
+                    }
                 }
                 self.groups.push(Record { key, states });
                 self.buckets.entry(hash).or_default().push(index);
                 index
             }
         };
-        for (state, spec) in self.groups[index].states.iter_mut().zip(&self.accumulators) {
+        for (slot, (state, spec)) in self.groups[index]
+            .states
+            .iter_mut()
+            .zip(&self.accumulators)
+            .enumerate()
+        {
             if !state.needs_input(spec) {
                 continue;
             }
-            self.bytes = self.bytes.saturating_sub(state.memory());
+            let before = state.memory();
             state.add_row(&row, spec)?;
-            self.bytes = self.bytes.saturating_add(state.memory());
+            let after = state.memory();
+            self.bytes = self.bytes.saturating_sub(before).saturating_add(after);
+            if let Some(metrics) = &mut self.metrics {
+                metrics.resize(slot, before, after);
+            }
         }
         let threshold = if self.allow_disk {
             SPILL_BYTES.min(self.memory_limit)
@@ -322,6 +339,7 @@ impl Grouping {
         }
         let sort = self.spill.as_mut().unwrap();
         let sequence = Value::from_bson(Bson::Int64(self.sequence))?;
+        let records = self.groups.len();
         for record in self.groups.drain(..) {
             let state = Value::array(
                 record
@@ -335,6 +353,9 @@ impl Grouping {
                 ("state".into(), state),
             ]);
             sort.push_keyed(row, vec![record.key, sequence.clone()])?;
+        }
+        if let Some(metrics) = &mut self.metrics {
+            metrics.spill(records, self.bytes, sort.spilled_bytes);
         }
         self.sequence = self
             .sequence
@@ -352,7 +373,11 @@ impl Grouping {
         }
         if self.spill.is_some() {
             self.spill_groups()?;
-            self.spill.as_mut().unwrap().finish()?;
+            let sort = self.spill.as_mut().unwrap();
+            sort.finish()?;
+            if let Some(metrics) = &mut self.metrics {
+                metrics.spill(0, 0, sort.spilled_bytes);
+            }
         } else {
             self.output = Some(std::mem::take(&mut self.groups).into());
         }
@@ -362,6 +387,14 @@ impl Grouping {
     }
 
     pub fn next(&mut self) -> Result<Option<Value>> {
+        let row = self.next_record()?;
+        if let (Some(metrics), Some(value)) = (&mut self.metrics, &row) {
+            metrics.returned(value);
+        }
+        Ok(row)
+    }
+
+    fn next_record(&mut self) -> Result<Option<Value>> {
         crate::session_cache::check_interrupt()?;
         if !self.finished {
             return Ok(None);

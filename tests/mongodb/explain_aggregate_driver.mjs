@@ -91,6 +91,27 @@ for (const address of JSON.parse(process.argv[2])) {
             const expanded = await view.aggregate([{$unwind: '$items'}]).explain('executionStats');
             assert.equal(expanded.command.aggregate, 'events');
             assert.deepEqual(expanded.stages.map(stage => stage.nReturned), [6, 12]);
+            const group = {$group: {_id: '$k', n: {$sum: 1}}};
+            const grouped = await rows.aggregate([group]).explain('executionStats');
+            assert.equal(grouped.explainVersion, '2');
+            assert.equal(grouped.queryPlanner.winningPlan.queryPlan.stage, 'GROUP');
+            assert.match(grouped.queryPlanner.winningPlan.slotBasedPlan.stages, /group/);
+            assert.equal(grouped.executionStats.nReturned, 4);
+            const limited = await rows.aggregate([group, {$limit: 2}]).explain('allPlansExecution');
+            assert.equal(limited.stages[0].$cursor.executionStats.nReturned, 4);
+            assert.deepEqual(limited.stages.map(stage => stage.nReturned), [2, 2]);
+            const counted = await rows.aggregate([match, {$count: 'total'}]).explain('executionStats');
+            const countedCursor = counted.stages[0].$cursor;
+            assert.equal(countedCursor.queryPlanner.winningPlan.queryPlan.inputStage.stage, 'COUNT_SCAN');
+            assert.equal(countedCursor.executionStats.totalKeysExamined, 6);
+            assert.equal(countedCursor.executionStats.totalDocsExamined, 0);
+            const classic = await rows.aggregate([{$unwind: '$items'}, group, {$limit: 2}])
+                .explain('executionStats');
+            const current = classic.stages.find(stage => stage.$group);
+            assert.equal(current.nReturned, 2);
+            assert.equal(current.usedDisk, false);
+            assert.ok(current.maxAccumulatorMemoryUsageBytes.n > 0);
+            assert.ok(current.totalOutputDataSizeBytes > 0);
         } finally {
             await db.dropDatabase();
             await client.close();

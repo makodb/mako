@@ -12,6 +12,8 @@ use crate::{
 use bson::doc;
 use std::time::Instant;
 
+#[path = "aggregate_explain_native.rs"]
+mod native;
 #[path = "aggregate_explain_stages.rs"]
 mod stages;
 #[path = "aggregate_explain_trial.rs"]
@@ -94,6 +96,9 @@ impl Pipeline {
         }
         let parsed = query.explain_secondary_parsed()?;
         let mut plan = self.explain_prefix(query, choice, exists, clustered, None)?;
+        if self.native_group_count != 0 && !matches!(plan.access, Access::Express { .. }) {
+            return self.explain_groups(tx, ns, request, plan, (parsed, filtered), terminal);
+        }
         let mut reply = Response::plan(
             request,
             ns,
@@ -118,6 +123,7 @@ impl Pipeline {
         trial_source: Option<Source>,
     ) -> Result<Plan> {
         let mut projection = self.source_projection.as_deref().cloned();
+        let mut no_payload = matches!(self.source_batch, source::SourceBatch::Empty { .. });
         if projection.is_some() && self.source_sort.is_some() {
             // A sort field needed inside the query executor is not itself
             // a dependency of the stages after the cursor.
@@ -128,11 +134,20 @@ impl Pipeline {
             );
             if !dependencies.whole && !dependencies.paths.is_empty() {
                 projection = Some(Projection::from_dependencies(dependencies)?);
+            } else if !dependencies.whole && self.native_group_count != 0 {
+                projection = None;
+                no_payload = true;
             }
         }
         let (skip, end) = self.source_cardinality();
         let mut sort = None;
         let direction = self.source_sort.and_then(|i| self.identifier_direction(i));
+        let count_scan = skip == 0
+            && end.is_none()
+            && (self.source_sort.is_none() || direction.is_some())
+            && self.native_group_count != 0
+            && no_payload
+            && trial_source.is_none();
         for stage in &mut self.stages[..self.source_end] {
             match stage {
                 Stage::Transform(transform) => {
@@ -171,7 +186,7 @@ impl Pipeline {
                 source
             } else if let Some(index) = choice.index {
                 query.prepare_secondary_expression_constants(&index)?;
-                Source::secondary(&query, index, false)?
+                Source::secondary(&query, index, count_scan)?
             } else if clustered {
                 let parsed = query.explain_document()?;
                 if query.needs_record_comparison() {
@@ -192,7 +207,7 @@ impl Pipeline {
                     .cloned()
                     .unwrap_or_else(Bounds::all);
                 ordered = direction.is_some() && bounds.is_point();
-                Source::identifier(&query, bounds, false)?
+                Source::identifier(&query, bounds, count_scan)?
             } else {
                 Source::documents(
                     &query,
@@ -203,7 +218,7 @@ impl Pipeline {
             }
         };
         if let Some(pattern) = sort.as_ref().and_then(|s| s.index_pattern()) {
-            ordered = ordered || source.order_index(&query, pattern)?;
+            ordered = ordered || source.count_scan() || source.order_index(&query, pattern)?;
         }
         if ordered || empty {
             sort = None;

@@ -85,6 +85,10 @@ impl<'a> Response<'a> {
             .insert("optimizedPipeline", true);
     }
 
+    pub(crate) fn native_pipeline(&mut self) {
+        self.body.insert("explainVersion", "2");
+    }
+
     pub(crate) fn alternatives(&mut self, rejected: Vec<Document>, trials: Vec<Document>) {
         self.body
             .get_document_mut("queryPlanner")
@@ -109,8 +113,13 @@ impl<'a> Response<'a> {
         counts: Option<&[i64]>,
         elapsed: i64,
     ) -> Document {
+        let native = self.body.get_str("explainVersion") == Ok("2");
         let cursor = bson::doc! {"$cursor":self.body.into_iter().filter(|(k,_)| k!="explainVersion").collect::<Document>()};
-        Self::source_pipeline(self.request, cursor, stages, counts, elapsed)
+        let mut result = Self::source_pipeline(self.request, cursor, stages, counts, elapsed);
+        if native {
+            result.insert("explainVersion", "2");
+        }
+        result
     }
 
     pub(crate) fn source_pipeline(

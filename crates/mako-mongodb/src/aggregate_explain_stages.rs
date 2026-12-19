@@ -34,8 +34,8 @@ impl Pipeline {
                     queue.clear();
                 }
             }
-            self.stage_stats(&mut descriptions);
         }
+        self.finish_descriptions(&mut descriptions);
         let mut rows = self.explain_rows.as_deref();
         // The cache stage includes an adjacent match in its description
         // and reports only the rows surviving that filter.
@@ -67,13 +67,52 @@ impl Pipeline {
         ))
     }
 
-    pub(super) fn stage_stats(&self, descriptions: &mut [Document]) {
-        for (stage, desc) in self.stages.iter().zip(descriptions) {
-            if let Stage::Sort(sort) = stage {
-                desc.extend(doc! {"totalDataSizeSortedBytesEstimate":sort.input_bytes,
-                "usedDisk":sort.spills>0,"spills":sort.spills,
-                "spilledDataStorageSize":sort.spilled_bytes});
+    pub(super) fn finish_descriptions(&mut self, descriptions: &mut Vec<Document>) {
+        // The executor keeps a single counter for $count. The explain
+        // format describes the group and its one-to-one projection.
+        let mut extra = 0;
+        let mut rows = self.explain_rows.take().map(Vec::from);
+        for (index, stage) in self.stages.iter().enumerate() {
+            let pos = index + extra;
+            let desc = &mut descriptions[pos];
+            match stage {
+                Stage::Sort(sort) if rows.is_some() => {
+                    desc.extend(doc! {"totalDataSizeSortedBytesEstimate":sort.input_bytes,
+                    "usedDisk":sort.spills>0,"spills":sort.spills,
+                    "spilledDataStorageSize":sort.spilled_bytes});
+                }
+                Stage::Group(group) => group.describe_stats(desc),
+                Stage::Count { field, count } => {
+                    *desc =
+                        grouping::Grouping::describe_count(field, rows.as_ref().map(|_| *count));
+                    Self::count_projection(descriptions, &mut rows, pos + 1, field);
+                    extra += 1;
+                }
+                _ => (),
             }
+        }
+        self.explain_rows = rows.map(Vec::into_boxed_slice);
+    }
+
+    pub(super) fn count_projection(
+        descriptions: &mut Vec<Document>,
+        rows: &mut Option<Vec<i64>>,
+        pos: usize,
+        field: &bson::FieldName,
+    ) {
+        let mut fields = Document::new();
+        fields.insert(field, true);
+        fields.insert("_id", false);
+        // A skip commutes with the generated projection.
+        let projection = pos
+            + usize::from(
+                descriptions
+                    .get(pos)
+                    .is_some_and(|d| d.contains_key("$skip")),
+            );
+        descriptions.insert(projection, doc! {"$project":fields});
+        if let Some(rows) = rows {
+            rows.insert(projection + 1, rows[projection]);
         }
     }
 
@@ -126,9 +165,9 @@ impl Pipeline {
                 })?;
             }
             self.feed_explain(None)?;
-            self.stage_stats(&mut descriptions);
             reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
         }
+        self.finish_descriptions(&mut descriptions);
         Ok(reply.pipeline(
             descriptions,
             self.explain_rows.as_deref(),
@@ -156,7 +195,7 @@ impl Pipeline {
         Ok(())
     }
 
-    fn describe_stages(&self, request: &Request) -> Result<Vec<Document>> {
+    fn describe_stages(&mut self, request: &Request) -> Result<Vec<Document>> {
         // $set and $addFields retain the requested alias after movement
         // past matches and limits. Adjacent transforms keep their order.
         let mut additions = request
@@ -167,7 +206,9 @@ impl Pipeline {
             .flatten()
             .filter_map(|v| v.as_document()?.keys().next()?.as_str())
             .filter(|key| matches!(*key, "$set" | "$addFields"));
-        self.stages.iter().map(|s| Ok(match s {
+        self.stages.iter_mut().map(|s| Ok(match s {
+            Stage::Count{..} => Document::new(), // expanded in finish_descriptions
+            Stage::Group(group) => group.describe(request.verbosity != Verbosity::QueryPlanner)?,
             Stage::Match(q)=>doc!{"$match":q.explain_document()?},
             Stage::Transform(t)=>match t.as_ref(){
                 Transform::Project(p)=>{

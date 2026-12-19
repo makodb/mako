@@ -128,10 +128,44 @@ const EXPLAIN_SOURCES: &str = "explain_sources.hex";
 const EXPLAIN_VIEWS: &str = "explain_views.hex";
 const EXPLAIN_AGGREGATE_PAIRS: &str = "explain_aggregate_pairs.hex";
 const EXPLAIN_POINT_COLLATIONS: &str = "explain_point_collations.hex";
+const EXPLAIN_GROUP_STAGES: &str = "explain_group_stages.hex";
+const EXPLAIN_GROUPS: &str = "explain_groups.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
 // BSON number types, term lists and all key, document and rejection counts.
+fn native_execution(root: &Document) -> Bson {
+    fn take(stage: &Document, fields: &[&str]) -> Document {
+        fields
+            .iter()
+            .map(|k| (*k, stage.get(*k).unwrap().clone()))
+            .collect()
+    }
+    let mut stage = Some(root);
+    let mut groups = Vec::new();
+    while let Some(node) = stage {
+        assert!(node.get_i32("planNodeId").is_ok());
+        if node.get_str("stage") == Ok("group") {
+            assert!(node.get_document("expressions").is_ok());
+            assert!(node.get_array("groupBySlots").is_ok());
+            groups.push(take(
+                node,
+                &[
+                    "planNodeId",
+                    "nReturned",
+                    "usedDisk",
+                    "spills",
+                    "spilledRecords",
+                ],
+            ));
+        }
+        stage = node.get_document("inputStage").ok();
+    }
+    let mut out = take(root, &["stage", "planNodeId", "nReturned"]);
+    out.insert("groups", groups);
+    Bson::Document(out)
+}
+
 fn explain_result(reply: &Document) -> Document {
     fn stage(node: &Document) -> Bson {
         let mut output = Document::new();
@@ -176,10 +210,18 @@ fn explain_result(reply: &Document) -> Document {
     if let Ok(query) = planner.get_document("parsedQuery") {
         result.insert("parsedQuery", query.clone());
     }
-    result.insert(
-        "winningPlan",
-        stage(planner.get_document("winningPlan").unwrap()),
-    );
+    let winner = planner.get_document("winningPlan").unwrap();
+    let native = winner.contains_key("queryPlan");
+    if native {
+        let slots = winner.get_document("slotBasedPlan").unwrap();
+        assert!(slots.get_str("slots").is_ok());
+        assert!(!slots.get_str("stages").unwrap().trim().is_empty());
+        let mut plan = winner.clone();
+        plan.remove("slotBasedPlan");
+        result.insert("winningPlan", plan);
+    } else {
+        result.insert("winningPlan", stage(winner));
+    }
     if let Ok(plans) = planner.get_array("rejectedPlans") {
         if !plans.is_empty() {
             result.insert(
@@ -204,9 +246,14 @@ fn explain_result(reply: &Document) -> Document {
         for field in ["nReturned", "totalKeysExamined", "totalDocsExamined"] {
             result.insert(field, execution.get(field).unwrap().clone());
         }
+        let root = execution.get_document("executionStages").unwrap();
         result.insert(
             "executionStages",
-            stage(execution.get_document("executionStages").unwrap()),
+            if native {
+                native_execution(root)
+            } else {
+                stage(root)
+            },
         );
         if let Ok(trials) = execution.get_array("allPlansExecution") {
             if !trials.is_empty() {
@@ -429,7 +476,7 @@ fn observe(context: &mut Context, row: &Document) -> Document {
         if let (Ok(stages), Ok(command)) =
             (reply.get_array("stages"), reply.get_document("command"))
         {
-            if reply.get_str("explainVersion") == Ok("1") {
+            if matches!(reply.get_str("explainVersion"), Ok("1" | "2")) {
                 let normalized = stages
                     .iter()
                     .map(|v| {
@@ -437,12 +484,27 @@ fn observe(context: &mut Context, row: &Document) -> Document {
                         if let Ok(cursor) = stage.get_document_mut("$cursor") {
                             *cursor = explain_result(cursor);
                         }
-                        for field in [
-                            "executionTimeMillisEstimate",
-                            "totalDataSizeSortedBytesEstimate",
-                            "spilledDataStorageSize",
-                        ] {
-                            stage.remove(field);
+                        stage.remove("executionTimeMillisEstimate");
+                        if stage.contains_key("$sort") {
+                            stage.remove("totalDataSizeSortedBytesEstimate");
+                            stage.remove("spilledDataStorageSize");
+                        }
+                        if stage.contains_key("$group") && stage.contains_key("nReturned") {
+                            let usage = stage
+                                .get_document("maxAccumulatorMemoryUsageBytes")
+                                .unwrap();
+                            assert!(usage.keys().eq(stage
+                                .get_document("$group")
+                                .unwrap()
+                                .keys()
+                                .filter(|k| *k != "_id")));
+                            assert!(usage.values().all(|v| v.as_i64().is_some_and(|n| n >= 0)));
+                            assert_eq!(
+                                stage.get_i64("totalOutputDataSizeBytes").unwrap() > 0,
+                                stage.get_i64("nReturned").unwrap() > 0
+                            );
+                            stage.remove("maxAccumulatorMemoryUsageBytes");
+                            stage.remove("totalOutputDataSizeBytes");
                         }
                         Bson::Document(stage)
                     })
@@ -524,10 +586,12 @@ fn observe(context: &mut Context, row: &Document) -> Document {
 }
 
 fn replay(store: Arc<Store>, filename: &str, count: usize) {
-    replay_rows(store, &crate::test_fixture(filename), count);
+    if let Some(diff) = replay_rows(store, &crate::test_fixture(filename), count) {
+        panic!("{filename}: {diff}");
+    }
 }
 
-fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) {
+fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) -> Option<String> {
     let engine = Engine::new(store);
     let mut context = Context::new(Arc::clone(&engine)).unwrap();
     let mut differences = Vec::new();
@@ -561,13 +625,14 @@ fn replay_rows(store: Arc<Store>, fixture: &str, count: usize) {
         assert!(engine.cursors.lock().unwrap().active.is_empty(), "{case}");
     }
     assert_eq!(fixture.lines().count(), count);
-    assert!(
-        differences.is_empty(),
-        "{} differences: {}\n{}",
-        differences.len(),
-        differences[..differences.len().min(100)].join(", "),
-        examples.join("\n")
-    );
+    (!differences.is_empty()).then(|| {
+        format!(
+            "{} differences: {}\n{}",
+            differences.len(),
+            differences[..differences.len().min(100)].join(", "),
+            examples.join("\n")
+        )
+    })
 }
 
 // Exercise the 20-level boundary on a stack matching the server workers.
@@ -794,6 +859,7 @@ fn captured_files_in_memory() {
         parts.len()
     );
     let pending = Mutex::new(parts);
+    let failed = Mutex::new(Vec::new());
     thread::scope(|scope| {
         for i in 0..workers {
             thread::Builder::new()
@@ -808,11 +874,22 @@ fn captured_files_in_memory() {
                     let count = fixture.lines().count();
                     assert!(count > 0, "empty capture: {}", path.display());
                     println!("Replaying {count} cases from {}", path.display());
-                    replay_rows(Store::in_memory().unwrap(), &fixture, count);
+                    // A difference in one independent group must not
+                    // prevent other traces from being checked.
+                    if let Some(diff) = replay_rows(Store::in_memory().unwrap(), &fixture, count) {
+                        eprintln!("{}: {diff}", path.display());
+                        failed.lock().unwrap().push(path);
+                    }
                 })
                 .unwrap();
         }
     });
+    let failed = failed.into_inner().unwrap();
+    assert!(
+        failed.is_empty(),
+        "{} groups failed: {failed:?}",
+        failed.len()
+    );
 }
 
 #[test]
@@ -907,6 +984,36 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_groups_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_GROUPS, 3144));
+}
+
+#[test]
+fn explain_groups_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_GROUPS, 3144);
+    });
+}
+
+#[test]
+fn explain_group_stages_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_GROUP_STAGES, 2684));
+}
+
+#[test]
+fn explain_group_stages_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_GROUP_STAGES,
+            2684,
+        );
     });
 }
 

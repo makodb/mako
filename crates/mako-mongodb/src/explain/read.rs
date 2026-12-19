@@ -368,6 +368,14 @@ impl Source {
         matches!(&self.path, Path::Index(index) if index.fetch) && self.filter.is_empty()
     }
 
+    pub fn count_scan(&self) -> bool {
+        matches!(&self.path, Path::Index(index) if index.count)
+    }
+
+    pub fn record_scan(&self) -> bool {
+        matches!(self.path, Path::Documents { .. })
+    }
+
     /// An inclusion projection over ordinary scalar keys can run on the
     /// index stream. Multikey arrays and collated values need their records.
     pub fn cover(&mut self, fields: &Document, materialize: bool) -> bool {
@@ -508,6 +516,7 @@ impl Source {
                         crossed = true;
                         return Ok(false);
                     }
+                    stats.visited += 1;
                     matched(stats, Some(doc))
                 })?;
                 if !stats.stopped && !crossed {
