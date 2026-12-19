@@ -24,6 +24,7 @@ mod catalog;
 #[cfg(test)]
 mod checksum_tests;
 mod cluster_parameters;
+mod clustered;
 mod codec;
 mod collation;
 mod collection_source;

@@ -173,7 +173,7 @@ fn is_nan(value: &Bson) -> bool {
 }
 
 #[derive(Clone)]
-enum Decimal {
+pub(crate) enum Decimal {
     Finite {
         negative: bool,
         coefficient: BigUint,
@@ -215,7 +215,7 @@ impl Decimal {
         }
     }
 
-    fn double(value: f64, precision: i32) -> Self {
+    pub(crate) fn exact_double(value: f64) -> (BigUint, i32) {
         let bits = value.to_bits();
         let binary_exponent = ((bits >> 52) & 0x7ff) as i32;
         let mantissa =
@@ -225,14 +225,18 @@ impl Decimal {
         } else {
             binary_exponent - 1023 - 52
         };
-        let (coefficient, exponent) = if binary_exponent >= 0 {
+        if binary_exponent >= 0 {
             (BigUint::from(mantissa) << binary_exponent as usize, 0)
         } else {
             (
                 BigUint::from(mantissa) * BigUint::from(5u8).pow((-binary_exponent) as u32),
                 binary_exponent,
             )
-        };
+        }
+    }
+
+    fn double(value: f64, precision: i32) -> Self {
+        let (coefficient, exponent) = Self::exact_double(value);
         if precision == 34 {
             let mut coefficient = coefficient;
             let mut exponent = exponent;
@@ -278,7 +282,7 @@ impl Decimal {
         }
     }
 
-    fn decode(value: &Decimal128) -> Self {
+    pub(crate) fn decode(value: &Decimal128) -> Self {
         let bits = u128::from_le_bytes(value.bytes());
         let negative = bits >> 127 != 0;
         if bits >> 122 & 31 == 31 {

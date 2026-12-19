@@ -38,7 +38,9 @@ impl Competition {
             return Ok(None);
         }
         let mut primary = None;
-        if policy.identifier() && crate::collation::matches_identifier() {
+        if policy.identifier()
+            && (crate::collation::matches_identifier() || policy.forward_clustered_sort)
+        {
             primary = query.identifier_bounds()?;
             if primary.is_some() || sort.sorts_identifier() {
                 if query.identifier_branches()?.is_some() {
@@ -92,7 +94,11 @@ impl Competition {
             };
             let first = plans.len();
             for (plan, prefix, filter) in alternatives {
-                let reverse = index_order(&index, sort, &plan)?;
+                let reverse = if index.identifier() && policy.forward_clustered_sort {
+                    Some(false)
+                } else {
+                    index_order(&index, sort, &plan)?
+                };
                 if reverse.is_none() {
                     if !bounded {
                         continue;

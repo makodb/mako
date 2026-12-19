@@ -83,7 +83,7 @@ impl DocumentTransaction<'_> {
             return Ok(Vec::new());
         };
         let mut result = Vec::new();
-        if !crate::collation::matches_identifier() {
+        if !metadata.clustered() && !crate::collation::matches_identifier() {
             result.push(crate::collation::identifier_spec());
         }
         result.extend(metadata.indexes.into_iter().filter_map(|index| {

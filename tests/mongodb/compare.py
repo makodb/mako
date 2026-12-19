@@ -108,6 +108,14 @@ from membership_hints_cases import membership_hints_cases
 from collation_map_reduce_cases import collation_map_reduce_cases
 from collation_outputs_cases import collation_outputs_cases
 from collation_plan_cache_cases import collation_plan_cache_cases
+from clustered_collections_cases import clustered_collections_cases
+from clustered_indexes_cases import clustered_indexes_cases
+from storage_catalog_cases import storage_catalog_cases
+from clustered_reads_cases import clustered_reads_cases
+from clustered_record_ids_cases import clustered_record_ids_cases
+from clustered_conversion_cases import clustered_conversion_cases
+from clustered_writes_cases import clustered_writes_cases
+from clustered_tailable_cases import clustered_tailable_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -173,6 +181,10 @@ def node_tailable(addresses, client):
 
 def node_record_ids(addresses, client):
     return node_driver(addresses, "record_ids_driver.mjs")
+
+
+def node_clustered(addresses, client):
+    return node_driver(addresses, "clustered_driver.mjs")
 
 
 def node_read_collation(addresses, client):
@@ -289,6 +301,14 @@ SUITES = {suite.__name__: suite for suite in (
     collation_map_reduce_cases,
     collation_outputs_cases,
     collation_plan_cache_cases,
+    clustered_collections_cases,
+    clustered_indexes_cases,
+    storage_catalog_cases,
+    clustered_reads_cases,
+    clustered_record_ids_cases,
+    clustered_conversion_cases,
+    clustered_writes_cases,
+    clustered_tailable_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,
@@ -297,6 +317,7 @@ SUITES = {suite.__name__: suite for suite in (
     tailable_runtime,
     node_tailable,
     node_record_ids,
+    node_clustered,
     read_collation_parser,
     read_collation_phases,
     read_collation_binary,

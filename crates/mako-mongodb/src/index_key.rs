@@ -83,6 +83,23 @@ impl Pattern {
         Ok(self.keys_with_paths(document)?.values)
     }
 
+    /// A key may have an ordered clustered _id before the fixed locator.
+    /// Decode exactly the index components to get its logical extent.
+    pub fn logical_key<'a>(&self, key: &'a [u8]) -> Result<&'a [u8]> {
+        let invalid = || Error::new(1, "InternalError", "invalid secondary index key");
+        let mut end = 0;
+        for (_, descending) in &self.fields {
+            end += crate::ordered_key::component_len(
+                key.get(end..).ok_or_else(invalid)?,
+                *descending,
+            )?;
+        }
+        if end + 12 > key.len() {
+            return Err(invalid());
+        }
+        Ok(&key[..end])
+    }
+
     pub fn validate_decoded_depth(&self, key: &[u8]) -> Result<()> {
         let invalid = || Error::new(1, "InternalError", "invalid secondary index key");
         // Secondary tree keys end with a record locator, outside the BSON key.
@@ -155,17 +172,14 @@ impl Pattern {
     /// tuple preserves the type chosen when duplicate array keys are removed.
     pub fn value_for_key(&self, document: &Document, key: &[u8], field: usize) -> Result<Bson> {
         let _scope = self.ordering.enter();
-        let end = key
-            .len()
-            .checked_sub(12)
-            .ok_or_else(|| Error::new(1, "InternalError", "invalid secondary index key"))?;
+        let logical = self.logical_key(key)?;
         let mut found = None;
         self.visit(
             document,
             &mut self.empty_paths(),
             &mut Default::default(),
             &mut |candidate, cursors| {
-                if candidate == key[..end] {
+                if candidate == logical {
                     let Cursor::Value(value) = cursors[field] else {
                         unreachable!("complete index tuple")
                     };

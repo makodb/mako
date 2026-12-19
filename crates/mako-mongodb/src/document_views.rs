@@ -22,6 +22,8 @@ impl Context {
                 "max",
                 "autoIndexId",
                 "idIndex",
+                "clusteredIndex",
+                "expireAfterSeconds",
                 "collation",
                 "viewOn",
                 "pipeline",
@@ -58,7 +60,7 @@ impl Context {
             .expression_context()
             .with_database(database)
             .with_api_strict(command.get_bool("apiStrict").unwrap_or(false));
-        if options.source.is_none() {
+        if options.source.is_none() && validation.clustered.index.is_none() {
             validation.capped.validate()?;
         }
         if let Some(spec) = id_index {
@@ -69,6 +71,11 @@ impl Context {
                 validation.collation.as_ref(),
             )?);
         }
+        validation.clustered.validate_create(
+            &validation.capped,
+            options.source.is_some(),
+            id_index.is_some(),
+        )?;
         if let Some(source) = options.source {
             if uuid.is_some() {
                 return Err(Error::unsupported(

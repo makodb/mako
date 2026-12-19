@@ -435,6 +435,12 @@ impl Prepared<'_> {
         } else {
             hint.validate_collection(true)
                 .map_err(|error| self.plan_error(tx, error))?;
+            if policy.forward_clustered_sort
+                && policy.identifier()
+                && natural.is_none_or(|rev| rev != self.sort.as_ref().unwrap().fields[0].1)
+            {
+                sorter = None;
+            }
             let bounds = if policy.identifier() && natural.is_none() {
                 self.query.identifier_bounds()?
             } else {

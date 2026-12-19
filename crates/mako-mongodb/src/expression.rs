@@ -196,9 +196,16 @@ impl Expression {
     }
 
     pub fn identifier_bounds(&self) -> Result<Option<crate::index_bounds::Bounds>> {
+        let Some((code, value)) = self.identifier_comparison() else {
+            return Ok(None);
+        };
+        crate::query::bounds::computed_comparison(code, &value).map(Some)
+    }
+
+    pub(crate) fn identifier_comparison(&self) -> Option<(i8, Bson)> {
         use comparison::Operator;
         let Self::Compare(operator, parts, _) = self else {
-            return Ok(None);
+            return None;
         };
         let (value, reversed) = match parts.as_ref() {
             [Self::Field(path), Self::Constant(value)] if path.as_slice() == ["_id"] => {
@@ -207,10 +214,10 @@ impl Expression {
             [Self::Constant(value), Self::Field(path)] if path.as_slice() == ["_id"] => {
                 (value, true)
             }
-            _ => return Ok(None),
+            _ => return None,
         };
         if matches!(value.data(), Data::Array(_) | Data::Scalar(Bson::Undefined)) {
-            return Ok(None);
+            return None;
         }
         let code = match operator {
             Operator::Eq => 0,
@@ -218,15 +225,14 @@ impl Expression {
             Operator::Gte => 1,
             Operator::Lt => -2,
             Operator::Lte => -1,
-            _ => return Ok(None),
+            _ => return None,
         };
         // Large shared constants remain legal expression inputs. Declining an
         // index rewrite must not materialize them or add a query-size error.
         let Ok(value) = value.materialize(crate::MAX_BSON_BYTES) else {
-            return Ok(None);
+            return None;
         };
-        crate::query::bounds::computed_comparison(if reversed { -code } else { code }, &value)
-            .map(Some)
+        Some((if reversed { -code } else { code }, value))
     }
 
     pub fn optimize(self) -> Result<Self> {
@@ -809,7 +815,8 @@ impl Expression {
             Self::RecordId => root
                 .root
                 .record_id()
-                .map(|id| Value::from_bson(Bson::Int64(id)))
+                .cloned()
+                .map(Value::from_bson)
                 .transpose()?,
             Self::TextScore => root
                 .root

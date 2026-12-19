@@ -16,6 +16,9 @@ pub(super) struct State {
     exhausted: bool,
     await_data: bool,
     return_key: bool,
+    clustered: bool,
+    last_id: Option<bson::Bson>,
+    past_bound: bool,
 }
 
 fn record_id(key: &[u8]) -> Result<i64> {
@@ -27,15 +30,29 @@ fn record_id(key: &[u8]) -> Result<i64> {
 }
 
 impl State {
-    pub(super) fn new((id, uuid, empty): ([u8; 12], Uuid, bool), command: &Document) -> Self {
-        Self {
-            id,
-            uuid,
-            empty,
+    pub(super) fn new(info: crate::storage::TailInfo, command: &Document) -> Result<Self> {
+        if info.clustered
+            && !command
+                .get_document("readConcern")
+                .is_ok_and(|concern| concern.get_str("level") == Ok("majority"))
+        {
+            return Err(Error::new(
+                6049203,
+                "Location6049203",
+                "A tailable cursor on a capped clustered collection requires majority read concern",
+            ));
+        }
+        Ok(Self {
+            id: info.id,
+            uuid: info.uuid,
+            empty: info.empty,
             exhausted: false,
             await_data: command.get_bool("awaitData") == Ok(true),
             return_key: command.get_bool("returnKey") == Ok(true),
-        }
+            clustered: info.clustered,
+            last_id: None,
+            past_bound: false,
+        })
     }
 
     pub(super) fn dropped(
@@ -59,7 +76,22 @@ impl State {
     }
 
     fn lost(&self, key: &[u8]) -> Result<Error> {
-        let position = record_id(key)?;
+        let position = if let Some(id) = self.last_id.as_ref() {
+            use std::fmt::Write;
+            let identifier = crate::collation::identifier_key(id)?;
+            let bson::Bson::Binary(binary) =
+                crate::clustered::record_id::encode(identifier.get("_id").unwrap())?
+            else {
+                unreachable!()
+            };
+            let mut text = String::with_capacity(2 * binary.bytes.len());
+            for byte in binary.bytes {
+                write!(text, "{byte:02x}").unwrap();
+            }
+            text
+        } else {
+            record_id(key)?.to_string()
+        };
         let message = if self.exhausted {
             "failure to restore tailable cursor position"
         } else {
@@ -116,7 +148,12 @@ impl Cursor {
             return Ok((Vec::new(), false));
         }
         if let Some(key) = after.as_deref() {
-            if !tx.has_capped_position(key)? {
+            let present = if let Some(id) = state.last_id.as_ref() {
+                tx.get(&self.database, &self.collection, id)?.is_some()
+            } else {
+                tx.has_capped_position(key)?
+            };
+            if !present {
                 return Err(state.lost(key)?);
             }
         }
@@ -130,8 +167,13 @@ impl Cursor {
             budget.push(crate::codec::encode_reply(&row)?.len());
             rows.push(row);
         }
-        if rows.len() < size {
+        if rows.len() < size && !state.past_bound {
             let mut last = after.clone().unwrap_or_default();
+            let range = if state.clustered && query.has_clustered_range() {
+                query.identifier_bounds()?
+            } else {
+                None
+            };
             let scan = Scan {
                 order: *order,
                 bounds: None,
@@ -143,8 +185,39 @@ impl Cursor {
                 after.as_deref(),
                 scan,
                 |key, document| {
+                    if let Some(lower) = range
+                        .as_ref()
+                        .and_then(|r| r.intervals.first())
+                        .map(|i| &i.lower)
+                    {
+                        let value = &key[13..];
+                        if value < lower.key.as_ref()
+                            || !lower.inclusive && value == lower.key.as_ref()
+                        {
+                            return Ok(true);
+                        }
+                    }
                     last.clear();
                     last.extend_from_slice(key);
+                    if state.clustered {
+                        state.last_id = document.get("_id").cloned();
+                    }
+                    // A clustered scan stops on the first record beyond its
+                    // upper bound. Restoring that position is still required
+                    // even when the record itself was never returned.
+                    if let Some(upper) = range
+                        .as_ref()
+                        .and_then(|r| r.intervals.last())
+                        .map(|i| &i.upper)
+                    {
+                        let value = &key[13..];
+                        if value > upper.key.as_ref()
+                            || !upper.inclusive && value == upper.key.as_ref()
+                        {
+                            state.past_bound = true;
+                            return Ok(false);
+                        }
+                    }
                     if !query.matches(&document)? {
                         return Ok(true);
                     }
@@ -157,7 +230,12 @@ impl Cursor {
                     let row = if state.return_key {
                         Document::new()
                     } else {
-                        projection.apply_record(document, query, Some(record_id(key)?))?
+                        let id = if state.clustered {
+                            None
+                        } else {
+                            Some(record_id(key)?)
+                        };
+                        projection.apply_record(document, query, id)?
                     };
                     advanced(Advanced::Project);
                     let bytes = crate::codec::encode_reply(&row)?.len();

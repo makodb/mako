@@ -38,7 +38,7 @@ impl Tree<'_, '_> {
                 // stale alias would otherwise let one row hide a missing key.
                 let mut forward = record.clone();
                 forward[0] = crate::storage::RECORD_LOCATOR_ID_KIND;
-                if self.get(&forward)?.as_deref() != Some(&entry.record[13..]) {
+                if self.get(&forward)?.as_deref() != Some(&entry.record[13..25]) {
                     return Err(invalid());
                 }
                 let bytes = self.get(&record)?.ok_or_else(invalid)?;
@@ -52,7 +52,7 @@ impl Tree<'_, '_> {
                 .get(ordinal as usize)
                 .ok_or_else(invalid)?
                 .clone();
-            key.extend(&entry.record[13..]);
+            self.append_locator(&mut key, entry)?;
             key
         } else {
             if !entry.record.starts_with(records) {
@@ -131,7 +131,7 @@ impl Tree<'_, '_> {
             // A unique secondary index compares only the logical key. Other
             // secondary indexes use the locator suffix to break ties.
             if unique && entry.ordinal.is_some() {
-                key.truncate(key.len() - 12);
+                key.truncate(entry.logical(&key)?.len());
             }
             if previous.as_ref().is_some_and(|prior| prior >= &key) {
                 return Err(invalid());

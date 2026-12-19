@@ -181,6 +181,8 @@ impl Filter {
 pub(crate) struct Policy {
     filter: Option<Arc<Filter>>,
     exclude_id: bool,
+    clustered_hint: Option<Box<Hint>>,
+    pub(crate) forward_clustered_sort: bool,
 }
 
 impl Policy {
@@ -188,11 +190,11 @@ impl Policy {
         self.filter.is_some()
     }
 
-    pub(crate) fn hint<'a>(&self, supplied: &'a Hint) -> &'a Hint {
+    pub(crate) fn hint<'a>(&'a self, supplied: &'a Hint) -> &'a Hint {
         if self.active() {
             &Hint::None
         } else {
-            supplied
+            self.clustered_hint.as_deref().unwrap_or(supplied)
         }
     }
 
@@ -215,26 +217,36 @@ impl DocumentTransaction<'_> {
         fields: impl FnOnce() -> Vec<bson::FieldName>,
         hint: &Hint,
     ) -> Result<Policy> {
+        let unfiltered = Policy {
+            clustered_hint: self.clustered_hint(database, collection, hint)?,
+            forward_clustered_sort: sort.is_some_and(Sort::sorts_identifier)
+                && !crate::collation::matches_identifier()
+                && query.has_clustered_range()
+                && self.record_layout(database, collection)?.1,
+            ..Policy::default()
+        };
         // The common case skips both the catalog lookup and shape serialization.
         if self.index_filters().is_empty() {
-            return Ok(Policy::default());
+            return Ok(unfiltered);
         }
         let Some(namespace) = self.plan_cache_namespace(database, collection)? else {
-            return Ok(Policy::default());
+            return Ok(unfiltered);
         };
         let Some(filters) = self.index_filters().get(&namespace) else {
-            return Ok(Policy::default());
+            return Ok(unfiltered);
         };
         let key = match sort.filter(|s| s.natural_reverse.is_none()) {
             Some(sort) => Key::sorted(query, fields(), sort, false)?,
             None => Key::new(query, fields(), None, false)?,
         };
         let Some(filter) = filters.entries.get(&key.for_filter()) else {
-            return Ok(Policy::default());
+            return Ok(unfiltered);
         };
         // An unhinted point lookup can bypass the multi-plan optimizer.
         let fast = !hint.explicit() && query.fast_point_id().is_some();
         Ok(Policy {
+            clustered_hint: None,
+            forward_clustered_sort: unfiltered.forward_clustered_sort,
             filter: Some(Arc::clone(filter)),
             exclude_id: !fast && !filter.identifier()?,
         })

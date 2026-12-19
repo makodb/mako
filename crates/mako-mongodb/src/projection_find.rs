@@ -19,6 +19,7 @@ enum IdentifierKey {
 #[derive(Clone, Default)]
 pub(super) struct Metadata {
     record_id: bool,
+    clustered: bool,
     index_key: bool,
     identifier: Option<IdentifierKey>,
     sort: Option<std::sync::Arc<crate::sort::Sort>>,
@@ -49,9 +50,12 @@ impl Projection {
         tx: &mut crate::storage::DocumentTransaction<'_>,
         database: &str,
         collection: &str,
+        return_key: bool,
     ) -> Result<()> {
-        if self.metadata.record_id {
-            self.metadata.record_id = tx.sequenced_collection(database, collection)?;
+        if self.metadata.record_id || self.metadata.index_key || return_key {
+            let (sequenced, clustered) = tx.record_layout(database, collection)?;
+            self.metadata.record_id &= sequenced || clustered;
+            self.metadata.clustered = clustered;
         }
         Ok(())
     }
@@ -65,6 +69,9 @@ impl Projection {
     }
 
     pub(crate) fn identifier_key(&mut self, express: bool) {
+        if self.metadata.clustered {
+            return;
+        }
         // EXPRESS_IXSCAN supplies the original _id to returnKey.
         self.metadata.identifier = Some(if express {
             IdentifierKey::Stored
@@ -161,6 +168,11 @@ impl Projection {
                 document
             });
         }
+        let record_id = if self.metadata.record_id {
+            crate::clustered::record_id::metadata(&document, id, self.metadata.clustered)?
+        } else {
+            None
+        };
         let root = if query.text().is_some() {
             Value::from_document(document)?.with_text_score(score)
         } else if let Some((path, near)) = query.near() {
@@ -176,7 +188,7 @@ impl Projection {
         } else {
             Value::from_document(document)?
         };
-        let mut root = match id.filter(|_| self.metadata.record_id) {
+        let mut root = match record_id {
             Some(id) => root.with_record_id(id),
             None => root,
         };

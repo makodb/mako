@@ -98,6 +98,14 @@ const MEMBERSHIP_HINTS: &str = "membership_hints.hex";
 const COLLATION_MAP_REDUCE: &str = "collation_map_reduce.hex";
 const COLLATION_OUTPUTS: &str = "collation_outputs.hex";
 const COLLATION_PLAN_CACHE: &str = "collation_plan_cache.hex";
+const CLUSTERED_COLLECTIONS: &str = "clustered_collections.hex";
+const CLUSTERED_INDEXES: &str = "clustered_indexes.hex";
+const STORAGE_CATALOG: &str = "storage_catalog.hex";
+const CLUSTERED_READS: &str = "clustered_reads.hex";
+const CLUSTERED_RECORD_IDS: &str = "clustered_record_ids.hex";
+const CLUSTERED_CONVERSION: &str = "clustered_conversion.hex";
+const CLUSTERED_WRITES: &str = "clustered_writes.hex";
+const CLUSTERED_TAILABLE: &str = "clustered_tailable.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the portable plan fields in text_explain_cases.py. Preserve order,
@@ -691,6 +699,138 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn clustered_tailable_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_TAILABLE, 216));
+}
+
+#[test]
+fn clustered_tailable_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_TAILABLE,
+            216,
+        );
+    });
+}
+
+#[test]
+fn clustered_writes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_WRITES, 2596));
+}
+
+#[test]
+fn clustered_writes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_WRITES,
+            2596,
+        );
+    });
+}
+
+#[test]
+fn clustered_conversion_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_CONVERSION, 328));
+}
+
+#[test]
+fn clustered_conversion_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_CONVERSION,
+            328,
+        );
+    });
+}
+
+#[test]
+fn clustered_record_ids_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_RECORD_IDS, 834));
+}
+
+#[test]
+fn clustered_record_ids_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_RECORD_IDS,
+            834,
+        );
+    });
+}
+
+#[test]
+fn clustered_reads_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_READS, 1404));
+}
+
+#[test]
+fn clustered_reads_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_READS,
+            1404,
+        );
+    });
+}
+
+#[test]
+fn storage_catalog_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), STORAGE_CATALOG, 324));
+}
+
+#[test]
+fn storage_catalog_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), STORAGE_CATALOG, 324);
+    });
+}
+
+#[test]
+fn clustered_indexes_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_INDEXES, 1049));
+}
+
+#[test]
+fn clustered_indexes_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_INDEXES,
+            1049,
+        );
+    });
+}
+
+#[test]
+fn clustered_collections_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), CLUSTERED_COLLECTIONS, 565));
+}
+
+#[test]
+fn clustered_collections_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            CLUSTERED_COLLECTIONS,
+            565,
+        );
     });
 }
 

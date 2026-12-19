@@ -163,7 +163,9 @@ impl Plan {
                 || compare(value, last, field.descending, reverse) == Ordering::Less;
             offset += length;
         }
-        if offset != end {
+        if offset != end
+            && crate::ordered_key::component_len(&key[offset..end], false)? != end - offset
+        {
             return Err(invalid());
         }
         Ok(Check::Valid)

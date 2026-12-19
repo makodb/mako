@@ -37,9 +37,7 @@ impl Tree<'_, '_> {
         let mut truncated = false;
         self.visit_entries(&bounds, None, false, true, |tree, key, entry, _| {
             crate::session_cache::check_interrupt()?;
-            let key = key
-                .get(..key.len().checked_sub(12).ok_or_else(invalid)?)
-                .ok_or_else(invalid)?;
+            let key = entry.logical(key)?;
             if let Some((previous_key, previous_entry)) = &previous {
                 if previous_key == key {
                     if ids.is_empty()

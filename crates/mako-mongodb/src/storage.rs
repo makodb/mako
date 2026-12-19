@@ -28,6 +28,7 @@ use backend::{Database, Transaction};
 
 pub(crate) mod backup;
 mod capped;
+pub(crate) use capped::TailInfo;
 pub(crate) mod capped_conversion;
 mod capped_notify;
 pub(crate) mod catalog_stage;
@@ -40,6 +41,7 @@ mod database_list;
 mod database_stats;
 mod deletion;
 mod find_modify;
+pub(crate) mod list_catalog;
 pub(crate) mod validate_metadata;
 pub(crate) use deletion::DeleteCursor;
 mod collection_validation;
@@ -85,6 +87,7 @@ pub struct Store {
     // that have never created a nonbinary namespace. Rollback or drop
     // may leave the hint true. Only the catalog supplies an ordering.
     has_collations: AtomicBool,
+    has_clustered: AtomicBool,
     table: u64,
     // An opened, empty database survives until dropDatabase or server restart.
     // This runtime catalog distinguishes rename's missing-database diagnostic.
@@ -115,6 +118,7 @@ impl Store {
         let store = Arc::new(Self {
             database,
             has_collations: AtomicBool::new(false),
+            has_clustered: AtomicBool::new(false),
             table,
             gate: Mutex::new(BTreeSet::new()),
             clock: Arc::new(Clock::default()),
@@ -169,6 +173,9 @@ impl Store {
                     return Ok(Some((key, None)));
                 }
                 if active {
+                    if metadata.clustered() {
+                        self.has_clustered.store(true, AtomicOrdering::Release);
+                    }
                     if metadata.collation().is_some() || key[database_end + 1..] == *b"system.views"
                     {
                         self.has_collations.store(true, AtomicOrdering::Release);
@@ -258,6 +265,7 @@ impl Store {
                 capped_changes: BTreeSet::new(),
                 index_usage: &self.index_usage,
                 has_collations: &self.has_collations,
+                has_clustered: &self.has_clustered,
                 index_changes: Vec::new(),
                 open_databases,
                 database_changes: BTreeMap::new(),
@@ -357,6 +365,7 @@ impl Store {
                 capped_changes: BTreeSet::new(),
                 index_usage: &self.index_usage,
                 has_collations: &self.has_collations,
+                has_clustered: &self.has_clustered,
                 index_changes: Vec::new(),
                 open_databases: &open_databases,
                 database_changes: BTreeMap::new(),
@@ -436,6 +445,7 @@ pub struct DocumentTransaction<'worker> {
     capped_changes: BTreeSet<[u8; 12]>,
     index_usage: &'worker index_stats::Registry,
     has_collations: &'worker AtomicBool,
+    has_clustered: &'worker AtomicBool,
     index_changes: Vec<index_stats::Change>,
     open_databases: &'worker BTreeSet<String>,
     database_changes: BTreeMap<String, bool>,
@@ -1050,6 +1060,13 @@ impl DocumentTransaction<'_> {
         }
         metadata.database_epoch = self.database_epoch(target.0)?;
         metadata.options.remove("temp");
+        use crate::catalog::CatalogOrder;
+        metadata.order = match metadata.order {
+            CatalogOrder::Initial | CatalogOrder::RenamedWithoutIndexes => {
+                CatalogOrder::RenamedWithoutIndexes
+            }
+            _ => CatalogOrder::Renamed,
+        };
         if let Some(existing) = &target_metadata {
             self.forget_indexes(target.0, existing);
         }
@@ -1257,6 +1274,7 @@ impl DocumentTransaction<'_> {
         Ok((name, snapshot.finish()?))
     }
 
+    #[cfg(test)]
     fn collection(
         &mut self,
         database: &str,
@@ -1344,7 +1362,8 @@ impl DocumentTransaction<'_> {
         if metadata.indexes.is_empty() {
             return Ok(());
         }
-        let locator = self.record_locator(record, true)?.expect("created locator");
+        let mut locator = self.record_locator(record, true)?.expect("created locator");
+        record_address::order_locator(metadata, record, document, &mut locator)?;
         for index in &metadata.indexes {
             let prepared =
                 index.build.is_none() && index.spec.get_bool("prepareUnique").unwrap_or(false);
@@ -1371,7 +1390,10 @@ impl DocumentTransaction<'_> {
         if metadata.indexes.is_empty() {
             return Ok(());
         }
-        let locator = self.record_locator(record, false)?;
+        let mut locator = self.record_locator(record, false)?;
+        if let Some(locator) = &mut locator {
+            record_address::order_locator(metadata, record, document, locator)?;
+        }
         for index in &metadata.indexes {
             let Some(locator) = &locator else {
                 if index.build.is_some() {
@@ -1494,7 +1516,7 @@ impl DocumentTransaction<'_> {
         let id = ordered.get("_id").expect("prepared identifier");
         let namespace = metadata.id;
         let Some((key, generation)) = self.key_for_insert(metadata, id)? else {
-            let key = if metadata.collation().is_some() {
+            let key = if metadata.collation().is_some() && !metadata.clustered() {
                 let _scope = metadata.ordering()?.enter();
                 crate::collation::comparison_value(id)?
             } else {
@@ -1636,7 +1658,8 @@ impl DocumentTransaction<'_> {
     /// Inline keys retain the original storage format. Larger identifiers use
     /// a digest bucket and a collision slot. Equality always compares the full
     /// canonical identifier, so digest collisions cannot merge distinct rows.
-    fn locate(&mut self, namespace: &[u8; 12], id: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+    fn locate(&mut self, metadata: &Collection, id: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+        let namespace = &metadata.id;
         if id.len() <= MAX_KEY_BYTES - 13 {
             let key = document_key(namespace, id);
             let value = if self.inner.has_read_snapshot() {
@@ -1682,7 +1705,7 @@ impl DocumentTransaction<'_> {
             let stored_id = document
                 .get("_id")
                 .ok_or_else(|| Error::new(1, "InternalError", "stored document has no _id"))?;
-            if encode_id(stored_id)? == id {
+            if record_address::address(metadata, stored_id)? == id {
                 return Ok((key, Some(value)));
             }
             let slot = u64::from_be_bytes(key[prefix.len()..].try_into().unwrap());
@@ -1705,10 +1728,20 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<Vec<(Vec<u8>, Document)>> {
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(Vec::new());
         };
-        let (start, upper) = scan_range(&namespace, after)?;
+        if self.overflow_order(&metadata, after)? {
+            let mut rows = Vec::new();
+            if limit != 0 {
+                self.visit_overflow(&metadata, after, false, |key, value| {
+                    rows.push(decode_document(value).map(|doc| (key.to_vec(), doc)));
+                    rows.len() < limit
+                })?;
+            }
+            return rows.into_iter().collect();
+        }
+        let (start, upper) = scan_range(&metadata.id, after)?;
         self.inner
             .scan(self.table, &start, Some(&upper), limit)?
             .into_iter()
@@ -1726,13 +1759,12 @@ impl DocumentTransaction<'_> {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<ScanBatch> {
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(ScanBatch {
                 rows: Vec::new(),
                 has_more: false,
             });
         };
-        let (mut start, upper) = scan_range(&namespace, after)?;
         let mut collector = BatchCollector::new(
             limit,
             crate::cursor_batch::Budget::documents(),
@@ -1740,6 +1772,16 @@ impl DocumentTransaction<'_> {
         );
         // Public storage scans also support reads after staged writes. Native
         // materialized scans merge those writes; cursor reads use the streaming path.
+        if self.overflow_order(&metadata, after)? {
+            let mut problem = Ok(true);
+            self.visit_overflow(&metadata, after, false, |key, value| {
+                problem = collector.visit(key, value);
+                matches!(problem, Ok(true))
+            })?;
+            problem?;
+            return Ok(collector.batch);
+        }
+        let (mut start, upper) = scan_range(&metadata.id, after)?;
         while let Some((key, value)) = self.inner.scan(self.table, &start, Some(&upper), 1)?.pop() {
             crate::session_cache::check_interrupt()?;
             start = exclusive_after(&key);
@@ -1823,42 +1865,35 @@ impl DocumentTransaction<'_> {
                 visitor,
             );
         }
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(true);
         };
-        let (start, upper) = scan_direction_range(&namespace, after, order.reverse())?;
         let mut exhausted = true;
         let mut error = None;
-        self.inner.visit_read_only(
-            self.table,
-            &start,
-            Some(&upper),
-            order.reverse(),
-            |key, value| {
-                let result = (|| {
-                    crate::session_cache::check_interrupt()?;
-                    if value.len() > crate::insert::MAX_STORED_BYTES {
-                        return Err(Error::new(
-                            1,
-                            "InternalError",
-                            "stored document exceeds the generated-identifier size allowance",
-                        ));
-                    }
-                    crate::explain::examined_document(false);
-                    visitor(key, decode_document(value)?, record_id(key))
-                })();
-                match result {
-                    Ok(keep_going) => {
-                        exhausted = keep_going;
-                        keep_going
-                    }
-                    Err(problem) => {
-                        error = Some(problem);
-                        false
-                    }
+        self.visit_natural(&metadata, after, order.reverse(), |key, value| {
+            let result = (|| {
+                crate::session_cache::check_interrupt()?;
+                if value.len() > crate::insert::MAX_STORED_BYTES {
+                    return Err(Error::new(
+                        1,
+                        "InternalError",
+                        "stored document exceeds the generated-identifier size allowance",
+                    ));
                 }
-            },
-        )?;
+                crate::explain::examined_document(false);
+                visitor(key, decode_document(value)?, record_id(key))
+            })();
+            match result {
+                Ok(keep_going) => {
+                    exhausted = keep_going;
+                    keep_going
+                }
+                Err(problem) => {
+                    error = Some(problem);
+                    false
+                }
+            }
+        })?;
         if let Some(error) = error {
             return Err(error);
         }
@@ -1897,7 +1932,7 @@ impl DocumentTransaction<'_> {
             return self
                 .scan_identifier_batch(database, collection, after, request, reverse, transform);
         }
-        let Some(namespace) = self.collection(database, collection, false)? else {
+        let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok((
                 ScanBatch {
                     rows: Vec::new(),
@@ -1906,31 +1941,24 @@ impl DocumentTransaction<'_> {
                 None,
             ));
         };
-        let after = request
-            .pending
-            .as_ref()
-            .map(|(key, _)| key.as_slice())
-            .or(after);
-        let (start, upper) = scan_direction_range(&namespace, after, reverse)?;
         let mut collector = BatchCollector::new(request.limit, request.budget, transform);
-        if let Some((key, document)) = request.pending {
+        let pending_key = if let Some((key, document)) = request.pending {
             collector.append(&key, document)?;
-        }
+            Some(key)
+        } else {
+            None
+        };
+        let after = pending_key.as_deref().or(after);
         let mut error = None;
-        self.inner
-            .visit_read_only(
-                self.table,
-                &start,
-                Some(&upper),
-                reverse,
-                |key, value| match collector.visit(key, value) {
-                    Ok(keep_going) => keep_going,
-                    Err(problem) => {
-                        error = Some(problem);
-                        false
-                    }
-                },
-            )?;
+        self.visit_natural(&metadata, after, reverse, |key, value| {
+            match collector.visit(key, value) {
+                Ok(keep_going) => keep_going,
+                Err(problem) => {
+                    error = Some(problem);
+                    false
+                }
+            }
+        })?;
         if let Some(error) = error {
             return Err(error);
         }
@@ -2219,9 +2247,10 @@ fn exclusive_after(key: &[u8]) -> Vec<u8> {
     }
 }
 
+const OVERFLOW_TAG: &[u8] = &[0, 0, 0, 0, 255];
 fn large_identifier_prefix(namespace: &[u8; 12], id: &[u8]) -> Vec<u8> {
     // Equality encodings reserve this tag; it cannot be an inline identifier.
-    let mut key = document_key(namespace, &[0, 0, 0, 0, 255]);
+    let mut key = document_key(namespace, OVERFLOW_TAG);
     key.extend(Sha256::digest(id));
     key
 }

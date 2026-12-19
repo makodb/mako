@@ -124,7 +124,7 @@ impl Store {
             ],
             request,
         )?;
-        if metadata.sequenced() {
+        if metadata.sequenced() || metadata.capped() {
             add(
                 &mut storage,
                 ranges(&usage, &metadata.id, &[CAPPED_USAGE_KIND], request)?,
@@ -145,14 +145,16 @@ impl Store {
         }
         result.insert(
             "nindexes",
-            number(metadata.index_count(&request.collection) as u64)?,
+            number(
+                metadata.index_count(&request.collection) as u64 + u64::from(metadata.clustered()),
+            )?,
         );
         result.insert("indexDetails", Document::new());
         let mut index_sizes = Document::new();
         let mut index_builds = Vec::new();
         let mut index_size = 0;
         for (name, id) in std::iter::once(("_id_", &metadata.identifier))
-            .filter(|_| request.collection != crate::profiler::COLLECTION)
+            .filter(|_| request.collection != crate::profiler::COLLECTION && !metadata.clustered())
             .chain(metadata.indexes.iter().map(|index| {
                 (
                     index.spec.get_str("name").expect("validated index name"),

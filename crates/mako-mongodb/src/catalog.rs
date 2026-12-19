@@ -5,7 +5,19 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
+/// BSON field order in $listCatalog reflects the last catalog operation.
+/// A new clustered collection initially has no secondary identifier map.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum CatalogOrder {
+    Initial,
+    #[default]
+    Updated,
+    Renamed,
+    RenamedWithoutIndexes,
+}
+
 pub(crate) struct Collection {
+    pub order: CatalogOrder,
     pub id: [u8; 12],
     // Version 5 stores ordinary rows in insertion order. Older catalogs
     // keep their original _id layout through option and index rewrites.
@@ -251,6 +263,7 @@ impl Collection {
         let id = ObjectId::new().bytes();
         Self {
             id,
+            order: CatalogOrder::default(),
             sequence_keys: true,
             identifier: id,
             identifier_version: 2,
@@ -272,6 +285,7 @@ impl Collection {
             uuid[8] = (uuid[8] & 63) | 0x80;
             return Ok(Self {
                 id,
+                order: CatalogOrder::default(),
                 sequence_keys: false,
                 identifier: id,
                 identifier_version: 2,
@@ -285,12 +299,12 @@ impl Collection {
         let invalid = || Error::new(1, "InternalError", "invalid collection catalog record");
         let document = crate::codec::decode(value).map_err(|_| invalid())?;
         let version = document.get_i32("version").map_err(|_| invalid())?;
-        if !matches!(version, 1..=5) {
+        if !matches!(version, 1..=6) {
             return Err(invalid());
         }
         let id = document.get_object_id("id").map_err(|_| invalid())?.bytes();
         let identifier = match (version, document.get("identifier")) {
-            (5, Some(Bson::ObjectId(key))) => key.bytes(),
+            (5 | 6, Some(Bson::ObjectId(key))) => key.bytes(),
             (4, Some(Bson::ObjectId(key))) if key.bytes() != id => key.bytes(),
             (1..=3, None) => id,
             _ => return Err(invalid()),
@@ -313,7 +327,7 @@ impl Collection {
             Vec::new()
         } else {
             let values = document.get_array("indexes").map_err(|_| invalid())?;
-            if values.len() > 63 {
+            if values.len() > if version == 6 { 64 } else { 63 } {
                 return Err(invalid());
             }
             let mut indexes = Vec::<Index>::new();
@@ -350,6 +364,13 @@ impl Collection {
                 }
             }
             parsed.capped.validate().map_err(|_| invalid())?;
+            if (version == 6) != parsed.clustered.index.is_some()
+                || parsed.clustered.expiration_requested()
+                    && (version != 6
+                        || !matches!(information.get_i64("expireAfterSeconds"), Ok(0..)))
+            {
+                return Err(invalid());
+            }
             let mut expected = parsed.information(None);
             if information.get_bool("temp") == Ok(true) {
                 expected.insert("temp", true);
@@ -371,8 +392,18 @@ impl Collection {
             Some(Bson::Int32(1)) if version == 5 && !options.contains_key("collation") => 1,
             _ => return Err(invalid()),
         };
+        let order = match document.get("catalogOrder") {
+            None => CatalogOrder::Updated,
+            Some(Bson::Int32(1)) if version == 6 && indexes.is_empty() => CatalogOrder::Initial,
+            Some(Bson::Int32(2)) => CatalogOrder::Renamed,
+            Some(Bson::Int32(3)) if version == 6 && indexes.is_empty() => {
+                CatalogOrder::RenamedWithoutIndexes
+            }
+            _ => return Err(invalid()),
+        };
         Ok(Self {
             options,
+            order,
             identifier_version,
             sequence_keys: version == 5,
             id,
@@ -385,7 +416,9 @@ impl Collection {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let version = if self.sequence_keys {
+        let version = if self.clustered() {
+            6
+        } else if self.sequence_keys {
             5
         } else if self.identifier != self.id {
             4
@@ -401,6 +434,18 @@ impl Collection {
         "databaseEpoch": ObjectId::from_bytes(self.database_epoch) };
         if version >= 4 {
             value.insert("identifier", ObjectId::from_bytes(self.identifier));
+        }
+        match self.order {
+            CatalogOrder::Updated => (),
+            CatalogOrder::Initial => {
+                value.insert("catalogOrder", 1);
+            }
+            CatalogOrder::Renamed => {
+                value.insert("catalogOrder", 2);
+            }
+            CatalogOrder::RenamedWithoutIndexes => {
+                value.insert("catalogOrder", 3);
+            }
         }
         if self.identifier_version != 2 {
             value.insert("identifierVersion", self.identifier_version);
@@ -433,21 +478,25 @@ impl Collection {
         self.options.get_bool("capped") == Ok(true)
     }
 
+    pub(crate) fn clustered(&self) -> bool {
+        self.options.contains_key("clusteredIndex")
+    }
+
     pub fn sequenced(&self) -> bool {
-        self.sequence_keys || self.capped()
+        self.sequence_keys || self.capped() && !self.clustered()
     }
 
     pub fn information(&self, name: &str) -> Document {
         let mut info = doc! { "name": name, "type": "collection", "options": &self.options,
         "info": { "readOnly": false, "uuid": self.uuid }};
-        if name != crate::profiler::COLLECTION {
+        if name != crate::profiler::COLLECTION && !self.clustered() {
             info.insert("idIndex", self.identifier_spec());
         }
         info
     }
 
     pub fn index_count(&self, name: &str) -> usize {
-        self.indexes.len() + usize::from(name != crate::profiler::COLLECTION)
+        self.indexes.len() + usize::from(name != crate::profiler::COLLECTION && !self.clustered())
     }
 
     pub fn identifier_index_spec() -> Document {
@@ -463,6 +512,17 @@ impl Collection {
     }
 
     pub(crate) fn identifier_spec(&self) -> Document {
+        if let Ok(spec) = self.options.get_document("clusteredIndex") {
+            let mut spec = spec.clone();
+            if let Ok(seconds) = self.options.get_i64("expireAfterSeconds") {
+                spec.insert("expireAfterSeconds", crate::capped::number(seconds));
+            }
+            if let Some(locale) = self.collation() {
+                spec.insert("collation", locale);
+            }
+            spec.insert("clustered", true);
+            return spec;
+        }
         let mut spec = Self::identifier_index_spec();
         spec.insert("v", self.identifier_version);
         if let Some(locale) = self.collation() {

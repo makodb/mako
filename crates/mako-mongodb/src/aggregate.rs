@@ -74,6 +74,7 @@ pub(crate) struct Pipeline {
     source_end: usize,
     source_sort: Option<usize>,
     source_sort_loaded: bool,
+    bounded_clustered_direction: Option<bool>,
     source_order: ScanOrder,
     source_identifier: Option<[u8; 12]>,
     source_bounds: Option<Arc<crate::index_bounds::Bounds>>,
@@ -570,6 +571,15 @@ impl Pipeline {
                         allow_disk,
                         collection_source,
                     )?))
+                }
+                Some(crate::storage::list_catalog::NAME) => {
+                    crate::storage::list_catalog::validate(
+                        operand,
+                        context.database(),
+                        collection_source,
+                        context.api_strict(),
+                    )?;
+                    return Err(crate::storage::list_catalog::placement());
                 }
                 Some(crate::storage::catalog_stage::NAME) => {
                     crate::storage::catalog_stage::Request::parse(
@@ -1192,6 +1202,7 @@ impl Pipeline {
             source_end,
             source_sort: source_plan.sort,
             source_sort_loaded: false,
+            bounded_clustered_direction: None,
             source_order,
             source_identifier: None,
             source_bounds: source_bounds.map(Arc::new),

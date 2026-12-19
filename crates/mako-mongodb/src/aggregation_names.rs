@@ -181,6 +181,7 @@ pub(crate) fn stage(name: &str) -> bool {
             | "$indexStats"
             | "$limit"
             | "$listClusterCatalog"
+            | "$listCatalog"
             | "$listLocalSessions"
             | "$listSampledQueries"
             | "$listSearchIndexes"

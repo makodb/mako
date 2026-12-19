@@ -8,6 +8,7 @@ use bson::{Bson, Document};
 #[derive(Clone, Default)]
 pub(crate) struct Options {
     pub capped: crate::capped::Options,
+    pub clustered: crate::clustered::Options,
     pub identifier_version: Option<i32>,
     pub collation: Option<Document>,
     pub validator: Option<Document>,
@@ -22,6 +23,7 @@ impl Options {
             Some("validator") => "validator",
             Some("validationLevel") => "validationLevel",
             Some("validationAction") => "validationAction",
+            _ if self.clustered.field(name, value, command)? => return Ok(true),
             _ => return self.capped.field(name, value, command, false),
         };
         if matches!(value, Bson::Null | Bson::Undefined) {
@@ -64,7 +66,9 @@ impl Options {
     }
 
     pub fn first(&self) -> Option<&'static str> {
-        if self.validator.is_some() {
+        if self.clustered.expiration_requested() {
+            Some("expireAfterSeconds")
+        } else if self.validator.is_some() {
             Some("validator")
         } else if self.level.is_some() {
             Some("validationLevel")
@@ -84,6 +88,7 @@ impl Options {
     pub fn information(&self, previous: Option<&Document>) -> Document {
         let mut values = previous.cloned().unwrap_or_default();
         self.capped.write(&mut values);
+        self.clustered.write(&mut values);
         if let Some(locale) = &self.collation {
             values.insert("collation", locale);
         }
@@ -121,6 +126,8 @@ impl Options {
             "validationLevel",
             "validationAction",
             "collation",
+            "clusteredIndex",
+            "expireAfterSeconds",
         ] {
             if let Some(value) = values.remove(field) {
                 result.insert(field, value);

@@ -59,6 +59,7 @@ def matrix(rows, addr, root):
         {"listCollections": 1, "nameOnly": True, "authorizedCollections": True},
         {"listCollections": 1, "authorizedCollections": True}, {"listCollections": 1, "nameOnly": True},
         query([{"$listSessions": {}}], 1), query([{"$listLocalSessions": {}}], 1),
+        query([{"$listCatalog": {}}], "c"),
     ]
     admin = [
         {"serverStatus": 1}, {"listDatabases": 1}, {"listDatabases": 1, "authorizedDatabases": False},
@@ -67,6 +68,7 @@ def matrix(rows, addr, root):
         {"getParameter": 1, "allowDiskUseByDefault": 1}, {"usersInfo": 1}, {"refreshSessions": []},
         {"killCursors": "c", "cursors": [Int64(124)]}, {"killSessions": []}, {"rolesInfo": "root"},
         {"whatsmyuri": 1}, {"getCmdLineOpts": 1}, {"getClusterParameter": "*"},
+        query([{"$listCatalog": {}}, {"$limit": 1}], 1),
     ]
     for user, roles in [
         ("empty", []), ("reader", ["read"]), ("writer", ["readWrite"]), ("adminr", ["dbAdmin"]),
@@ -79,6 +81,27 @@ def matrix(rows, addr, root):
                 for i, spec in enumerate(cases):
                     key = f"{user}-{db.name}-{i}-{next(iter(spec))}"
                     rows[key] = command(db, spec).get("code", 0)
+
+
+def storage_catalog(rows, addr, root):
+    local = query([{"$listCatalog": {}}], "visible")
+    global_list = query([{"$listCatalog": {}}, {"$match": {"db": DB}}], 1)
+    for i, name in enumerate(["readAnyDatabase", "backup", "clusterAdmin", "root"]):
+        user = f"catalog{i}"
+        grant(root, user, [name], "admin")
+        with login(addr, user, "admin") as conn:
+            rows[f"{user}-local"] = command(conn[DB], local).get("code", 0)
+            rows[f"{user}-admin"] = command(conn.admin, global_list).get("code", 0)
+    for i, actions in enumerate([["find"], ["listCollections"], ["listIndexes"],
+                                 ["listCollections", "listIndexes"]]):
+        user = f"metadata{i}"
+        privileges = [{"resource": {"db": DB, "collection": "visible"}, "actions": actions}]
+        root[DB].command({"createRole": user, "roles": [], "privileges": privileges})
+        grant(root, user, [user])
+        with login(addr, user, DB) as conn:
+            rows[f"{user}-local"] = command(conn[DB], local).get("code", 0)
+            rows[f"{user}-admin"] = command(conn.admin, global_list).get("code", 0)
+            expect_denied(conn[DB], query([{"$listCatalog": {}}], "hidden"))
 
 
 def user_admin(rows, addr, root):
@@ -338,6 +361,7 @@ def observe(binary, reference, log):
                     matrix(rows, addr, root)
                     user_admin(rows, addr, root)
                     privileges(rows, addr, root)
+                    storage_catalog(rows, addr, root)
                     apply_ops(rows, addr, root)
                     map_reduce(rows, addr, root)
                     isolation(rows, addr, root)

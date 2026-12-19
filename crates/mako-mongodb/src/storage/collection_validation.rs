@@ -84,6 +84,11 @@ impl DocumentTransaction<'_> {
             metadata.identifier_version = version;
         }
         metadata.options = information;
+        metadata.sequence_keys = !metadata.clustered();
+        if metadata.clustered() {
+            self.has_clustered.store(true, AtomicOrdering::Release);
+            metadata.order = crate::catalog::CatalogOrder::Initial;
+        }
         self.inner.put(
             self.table,
             &catalog_key(database, collection)?,
@@ -104,6 +109,10 @@ impl DocumentTransaction<'_> {
         if request.validation.capped.first().is_some() && !metadata.capped() {
             return Err(crate::index_modify::invalid("Collection must be capped."));
         }
+        request
+            .validation
+            .clustered
+            .validate_expiration(metadata.clustered())?;
         if let Some(validator) = &request.validation.validator {
             let _scope = metadata.ordering()?.enter();
             Validator::parse(validator, context)

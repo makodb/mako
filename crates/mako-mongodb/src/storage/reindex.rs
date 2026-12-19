@@ -78,10 +78,16 @@ impl DocumentTransaction<'_> {
                 "an index build is currently running for the collection",
             ));
         }
-        replacement.identifier = ObjectId::new().bytes();
-        replacement.identifier_version = 2;
-        self.queue_cleanup(&replacement.identifier)?;
-        Tree::new(&mut self.inner, self.table, replacement.identifier, false).initialize(true)?;
+        if !replacement.clustered() {
+            replacement.identifier = ObjectId::new().bytes();
+            replacement.identifier_version = 2;
+            self.queue_cleanup(&replacement.identifier)?;
+            Tree::new(&mut self.inner, self.table, replacement.identifier, false)
+                .initialize(true)?;
+        }
+        if !replacement.clustered() || !replacement.indexes.is_empty() {
+            replacement.order = crate::catalog::CatalogOrder::Updated;
+        }
         for index in &mut replacement.indexes {
             index.id = ObjectId::new().bytes();
             // Rebuilding reparses the stored descriptor. Flags appended by
@@ -112,10 +118,13 @@ impl DocumentTransaction<'_> {
                 return Ok(None);
             };
             let document = decode_document(bytes)?;
-            Tree::primary(&mut self.inner, self.table, replacement, false)?
-                .insert(&document, &key)?;
+            if !replacement.clustered() {
+                Tree::primary(&mut self.inner, self.table, replacement, false)?
+                    .insert(&document, &key)?;
+            }
             if !replacement.indexes.is_empty() {
-                let locator = self.record_locator(&key, true)?.expect("created locator");
+                let mut locator = self.record_locator(&key, true)?.expect("created locator");
+                record_address::order_locator(replacement, &key, &document, &mut locator)?;
                 for index in &replacement.indexes {
                     // prepareUnique rejects new duplicates but permits
                     // duplicates already present when it was enabled.
@@ -149,7 +158,10 @@ impl DocumentTransaction<'_> {
                     "the collection changed during reIndex",
                 )
             })?;
-        let mut specs = vec![replacement.identifier_spec()];
+        let mut specs = Vec::new();
+        if !replacement.clustered() {
+            specs.push(replacement.identifier_spec());
+        }
         for index in &replacement.indexes {
             specs.push(index.information());
         }
@@ -163,12 +175,15 @@ impl DocumentTransaction<'_> {
             ));
         }
         for id in std::iter::once(replacement.identifier)
+            .filter(|_| !replacement.clustered())
             .chain(replacement.indexes.iter().map(|index| index.id))
         {
             self.inner
                 .delete(self.table, &identifier_index::prefix(2, &id))?;
         }
-        self.retire_identifier_tree(&previous.identifier)?;
+        if !replacement.clustered() {
+            self.retire_identifier_tree(&previous.identifier)?;
+        }
         for index in &previous.indexes {
             self.queue_cleanup(&index.id)?;
         }

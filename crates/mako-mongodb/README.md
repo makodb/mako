@@ -704,6 +704,22 @@ and exact syntax and stack diagnostics remain open.
   transaction metadata. Build-info requests reject document sequences.
   Connection-status requests ignore them. Complete metadata and resource
   audits remain unfinished.
+- [Clustered collections](https://www.mongodb.com/docs/v8.0/core/clustered-collections/)
+  accept `clusteredIndex: { key: { _id: 1 }, unique: true }` and an
+  optional index name. Natural scans use the collection's ordered
+  identifier, including collation and identifiers over Mako's inline
+  key limit. The same order breaks secondary index ties. Collection
+  expiration uses date identifiers and can be changed with `collMod`.
+  MongoDB's cluster key appears in `listIndexes`. DDL, validation and
+  statistics distinguish it from separate secondary indexes. Mako
+  maintains a local identifier tree for lookup and cursor continuation.
+  Clustered record storage uses catalog version 6. The existing layouts
+  for ordinary, capped and legacy collections remain readable.
+- The internal `$listCatalog` aggregation stage in the reference server
+  supplies storage metadata for one namespace or a global scan from
+  `admin`. Mako uses its own storage identifiers. This is separate
+  from `$listClusterCatalog`. Engine-specific fields, time series buckets
+  and concurrent catalog changes still need testing.
 - `create` accepts `capped: true`, a byte limit in `size` and an optional
   document limit in `max`. Natural scans use insertion order. Each insert
   trims older documents and their index entries in the same transaction.
@@ -715,12 +731,17 @@ and exact syntax and stack diagnostics remain open.
   Clones with `temp: true` expire on reopen. Copying holds the catalog
   gate and can delay unrelated writes. Older rows without generation
   metadata may lose their original insertion order.
+  Copying a clustered source retains its key and expiry. MongoDB 8.0.38
+  can skip a prefix while copying and subsequently retain inserts beyond
+  those capped limits. Mako follows that behavior for clustered copies.
 - [Tailable cursors](https://www.mongodb.com/docs/v8.0/core/tailable-cursors/) scan capped collections
   in natural order. A nonempty source stays open at EOF even when no rows
   match. `awaitData` releases the read snapshot before waiting for a
   committed insert. `getMore.maxTimeMS` bounds that call's wait, with
   a one-second default. A lost scan position returns `CappedPositionLost`.
   The server checks session, cursor and operation cancellation while waiting.
+  A capped clustered cursor requires majority read concern. It resumes
+  from a binary position and checks that the position still exists.
   Record numbers on older or converted collections, oplog-specific behavior
   and some metadata projections remain open.
 - Basic `create` and ordered/unordered `insert` operations with durable writes
@@ -828,8 +849,9 @@ and exact syntax and stack diagnostics remain open.
   direction. Natural hints force a scan, and an additional field sort still
   controls the final result order.
 - `showRecordId` and `$meta: "recordId"` expose signed 64-bit record numbers
-  on new standalone collections and capped scans. Find keeps the number
-  separate from the source document during filtering, sorting, spill and
+  on new ordinary collections and binary keys on clustered collections.
+  Find keeps the identifier separate from the source document during
+  filtering, sorting, spill and
   candidate trials. Legacy ordinary collections lack insertion addresses
   and omit that metadata. Failed insert groups retain their local record
   number reservations. Mixed bulk writes and interrupted operations can

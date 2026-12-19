@@ -355,7 +355,10 @@ impl Cursor {
                     return Ok(Step::Eof);
                 };
                 *after = Some(key.clone());
-                (tx.record_reference(key)?, document)
+                (
+                    tx.natural_reference(database, collection, key, &document)?,
+                    document,
+                )
             }
             Plan::Identifier(scan) => {
                 let record = match scan.work(tx, database, collection, false)? {

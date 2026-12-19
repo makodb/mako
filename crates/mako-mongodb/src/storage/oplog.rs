@@ -5,7 +5,7 @@ use crate::{authorization::access, collection_validation_options::Options, index
 use bson::Uuid;
 
 impl DocumentTransaction<'_> {
-    fn uuid_name(&mut self, db: &str, uuid: Uuid) -> Result<Option<String>> {
+    pub(super) fn uuid_name(&mut self, db: &str, uuid: Uuid) -> Result<Option<String>> {
         match self.resolve_collection_name(db, &Target::Uuid(uuid)) {
             Err(e) if e.code == 26 => Ok(None),
             result => result,

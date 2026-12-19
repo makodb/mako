@@ -36,6 +36,13 @@ impl Usage {
     }
 }
 
+pub(crate) struct TailInfo {
+    pub id: [u8; 12],
+    pub uuid: bson::Uuid,
+    pub empty: bool,
+    pub clustered: bool,
+}
+
 impl DocumentTransaction<'_> {
     pub(super) fn capped_usage(&mut self, id: &[u8; 12]) -> Result<Usage> {
         let key = identifier_index::prefix(CAPPED_USAGE_KIND, id);
@@ -45,11 +52,7 @@ impl DocumentTransaction<'_> {
         }
     }
 
-    pub(crate) fn tail_info(
-        &mut self,
-        db: &str,
-        coll: &str,
-    ) -> Result<Option<([u8; 12], bson::Uuid, bool)>> {
+    pub(crate) fn tail_info(&mut self, db: &str, coll: &str) -> Result<Option<TailInfo>> {
         let Some(meta) = self.lookup_collection(db, coll)? else {
             return Ok(None);
         };
@@ -57,7 +60,12 @@ impl DocumentTransaction<'_> {
             return Ok(None);
         }
         let empty = self.capped_usage(&meta.id)?.count == 0;
-        Ok(Some((meta.id, meta.uuid, empty)))
+        Ok(Some(TailInfo {
+            id: meta.id,
+            uuid: meta.uuid,
+            empty,
+            clustered: meta.clustered(),
+        }))
     }
 
     pub(crate) fn has_capped_position(&mut self, key: &[u8]) -> Result<bool> {
@@ -96,6 +104,13 @@ impl DocumentTransaction<'_> {
             .ok_or_else(invalid)?;
         if previous.is_none() {
             self.capped_changes.insert(metadata.id);
+            // Capped conversion preserves a clustered record store. The
+            // reference applies its TTL policy, without insertion-order
+            // eviction even when cappedSize or cappedMax is present.
+            if metadata.clustered() {
+                usage.save(self, &metadata.id)?;
+                return Ok(None);
+            }
             // A larger update or a lower collMod limit takes effect on the
             // next insert. Always retain the newest row, even if oversized.
             let maximum =
@@ -194,7 +209,7 @@ mod tests {
         let mut worker = store.attach_worker().unwrap();
         let id = store
             .read_transaction(&mut worker, |tx| {
-                Ok(tx.tail_info("db", "events")?.unwrap().0)
+                Ok(tx.tail_info("db", "events")?.unwrap().id)
             })
             .unwrap();
         let mut first = store.subscribe_capped(id);

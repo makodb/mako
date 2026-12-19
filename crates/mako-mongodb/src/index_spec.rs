@@ -6,6 +6,7 @@ use crate::text_search::catalog as text;
 use crate::wildcard;
 use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
+mod clustered;
 pub(crate) mod identifier;
 mod ordering;
 
@@ -248,6 +249,9 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
+    if input.contains_key("clustered") {
+        return Err(cannot_create("A secondary index cannot be clustered"));
+    }
     let normalized = ordering::resolve(input, normalize_base(input)?, None)?;
     wildcard::options(input, &normalized)?;
     finish_plugin(text::catalog(
@@ -544,6 +548,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
                     options.insert(field, value);
                 }
             }
+            Some("clustered") => clustered::field(input, value)?,
             Some("prepareUnique") => {
                 let prepared = flag(value, field).map_err(|_| {
                     let mut message =
@@ -657,6 +662,9 @@ fn normalize_base(input: &Document) -> Result<Document> {
         }
     };
     let name = name.ok_or_else(|| Error::new(9, "FailedToParse", "index name is required"))?;
+    if input.contains_key("clustered") {
+        clustered::fields(input)?;
+    }
     wildcard::validate(input, pattern, version).map_err(|error| {
         if error.code == 67 {
             error
@@ -670,12 +678,19 @@ fn normalize_base(input: &Document) -> Result<Document> {
         && !geo::geographic(input)
         && !text::is_text(input)
     {
-        identifier_fields(input, version)?;
+        if !input.contains_key("clustered") {
+            identifier_fields(input, version)?;
+        }
         identifier::key(pattern)?;
         return Ok(doc! {"v": version, "key": {"_id":1}, "name":"_id_"});
     }
-    if matches!(name, "_id_" | "*") {
-        return Err(Error::bad_value("reserved index name"));
+    if name == "_id_" {
+        let mut message = b"The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}, found key: ".to_vec();
+        crate::bson_diagnostic::document(&mut message, pattern)?;
+        return Err(Error::from_bytes(2, "BadValue", message));
+    }
+    if name == "*" {
+        return Err(Error::bad_value("The index name '*' is not valid."));
     }
     if name.is_empty() || name.contains('\0') {
         return Err(cannot_create("index name cannot be empty or contain NUL"));

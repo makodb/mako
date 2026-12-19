@@ -14,6 +14,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub(crate) struct Metadata {
     pub record_id: bool,
+    pub clustered: bool,
     pub index_key: bool,
     pub sort_key: bool,
     // Trial executors project their own results before the pipeline sees them.
@@ -34,6 +35,7 @@ impl Metadata {
         });
         Self {
             record_id: pushed && dependencies.record_id,
+            clustered: false,
             index_key: dependencies.index_key,
             sort_key,
             trial_sort,
@@ -63,7 +65,7 @@ impl Metadata {
         key: Option<Document>,
         identifier: bool,
     ) -> Result<Value> {
-        let key = if self.index_key && identifier {
+        let key = if self.index_key && identifier && !self.clustered {
             document
                 .get("_id")
                 .map(crate::collation::identifier_key)
@@ -71,8 +73,13 @@ impl Metadata {
         } else {
             key
         };
+        let record_id = if self.record_id {
+            crate::clustered::record_id::metadata(&document, id, self.clustered)?
+        } else {
+            None
+        };
         let mut row = Value::from_document(document)?;
-        if let Some(id) = id.filter(|_| self.record_id) {
+        if let Some(id) = record_id {
             row = row.with_record_id(id);
         }
         if let Some(key) = key {

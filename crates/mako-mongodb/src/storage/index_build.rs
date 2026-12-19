@@ -105,7 +105,11 @@ impl Store {
             let default = metadata.as_ref().and_then(Collection::collation);
             let normalized = specs
                 .iter()
-                .map(|spec| spec.finish_catalog(metadata.is_some(), default))
+                .map(|spec| {
+                    let normalized = spec.finish_catalog(metadata.is_some(), default)?;
+                    spec.check_clustered(&normalized, metadata.as_ref())?;
+                    Ok(normalized)
+                })
                 .collect::<Result<Vec<_>>>()?;
             tx.start_indexes_from(database, collection, &normalized, Some(specs))
         })?;
@@ -173,9 +177,7 @@ impl Store {
                     Ok(Some(
                         tx.metadata(database, collection, false)?
                             .ok_or_else(aborted)?
-                            .indexes
-                            .len()
-                            + 1,
+                            .index_count(collection),
                     ))
                 } else {
                     Ok(None)
@@ -392,10 +394,17 @@ impl DocumentTransaction<'_> {
             information.extend(metadata.indexes.iter().map(Index::information));
         }
         let before = existing.len();
+        // Keep slot zero for position arithmetic. A clustered key already
+        // exists as part of the collection, outside the index count.
+        let clustered = usize::from(metadata.as_ref().is_some_and(Collection::clustered));
         let mut reused = 0;
         let mut joining = Vec::new();
         for (ordinal, spec) in specs.iter().enumerate() {
             let name = spec.get_str("name").expect("normalized index");
+            if clustered != 0 && name == "_id_" {
+                reused += 1;
+                continue;
+            }
             let mut equivalent = None;
             for (position, other) in existing.iter().enumerate() {
                 let same = same_signature(spec, other)?;
@@ -467,12 +476,17 @@ impl DocumentTransaction<'_> {
                 });
             }
         }
-        if existing.len() > 64 {
-            return Err(Error::new(
-                67,
-                "CannotCreateIndex",
-                "too many indexes for collection",
-            ));
+        if existing.len() - clustered > 64 {
+            let mut message =
+                format!("add index fails, too many indexes for {database}.{collection} key:")
+                    .into_bytes();
+            crate::bson_diagnostic::document(
+                &mut message,
+                existing[64 + clustered]
+                    .get_document("key")
+                    .expect("validated index"),
+            )?;
+            return Err(Error::from_bytes(67, "CannotCreateIndex", message));
         }
         let mut metadata = match metadata {
             Some(metadata) => metadata,
@@ -517,6 +531,7 @@ impl DocumentTransaction<'_> {
                 }
                 metadata.indexes.push(index);
             }
+            metadata.order = crate::catalog::CatalogOrder::Updated;
             self.inner.put(
                 self.table,
                 &catalog_key(database, collection)?,
@@ -531,8 +546,7 @@ impl DocumentTransaction<'_> {
                 builds.push(group(&metadata, uuid));
             }
         }
-        let mut response =
-            doc! {"numIndexesBefore":before as i32,"numIndexesAfter":existing.len() as i32};
+        let mut response = doc! {"numIndexesBefore":(before-clustered) as i32,"numIndexesAfter":(existing.len()-clustered) as i32};
         if created || existing.len() > before {
             response.insert("createdCollectionAutomatically", created);
         }
@@ -638,7 +652,8 @@ impl DocumentTransaction<'_> {
                 return Ok(true);
             };
             let document = decode_document(value)?;
-            let locator = self.record_locator(&record, true)?.unwrap();
+            let mut locator = self.record_locator(&record, true)?.unwrap();
+            record_address::order_locator(&metadata, &record, &document, &mut locator)?;
             for position in &positions {
                 let index = &metadata.indexes[*position];
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?

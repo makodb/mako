@@ -62,7 +62,7 @@ impl Records {
             return Ok(());
         };
         let identifier = if let Some(id) = document.get("_id") {
-            encode_id(id)?
+            record_address::address(collection, id)?
         } else if request.collection == crate::profiler::COLLECTION && collection.capped() {
             Vec::new()
         } else {
@@ -382,6 +382,11 @@ impl DocumentTransaction<'_> {
                 primary.validate_index(&prefix, true, request),
                 !records.wrong_key,
             )?;
+            if collection.clustered() {
+                // Validate the underlying tree, but it is part of the
+                // collection and has no separate index statistics.
+                report.details.remove("_id_");
+            }
         } else if records.wrong_key {
             report
                 .errors

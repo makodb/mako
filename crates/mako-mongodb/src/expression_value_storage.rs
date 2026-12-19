@@ -191,8 +191,8 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
         if let Some(key) = record.get("sort_key") {
             value = value.with_sort_key(child(key)?);
         }
-        if let Ok(id) = record.get_i64("record_id") {
-            value = value.with_record_id(id);
+        if let Some(id @ (Bson::Int64(_) | Bson::Binary(_))) = record.get("record_id") {
+            value = value.with_record_id(id.clone());
         }
         if let Ok(score) = record.get_f64("text_score") {
             value = value.with_text_score(Some(score));
@@ -233,11 +233,11 @@ mod tests {
         let original = doc! {"$recordId":"field","k":"literal"};
         let row = Value::from_document(original.clone())
             .unwrap()
-            .with_record_id(12345)
+            .with_record_id(Bson::Int64(12345))
             .with_index_key(Value::from_document(doc! {"k":3}).unwrap())
             .with_sort_key(Value::from_bson(Bson::Array(vec![1.into(), Bson::Null])).unwrap());
         let restored = decode(&serialize(&row).unwrap()).unwrap();
-        assert_eq!(restored.record_id(), Some(12345));
+        assert_eq!(restored.record_id(), Some(&Bson::Int64(12345)));
         assert_eq!(
             restored.index_key().unwrap().materialize(1024).unwrap(),
             Bson::Document(doc! {"k":3})

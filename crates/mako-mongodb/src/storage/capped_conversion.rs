@@ -124,6 +124,8 @@ impl Store {
 
 struct CopyState {
     source: [u8; 12],
+    overflow: Option<Box<Collection>>,
+    skip_bytes: u64,
     sequenced: bool,
     output: Collection,
     after: Option<Vec<u8>>,
@@ -168,6 +170,28 @@ impl Conversion<'_> {
         }
         let mut replacement = Collection::new();
         replacement.sequence_keys = source.sequenced();
+        let mut skip_bytes = 0;
+        if source.clustered() {
+            // MongoDB estimates a starting point for capped copies. This
+            // matters for clustered stores because later writes leave the
+            // copied prefix in place. The estimate uses the BSON data size.
+            let (start, end) = scan_range(&source.id, None)?;
+            let mut total = 0u64;
+            let mut interrupted = Ok(());
+            tx.inner
+                .visit_read_only(tx.table, &start, Some(&end), false, |_, value| {
+                    interrupted = crate::session_cache::check_interrupt();
+                    total = total.saturating_add(value.len() as u64);
+                    interrupted.is_ok()
+                })?;
+            interrupted?;
+            skip_bytes = total.saturating_sub(2 * (self.size as u64).max(4096));
+            replacement.order = if self.destination.is_none() {
+                crate::catalog::CatalogOrder::RenamedWithoutIndexes
+            } else {
+                crate::catalog::CatalogOrder::Initial
+            };
+        }
         replacement.database_epoch = source.database_epoch;
         let mut options = doc! {"capped":true,"size":crate::capped::number(self.size)};
         for field in ["max", "autoIndexId"] {
@@ -185,6 +209,8 @@ impl Conversion<'_> {
             "validationLevel",
             "validationAction",
             "collation",
+            "clusteredIndex",
+            "expireAfterSeconds",
         ] {
             if let Some(v) = source.options.get(field) {
                 options.insert(field, v.clone());
@@ -195,7 +221,9 @@ impl Conversion<'_> {
         Tree::new(&mut tx.inner, tx.table, replacement.identifier, false).initialize(true)?;
         Ok(CopyState {
             source: source.id,
+            skip_bytes,
             sequenced: source.sequenced(),
+            overflow: tx.overflow_order(&source, None)?.then(|| Box::new(source)),
             output: replacement,
             after: None,
             evicted: None,
@@ -243,12 +271,42 @@ impl CopyState {
         let mut bytes = 0;
         for _ in 0..32 {
             crate::session_cache::check_interrupt()?;
-            let Some((key, value)) = tx.inner.scan(tx.table, &start, Some(&end), 1)?.pop() else {
-                return Ok(true);
+            let (key, value) = if let Some(source) = &self.overflow {
+                // Keep the same ordered suffix as the inline copy, even
+                // if its first retained document uses an overflow bucket.
+                let after = self.after.as_deref().map(|k| &k[13..]);
+                let Some((ordered, key)) = Tree::primary(&mut tx.inner, tx.table, source, false)?
+                    .first_reference(
+                    &crate::index_bounds::Bounds::all(),
+                    after,
+                    false,
+                )?
+                else {
+                    return Ok(true);
+                };
+                self.after = Some(document_key(&self.source, &ordered));
+                let value = tx.inner.get(tx.table, &key)?.ok_or_else(|| {
+                    Error::new(
+                        1,
+                        "InternalError",
+                        "missing clustered record during capped copy",
+                    )
+                })?;
+                (key, value)
+            } else {
+                let Some((key, value)) = tx.inner.scan(tx.table, &start, Some(&end), 1)?.pop()
+                else {
+                    return Ok(true);
+                };
+                start = exclusive_after(&key);
+                self.after = Some(key.clone());
+                (key, value)
             };
-            start = exclusive_after(&key);
+            if self.skip_bytes > 0 {
+                self.skip_bytes = self.skip_bytes.saturating_sub(4 * value.len() as u64);
+                continue;
+            }
             let generation = tx.inner.get(tx.table, &record_generation_key(&key)?)?;
-            self.after = Some(key);
             let sequence: [u8; 12] = if let Some(id) = generation {
                 id.try_into()
                     .map_err(|_| Error::new(1, "InternalError", "invalid record generation"))?
@@ -265,7 +323,9 @@ impl CopyState {
                 continue;
             }
             let row = decode_document(&value)?;
-            let address = if self.sequenced {
+            let address = if self.output.clustered() {
+                document_key(&self.output.id, &key[13..])
+            } else if self.sequenced {
                 tx.next_address(&self.output.id, sequence)?
             } else {
                 document_key(&self.output.id, &sequence)

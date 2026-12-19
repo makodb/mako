@@ -203,6 +203,16 @@ impl Facet {
                     blocked.get_or_insert_with(|| stage_name.clone());
                     continue;
                 }
+                if stage_name == crate::storage::list_catalog::NAME {
+                    crate::storage::list_catalog::validate(
+                        operand,
+                        context.database(),
+                        collection_source,
+                        context.api_strict(),
+                    )?;
+                    blocked.get_or_insert_with(|| stage_name.clone());
+                    continue;
+                }
                 if stage_name == crate::storage::catalog_stage::NAME {
                     crate::storage::catalog_stage::Request::parse(
                         operand,

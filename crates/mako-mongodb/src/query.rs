@@ -17,6 +17,8 @@ use std::sync::Arc;
 pub(crate) mod bounds;
 #[path = "query_cache.rs"]
 mod cache;
+#[path = "query_clustered.rs"]
+mod clustered;
 #[path = "query_diagnostic.rs"]
 mod diagnostic;
 #[path = "query_explain.rs"]

@@ -7,6 +7,8 @@ pub(crate) enum Hint {
     None,
     Natural(Document),
     Index(Bson),
+    // A collection with a custom clustered name has no "_id_" index.
+    MissingIdentifier,
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +51,7 @@ impl Hint {
     }
 
     pub fn index(&self) -> bool {
-        matches!(self, Self::Index(_))
+        matches!(self, Self::Index(_) | Self::MissingIdentifier)
     }
 
     pub fn secondary(&self) -> bool {
@@ -82,12 +84,10 @@ impl Hint {
         if !exists {
             return Ok(());
         }
-        let Self::Index(value) = self else {
-            return Ok(());
-        };
-        let found = match value {
-            Bson::String(name) => name == "_id_",
-            Bson::Document(pattern) if pattern.len() == 1 => {
+        let found = match self {
+            Self::None | Self::Natural(_) => return Ok(()),
+            Self::Index(Bson::String(name)) => name == "_id_",
+            Self::Index(Bson::Document(pattern)) if pattern.len() == 1 => {
                 pattern
                     .get("_id")
                     .map(crate::key::numeric_integer)

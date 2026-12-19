@@ -66,12 +66,8 @@ impl Index {
                 document.get("_id").expect("stored identifier"),
             );
         }
-        let end = key
-            .len()
-            .checked_sub(12)
-            .ok_or_else(|| Error::new(1, "InternalError", "missing secondary locator"))?;
         let pattern = crate::index_key::Pattern::new(self.catalog_spec())?;
-        let actual = pattern.document_for_key(document, &key[..end])?;
+        let actual = pattern.document_for_key(document, pattern.logical_key(key)?)?;
         let mut output = Document::new();
         for (field, (_, value)) in plan.components.iter().zip(actual) {
             // A prefix-only wildcard expansion exposes the value under

@@ -369,8 +369,10 @@ impl Pipeline {
             Some(Stage::Match(query)) if self.source_end != 0 => query.clone(),
             _ => Query::parse(&Document::new())?,
         };
-        if self.source_metadata.record_id {
-            self.source_metadata.record_id = tx.sequenced_collection(database, collection)?;
+        if self.source_metadata.record_id || self.source_metadata.index_key {
+            let (sequenced, clustered) = tx.record_layout(database, collection)?;
+            self.source_metadata.record_id &= sequenced || clustered;
+            self.source_metadata.clustered = clustered;
         }
         if !self.hinted
             && query.literal_id
@@ -441,6 +443,18 @@ impl Pipeline {
             }
         }
         let hint = policy.hint(hint);
+        if policy.forward_clustered_sort && policy.identifier() {
+            let direction = hint.natural_direction()?;
+            if direction.is_none_or(|rev| rev != sort.unwrap().fields[0].1) {
+                self.bounded_clustered_direction = Some(direction.unwrap_or(false));
+            }
+        }
+        // Custom clustered names are resolved only after opening the catalog.
+        if self.secondary_hint && !hint.secondary() && !policy.active() {
+            self.source_bounds = query.identifier_bounds()?.map(Arc::new);
+            self.source_order = ScanOrder::Identifier(false);
+        }
+        self.secondary_hint &= hint.secondary();
         let competition = if exists
             && !hint.explicit()
             && !self.point_sort_elided()

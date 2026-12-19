@@ -12,6 +12,41 @@ fn namespace<'a>(value: &'a Bson, db: &'a str) -> Option<(&'a str, &'a str)> {
 }
 
 impl Access {
+    fn list_catalog(&self, db: &str, collection: Option<&str>) -> bool {
+        use super::privilege::Resource;
+        if collection.is_none() && !self.cluster("listDatabases") {
+            return false;
+        }
+        ["listCollections", "listIndexes"]
+            .into_iter()
+            .all(|action| {
+                if let Some(name) = collection {
+                    return self.requirement(db, name, action);
+                }
+                // The admin form addresses ordinary collections, stored scripts
+                // and time-series buckets across databases.
+                let mut normal = false;
+                let mut scripts = false;
+                let mut buckets = false;
+                for grant in self.inherited.grants.iter().filter(|g| g.allows(action)) {
+                    match &grant.resource {
+                        Resource::Any => return true,
+                        Resource::Namespace { db, collection } if db.is_empty() => {
+                            normal |= collection.is_empty();
+                            scripts |= collection == "system.js";
+                        }
+                        Resource::Buckets { db, collection }
+                            if db.is_none() && collection.is_empty() =>
+                        {
+                            buckets = true
+                        }
+                        _ => (),
+                    }
+                }
+                normal && scripts && buckets
+            })
+    }
+
     pub fn aggregate(&self, c: &Document, db: &str, bypass: bool) -> bool {
         let Ok(stages) = c.get_array("pipeline") else {
             return false;
@@ -30,6 +65,12 @@ impl Access {
             .and_then(|s| s.keys().next())
             .and_then(bson::FieldName::as_str);
         let action = match first {
+            Some("$listCatalog") => {
+                if !self.list_catalog(db, collection) {
+                    return false;
+                }
+                ""
+            }
             Some("$collStats") => "collStats",
             Some("$indexStats") => "indexStats",
             Some("$planCacheStats") => "planCacheRead",

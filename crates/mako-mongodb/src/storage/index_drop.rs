@@ -63,7 +63,14 @@ fn ready_indexes(
     }
     let mut removed = Vec::new();
     for name in names {
-        if name == "_id_" {
+        if metadata.clustered() && metadata.identifier_spec().get_str("name") == Ok(name.as_str()) {
+            return Err(Error::new(
+                5979800,
+                "Location5979800",
+                "It is illegal to drop the clusteredIndex",
+            ));
+        }
+        if !metadata.clustered() && name == "_id_" {
             return Err(Error::new(72, "InvalidOptions", "cannot drop _id index"));
         }
         let index = metadata.indexes.iter().find(|index| {
@@ -159,6 +166,7 @@ impl DocumentTransaction<'_> {
         let aborted = !groups.is_empty();
         let response = ready_indexes(&metadata, &names, aborted, wildcard).map(|ready| {
             metadata.indexes.retain(|index| !ready.contains(&index.id));
+            metadata.order = crate::catalog::CatalogOrder::Updated;
             removed.extend(ready);
             let mut reply = doc! {"nIndexesWas":count as i32};
             if all_builds && (!aborted || wildcard) {

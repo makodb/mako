@@ -144,6 +144,7 @@ struct Cursor {
 }
 
 enum DocumentInput {
+    ListCatalog(Option<crate::storage::list_catalog::Source>),
     ClusterCatalog(crate::storage::catalog_stage::Request),
     CollectionStats(crate::collection_source::Kind, String),
     Snapshot(Box<Snapshot>),
@@ -225,6 +226,16 @@ impl Cursor {
             if batch_size != 0 && pipeline.needs_input() {
                 let snapshot = match input {
                     DocumentInput::ClusterCatalog(stage) => Some(stage.open(tx, &self.database)?),
+                    DocumentInput::ListCatalog(name) => Some(
+                        crate::storage::list_catalog::open(tx, &self.database, name.as_ref())
+                            .map_err(|error| {
+                                error.with_executor_context(if self.diagnostic.is_new() {
+                                    "PlanExecutor error during aggregation"
+                                } else {
+                                    "Executor error during getMore"
+                                })
+                            })?,
+                    ),
                     DocumentInput::CollectionStats(kind, collection) => {
                         Some(kind.open(tx, &self.database, collection).map_err(|error| {
                             error.with_executor_context(if self.diagnostic.is_new() {
@@ -242,7 +253,9 @@ impl Cursor {
             }
             return pipeline
                 .page_document_source(tx, &self.database, batch_size, || match input {
-                    DocumentInput::ClusterCatalog(_) | DocumentInput::CollectionStats(..) => {
+                    DocumentInput::ClusterCatalog(_)
+                    | DocumentInput::ListCatalog(_)
+                    | DocumentInput::CollectionStats(..) => {
                         unreachable!("catalog opened before paging")
                     }
                     DocumentInput::Snapshot(snapshot) => snapshot
@@ -1684,7 +1697,7 @@ impl Context {
                 crate::geo::index::first_batch(spec)?;
             } else if crate::text_search::catalog::is_text(spec) {
                 crate::text_search::catalog::first_batch(spec);
-            } else if spec.get_str("name") != Ok("_id_") {
+            } else if spec.get_str("name") != Ok("_id_") && spec.get_bool("clustered") != Ok(true) {
                 *spec = crate::index_spec::normalize(spec)?;
             }
         }
@@ -2374,6 +2387,12 @@ impl Context {
         let (local, stages) =
             crate::session_listing::split(values, database, collection, context.api_strict())?;
         let values = stages.as_ref();
+        let list_catalog = crate::storage::list_catalog::split(
+            values,
+            database,
+            collection.is_some(),
+            context.api_strict(),
+        )?;
         let catalog = crate::storage::catalog_stage::Request::split(
             values,
             collection.is_some(),
@@ -2388,6 +2407,21 @@ impl Context {
                 crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?;
             let source = DocumentInput::Sessions(users.open(&self.engine.sessions)?);
             Some(("$cmd.aggregate", pipeline, source))
+        } else if list_catalog {
+            let pipeline =
+                crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
+            let source = collection
+                .map(|name| {
+                    self.engine.store.read_transaction(&mut self.worker, |tx| {
+                        crate::storage::list_catalog::Source::bind(tx, database, name)
+                    })
+                })
+                .transpose()?;
+            Some((
+                collection.unwrap_or("$cmd.aggregate"),
+                pipeline,
+                DocumentInput::ListCatalog(source),
+            ))
         } else if let Some(catalog) = catalog {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
@@ -2826,7 +2860,7 @@ impl Context {
         }
         let (cursor, explanation, batch, more) =
             self.engine.store.read_transaction(&mut self.worker, |tx| {
-                projection.bind_record_id(tx, database, collection)?;
+                projection.bind_record_id(tx, database, collection, return_key)?;
                 let policy = tx.index_filter(
                     database,
                     collection,
@@ -2937,8 +2971,11 @@ impl Context {
                     || geographic.is_some()
                     || bounded_sort.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
+                let natural_clustered_sort = !secondary
+                    && policy.forward_clustered_sort
+                    && direction.is_some_and(|rev| rev != sort.as_ref().unwrap().fields[0].1);
                 let index_sort = primary
-                    && crate::collation::matches_identifier()
+                    && (crate::collation::matches_identifier() || policy.forward_clustered_sort)
                     && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
                     query.identifier_trials()?
@@ -2967,7 +3004,8 @@ impl Context {
                 };
                 let order = if index_sort {
                     ScanOrder::Identifier(
-                        !sort.as_ref().unwrap().fields[0].1
+                        !policy.forward_clustered_sort
+                            && !sort.as_ref().unwrap().fields[0].1
                             && !(explain.is_some()
                                 && bounds.as_ref().is_some_and(|bounds| bounds.is_point())),
                     )
@@ -3004,7 +3042,7 @@ impl Context {
                 if !secondary {
                     query.prepare_expression_constants(bounds.is_some());
                 }
-                let sort = sort.filter(|_| !index_sort);
+                let sort = sort.filter(|_| !index_sort && !natural_clustered_sort);
                 // An explained sorted/skipped point uses the identifier scan that its
                 // FETCH/IXSCAN plan describes. It must consume a row before skipping.
                 let disable_point = disable_point || explain.is_some() && (skip != 0 || index_sort);
@@ -3098,7 +3136,7 @@ impl Context {
                         let CursorSource::Data { tail, .. } = &mut cursor.source else {
                             unreachable!()
                         };
-                        *tail = Some(Box::new(tailable::State::new(info, command)));
+                        *tail = Some(Box::new(tailable::State::new(info, command)?));
                     }
                     // Identifier ordering is already encoded in the data scan.
                     // Its removed sort must not look like an unsorted request.

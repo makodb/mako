@@ -66,8 +66,8 @@ impl DocumentTransaction<'_> {
                 continue;
             }
             result.collections = result.collections.checked_add(1).ok_or_else(overflow)?;
-            let primary =
-                &key[request.database.len() + 2..] != crate::profiler::COLLECTION.as_bytes();
+            let primary = !collection.clustered()
+                && &key[request.database.len() + 2..] != crate::profiler::COLLECTION.as_bytes();
             result.indexes = result
                 .indexes
                 .checked_add(i64::from(primary) + collection.indexes.len() as i64)
@@ -110,7 +110,7 @@ impl DocumentTransaction<'_> {
                     range_size(usage, kind, &collection.id)?,
                 )?;
             }
-            if collection.sequenced() {
+            if collection.sequenced() || collection.capped() {
                 add(
                     &mut result.storage_bytes,
                     range_size(usage, CAPPED_USAGE_KIND, &collection.id)?,

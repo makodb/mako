@@ -2463,6 +2463,80 @@ native transaction. Distributed output and failover are open.
 
 The checkpoint on staged tree `224108f8feca05cfcce36da0dfc38075c162a7a4` passed formatting, strict Clippy, 748 native tests and 44,576 comparisons against MongoDB 8.0.38 across 50 live suites. The same binary passed four PyMongo and Node.js smoke scenarios with durable restart and 625 security checks covering authorization, authentication settings, scripting, TLS and X.509. Binary SHA-256 was `27eb220cf7870733b4c8164acf6e24f4fde27d770a60912e2fddf9b6968e45aa`.
 
+## Clustered collections and storage catalog reads
+
+[Clustered collections](https://www.mongodb.com/docs/v8.0/core/clustered-collections/) use the unique
+ascending `_id` key for record order. The [create command](https://www.mongodb.com/docs/v8.0/reference/command/create/)
+accepts the key specification, a custom name, collection collation,
+validation and an optional expiration interval. [collMod](https://www.mongodb.com/docs/v8.0/reference/command/collMod/)
+can change or disable expiration. The TTL worker seeks date keys up
+to and including the cutoff. It checks the current collection and
+expiration policy again before each batch. Restart tests cover stale
+work after a policy change and reuse of a secondary unique value.
+
+Catalog version 6 persists clustered options and the ordering of catalog
+fields. Ordinary collections continue to use their original layouts.
+A secondary index orders equal values by the physical identifier before
+the existing record incarnation. Long identifiers use full logical
+continuations through the local primary tree when storage requires
+overflow addresses. The durable test inserts the first overflow record
+between batches, restarts Mako, validates secondary entries, converts to
+capped and deletes the last overflow record while a cursor is open.
+Mako retains its own primary tree for lookup and recovery. Exposed DDL
+counts, index statistics and validation distinguish this internal
+structure from the user-visible indexes.
+
+Find and aggregation metadata encode the clustered RecordId as BSON
+binary. The reference samples include numeric equivalence across types,
+nested values, collated strings, binary subtypes and generated Decimal128
+inputs. Ordered scan and write tests cover natural directions, named
+hints, duplicates, indexed ties, bounded sorts under mismatched locales,
+upserts, deletion and continuation across index changes.
+
+A capped copy retains the clustered definition and TTL. The copy tests
+exercise the reference server's prefix skipping and retention of inserts
+beyond the reported capped limits. Tailable scans require a majority
+read concern on this collection type. They retain the last position
+visited, including the first record beyond a scan bound. A missing
+position produces the observed binary identifier in the error.
+
+The internal `$listCatalog` pipeline source observed on MongoDB 8.0.38
+supports collection and global catalog reads, including view definitions,
+options and index metadata. Its authorization checks cover per-namespace
+access and global access. Mako exposes local identifiers in place of
+engine-specific names. This stage is tracked separately from the documented
+[`$listClusterCatalog`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listClusterCatalog/).
+
+The eight new traces contain 7,316 cases. A replay of 95,601 comparisons
+from all 107 registered traces passed with four workers in 116.43 seconds.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| clustered_collections | 565 | `0006e1b82e198913eacedbcbe9cb95835150ab5d54763fc19f2f6a82b95df1f9` |
+| clustered_conversion | 328 | `bf41f415075eb1edcb745ad3ec4e9ba4dae43ade0003b9bfe01ff1ea731bdbda` |
+| clustered_indexes | 1,049 | `c08161136440a7c5d70efbd99cc69d622966750b589b98588e0127e0715d5ca4` |
+| clustered_reads | 1,404 | `4899795dce212be55998200c4c582faf99064075b4a781ee32145fe45f5692c9` |
+| clustered_record_ids | 834 | `4dd29049144e200c635c597d57f2bdb0f309a8a9dd83d3e48743de0d2aa86fce` |
+| clustered_tailable | 216 | `94e91dab65ee9664c03f85b27de1417fcac107b00f095310963835c2675464f4` |
+| clustered_writes | 2,596 | `bbfad773bab3ec15b9c8a60d4df89f0040052c3be796e58e8994f6b27c83ac2d` |
+| storage_catalog | 324 | `f991d5c7dab976ccc2ec8f65b20ddca5390f493a05cd5ae332e4bd73e7f65d63` |
+
+Remaining work includes more explain shapes, precise storage accounting,
+mixed index trials, exceptional record encodings, collated oversize keys,
+system namespaces, concurrent copy and expiry races, arbitrary interruption
+and replicated majority visibility. Time series buckets remain open.
+
+The checkpoint for tree `10c51e9d5ab284b39b66d22789ce9e78b57889bf`
+passed formatting, strict Clippy and 766 native tests. The 66 selected
+live suites passed 60,571 comparisons with MongoDB 8.0.38. One nonblocking
+`$collStats` command returned the namespace without storage counters.
+The checkpoint resumed at that suite and all 140 of its checks passed
+on the same tree and executable. PyMongo 4.18.0 and Node.js driver 7.7.0
+passed four smoke scenarios with durable restart. The 655 authorization,
+authentication settings, scripting and TLS checks passed as well. The
+executable SHA-256 was
+`b48df424c2bfcc5f12f2b3081fee28798ef80db63c3dd6515be57c9941735e2d`.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

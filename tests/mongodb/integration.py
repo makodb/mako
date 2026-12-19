@@ -368,6 +368,14 @@ from membership_hints_cases import membership_hints_cases
 from collation_map_reduce_cases import collation_map_reduce_cases
 from collation_outputs_cases import collation_outputs_cases
 from collation_plan_cache_cases import collation_plan_cache_cases
+from clustered_collections_cases import clustered_collections_cases
+from clustered_indexes_cases import clustered_indexes_cases
+from storage_catalog_cases import storage_catalog_cases
+from clustered_reads_cases import clustered_reads_cases
+from clustered_record_ids_cases import clustered_record_ids_cases
+from clustered_conversion_cases import clustered_conversion_cases
+from clustered_writes_cases import clustered_writes_cases
+from clustered_tailable_cases import clustered_tailable_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1260,6 +1268,14 @@ def main():
                     collation_map_reduce_checks = collation_map_reduce_cases(addresses, client)
                     collation_outputs_checks = collation_outputs_cases(addresses, client)
                     collation_plan_cache_checks = collation_plan_cache_cases(addresses, client)
+                    clustered_collections_checks = clustered_collections_cases(addresses, client)
+                    clustered_indexes_checks = clustered_indexes_cases(addresses, client)
+                    storage_catalog_checks = storage_catalog_cases(addresses, client)
+                    clustered_reads_checks = clustered_reads_cases(addresses, client)
+                    clustered_record_ids_checks = clustered_record_ids_cases(addresses, client)
+                    clustered_conversion_checks = clustered_conversion_cases(addresses, client)
+                    clustered_writes_checks = clustered_writes_cases(addresses, client)
+                    clustered_tailable_checks = clustered_tailable_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2320,9 +2336,18 @@ def main():
                               "python_collation_map_reduce_cases": collation_map_reduce_checks,
                               "python_collation_outputs_cases": collation_outputs_checks,
                               "python_collation_plan_cache_cases": collation_plan_cache_checks,
+                              "python_clustered_collections_cases": clustered_collections_checks,
+                              "python_clustered_indexes_cases": clustered_indexes_checks,
+                              "python_storage_catalog_cases": storage_catalog_checks,
+                              "python_clustered_reads_cases": clustered_reads_checks,
+                              "python_clustered_record_ids_cases": clustered_record_ids_checks,
+                              "python_clustered_conversion_cases": clustered_conversion_checks,
+                              "python_clustered_writes_cases": clustered_writes_checks,
+                              "python_clustered_tailable_cases": clustered_tailable_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,
+                              "node_clustered_scenarios": 1,
                               "python_server_lifecycle": lifecycle_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,

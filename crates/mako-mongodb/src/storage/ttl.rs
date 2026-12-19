@@ -85,6 +85,14 @@ impl Store {
                 .map_err(|_| Error::new(1, "InternalError", "invalid catalog collection"))?;
             let mut targets = VecDeque::new();
             if metadata.database_epoch == tx.database_epoch(database)? {
+                if metadata.clustered() && metadata.options.contains_key("expireAfterSeconds") {
+                    targets.push_back(Target {
+                        database: database.to_owned(),
+                        collection: collection.to_owned(),
+                        generation: metadata.generation,
+                        index: metadata.identifier,
+                    });
+                }
                 for index in metadata.indexes {
                     if index.build.is_none()
                         && index.spec.contains_key("expireAfterSeconds")
@@ -126,42 +134,60 @@ impl DocumentTransaction<'_> {
         if metadata.generation != target.generation {
             return Ok((0, true));
         }
-        let Some(index) = metadata
-            .indexes
-            .iter()
-            .find(|index| index.id == target.index)
+        // A queued target may outlive a collMod. Resolve the current lifetime
+        // and ordering in the transaction that will remove the records.
+        let (mut tree, reverse, seconds) =
+            if metadata.clustered() && metadata.identifier == target.index {
+                let Ok(seconds) = metadata.options.get_i64("expireAfterSeconds") else {
+                    return Ok((0, true));
+                };
+                (
+                    Tree::primary(&mut self.inner, self.table, &metadata, true)?,
+                    false,
+                    seconds,
+                )
+            } else {
+                let Some(index) = metadata
+                    .indexes
+                    .iter()
+                    .find(|index| index.id == target.index)
+                else {
+                    return Ok((0, true));
+                };
+                let Ok(seconds) = index.spec.get_i32("expireAfterSeconds") else {
+                    return Ok((0, true));
+                };
+                if index.build.is_some()
+                    || crate::index_spec::hashed(&index.spec)
+                    || crate::text_search::catalog::is_text(&index.spec)
+                {
+                    return Ok((0, true));
+                }
+                let pattern = index.spec.get_document("key").expect("normalized index");
+                let direction = pattern.values().next().expect("single-field TTL index");
+                let reverse = crate::compare::compare(direction, &Bson::Int32(0))?
+                    == std::cmp::Ordering::Less;
+                (
+                    Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?,
+                    reverse,
+                    i64::from(seconds),
+                )
+            };
+        let Some(cutoff) = seconds
+            .checked_mul(1000)
+            .and_then(|duration| now.timestamp_millis().checked_sub(duration))
         else {
             return Ok((0, true));
         };
-        let Ok(seconds) = index.spec.get_i32("expireAfterSeconds") else {
-            return Ok((0, true));
-        };
-        if index.build.is_some()
-            || crate::index_spec::hashed(&index.spec)
-            || crate::text_search::catalog::is_text(&index.spec)
-        {
-            return Ok((0, true));
-        }
-        let Some(cutoff) = now
-            .timestamp_millis()
-            .checked_sub(i64::from(seconds) * 1000)
-        else {
-            return Ok((0, true));
-        };
-        let pattern = index.spec.get_document("key").expect("normalized index");
-        let direction = pattern.values().next().expect("single-field TTL index");
-        let reverse =
-            crate::compare::compare(direction, &Bson::Int32(0))? == std::cmp::Ordering::Less;
         let bounds = date_bounds(cutoff, reverse)?;
         let mut records = BTreeSet::new();
         let mut entries = 0;
         let started = Instant::now();
-        let exhausted = Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, true)?
-            .visit_record_references(&bounds, reverse, |record| {
-                records.insert(record);
-                entries += 1;
-                Ok(entries < BATCH_ENTRIES && started.elapsed() < Duration::from_millis(5))
-            })?;
+        let exhausted = tree.visit_record_references(&bounds, reverse, |record| {
+            records.insert(record);
+            entries += 1;
+            Ok(entries < BATCH_ENTRIES && started.elapsed() < Duration::from_millis(5))
+        })?;
         let count = records.len();
         let mut bytes = 0;
         let mut deleted = 0;
@@ -277,6 +303,85 @@ mod tests {
             }
         }
         panic!("TTL pass failed to finish");
+    }
+
+    #[test]
+    fn clustered_expiration_rechecks_collmod_and_survives_reopen() {
+        use crate::{collection_validation_options::Options, index_modify::Request};
+        let home = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(home.path()).unwrap();
+            let mut worker = store.attach_worker().unwrap();
+            let mut options = Options::default();
+            for (name, value) in &doc! {
+                "clusteredIndex":{"key":{"_id":1},"unique":true,"name":"clock"},
+                "expireAfterSeconds":1
+            } {
+                assert!(options.field(name, value, "create").unwrap());
+            }
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.create_validated_collection(
+                        "ttl",
+                        "logs",
+                        &options,
+                        &store.expression_context(),
+                    )?;
+                    let ids = [
+                        date(1001),
+                        date(1000),
+                        Bson::Null,
+                        0.into(),
+                        date(i64::MIN),
+                        date(2000),
+                    ];
+                    for (tag, id) in ids.into_iter().enumerate() {
+                        tx.insert("ttl", "logs", &doc! {"_id":id, "tag":tag as i32})?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            store
+                .create_indexes(&mut worker, "ttl", "logs", &[specs(1)[1].clone()])
+                .unwrap();
+            let mut pass = Pass::new();
+            let now = bson::DateTime::from_millis(2000);
+            while pass.targets.is_empty() {
+                assert!(store.ttl_batch(&mut worker, &mut pass, now).unwrap());
+            }
+            let change = |seconds: Bson| {
+                Request::parse(&doc! {"collMod":"logs", "expireAfterSeconds":seconds, "$db":"ttl"})
+                    .unwrap()
+            };
+            store
+                .transaction(&mut worker, |tx| {
+                    tx.modify_collection("ttl", "logs", &change("off".into()))
+                })
+                .unwrap();
+            assert!(store.ttl_batch(&mut worker, &mut pass, now).unwrap());
+            store
+                .transaction(&mut worker, |tx| {
+                    assert_eq!(tx.scan("ttl", "logs", None, 10)?.len(), 6);
+                    tx.modify_collection("ttl", "logs", &change(1.into()))
+                })
+                .unwrap();
+        }
+        let store = Store::open(home.path()).unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        drain(&store, &mut worker, 2000);
+        store
+            .transaction(&mut worker, |tx| {
+                let ids: Vec<_> = tx
+                    .scan("ttl", "logs", None, 10)?
+                    .into_iter()
+                    .map(|(_, row)| row.get("_id").unwrap().clone())
+                    .collect();
+                assert_eq!(ids, [Bson::Null, 0.into(), date(1001), date(2000)]);
+                // A removed document's unique secondary key can be reused.
+                tx.insert("ttl", "logs", &doc! {"_id":date(3000), "tag":1})?;
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

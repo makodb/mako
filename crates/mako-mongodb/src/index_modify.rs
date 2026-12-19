@@ -109,6 +109,7 @@ impl Request {
                     "collMod",
                     "cappedSize",
                     "cappedMax",
+                    "expireAfterSeconds",
                     "validator",
                     "validationLevel",
                     "validationAction",

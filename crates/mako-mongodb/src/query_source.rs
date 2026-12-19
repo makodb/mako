@@ -209,7 +209,7 @@ pub(crate) fn source(
             && source.is_none()
             && !matches!(
                 first.as_str(),
-                Some("$documents" | "$listLocalSessions" | "$listClusterCatalog")
+                Some("$documents" | "$listLocalSessions" | "$listClusterCatalog" | "$listCatalog")
             )
         {
             return Err(Error::new(

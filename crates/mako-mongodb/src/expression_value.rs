@@ -68,7 +68,7 @@ impl Drop for Inner {
 pub(crate) struct RowMetadata {
     index_key: Option<Value>,
     sort_key: Option<Value>,
-    record_id: Option<i64>,
+    record_id: Option<Bson>,
     random: Option<f64>,
     text_score: Option<f64>,
     near: Option<(f64, Value)>,
@@ -369,8 +369,8 @@ impl Value {
         self
     }
 
-    pub(crate) fn record_id(&self) -> Option<i64> {
-        self.metadata()?.record_id
+    pub(crate) fn record_id(&self) -> Option<&Bson> {
+        self.metadata()?.record_id.as_ref()
     }
 
     pub(crate) fn without_record_id(mut self) -> Self {
@@ -386,7 +386,7 @@ impl Value {
         self
     }
 
-    pub(crate) fn with_record_id(mut self, id: i64) -> Self {
+    pub(crate) fn with_record_id(mut self, id: Bson) -> Self {
         if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
             Arc::make_mut(metadata.get_or_insert_with(Default::default)).record_id = Some(id);
         }

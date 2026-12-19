@@ -139,9 +139,12 @@ impl Error {
         };
         let name = spec.get_str("name").expect("validated index name");
         let pattern = spec.get_document("key").expect("validated index pattern");
+        let clustered = spec.get_bool("clustered") == Ok(true);
         let mut message =
-            format!("E11000 duplicate key error collection: {database}.{collection} index: {name}")
-                .into_bytes();
+            format!("E11000 duplicate key error collection: {database}.{collection}").into_bytes();
+        if !clustered {
+            message.extend_from_slice(format!(" index: {name}").as_bytes());
+        }
         let mut extra = doc! {"keyPattern": pattern};
         if let Ok(locale) = spec.get_document("collation") {
             if let Err(error) = collated_duplicate(*value, locale, &mut message, &mut extra) {
@@ -153,6 +156,10 @@ impl Error {
                 return error;
             }
             extra.insert("keyValue", *value);
+        }
+        if clustered {
+            message.extend_from_slice(b" found value: {}");
+            extra.insert("foundValue", Document::new());
         }
         self.message = message;
         self.extra = Some(Box::new(extra));

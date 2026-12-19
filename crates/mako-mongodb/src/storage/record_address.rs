@@ -6,6 +6,38 @@ fn invalid() -> Error {
     Error::new(1, "InternalError", "invalid document record address")
 }
 
+/// Older catalogs used an equality-only encoding. A clustered record is
+/// addressed in the collection's physical order, even when the command
+/// overrides its collation.
+pub(super) fn address(metadata: &Collection, id: &Bson) -> Result<Vec<u8>> {
+    if metadata.clustered() {
+        let _scope = metadata.ordering()?.enter();
+        crate::collation::key(id)
+    } else {
+        encode_id(id)
+    }
+}
+
+/// All secondary keys retain the fixed incarnation at the end for
+/// deduplication. Clustered records sort by the physical _id before that
+/// incarnation. Keep the locator itself fixed width in both directions.
+pub(super) fn order_locator(
+    metadata: &Collection,
+    record: &[u8],
+    document: &Document,
+    locator: &mut Vec<u8>,
+) -> Result<()> {
+    if metadata.clustered() {
+        let key = record.get(13..).ok_or_else(invalid)?;
+        if key.starts_with(OVERFLOW_TAG) {
+            locator.extend(address(metadata, document.get("_id").ok_or_else(invalid)?)?);
+        } else {
+            locator.extend(key);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn identifier_key(
     transaction: &mut Transaction<'_>,
     table: u64,
@@ -38,14 +70,133 @@ pub(super) fn counter_key(id: &[u8; 12]) -> Vec<u8> {
 }
 
 impl DocumentTransaction<'_> {
-    pub(crate) fn sequenced_collection(
+    // The first five bytes of an overflow address are reserved. The
+    // presence probe is in the same snapshot as the scan and therefore
+    // also reflects committed deletes and collection replacement.
+    pub(super) fn overflow_order(
+        &mut self,
+        metadata: &Collection,
+        after: Option<&[u8]>,
+    ) -> Result<bool> {
+        if !metadata.clustered() {
+            return Ok(false);
+        }
+        if after.is_some_and(|key| key.len() > MAX_KEY_BYTES) {
+            return Ok(true);
+        }
+        let start = document_key(&metadata.id, OVERFLOW_TAG);
+        let end = prefix_successor(&start);
+        if !self.inner.has_read_snapshot() {
+            return Ok(!self
+                .inner
+                .scan(self.table, &start, Some(&end), 1)?
+                .is_empty());
+        }
+        let mut present = false;
+        self.inner
+            .visit_read_only(self.table, &start, Some(&end), false, |_, _| {
+                present = true;
+                false
+            })?;
+        Ok(present)
+    }
+
+    // Expose the same collection prefix and full logical continuation
+    // for inline and overflow rows. A cursor can cross the first insertion
+    // or last removal of an overflow row between two read transactions.
+    pub(super) fn visit_overflow(
+        &mut self,
+        metadata: &Collection,
+        after: Option<&[u8]>,
+        reverse: bool,
+        mut visitor: impl FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<()> {
+        let prefix = document_key(&metadata.id, &[]);
+        let after = after
+            .map(|key| {
+                key.strip_prefix(prefix.as_slice()).ok_or_else(|| {
+                    Error::bad_value("cursor continuation belongs to another collection")
+                })
+            })
+            .transpose()?;
+        let read = self.inner.has_read_snapshot();
+        Tree::primary(&mut self.inner, self.table, metadata, read)?.visit_clustered(
+            after,
+            reverse,
+            |id, raw| visitor(&document_key(&metadata.id, id), raw),
+        )
+    }
+
+    pub(super) fn visit_natural(
+        &mut self,
+        metadata: &Collection,
+        after: Option<&[u8]>,
+        reverse: bool,
+        visitor: impl FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<()> {
+        if self.overflow_order(metadata, after)? {
+            return self.visit_overflow(metadata, after, reverse, visitor);
+        }
+        let (start, end) = scan_direction_range(&metadata.id, after, reverse)?;
+        self.inner
+            .visit_read_only(self.table, &start, Some(&end), reverse, visitor)?;
+        Ok(())
+    }
+
+    pub(crate) fn natural_reference(
         &mut self,
         database: &str,
         collection: &str,
-    ) -> Result<bool> {
+        key: Vec<u8>,
+        document: &Document,
+    ) -> Result<RecordRef> {
+        if key.len() > MAX_KEY_BYTES {
+            self.document_reference(database, collection, document)
+        } else {
+            self.record_reference(key)
+        }
+    }
+
+    pub(crate) fn record_layout(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<(bool, bool)> {
         Ok(self
             .metadata(database, collection, false)?
-            .is_some_and(|metadata| metadata.sequenced()))
+            .map(|metadata| (metadata.sequenced(), metadata.clustered()))
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn clustered_hint(
+        &mut self,
+        database: &str,
+        collection: &str,
+        hint: &crate::hint::Hint,
+    ) -> Result<Option<Box<crate::hint::Hint>>> {
+        use crate::hint::Hint;
+        let Hint::Index(Bson::String(name)) = hint else {
+            return Ok(None);
+        };
+        if !self.has_clustered.load(AtomicOrdering::Acquire) {
+            return Ok(None);
+        }
+        let Some(metadata) = self.metadata(database, collection, false)? else {
+            return Ok(None);
+        };
+        let Ok(spec) = metadata.options.get_document("clusteredIndex") else {
+            return Ok(None);
+        };
+        let primary = spec.get_str("name").expect("validated clustered index");
+        Ok(if primary == "_id_" {
+            None
+        } else if name == primary {
+            Some(Box::new(Hint::Index("_id_".into())))
+        } else if name == "_id_" {
+            Some(Box::new(Hint::MissingIdentifier))
+        } else {
+            None
+        })
     }
 
     /// Natural writes can yield between batches. Bound them to the initial
@@ -131,7 +282,12 @@ impl DocumentTransaction<'_> {
                 generation,
             )));
         }
-        let (key, existing) = self.locate(&metadata.id, &encode_id(id)?)?;
+        let address = address(metadata, id)?;
+        if metadata.clustered() && address.len() > MAX_KEY_BYTES - 13 {
+            let _scope = metadata.ordering()?.enter();
+            crate::clustered::record_id::encode(&crate::collation::comparison_value(id)?)?;
+        }
+        let (key, existing) = self.locate(metadata, &address)?;
         if existing.is_some() {
             return Ok(None);
         }
@@ -155,7 +311,7 @@ impl DocumentTransaction<'_> {
             .ok_or_else(invalid)?;
             return Ok(Some((key, bytes)));
         }
-        let (key, value) = self.locate(&metadata.id, &encode_id(id)?)?;
+        let (key, value) = self.locate(metadata, &address(metadata, id)?)?;
         Ok(value.map(|bytes| (key, bytes)))
     }
 
@@ -163,7 +319,7 @@ impl DocumentTransaction<'_> {
         if metadata.sequenced() {
             identifier_key(&mut self.inner, self.table, metadata, id)?.ok_or_else(invalid)
         } else {
-            Ok(self.locate(&metadata.id, &encode_id(id)?)?.0)
+            Ok(self.locate(metadata, &address(metadata, id)?)?.0)
         }
     }
 }
@@ -183,6 +339,115 @@ mod tests {
                 Ok((id, u64::from_be_bytes(key[17..].try_into().unwrap())))
             })
             .collect()
+    }
+
+    #[test]
+    fn clustered_overflow_keeps_natural_order_across_reopen_and_cursor_yields() {
+        use crate::document::{Context, Engine};
+        let home = tempfile::tempdir().unwrap();
+        let huge = "m".repeat(MAX_KEY_BYTES + 10);
+        let run = |cx: &mut Context, mut cmd: Document| {
+            cmd.insert("$db", "overflow");
+            let reply = cx.execute(&cmd, 1);
+            assert_eq!(reply.get_f64("ok"), Ok(1.0), "{:?}", reply.get("errmsg"));
+            assert!(
+                !reply.contains_key("writeErrors"),
+                "{:?}",
+                reply.get("writeErrors").map(|_| "write error")
+            );
+            reply
+        };
+        let page = |reply: &Document, field| {
+            let cursor = reply.get_document("cursor").unwrap();
+            let tags = cursor
+                .get_array(field)
+                .unwrap()
+                .iter()
+                .map(|v| v.as_document().unwrap().get_i32("tag").unwrap())
+                .collect::<Vec<_>>();
+            (tags, cursor.get_i64("id").unwrap())
+        };
+        {
+            let store = Store::open(home.path()).unwrap();
+            let mut cx = Context::new(Engine::new(store.clone())).unwrap();
+            run(
+                &mut cx,
+                doc! {"create":"rows","clusteredIndex":{"key":{"_id":1},"unique":true}},
+            );
+            run(
+                &mut cx,
+                doc! {"insert":"rows","documents":[{"_id":"z","k":1,"tag":3},{"_id":"a","k":1,"tag":1}]},
+            );
+            let result = run(
+                &mut cx,
+                doc! {"find":"rows","batchSize":1,"hint":{"$natural":1}},
+            );
+            let (tags, id) = page(&result, "firstBatch");
+            assert_eq!(tags, [1]);
+            run(
+                &mut cx,
+                doc! {"insert":"rows","documents":[{"_id":huge.clone(),"k":1,"tag":2}]},
+            );
+            let result = run(
+                &mut cx,
+                doc! {"getMore":id,"collection":"rows","batchSize":2,"$db":"overflow"},
+            );
+            assert_eq!(page(&result, "nextBatch").0, [2, 3]);
+            run(
+                &mut cx,
+                doc! {"createIndexes":"rows","indexes":[{"key":{"k":1},"name":"k_1"}]},
+            );
+            drop(cx);
+            let mut worker = store.attach_worker().unwrap();
+            store
+                .transaction(&mut worker, |tx| {
+                    let first = tx.scan_batch("overflow", "rows", None, 2)?;
+                    assert_eq!(first.rows.len(), 2);
+                    assert!(first.has_more);
+                    let key = &first.rows[1].0;
+                    assert!(key.len() > MAX_KEY_BYTES);
+                    let last = tx.scan("overflow", "rows", Some(key), 1)?;
+                    assert_eq!(last[0].1.get_i32("tag"), Ok(3));
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let store = Store::open(home.path()).unwrap();
+        let mut cx = Context::new(Engine::new(store)).unwrap();
+        for (hint, tags) in [
+            (doc! {"$natural":-1}, [3, 2, 1]),
+            (doc! {"k":1}, [1, 2, 3]),
+            (doc! {"_id":1}, [1, 2, 3]),
+        ] {
+            let reply = run(
+                &mut cx,
+                doc! {"find":"rows","hint":hint,"projection":{"_id":0,"tag":1}},
+            );
+            assert_eq!(page(&reply, "firstBatch").0, tags);
+        }
+        let reply = run(
+            &mut cx,
+            doc! {"update":"rows","updates":[{"q":{"tag":2},"hint":{"$natural":1},"u":{"$inc":{"tag":3}}}]},
+        );
+        assert_eq!(reply.get_i32("n"), Ok(1));
+        let valid = run(&mut cx, doc! {"validate":"rows"});
+        assert_eq!(valid.get_bool("valid"), Ok(true));
+        run(&mut cx, doc! {"convertToCapped":"rows","size":2000000});
+        let result = run(
+            &mut cx,
+            doc! {"find":"rows","batchSize":2,"projection":{"_id":0,"tag":1}},
+        );
+        let (tags, id) = page(&result, "firstBatch");
+        assert_eq!(tags, [1, 5]);
+        let deleted = run(
+            &mut cx,
+            doc! {"delete":"rows","deletes":[{"q":{"tag":5},"limit":1,"hint":{"$natural":1}}]},
+        );
+        assert_eq!(deleted.get_i32("n"), Ok(1));
+        let next = run(&mut cx, doc! {"getMore":id,"collection":"rows"});
+        assert_eq!(page(&next, "nextBatch").0, [3]);
+        let valid = run(&mut cx, doc! {"validate":"rows"});
+        assert_eq!(valid.get_bool("valid"), Ok(true));
     }
 
     #[test]

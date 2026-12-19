@@ -49,6 +49,16 @@ fn select(
                 == std::cmp::Ordering::Equal
         };
         if matches {
+            if position == 0 && metadata.clustered() {
+                if change.hidden.is_some() {
+                    return Err(Error::new(
+                        6011800,
+                        "Location6011800",
+                        "The 'hidden' option is not supported for a clusteredIndex",
+                    ));
+                }
+                continue;
+            }
             found.push((position, spec));
         }
     }
@@ -274,6 +284,7 @@ impl DocumentTransaction<'_> {
                 self.index_changes
                     .push(index_stats::Change::Register(database.into(), index.id));
                 index.information = Some(information);
+                metadata.order = crate::catalog::CatalogOrder::Updated;
                 self.inner.put(
                     self.table,
                     &catalog_key(database, collection)?,
@@ -290,6 +301,7 @@ impl DocumentTransaction<'_> {
             }
         }
         if validation_changed {
+            metadata.order = crate::catalog::CatalogOrder::Updated;
             self.inner.put(
                 self.table,
                 &catalog_key(database, collection)?,
