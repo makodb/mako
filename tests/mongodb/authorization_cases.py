@@ -260,7 +260,12 @@ def map_reduce(rows, addr, root):
                     name = "mapreduce" if j % 2 else "mapReduce"
                     request = {name: source, **spec, "out": out, "bypassDocumentValidation": bypass}
                     rows[f"map-{i}-{j}-{bypass}"] = command(conn[DB], request).get("code", 0)
+                    plan = command(conn[DB], {"explain": request, "verbosity": "executionStats"})
+                    rows[f"explain-map-{i}-{j}-{bypass}"] = plan.get("code", 0)
+                    if "code" not in plan:
+                        assert plan["stages"][0]["$cursor"]["executionStats"]["executionSuccess"]
             expect_denied(conn[DB], {"mapReduce": "visible", **spec, "out": {"inline": 1}})
+            expect_denied(conn[DB], {"explain": {"mapReduce": "visible", **spec, "out": {"inline": 1}}})
     assert root[other][target].count_documents({}) == 0
     root[DB][source].drop()
     root[DB][target].drop()

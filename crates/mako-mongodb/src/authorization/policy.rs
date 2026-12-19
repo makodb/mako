@@ -97,6 +97,8 @@ impl Access {
                         | "count"
                         | "distinct"
                         | "aggregate"
+                        | "mapReduce"
+                        | "mapreduce"
                         | "update"
                         | "delete"
                         | "findAndModify"

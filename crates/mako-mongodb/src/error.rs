@@ -30,7 +30,6 @@ fn collated_duplicate(
     message: &mut Vec<u8>,
     extra: &mut Document,
 ) -> Result<()> {
-    use std::fmt::Write;
     message.extend_from_slice(b" collation: ");
     crate::bson_diagnostic::document(message, collation)?;
     message.extend_from_slice(b" dup key: ");
@@ -41,10 +40,7 @@ fn collated_duplicate(
         flags.push(encoded);
         if encoded {
             let bytes = crate::legacy_value::text(value).expect("string comparison key");
-            let mut hex = String::with_capacity(bytes.len() * 2);
-            for byte in bytes {
-                write!(hex, "{byte:02x}").expect("write to string");
-            }
+            let hex = crate::collation::key_hex(bytes);
             printable.insert(name, format!("CollationKey(0x{hex})"));
             *value = Bson::String(hex);
         } else {

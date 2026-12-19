@@ -28,17 +28,18 @@ impl Stats {
     }
 
     pub fn append(&self, document: &mut Document) {
-        document.insert("nReturned", self.advanced);
+        use crate::explain::read::number;
+        document.insert("nReturned", number(self.advanced as u64));
         document.insert(
             "executionTimeMillisEstimate",
-            self.elapsed.as_millis() as i64,
+            number(self.elapsed.as_millis() as u64),
         );
-        document.insert("works", self.works);
-        document.insert("advanced", self.advanced);
-        document.insert("needTime", self.need_time);
-        document.insert("needYield", 0i64);
-        document.insert("saveState", 0i64);
-        document.insert("restoreState", 0i64);
+        document.insert("works", number(self.works as u64));
+        document.insert("advanced", number(self.advanced as u64));
+        document.insert("needTime", number(self.need_time as u64));
+        document.insert("needYield", 0);
+        document.insert("saveState", 0);
+        document.insert("restoreState", 0);
         document.insert("isEOF", i32::from(self.eof));
         if self.failed {
             document.insert("failed", true);

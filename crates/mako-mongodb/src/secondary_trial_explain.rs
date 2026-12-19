@@ -152,8 +152,9 @@ impl Candidate {
         } else if let Some(id) = &self.identifier {
             stats.stopped = !id.scan.exhausted();
             if clustered {
+                // A classic scan can read one record past its endpoint.
+                // Keep the in-range visits for a slot-based group plan.
                 stats.docs = id.scan.keys_examined as u64;
-                stats.visited = stats.docs;
             } else {
                 stats.keys = id.scan.keys_examined as u64;
                 stats.seeks = id.scan.seeks as u64;

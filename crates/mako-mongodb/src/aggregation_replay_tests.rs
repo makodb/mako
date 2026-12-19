@@ -135,6 +135,15 @@ const GROUP_DISTINCT: &str = "group_distinct.hex";
 const EXPLAIN_VIEW_READS: &str = "explain_view_reads.hex";
 const DISTINCT_PATH_EXPRESSION: &str = "distinct_path_expression.hex";
 const EXPLAIN_GROUP_TRIALS: &str = "explain_group_trials.hex";
+const EXPLAIN_MAP_REDUCE: &str = "explain_map_reduce.hex";
+const EXPLAIN_POINT_PROJECTIONS: &str = "explain_point_projections.hex";
+const EXPLAIN_CLUSTERED_TRIALS: &str = "explain_clustered_trials.hex";
+const EXPLAIN_COLLATION_BOUNDS: &str = "explain_collation_bounds.hex";
+const EXPLAIN_FIND_SCANS: &str = "explain_find_scans.hex";
+const EXPLAIN_FIND_NATURAL: &str = "explain_find_natural.hex";
+const EXPLAIN_FIND_TRIALS: &str = "explain_find_trials.hex";
+const EXPLAIN_FIND_SORTS: &str = "explain_find_sorts.hex";
+const EXPLAIN_COUNT_COLLATIONS: &str = "explain_count_collations.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -989,6 +998,159 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_count_collations_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_COUNT_COLLATIONS, 1792));
+}
+
+#[test]
+fn explain_count_collations_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_COUNT_COLLATIONS,
+            1792,
+        );
+    });
+}
+
+#[test]
+fn explain_find_sorts_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_FIND_SORTS, 2520));
+}
+
+#[test]
+fn explain_find_sorts_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_FIND_SORTS,
+            2520,
+        );
+    });
+}
+
+#[test]
+fn explain_find_trials_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_FIND_TRIALS, 3200));
+}
+
+#[test]
+fn explain_find_trials_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_FIND_TRIALS,
+            3200,
+        );
+    });
+}
+
+#[test]
+fn explain_find_natural_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_FIND_NATURAL, 1872));
+}
+
+#[test]
+fn explain_find_natural_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_FIND_NATURAL,
+            1872,
+        );
+    });
+}
+
+#[test]
+fn explain_find_scans_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_FIND_SCANS, 4032));
+}
+
+#[test]
+fn explain_find_scans_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_FIND_SCANS,
+            4032,
+        );
+    });
+}
+
+#[test]
+fn explain_collation_bounds_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_COLLATION_BOUNDS, 1872));
+}
+
+#[test]
+fn explain_collation_bounds_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_COLLATION_BOUNDS,
+            1872,
+        );
+    });
+}
+
+#[test]
+fn explain_clustered_trials_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_CLUSTERED_TRIALS, 2592));
+}
+
+#[test]
+fn explain_clustered_trials_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_CLUSTERED_TRIALS,
+            2592,
+        );
+    });
+}
+
+#[test]
+fn explain_point_projections_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_POINT_PROJECTIONS, 2592));
+}
+
+#[test]
+fn explain_point_projections_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_POINT_PROJECTIONS,
+            2592,
+        );
+    });
+}
+
+#[test]
+fn explain_map_reduce_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_MAP_REDUCE, 2256));
+}
+
+#[test]
+fn explain_map_reduce_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_MAP_REDUCE,
+            2256,
+        );
     });
 }
 

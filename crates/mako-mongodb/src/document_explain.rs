@@ -22,7 +22,7 @@ impl Context {
         let name = command::command_name(&request.command)?;
         match name {
             "find" | "count" | "distinct" | "aggregate" | "update" | "delete" | "findAndModify"
-            | "findandmodify" => {
+            | "findandmodify" | "mapReduce" | "mapreduce" => {
                 let mut nested = request.command.clone();
                 for key in crate::session::FIELDS.iter().copied().chain([
                     "apiVersion",
@@ -40,12 +40,10 @@ impl Context {
                     "find" => self.find(&nested, None, Some(&request)),
                     "aggregate" => self.aggregate(&nested, None, Some(&request)),
                     "count" | "distinct" => self.explain_read(nested, &request),
+                    "mapReduce" | "mapreduce" => map_reduce::explain(self, nested, &request),
                     _ => self.explain_write(nested, name, &request),
                 }
             }
-            "mapReduce" | "mapreduce" => Err(Error::unsupported(format!(
-                "explain for {name} is not implemented"
-            ))),
             _ => Err(Error::new(
                 20,
                 "IllegalOperation",
@@ -167,67 +165,91 @@ impl Context {
 }
 
 impl Cursor {
+    pub(super) fn find_scan(
+        &self,
+        request: &Request,
+        filtered: bool,
+    ) -> Option<crate::aggregate::FindScan<'_>> {
+        let CursorSource::Data {
+            query,
+            projection,
+            allow_disk,
+            order,
+            bounds,
+            plan_eof: false,
+            branches: None,
+            tail: None,
+            ..
+        } = &self.source
+        else {
+            return None;
+        };
+        crate::aggregate::FindScan::supports(&request.command, projection).then_some(
+            crate::aggregate::FindScan {
+                query,
+                projection,
+                allow_disk: *allow_disk,
+                filtered,
+                path: crate::aggregate::FindPath::Records(*order, bounds.as_deref()),
+                skip: self.skip,
+                limit: self.remaining,
+            },
+        )
+    }
+
     pub(super) fn explain(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         request: &Request,
+        filtered: bool,
     ) -> Result<Document> {
-        if self.generation.is_some() {
-            if matches!(self.source, CursorSource::Data { .. })
-                && tx.record_layout(&self.database, &self.collection)?.1
-            {
-                return self.explain_clustered(tx, request);
+        let ns = (self.database.as_str(), self.collection.as_str());
+        let impossible = self.diagnostic_query().trivially_false();
+        if self.generation.is_none() || impossible {
+            let started = Instant::now();
+            let parsed = if impossible {
+                doc! {"$alwaysFalse":1}
+            } else {
+                self.diagnostic_query().explain_secondary_parsed()?
+            };
+            let source = crate::explain::read::Source::eof();
+            let render = |stats| {
+                let mut root = doc! {"isCached":false};
+                root.extend(source.render(stats));
+                root
+            };
+            let mut reply = crate::explain::Response::plan(
+                request,
+                ns,
+                Some(parsed),
+                filtered,
+                started,
+                render(None),
+            );
+            if request.verbosity != Verbosity::QueryPlanner {
+                let stats = crate::explain::read::Stats {
+                    works: 1,
+                    ..Default::default()
+                };
+                reply.execution(&stats, 0, render(Some(&stats)), None);
             }
-            if let CursorSource::Data {
-                query,
-                projection,
-                allow_disk,
-                tail: None,
-                plan_eof: false,
-                branches: None,
-                disable_point: false,
-                ..
-            } = &self.source
-            {
-                let command = &request.command;
-                if query.canonical_point_id().is_some()
-                    && projection.explain_simple()
-                    && command.get_bool("returnKey") != Ok(true)
-                    && command.get_bool("showRecordId") != Ok(true)
-                    && !command.contains_key("hint")
-                    && command.get_document("sort").ok().is_none_or(|sort| {
-                        !sort.contains_key("$natural")
-                            && sort.values().all(|v| v.as_document().is_none())
-                    })
-                {
-                    return crate::aggregate::PointFind {
-                        query,
-                        projection,
-                        allow_disk: *allow_disk,
-                        skip: self.skip,
-                        limit: self.remaining,
-                    }
-                    .explain(tx, (&self.database, &self.collection), request);
-                }
-            }
-            if let CursorSource::Secondary(source) = &mut self.source {
-                return source.explain(
-                    tx,
-                    request,
-                    &format!("{}.{}", self.database, self.collection),
-                    self.skip,
-                    self.remaining,
-                );
-            }
+            return Ok(reply.finish());
+        }
+        if matches!(self.source, CursorSource::Data { .. })
+            && tx.record_layout(&self.database, &self.collection)?.1
+        {
+            return self.explain_clustered(tx, request);
+        }
+        if let Some(scan) = self.find_scan(request, filtered) {
+            return scan.explain(tx, ns, request);
+        }
+        if let CursorSource::Secondary(source) = &mut self.source {
+            return source.explain(tx, request, ns, self.skip, self.remaining);
         }
         let started = Instant::now();
         let mut blocking_sort = None;
         let mut projection_before_sort = false;
-        let mut plan = if self.generation.is_none()
-            || matches!(self.source, CursorSource::Data { plan_eof: true, .. })
-        {
-            doc! {"stage":"EOF"}
-        } else {
+        let mut plan = {
             if let CursorSource::Data {
                 projection,
                 sort: Some(sort),
@@ -310,7 +332,7 @@ impl Cursor {
             .get_document("projection")
             .ok()
             .filter(|value| !value.is_empty());
-        if base_stage != "EOF" && base_stage != "EXPRESS_IXSCAN" {
+        if base_stage != "EXPRESS_IXSCAN" {
             if let Some(pattern) = blocking_sort.as_ref() {
                 if projection_before_sort {
                     if let Some(projection) = projection {

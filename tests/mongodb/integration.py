@@ -403,6 +403,15 @@ from group_distinct_cases import group_distinct_cases
 from explain_view_reads_cases import explain_view_reads_cases
 from distinct_path_expression_cases import distinct_path_expression_cases
 from explain_group_trials_cases import explain_group_trials_cases
+from explain_map_reduce_cases import explain_map_reduce_cases
+from explain_point_projections_cases import explain_point_projections_cases
+from explain_clustered_trials_cases import explain_clustered_trials_cases
+from explain_collation_bounds_cases import explain_collation_bounds_cases
+from explain_find_scans_cases import explain_find_scans_cases
+from explain_find_natural_cases import explain_find_natural_cases
+from explain_find_trials_cases import explain_find_trials_cases
+from explain_find_sorts_cases import explain_find_sorts_cases
+from explain_count_collations_cases import explain_count_collations_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1811,6 +1820,15 @@ def main():
                     explain_view_reads_checks = explain_view_reads_cases(addresses, client)
                     distinct_path_expression_checks = distinct_path_expression_cases(addresses, client)
                     explain_group_trials_checks = explain_group_trials_cases(addresses, client)
+                    explain_map_reduce_checks = explain_map_reduce_cases(addresses, client)
+                    explain_point_projections_checks = explain_point_projections_cases(addresses, client)
+                    explain_clustered_trials_checks = explain_clustered_trials_cases(addresses, client)
+                    explain_collation_bounds_checks = explain_collation_bounds_cases(addresses, client)
+                    explain_find_scans_checks = explain_find_scans_cases(addresses, client)
+                    explain_find_natural_checks = explain_find_natural_cases(addresses, client)
+                    explain_find_trials_checks = explain_find_trials_cases(addresses, client)
+                    explain_find_sorts_checks = explain_find_sorts_cases(addresses, client)
+                    explain_count_collations_checks = explain_count_collations_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2004,6 +2022,15 @@ def main():
                               "python_explain_view_reads_cases": explain_view_reads_checks,
                               "python_distinct_path_expression_cases": distinct_path_expression_checks,
                               "python_explain_group_trials_cases": explain_group_trials_checks,
+                              "python_explain_map_reduce_cases": explain_map_reduce_checks,
+                              "python_explain_point_projections_cases": explain_point_projections_checks,
+                              "python_explain_clustered_trials_cases": explain_clustered_trials_checks,
+                              "python_explain_collation_bounds_cases": explain_collation_bounds_checks,
+                              "python_explain_find_scans_cases": explain_find_scans_checks,
+                              "python_explain_find_natural_cases": explain_find_natural_checks,
+                              "python_explain_find_trials_cases": explain_find_trials_checks,
+                              "python_explain_find_sorts_cases": explain_find_sorts_checks,
+                              "python_explain_count_collations_cases": explain_count_collations_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

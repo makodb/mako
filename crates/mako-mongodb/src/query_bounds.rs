@@ -32,6 +32,11 @@ impl Query {
     /// Bounds already enforce exact identifier terms. Keep the predicates
     /// that still need a document when describing the fetch stage.
     pub fn identifier_residual(&self) -> Self {
+        // An explicit hint may force a full index scan even though the
+        // comparison cannot be expressed in that index's sort order.
+        if !self.identifier_order_valid() {
+            return self.clone();
+        }
         fn residual(value: &Expression) -> Option<Expression> {
             if filter_kind(value) == FilterKind::Exact {
                 None
@@ -276,7 +281,7 @@ impl Query {
         }))
     }
 
-    pub fn identifier_bounds(&self) -> Result<Option<Bounds>> {
+    fn identifier_order_valid(&self) -> bool {
         // Numeric predicates still have valid intervals on the physical
         // index when a different collation applies to the query.
         fn independent(expr: &Expression) -> bool {
@@ -292,13 +297,18 @@ impl Query {
             }
         }
         if crate::collation::matches_identifier() {
-            if !crate::collation::simple() && self.standalone_regex() {
-                return Ok(None);
-            }
-        } else if !independent(&self.root) {
-            return Ok(None);
+            crate::collation::simple() || !self.standalone_regex()
+        } else {
+            independent(&self.root)
         }
-        expression(&self.root)
+    }
+
+    pub fn identifier_bounds(&self) -> Result<Option<Bounds>> {
+        if self.identifier_order_valid() {
+            expression(&self.root)
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn trivially_false(&self) -> bool {
@@ -312,6 +322,7 @@ impl Query {
         }
         fn expression(value: &Expression) -> bool {
             match value {
+                Expression::Always(false) => true,
                 Expression::Field(_, value) => condition(value),
                 Expression::And(children) => children.iter().any(expression),
                 Expression::Or(children) => children.iter().all(expression),
@@ -1034,6 +1045,16 @@ fn comparison(operator: Comparison, value: &Bson) -> Result<Bounds> {
         Bounds::range(
             Endpoint::new(encode(&Bson::Double(f64::NEG_INFINITY))?, true),
             Endpoint::new(encode(&Bson::Double(f64::INFINITY))?, true),
+        )
+    } else if crate::compare::rank(value) == 15 {
+        // A type prefix is below the smallest string. Use the real
+        // lower edge so $lt on the empty comparison key yields no range.
+        Bounds::range(
+            Endpoint::new(
+                crate::ordered_key::encode(&Bson::String(String::new()))?,
+                true,
+            ),
+            Endpoint::new(vec![18], false),
         )
     } else {
         type_bounds(crate::compare::rank(value))

@@ -53,6 +53,15 @@ pub(crate) fn simple() -> bool {
     ACTIVE.with_borrow(|current| current.locale.is_none())
 }
 
+pub(crate) fn key_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(text, "{byte:02x}").expect("write to string");
+    }
+    text
+}
+
 pub(crate) fn cache_key() -> Option<Arc<[u8]>> {
     ACTIVE.with_borrow(|current| {
         current

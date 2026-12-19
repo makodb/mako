@@ -552,6 +552,48 @@ impl Pipeline {
         (output, cardinality)
     }
 
+    pub(super) fn projects_source(&self) -> bool {
+        self.source_projection.is_some()
+            || self.stages[..self.source_end]
+                .iter()
+                .any(|s| matches!(s, Stage::Transform(_)))
+    }
+
+    pub(super) fn scan_competition(
+        &self,
+        tx: &mut DocumentTransaction<'_>,
+        (database, collection): (&str, &str),
+        query: &Query,
+        sort: Option<&crate::sort::Sort>,
+        policy: &crate::plan_cache::filters::Policy,
+    ) -> Result<Option<crate::secondary_scan::Competition>> {
+        let Some(sort) = sort else { return Ok(None) };
+        if self.point_sort_elided() || self.source_branches.is_some() || self.source_trial.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(plans) = crate::secondary_scan::Competition::plan(
+            tx,
+            database,
+            collection,
+            query,
+            sort,
+            policy,
+            self.api_strict,
+        )?
+        else {
+            return Ok(None);
+        };
+        if !self.projects_source()
+            && self.source_bounds.as_ref().is_some_and(|b| b.is_point())
+            && !tx.record_layout(database, collection)?.1
+        {
+            plans.unique_point(query, sort)
+        } else {
+            Ok(Some(plans))
+        }
+    }
+
     // Explain stops after catalog resolution. Opening an ordinary executor
     // can run a trial and update shared plan cache state.
     pub(super) fn choose_scan(
@@ -652,40 +694,10 @@ impl Pipeline {
             self.source_order = ScanOrder::Identifier(false);
         }
         self.secondary_hint &= hint.secondary();
-        let competition = if exists
-            && !hint.explicit()
-            && !self.point_sort_elided()
-            && self.source_branches.is_none()
-            && self.source_trial.is_none()
-        {
-            sort.map(|sort| {
-                crate::secondary_scan::Competition::plan(
-                    tx,
-                    database,
-                    collection,
-                    &query,
-                    sort,
-                    &policy,
-                    self.api_strict,
-                )
-            })
-            .transpose()?
-            .flatten()
+        let competition = if exists && !hint.explicit() {
+            self.scan_competition(tx, (database, collection), &query, sort, &policy)?
         } else {
             None
-        };
-        let competition = match (competition, sort) {
-            (Some(c), Some(sort))
-                if self.source_projection.is_none()
-                    && !self.stages[..self.source_end]
-                        .iter()
-                        .any(|s| matches!(s, Stage::Transform(_)))
-                    && self.source_bounds.as_ref().is_some_and(|b| b.is_point())
-                    && !tx.record_layout(database, collection)?.1 =>
-            {
-                c.unique_point(&query, sort)?
-            }
-            (other, _) => other,
         };
         let index = if competition.is_some() {
             None

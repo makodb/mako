@@ -3027,6 +3027,69 @@ the restart tests. The security run passed 655 authentication,
 authorization, scripting and TLS checks.
 The checkpoint completed in 43m27s.
 
+## Explain for mapReduce and indexed reads
+
+Both spellings of [mapReduce](https://www.mongodb.com/docs/v8.0/reference/command/mapReduce/)
+now share the translation used by normal requests. A read-only
+execution evaluates the script stages even at query-planner
+verbosity. The target stage is described without publishing
+writes. Checks cover inline output, replace, merge, reduce, a
+second database, scripting controls, authorization for input and
+output and unchanged source and target contents. Script exceptions,
+concurrent changes, spill behavior, view restrictions and output
+options still need a wider audit.
+
+[Find plans](https://www.mongodb.com/docs/v8.0/reference/explain-results/)
+preserve the input projection syntax and handle the effect of
+explicit batch sizes on direct lookups. Covered projections consume
+matching index entries. A projection requiring the original document
+still fetches it. The step-by-step executor retains error positions
+and per-stage work counts for single and merged secondary scans.
+Find and aggregate can both compare bounded candidates, an index
+that supplies the requested order, and selected intersections.
+Clustered scans account for the first record past the endpoint
+when the executor reads it. A downstream group or sort can resume
+the winner with its buffered rows.
+
+Text bounds use hexadecimal collation keys. Count bounds can contain
+raw ICU bytes inside BSON strings. A forced identifier scan under a
+different collation retains the comparison as a document filter.
+The trace reader keeps invalid UTF-8 bytes intact. Empty string
+bounds use the first possible string key to avoid an empty
+interval being reported as a nonempty count scan.
+
+Further work includes additional index assignments, special index
+types, positional and metadata projections, disjunctions, min/max,
+cache state, concurrency and exact optimizer and resource counters.
+Timing and server identity are excluded from deterministic comparison.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_map_reduce | 2,256 | `45924c720b5cc0f02ee37b9bdf90498aaf7bbc3f7ad98436dafd943b6516fa04` |
+| explain_point_projections | 2,592 | `5a73d85497939697328a53e5cbd90c3347eb3c9f78fa6b499d38a3ea12c4fd79` |
+| explain_clustered_trials | 2,592 | `99a8dec670ca03e95a19935eff7dbd8df9054025c44a86c007276e428de8538e` |
+| explain_collation_bounds | 1,872 | `010ac352264d2a6a80da4c3904dd751d4a0ad070710a01b5411396c9201ecf80` |
+| explain_find_scans | 4,032 | `2e36851e7e0a81052ac9f112fdc15d0f4ef313e0112637dc3b1c9b96afea0bed` |
+| explain_find_natural | 1,872 | `d5b87bdd3c790a9da0459b263eea6291da829866b7c4ef722fda6d62840a50af` |
+| explain_find_trials | 3,200 | `aa9888495b2d8aa3ca11c1e41a2621ad6d6da60564ce77e78c36d6be15b74a97` |
+| explain_find_sorts | 2,520 | `44a5f85a63b978c4003126c6f80c2016b888894e3602c80f7c4a3b3cf7dedac4` |
+| explain_count_collations | 1,792 | `b21602de39a1855b92c4e7f575a82de972ee8227a04f8f548c7e7dc492e8a3b2` |
+
+With these nine traces the in-memory suite replayed 170,183 cases
+in 142 traces and 262 independent groups in 309.98s on four workers.
+The new traces account for 22,728 cases. A targeted live run of
+six suites passed 15,124 comparisons with binary SHA-256
+`10e43cb4980efc898ad6dc9e1979329f0020ed8c77658f254285977f3b17a773`.
+
+Tree `0c7a4db049827d03a4018a9d979c7aee7e94c403` passed formatting,
+strict Clippy and 841 native tests. Binary SHA-256
+`6d77ccdf7b37d3c895f4e36cf8147709f7f135b5472f131dd792e98b8c4b46ca`
+passed 202,821 comparisons across 162 live suites. Both drivers
+passed the ordinary and strict restart scenarios. The security
+run passed 685 authorization checks, 15 authentication settings,
+32 scripting checks and 31 TLS comparisons. The staged checkpoint
+took 31m15s.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

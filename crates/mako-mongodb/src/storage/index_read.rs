@@ -335,6 +335,16 @@ impl DocumentTransaction<'_> {
         .planning())
     }
 
+    pub(crate) fn has_secondary_indexes(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .lookup_collection(database, collection)?
+            .is_some_and(|m| !m.indexes.is_empty()))
+    }
+
     pub(crate) fn has_wildcard_index(&mut self, database: &str, collection: &str) -> Result<bool> {
         Ok(self
             .lookup_collection(database, collection)?

@@ -103,6 +103,23 @@ impl Projection {
                 .all(|(_, node)| matches!(node.action, Some(Action::Include | Action::Exclude)))
     }
 
+    /// The shared find/aggregate point planner evaluates an ordinary
+    /// projection. Positional, array selection and metadata actions still
+    /// require the dedicated find projection executor.
+    pub fn ordinary_projection(&self) -> bool {
+        fn ordinary(node: &Node) -> bool {
+            match &node.action {
+                Some(Action::Slice { .. } | Action::Element(_)) => false,
+                Some(action) => !action.is_metadata(),
+                None => node.children.iter().all(|(_, child)| ordinary(child)),
+            }
+        }
+        self.positional.is_none()
+            && ordinary(&self.root)
+            && !self.needs_record_id()
+            && !self.needs_index_key()
+    }
+
     pub fn optimize(&mut self) -> Result<()> {
         self.root.optimize()
     }

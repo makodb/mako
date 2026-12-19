@@ -151,7 +151,7 @@ impl Pipeline {
         let mut descriptions = self.prepare_explain_stages(request, terminal)?;
         plan.source.cursor_access(tx, ns)?;
         let start = Instant::now();
-        if request.verbosity != Verbosity::QueryPlanner {
+        if request.runs_pipeline() {
             let mut m = Metrics::default();
             // A zero-sized sample never asks for the first cursor batch.
             if self.source_done {
@@ -169,7 +169,9 @@ impl Pipeline {
                 })?;
             }
             self.feed_explain(None)?;
-            reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
+            if request.verbosity != Verbosity::QueryPlanner {
+                reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
+            }
         }
         self.finish_descriptions(&mut descriptions);
         Ok(reply.pipeline(

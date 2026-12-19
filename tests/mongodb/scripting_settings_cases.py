@@ -27,6 +27,14 @@ def check(rows, db, disabled):
     ]:
         result = command(db, spec)
         rows[("off-" if disabled else "on-") + name] = result
+    for source in ["c", "absent"]:
+        for level in ["queryPlanner", "executionStats", "allPlansExecution"]:
+            reply = command(db, {"explain": mr(source), "verbosity": level})
+            key = ("off-" if disabled else "on-") + f"explain-{source}-{level}"
+            if "code" in reply:
+                rows[key] = reply
+            else:
+                rows[key] = [s.get("nReturned") for s in reply["stages"]]
     if disabled:
         assert rows["off-where"]["code"] == 6108304
         assert rows["off-function"]["code"] == 31264

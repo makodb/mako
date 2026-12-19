@@ -168,7 +168,7 @@ impl<'a> Output<'a> {
                 // the target value and finalize the combined value again.
                 let mut steps = vec![Bson::Document(
                     doc! {"$project":{"_id":true,"value":{"$function":{
-                        "args":["$_id",["$value","$$new.value"]],"body":reduce,"lang":"js"
+                        "body":reduce,"args":["$_id",["$value","$$new.value"]],"lang":"js"
                     }}}},
                 )];
                 steps.extend(finalize.cloned());

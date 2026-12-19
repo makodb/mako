@@ -139,6 +139,16 @@ pub(crate) fn stage(
     stage
 }
 
+pub(crate) fn covers_fields(pattern: &Document, fields: &Document) -> bool {
+    fields.iter().all(|(key, value)| {
+        (key == "_id" && value == &Bson::Boolean(false))
+            || (value == &Bson::Boolean(true)
+                && pattern
+                    .get(key)
+                    .is_some_and(|v| !matches!(v, Bson::String(_))))
+    })
+}
+
 impl Source {
     pub fn eof() -> Self {
         Self {
@@ -418,13 +428,16 @@ impl Source {
 
     /// An inclusion projection over ordinary scalar keys can run on the
     /// index stream. Multikey arrays and collated values need their records.
-    pub fn cover(&mut self, fields: &Document, materialize: bool) -> bool {
+    pub fn cover(&mut self, fields: &Document, materialize: bool, query: &Query) -> bool {
         let Path::Index(index) = &mut self.path else {
             return false;
         };
         if !self.filter.is_empty()
             || index.count
-            || index.metadata.contains_key("collation")
+            || (index.metadata.contains_key("collation")
+                && (index.secondary.is_some()
+                    || !index.primary.is_point()
+                    || !query.collation_independent()))
             || index.metadata.get_bool("isMultiKey") != Ok(false)
         {
             return false;
@@ -432,13 +445,7 @@ impl Source {
         let Ok(pattern) = index.metadata.get_document("keyPattern") else {
             return false;
         };
-        if !fields.iter().all(|(key, value)| {
-            (key == "_id" && value == &Bson::Boolean(false))
-                || (value == &Bson::Boolean(true)
-                    && pattern
-                        .get(key)
-                        .is_some_and(|v| !matches!(v, Bson::String(_))))
-        }) {
+        if !covers_fields(pattern, fields) {
             return false;
         }
         index.fetch = false;

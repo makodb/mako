@@ -3254,6 +3254,28 @@ impl Context {
                         };
                         *tail = Some(Box::new(tailable::State::new(info, command)?));
                     }
+                    // Score all eligible candidates before automatic selection
+                    // replaces a data cursor with a single secondary scan.
+                    if let Some(request) = explain.filter(|_| {
+                        identity.is_some()
+                            && !hint.explicit()
+                            && direction.is_none()
+                            && !policy.active()
+                            && serialization_error.is_none()
+                    }) {
+                        if let Some(scan) = cursor.find_scan(request, false) {
+                            if let Some(reply) = scan.explain_competition(
+                                tx,
+                                (database, collection),
+                                request,
+                                &policy,
+                                command.get_bool("apiStrict") == Ok(true),
+                            )? {
+                                explanation = Some(reply);
+                                return Ok((Vec::new(), false));
+                            }
+                        }
+                    }
                     // Identifier ordering is already encoded in the data scan.
                     // Its removed sort must not look like an unsorted request.
                     if !hint.explicit() && direction.is_none() && !plan_eof && !index_sort {
@@ -3360,7 +3382,7 @@ impl Context {
                         }
                     }
                     if let Some(request) = explain {
-                        let mut response = cursor.explain(tx, request)?;
+                        let mut response = cursor.explain(tx, request, policy.active())?;
                         if let Ok(planner) = response.get_document_mut("queryPlanner") {
                             planner.insert("indexFilterSet", policy.active());
                         }

@@ -32,6 +32,43 @@ struct Project {
     before_sort: bool,
 }
 
+/// A computed projection can use just the identifier, for example when
+/// adding a constant to the implicit _id field. Its stage is still DEFAULT.
+fn projection_kind(
+    projection: &mut Projection,
+    source: &mut Source,
+    query: &Query,
+    ordered: bool,
+    materialize: bool,
+) -> Result<&'static str> {
+    let simple = projection.explain_simple();
+    if ordered && projection.inclusion() {
+        if simple {
+            let spec = projection.explain_pipeline()?;
+            if source.cover(&spec, materialize, query) {
+                return Ok("PROJECTION_COVERED");
+            }
+        } else if query.express_point_id().is_some() {
+            let mut deps = crate::expression::Dependencies::default();
+            projection.dependencies(&mut deps);
+            if !deps.whole
+                && !deps.index_key
+                && !deps.sort_key
+                && !deps.record_id
+                && deps.paths.len() == 1
+                && deps.paths.iter().all(|path| path.as_slice() == ["_id"])
+            {
+                source.cover(&doc! {"_id":true}, true, query);
+            }
+        }
+    }
+    Ok(if simple {
+        "PROJECTION_SIMPLE"
+    } else {
+        "PROJECTION_DEFAULT"
+    })
+}
+
 struct Plan {
     access: Access,
     source: Source,
@@ -249,7 +286,7 @@ impl Pipeline {
             }
         }
         let empty = !exists || query.trivially_false();
-        let express = !choice.explicit
+        let point = !choice.explicit
             && !choice.filtered
             && skip == 0
             && ((query.literal_id && crate::collation::matches_identifier())
@@ -260,8 +297,14 @@ impl Pipeline {
         let mut source = if empty {
             access = Access::Empty;
             Source::eof()
-        } else if express {
+        } else if point && projection.as_ref().is_none_or(Projection::explain_simple) {
             access = Access::Express { clustered };
+            ordered = true;
+            Source::point(query.express_point_id().unwrap())
+        } else if point && !clustered {
+            // A computed projection needs its own stage. The ordinary
+            // identifier lookup can still supply its single input row.
+            access = Access::Scan;
             ordered = true;
             Source::point(query.express_point_id().unwrap())
         } else {
@@ -276,8 +319,13 @@ impl Pipeline {
                 if query.needs_record_comparison() {
                     query.bind_record_comparisons()?;
                 }
-                let reverse = direction.unwrap_or_else(|| self.source_order.reverse());
-                ordered = direction.is_some()
+                let clustered_direction = if point {
+                    sort.as_ref().and_then(|sort| sort.identifier_direction())
+                } else {
+                    direction
+                };
+                let reverse = clustered_direction.unwrap_or_else(|| self.source_order.reverse());
+                ordered = clustered_direction.is_some()
                     && sort.as_ref().is_some_and(|s| {
                         s.identifier_direction() == Some(reverse)
                             || self.bounded_clustered_direction.is_some()
@@ -316,20 +364,15 @@ impl Pipeline {
         if no_payload && projection.is_none() && sort.is_none() && !count_scan {
             source.count_index_entries(&query)?;
         }
-        let projection = if let Some(projection) = projection {
+        let projection = if let Some(mut projection) = projection {
             let mut spec = projection.explain_pipeline()?;
-            let simple = projection.explain_simple();
-            let kind = if (sort.is_none() || sort_from_keys)
-                && simple
-                && projection.inclusion()
-                && source.cover(&spec, self.source_end < self.stages.len())
-            {
-                "PROJECTION_COVERED"
-            } else if simple {
-                "PROJECTION_SIMPLE"
-            } else {
-                "PROJECTION_DEFAULT"
-            };
+            let kind = projection_kind(
+                &mut projection,
+                &mut source,
+                &query,
+                sort.is_none() || sort_from_keys,
+                self.source_end < self.stages.len(),
+            )?;
             if self.source_projection.is_some() {
                 spec = projection
                     .cache_fields()
@@ -359,7 +402,7 @@ impl Pipeline {
         } else {
             0
         };
-        let limit = if sort.is_some() {
+        let limit = if sort.is_some() || (point && !clustered) {
             None
         } else {
             end.map(|n| n - skip)
@@ -378,17 +421,36 @@ impl Pipeline {
     }
 }
 
-/// A simple find on one _id equality shares the query executor's plan
-/// with aggregation. Find preserves the original projection syntax.
-pub(crate) struct PointFind<'a> {
+/// Find and aggregation share collection and identifier scans. Find
+/// preserves the original projection syntax and the selected scan order.
+pub(crate) enum FindPath<'a> {
+    Records(crate::hint::ScanOrder, Option<&'a Bounds>),
+    Secondary(&'a crate::secondary_scan::Index),
+}
+
+pub(crate) struct FindScan<'a> {
     pub query: &'a Query,
     pub projection: &'a Projection,
+    pub path: FindPath<'a>,
+    pub filtered: bool,
     pub allow_disk: bool,
     pub skip: usize,
     pub limit: Option<usize>,
 }
 
-impl PointFind<'_> {
+impl FindScan<'_> {
+    pub(crate) fn supports(command: &Document, projection: &Projection) -> bool {
+        projection.ordinary_projection()
+            && command.get_bool("returnKey") != Ok(true)
+            && command.get_bool("showRecordId") != Ok(true)
+            && !command.contains_key("min")
+            && !command.contains_key("max")
+            && command
+                .get_document("sort")
+                .ok()
+                .is_none_or(|sort| sort.values().all(|v| v.as_document().is_none()))
+    }
+
     pub fn explain(
         self,
         tx: &mut DocumentTransaction<'_>,
@@ -396,7 +458,9 @@ impl PointFind<'_> {
         request: &Request,
     ) -> Result<Document> {
         let started = Instant::now();
-        let query = self.query;
+        let mut normalized = self.query.clone();
+        normalized.normalize_explain_point();
+        let query = &normalized;
         let parsed = query.explain_secondary_parsed()?;
         let fields = request
             .command
@@ -408,26 +472,42 @@ impl PointFind<'_> {
             .get_document("sort")
             .ok()
             .filter(|p| !p.is_empty());
+        let natural = order.is_some_and(|s| s.contains_key("$natural"));
+        let express = !request.command.contains_key("batchSize");
         let point = query.express_point_id().filter(|_| {
-            self.skip == 0
+            matches!(self.path, FindPath::Records(..))
+                && !natural
+                && !self.filtered
+                && !request.command.contains_key("hint")
+                && self.skip == 0
                 && (query.literal_id && crate::collation::matches_identifier()
-                    || fields.is_none() && order.is_none())
+                    || express && fields.is_none() && order.is_none())
         });
+        let fixed_id = matches!(self.path, FindPath::Records(ScanOrder::Identifier(_), Some(bounds)) if bounds.is_point());
         let (access, mut source) = if let Some(value) = point {
-            (Access::Express { clustered: false }, Source::point(value))
-        } else if let Some(bounds) = query.identifier_bounds()? {
-            (Access::Scan, Source::identifier(query, bounds, false)?)
+            let access = if express && self.projection.explain_simple() {
+                Access::Express { clustered: false }
+            } else {
+                Access::Scan
+            };
+            (access, Source::point(value))
         } else {
-            (
-                Access::Scan,
-                Source::documents(query, &parsed, false, false)?,
-            )
+            let source = match self.path {
+                FindPath::Records(ScanOrder::Identifier(_), bounds) => {
+                    Source::identifier(query, bounds.cloned().unwrap_or_else(Bounds::all), false)?
+                }
+                FindPath::Records(ScanOrder::Natural(reverse), _) => {
+                    Source::documents(query, &parsed, reverse, false)?
+                }
+                FindPath::Secondary(index) => Source::secondary(query, index.clone(), false)?,
+            };
+            (Access::Scan, source)
         };
         let mut sort = None;
-        if let Some(order) = order.filter(|_| point.is_none()) {
+        if let Some(order) = order.filter(|_| point.is_none() && !natural) {
             let pattern = crate::sort::Sort::parse_find(order)?.expect("nonempty sort");
             pattern.validate_collection()?;
-            if !source.order_index(query, &pattern)? {
+            if !(pattern.sorts_identifier() && fixed_id) && !source.order_index(query, &pattern)? {
                 let mut blocking = Sorting::parse(&Bson::Document(order.clone()), self.allow_disk)?;
                 blocking.top = self
                     .limit
@@ -436,23 +516,31 @@ impl PointFind<'_> {
                 sort = Some(Box::new(blocking));
             }
         }
+        let projection = if let Some(fields) = fields {
+            let mut projection = self.projection.clone();
+            // A covered find explain has no consumer for the projected
+            // records. Only count the matching index entries.
+            let kind = projection_kind(&mut projection, &mut source, query, sort.is_none(), false)?;
+            Some(Project {
+                projection,
+                spec: fields.clone(),
+                kind,
+                before_sort: self.limit.is_none()
+                    && sort
+                        .as_ref()
+                        .and_then(|s| s.index_pattern())
+                        .is_some_and(|s| self.projection.can_project_before_sort(&s.fields)),
+            })
+        } else {
+            None
+        };
         let skip = self.skip as u64;
         let skip_keys = if sort.is_none() && source.can_skip_keys() {
             skip
         } else {
             0
         };
-        let projection = fields.map(|fields| Project {
-            projection: self.projection.clone(),
-            spec: fields.clone(),
-            kind: "PROJECTION_SIMPLE",
-            before_sort: self.limit.is_none()
-                && sort
-                    .as_ref()
-                    .and_then(|s| s.index_pattern())
-                    .is_some_and(|s| self.projection.can_project_before_sort(&s.fields)),
-        });
-        let limit = if sort.is_some() {
+        let limit = if sort.is_some() || point.is_some() {
             None
         } else {
             self.limit.map(|n| n as u64)
@@ -460,7 +548,7 @@ impl PointFind<'_> {
         let mut plan = Plan {
             access,
             source,
-            query: query.clone(),
+            query: normalized,
             projection,
             skip,
             skip_keys,
@@ -468,7 +556,14 @@ impl PointFind<'_> {
             sort,
             sort_from_keys: false,
         };
-        let reply = Response::plan(request, ns, Some(parsed), false, started, plan.render(None));
+        let reply = Response::plan(
+            request,
+            ns,
+            Some(parsed),
+            self.filtered,
+            started,
+            plan.render(None),
+        );
         Ok(plan.finish(tx, ns, request, reply))
     }
 }

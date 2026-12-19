@@ -162,6 +162,16 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    // Even a planner-only mapReduce evaluates its read pipeline. The
+    // script can fail, but the reply still omits execution statistics.
+    pub(crate) fn runs_pipeline(&self) -> bool {
+        self.verbosity != Verbosity::QueryPlanner
+            || matches!(
+                self.command.keys().next().and_then(|n| n.as_str()),
+                Some("mapReduce" | "mapreduce")
+            )
+    }
+
     pub fn parse(command: &Document, raw: Option<&[u8]>, sequences: bool) -> Result<Self> {
         let fields = match raw {
             Some(raw) => Fields::raw(

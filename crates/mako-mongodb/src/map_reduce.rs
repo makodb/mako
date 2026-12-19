@@ -168,7 +168,7 @@ impl<'a> Options<'a> {
         stages.push(doc!{"$group":{"_id":"$emits.k","value":{"$_internalJsReduce":{"data":"$emits","eval":self.reduce}}}}.into());
         let finalize = self.finalize.map(|f| {
             Bson::Document(doc! {"$project":{"_id":true,"value":{"$function":{
-                "args":["$_id","$value"],"body":f,"lang":"js"
+                "body":f,"args":["$_id","$value"],"lang":"js"
             }}}})
         });
         stages.extend(finalize.clone());
@@ -242,12 +242,11 @@ fn inline(
     Ok(doc! {"results":array.materialize(MAX_RESULT_BYTES)?,"ok":1.0})
 }
 
-fn prepare(
-    pipeline: &mut crate::aggregate::Pipeline,
+fn check_source(
     tx: &mut crate::storage::DocumentTransaction<'_>,
     db: &str,
     src: &str,
-) -> Result<Option<[u8; 12]>> {
+) -> Result<()> {
     if tx.view_definition(db, src)?.is_some() {
         return Err(Error::new(
             166,
@@ -255,12 +254,75 @@ fn prepare(
             "mapReduce on a view is not supported",
         ));
     }
+    Ok(())
+}
+
+fn prepare(
+    pipeline: &mut crate::aggregate::Pipeline,
+    tx: &mut crate::storage::DocumentTransaction<'_>,
+    db: &str,
+    src: &str,
+) -> Result<Option<[u8; 12]>> {
+    check_source(tx, db, src)?;
     let identity = tx.collection_scan_identity(db, src)?;
     pipeline.resolve_hint(tx, db, src, &Hint::None, identity.is_some())?;
     if let Some(index) = identity.and_then(|(_, id)| pipeline.index_for_stats(id)) {
         tx.index_access(db, index);
     }
     Ok(identity.map(|(generation, _)| generation))
+}
+
+fn translate(
+    ctx: &mut Context,
+    db: &str,
+    opts: &Options<'_>,
+) -> Result<(crate::aggregate::Pipeline, Option<Box<out::Target>>)> {
+    if let Some(scope) = opts.scope {
+        crate::javascript::set_globals(scope);
+    }
+    let stages = opts.stages()?;
+    let context = ctx.engine.store.expression_context().with_database(db);
+    let (output, values) = out::Target::split(&stages, db, opts.bypass, &context)?;
+    // MapReduce uses an implicit _id key. Unlike a user-supplied aggregation
+    // pipeline it checks a destination view only when publishing results.
+    let pipeline = crate::aggregate::Pipeline::parse(values, &context, true, &Hint::None)?;
+    Ok((pipeline, output))
+}
+
+pub(super) fn explain(
+    ctx: &mut Context,
+    mut command: Document,
+    request: &crate::explain::Request,
+) -> Result<Document> {
+    // Concern and deadline checks belong to the outer explain command.
+    // Keep the original BSON for the command field in the reply.
+    for option in ["readConcern", "writeConcern", "maxTimeMS"] {
+        command.remove(option);
+    }
+    let req = Request::stable(&command, None, "mapReduce")?;
+    let (db, src) = req.collection()?;
+    let options = Options::parse(&req, db)?;
+    let default = ctx
+        .engine
+        .store
+        .namespace_ordering(&mut ctx.worker, db, Some(src))?;
+    let _ordering = default.resolve(options.collation)?.for_pipeline().enter();
+    options.check()?;
+    let (pipeline, output) = translate(ctx, db, &options).map_err(internal)?;
+    // Retain only the stage description. Neither a destination cursor
+    // nor a write transaction is created, including for executionStats.
+    let terminal = output
+        .as_deref()
+        .map(out::Target::explain)
+        .transpose()
+        .map_err(internal)?;
+    ctx.engine
+        .store
+        .read_transaction(&mut ctx.worker, |tx| {
+            check_source(tx, db, src)?;
+            pipeline.explain(tx, (db, src), &Hint::None, request, terminal)
+        })
+        .map_err(internal)
 }
 
 fn run(
@@ -270,15 +332,7 @@ fn run(
     src: &str,
     opts: &Options<'_>,
 ) -> Result<Document> {
-    if let Some(scope) = opts.scope {
-        crate::javascript::set_globals(scope);
-    }
-    let stages = opts.stages()?;
-    let context = ctx.engine.store.expression_context().with_database(db);
-    let (output, values) = out::Target::split(&stages, db, opts.bypass, &context)?;
-    // MapReduce uses an implicit _id key. Unlike a user-supplied aggregation
-    // pipeline it checks a destination view only when publishing results.
-    let mut pipeline = crate::aggregate::Pipeline::parse(values, &context, true, &Hint::None)?;
+    let (mut pipeline, output) = translate(ctx, db, opts)?;
     if output.is_none() {
         return ctx.engine.store.read_transaction(&mut ctx.worker, |tx| {
             let generation = prepare(&mut pipeline, tx, db, src)?;

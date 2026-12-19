@@ -49,6 +49,74 @@ impl Winner {
     }
 }
 
+impl FindScan<'_> {
+    /// Both commands plan the same sequence of matching, ordering and
+    /// pagination. Preserve the find projection as a source operation, so
+    /// even a computed projection is evaluated inside each candidate.
+    pub(crate) fn explain_competition(
+        self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+        policy: &crate::plan_cache::filters::Policy,
+        strict: bool,
+    ) -> Result<Option<Document>> {
+        let query = self.query;
+        if query.match_all()
+            || query.express_point_id().is_some()
+            || query.uses_expression()
+            || query.root_disjunction()
+            || !tx.has_secondary_indexes(ns.0, ns.1)?
+        {
+            return Ok(None);
+        }
+        let mut stages = vec![Stage::Match(query.clone())];
+        if let Some(sort) = request
+            .command
+            .get("sort")
+            .filter(|s| s.as_document().is_some_and(|d| !d.is_empty()))
+        {
+            stages.push(Stage::Sort(Box::new(Sorting::parse(
+                sort,
+                self.allow_disk,
+            )?)));
+        }
+        if self.skip > 0 {
+            stages.push(Stage::Skip(self.skip as u64));
+        }
+        if let Some(limit) = self.limit {
+            stages.push(Stage::Limit(limit as u64));
+        }
+        let mut pipeline = Pipeline::from_stages(stages, &Hint::None, true, 0)?;
+        pipeline.set_api_strict(strict);
+        if request
+            .command
+            .get_document("projection")
+            .is_ok_and(|p| !p.is_empty())
+        {
+            pipeline.source_projection = Some(Box::new(self.projection.clone()));
+        }
+        let clustered = tx.record_layout(ns.0, ns.1)?.1;
+        let pattern = pipeline.trial_sort().and_then(Sorting::index_pattern);
+        let competition = pipeline.scan_competition(tx, ns, query, pattern, policy)?;
+        if competition.as_ref().is_some_and(|c| !c.two_scans()) {
+            return Ok(None);
+        }
+        let mut choice = Choice {
+            index: None,
+            competition,
+            explicit: false,
+            filtered: false,
+        };
+        let Some(runs) = pipeline.explain_candidates(tx, ns, query, clustered, &mut choice)? else {
+            return Ok(None);
+        };
+        pipeline
+            .explain_trial(tx, ns, query.clone(), runs, request, None)
+            .map(Some)
+    }
+}
+
 impl Pipeline {
     fn trial_sort(&self) -> Option<&Sorting> {
         match self.stages.get(self.source_sort?) {
@@ -79,7 +147,7 @@ impl Pipeline {
                     &[0, 1],
                     output,
                     cardinality,
-                    self.native_group_count == 0,
+                    self.native_group_count == 0 && !clustered,
                 )?;
                 if let Some(sort) = self.trial_sort() {
                     executor.order_choices(
@@ -122,14 +190,10 @@ impl Pipeline {
         clustered: bool,
     ) -> Result<Option<Vec<Index>>> {
         let primary = query.identifier_bounds()?;
-        let projected = self.source_projection.is_some()
-            || self.stages[..self.source_end]
-                .iter()
-                .any(|s| matches!(s, Stage::Transform(_)));
+        let projected = self.projects_source();
         if primary.is_some()
-            && (clustered
-                || !crate::collation::matches_identifier()
-                || primary.as_ref().is_some_and(Bounds::is_point) && !projected)
+            && (!crate::collation::matches_identifier()
+                || primary.as_ref().is_some_and(Bounds::is_point) && !clustered && !projected)
         {
             return Ok(None);
         }
@@ -223,7 +287,13 @@ impl Pipeline {
                 explicit: false,
                 filtered: false,
             };
-            let plan = self.explain_prefix(query.clone(), choice, true, clustered, input)?;
+            let mut plan = self.explain_prefix(query.clone(), choice, true, clustered, input)?;
+            if let (Some(project), Ok(fields)) = (
+                &mut plan.projection,
+                request.command.get_document("projection"),
+            ) {
+                project.spec = fields.clone();
+            }
             if request.verbosity == Verbosity::AllPlansExecution {
                 let m = Metrics {
                     read: trial.stats,
@@ -266,12 +336,14 @@ impl Pipeline {
             plan.source.cursor_access(tx, ns)?;
             self.prepare_explain_stages(request, terminal)?
         } else {
-            reply.optimized_pipeline();
+            if !request.command.contains_key("find") {
+                reply.optimized_pipeline();
+            }
             Vec::new()
         };
         let mut final_run = Metrics::default();
         let mut failure = None;
-        if request.verbosity != Verbosity::QueryPlanner {
+        if request.runs_pipeline() {
             // An empty consumer can leave the cursor unopened. Once it
             // requests a batch, count reads even past a downstream limit.
             if !residual || !self.source_done {
@@ -284,6 +356,8 @@ impl Pipeline {
                     })
                     .err();
             }
+        }
+        if request.verbosity != Verbosity::QueryPlanner {
             reply.execution(
                 &final_run.read,
                 final_run.returned,
@@ -293,7 +367,7 @@ impl Pipeline {
         }
         winner.record(&mut reply);
         if residual {
-            if request.verbosity != Verbosity::QueryPlanner {
+            if request.runs_pipeline() {
                 if let Some(error) = failure {
                     return Err(error);
                 }

@@ -93,6 +93,7 @@ impl Cursor {
         let express = query.fast_point_id().filter(|_| {
             query.literal_id
                 && self.skip == 0
+                && !command.contains_key("batchSize")
                 && !hint.explicit()
                 && natural.is_none()
                 && !return_key

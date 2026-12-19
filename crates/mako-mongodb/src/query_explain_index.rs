@@ -5,6 +5,20 @@ use bson::{doc, FieldPath};
 use std::collections::BTreeMap;
 
 impl Query {
+    // Preserve raw BSON for binary bounds and associate locale-specific
+    // endpoints with their actual comparison keys.
+    fn explain_values(&self, field: &[u8], hashed: bool) -> Result<BTreeMap<Vec<u8>, Bson>> {
+        let mut values = BTreeMap::new();
+        collect_expression(&self.root, &mut values, field, hashed)?;
+        if !crate::collation::simple() {
+            for value in values.values().cloned().collect::<Vec<_>>() {
+                let key = crate::collation::comparison_value(&value)?;
+                values.insert(crate::ordered_key::encode(&key)?, key);
+            }
+        }
+        Ok(values)
+    }
+
     /// Index residuals use true leaves for clauses already checked by bounds.
     /// Remove those neutral leaves without reoptimizing computed expressions.
     pub fn simplify_explain_residual(&mut self) {
@@ -48,8 +62,7 @@ impl Query {
     ) -> Result<Document> {
         let mut result = Document::new();
         for field in &plan.components {
-            let mut values = BTreeMap::new();
-            collect_expression(&self.root, &mut values, field.name.as_bytes(), field.hashed)?;
+            let mut values = self.explain_values(field.name.as_bytes(), field.hashed)?;
             for value in [
                 Bson::MinKey,
                 Bson::MaxKey,
@@ -101,14 +114,7 @@ impl Query {
             let [interval] = bounds.intervals.as_slice() else {
                 return Err(Error::unsupported("count scan needs a single interval"));
             };
-            let mut values = BTreeMap::new();
-            collect_expression(&self.root, &mut values, name.as_bytes(), hashed)?;
-            if !crate::collation::simple() {
-                for value in values.values().cloned().collect::<Vec<_>>() {
-                    let key = crate::collation::comparison_value(&value)?;
-                    values.insert(crate::ordered_key::encode(&key)?, key);
-                }
-            }
+            let mut values = self.explain_values(name.as_bytes(), hashed)?;
             for value in [
                 Bson::MinKey,
                 Bson::MaxKey,
@@ -150,8 +156,7 @@ impl Query {
     ) -> Result<Document> {
         let all = Bounds::all();
         let selected = bounds.unwrap_or(&all);
-        let mut values = BTreeMap::new();
-        collect_expression(&self.root, &mut values, "_id", false)?;
+        let mut values = self.explain_values(b"_id", false)?;
         for value in [
             Bson::MinKey,
             Bson::MaxKey,
@@ -196,13 +201,18 @@ fn endpoint(
     for value in values.values() {
         let rank = crate::compare::rank(value);
         let tag = (rank + if lower { 2 } else { 3 }) as u8;
-        if point.key.as_ref() == [tag] {
-            if let Some((low, high, inclusive)) = crate::clustered::scan::bracket(value) {
-                return Ok(if lower {
-                    (low, true)
-                } else {
-                    (high, inclusive)
-                });
+        if let Some((low, high, inclusive)) = crate::clustered::scan::bracket(value) {
+            // Secondary scans expand bare type prefixes to their first
+            // complete BSON keys before joining compound components.
+            let edge = if lower {
+                (low, true)
+            } else {
+                (high, inclusive)
+            };
+            if point.key.as_ref() == [tag]
+                || point.key.as_ref() == crate::ordered_key::encode(&edge.0)?
+            {
+                return Ok(edge);
             }
         }
     }
@@ -218,9 +228,20 @@ fn interval_text(
     let high = endpoint(values, &interval.upper, false)?;
     let ((start, left), (end, right)) = if reverse { (high, low) } else { (low, high) };
     let mut text = vec![if left { b'[' } else { b'(' }];
-    crate::bson_diagnostic::value(&mut text, &start)?;
+    let render = |text: &mut Vec<u8>, value: &Bson| {
+        if !crate::collation::simple() {
+            if let Some(bytes) = value.as_string_bytes() {
+                text.extend_from_slice(b"CollationKey(0x");
+                text.extend_from_slice(crate::collation::key_hex(bytes).as_bytes());
+                text.push(b')');
+                return Ok(());
+            }
+        }
+        crate::bson_diagnostic::value(text, value)
+    };
+    render(&mut text, &start)?;
     text.extend_from_slice(b", ");
-    crate::bson_diagnostic::value(&mut text, &end)?;
+    render(&mut text, &end)?;
     text.push(if right { b']' } else { b')' });
     Ok(match String::from_utf8(text) {
         Ok(value) => Bson::String(value),

@@ -548,11 +548,16 @@ impl Executor {
             .collect();
         let fetched = tied.iter().map(|(_, c)| c.fetched).min().unwrap();
         let prefix = tied.iter().map(|(_, c)| c.prefix).max().unwrap();
+        // A clustered record scan has no IXSCAN prefix to compare with
+        // the secondary index. Use the number of reads to resolve the tie.
+        let compare_prefix = !tied
+            .iter()
+            .any(|(_, c)| c.identifier.as_ref().is_some_and(|id| id.clustered));
         tied.into_iter()
             .map(|(index, candidate)| {
                 let score = candidate.score()
                     + f64::from(candidate.fetched == fetched) * 0.0001
-                    + f64::from(candidate.prefix == prefix) * 0.0002;
+                    + f64::from(compare_prefix && candidate.prefix == prefix) * 0.0002;
                 (index, score)
             })
             .collect()

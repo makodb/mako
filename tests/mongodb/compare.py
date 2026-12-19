@@ -157,6 +157,15 @@ from group_distinct_cases import group_distinct_cases
 from explain_view_reads_cases import explain_view_reads_cases
 from distinct_path_expression_cases import distinct_path_expression_cases
 from explain_group_trials_cases import explain_group_trials_cases
+from explain_map_reduce_cases import explain_map_reduce_cases
+from explain_point_projections_cases import explain_point_projections_cases
+from explain_clustered_trials_cases import explain_clustered_trials_cases
+from explain_collation_bounds_cases import explain_collation_bounds_cases
+from explain_find_scans_cases import explain_find_scans_cases
+from explain_find_natural_cases import explain_find_natural_cases
+from explain_find_trials_cases import explain_find_trials_cases
+from explain_find_sorts_cases import explain_find_sorts_cases
+from explain_count_collations_cases import explain_count_collations_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -397,6 +406,15 @@ SUITES = {suite.__name__: suite for suite in (
     explain_view_reads_cases,
     distinct_path_expression_cases,
     explain_group_trials_cases,
+    explain_map_reduce_cases,
+    explain_point_projections_cases,
+    explain_clustered_trials_cases,
+    explain_collation_bounds_cases,
+    explain_find_scans_cases,
+    explain_find_natural_cases,
+    explain_find_trials_cases,
+    explain_find_sorts_cases,
+    explain_count_collations_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,
@@ -457,7 +475,7 @@ SUITES.update(independent_suites())
 
 
 # Partition only suites whose independent setups can be run in any order.
-PARTS = {**PARTITIONS, "explain_aggregate_sorts_cases": 4}
+PARTS = {**PARTITIONS, "explain_aggregate_sorts_cases": 4, "explain_find_sorts_cases": 4}
 
 
 def main():

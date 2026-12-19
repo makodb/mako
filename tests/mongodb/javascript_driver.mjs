@@ -61,6 +61,14 @@ for (const address of JSON.parse(process.argv[2])) {
         assert.deepEqual(inline.results, [{_id: 1, value: 30}]);
         await db.command({mapReduce: 'rows', ...reduce, out: 'totals'});
         await db.command({mapreduce: 'rows', ...reduce, out: {reduce: 'totals'}, limit: 1, sort: {x: -1}});
+        for (const out of [{inline: 1}, 'totals', {merge: 'totals'}, {reduce: 'totals'}]) {
+            const explain = {mapReduce: 'rows', ...reduce, out};
+            const report = await db.command({explain, verbosity: 'executionStats'});
+            assert.equal(report.command.mapReduce, 'rows');
+            assert.equal(report.stages[0].$cursor.executionStats.nReturned, 3);
+            assert.equal(report.stages.find(stage => stage.$group).nReturned, 1);
+            if (!out.inline) assert.equal(report.stages.at(-1).nReturned, 0);
+        }
         const totals = await db.collection('totals').find().toArray();
         assert.deepEqual(totals, [{_id: 1, value: 46}]);
         results.push([ids, BSON.EJSON.stringify(projected, {relaxed: false}), seen, groups, inline, totals]);

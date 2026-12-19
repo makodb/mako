@@ -1,7 +1,7 @@
 //! Execute secondary scans and merges one work step at a time for explain.
 //! The reported stages drive the scan, filters, projection and pagination.
 use super::*;
-use crate::explain::{Request, Verbosity};
+use crate::explain::{read::number, Request, Response, Verbosity};
 use crate::explain_work::Stats;
 use crate::storage::RecordRef;
 use bson::{doc, Bson};
@@ -17,6 +17,7 @@ enum Kind {
     Merge,
     Fetch(Box<Query>),
     Skip(usize),
+    Covered,
     Project,
     Limit(usize),
     Eof,
@@ -114,7 +115,9 @@ impl Stage {
                 *remaining -= 1;
                 Step::NeedTime
             }
-            Kind::Skip(_) => Step::Advanced(row),
+            // Explain consumes a count. A covered projection never needs
+            // to fetch the document or decode its selected key values.
+            Kind::Skip(_) | Kind::Covered => Step::Advanced(row),
             Kind::Project => {
                 let Row::Document(document) = row else {
                     unreachable!("projection document input")
@@ -132,16 +135,27 @@ impl Stage {
     }
 
     fn document(&self, cursor: &Cursor, execution: bool) -> Document {
-        let mut result = self.specification.clone();
+        fn describe(spec: &Document, work: Option<&Stats>) -> Document {
+            let mut fields = spec.clone();
+            let mut doc = doc! {"stage":fields.remove("stage").unwrap()};
+            if let Some(filter) = fields.remove("filter") {
+                doc.insert("filter", filter);
+            }
+            if let Some(work) = work {
+                work.append(&mut doc);
+            }
+            doc.extend(fields);
+            doc
+        }
+        let mut result = describe(&self.specification, execution.then_some(&self.stats));
         if execution {
-            self.stats.append(&mut result);
             match self.kind {
                 Kind::Index => {
                     let stats = &cursor.scan.as_ref().expect("explain scan").stats;
-                    result.insert("keysExamined", stats.keys as i64);
-                    result.insert("seeks", stats.seeks as i64);
-                    result.insert("dupsTested", stats.duplicate_checks as i64);
-                    result.insert("dupsDropped", stats.duplicates as i64);
+                    result.insert("keysExamined", number(stats.keys as u64));
+                    result.insert("seeks", number(stats.seeks as u64));
+                    result.insert("dupsTested", number(stats.duplicate_checks as u64));
+                    result.insert("dupsDropped", number(stats.duplicates as u64));
                 }
                 Kind::Merge => {
                     let (checks, dropped) = cursor
@@ -149,12 +163,12 @@ impl Stage {
                         .as_ref()
                         .expect("explain merge")
                         .duplicate_counts();
-                    result.insert("dupsTested", checks);
-                    result.insert("dupsDropped", dropped);
+                    result.insert("dupsTested", number(checks as u64));
+                    result.insert("dupsDropped", number(dropped as u64));
                 }
                 Kind::Fetch(_) => {
-                    result.insert("docsExamined", self.stats.documents);
-                    result.insert("alreadyHasObj", 0i64);
+                    result.insert("docsExamined", number(self.stats.documents as u64));
+                    result.insert("alreadyHasObj", 0);
                 }
                 _ => (),
             }
@@ -166,13 +180,12 @@ impl Stage {
                 .iter()
                 .zip(merge.branches())
                 .map(|(specification, (scan, work))| {
-                    let mut branch = specification.clone();
+                    let mut branch = describe(specification, execution.then_some(work));
                     if execution {
-                        work.append(&mut branch);
-                        branch.insert("keysExamined", scan.stats.keys as i64);
-                        branch.insert("seeks", scan.stats.seeks as i64);
-                        branch.insert("dupsTested", scan.stats.duplicate_checks as i64);
-                        branch.insert("dupsDropped", scan.stats.duplicates as i64);
+                        branch.insert("keysExamined", number(scan.stats.keys as u64));
+                        branch.insert("seeks", number(scan.stats.seeks as u64));
+                        branch.insert("dupsTested", number(scan.stats.duplicate_checks as u64));
+                        branch.insert("dupsDropped", number(scan.stats.duplicates as u64));
                     }
                     Bson::Document(branch)
                 })
@@ -193,38 +206,15 @@ impl Cursor {
         reverse: bool,
     ) -> Result<Document> {
         let index = self.index.as_ref().expect("resolved explain index");
-        let multikey_paths = index.paths.as_ref().ok_or_else(|| {
-            Error::unsupported("explain requires recorded secondary multikey paths")
-        })?;
-        let key = index
-            .spec
-            .get_document("key")
-            .expect("normalized index key");
-        let mut specification = doc! {
-            "stage":"IXSCAN", "keyPattern":key.clone(),
-            "indexName":index.spec.get_str("name").expect("normalized index name"),
-            "isMultiKey":self.dedup,
-            "isUnique":index.spec.get_bool("unique").unwrap_or(false),
-            "isSparse":index.spec.get_bool("sparse").unwrap_or(false),
-            "isPartial":index.spec.contains_key("partialFilterExpression"),
-            "indexVersion":index.spec.get_i32("v").unwrap_or(2),
-            "direction":if reverse {"backward"} else {"forward"},
-            "indexBounds":self.query.explain_secondary_bounds(bounds, reverse)?,
-        };
-        if !bounds.components.iter().any(|field| field.hashed) {
-            let paths: Document = key
-                .keys()
-                .zip(multikey_paths)
-                .map(|(name, offsets)| {
-                    let components: Vec<_> = name.split('.').collect();
-                    let paths = offsets
-                        .iter()
-                        .map(|offset| Bson::from(components[..=*offset].join_names(".")))
-                        .collect();
-                    (name.clone(), Bson::Array(paths))
-                })
-                .collect();
-            specification.insert("multiKeyPaths", paths);
+        let mut specification = doc! {"stage": "IXSCAN"};
+        specification.extend(crate::explain::read::index_fields(
+            &index.spec,
+            Some(index),
+            false,
+            self.query.explain_secondary_bounds(bounds, reverse)?,
+        )?);
+        if reverse {
+            specification.insert("direction", "backward");
         }
         Ok(specification)
     }
@@ -262,13 +252,12 @@ impl Cursor {
                 }
             }
         }
-        let mut residual = self.query.secondary_residual(&self.bounds)?;
-        if self
-            .query
-            .secondary_index_bounds(index, 0)?
-            .bounds
-            .is_some()
-        {
+        let mut residual = if self.query.distinct_secondary_exact(&self.bounds, index)? {
+            Query::parse(&Document::new())?
+        } else {
+            self.query.secondary_residual(&self.bounds)?
+        };
+        if bounded {
             residual = residual.without_partial_guarantees(&index.spec)?;
         }
         residual.simplify_explain_residual();
@@ -296,35 +285,54 @@ impl Cursor {
         if skip != 0 && skip_before_fetch {
             plan = plan.wrap(
                 Kind::Skip(skip),
-                doc! {"stage":"SKIP", "skipAmount":skip as i64},
+                doc! {"stage":"SKIP", "skipAmount":number(skip as u64)},
             );
         }
-        let mut fetch = doc! {"stage":"FETCH"};
-        if !filter.is_empty() {
-            fetch.insert("filter", filter);
+        let covered = projection.is_some()
+            && skip_before_fetch
+            && !index.dedup()
+            && index.wildcard.is_none()
+            && !index.spec.contains_key("collation")
+            && self.projection.inclusion()
+            && self.projection.explain_simple()
+            && crate::explain::read::covers_fields(
+                index.spec.get_document("key").expect("index pattern"),
+                &self.projection.explain_pipeline()?,
+            );
+        if !covered {
+            let mut fetch = doc! {"stage":"FETCH"};
+            if !filter.is_empty() {
+                fetch.insert("filter", filter);
+            }
+            plan = plan.wrap(Kind::Fetch(Box::new(residual)), fetch);
         }
-        plan = plan.wrap(Kind::Fetch(Box::new(residual)), fetch);
         if skip != 0 && !skip_before_fetch {
             plan = plan.wrap(
                 Kind::Skip(skip),
-                doc! {"stage":"SKIP", "skipAmount":skip as i64},
+                doc! {"stage":"SKIP", "skipAmount":number(skip as u64)},
             );
         }
         if let Some(projection) = projection {
-            let stage = if self.projection.explain_simple() {
+            let stage = if covered {
+                "PROJECTION_COVERED"
+            } else if self.projection.explain_simple() {
                 "PROJECTION_SIMPLE"
             } else {
                 "PROJECTION_DEFAULT"
             };
             plan = plan.wrap(
-                Kind::Project,
+                if covered {
+                    Kind::Covered
+                } else {
+                    Kind::Project
+                },
                 doc! {"stage":stage, "transformBy":projection.clone()},
             );
         }
         if let Some(limit) = limit {
             plan = plan.wrap(
                 Kind::Limit(limit),
-                doc! {"stage":"LIMIT", "limitAmount":limit as i64},
+                doc! {"stage":"LIMIT", "limitAmount":number(limit as u64)},
             );
         }
         Ok(plan)
@@ -334,27 +342,56 @@ impl Cursor {
         &mut self,
         tx: &mut DocumentTransaction<'_>,
         request: &Request,
-        namespace: &str,
+        namespace: (&str, &str),
         skip: usize,
         limit: Option<usize>,
     ) -> Result<Document> {
         let started = Instant::now();
         if self.text.is_some() {
-            return self.explain_text(tx, request, namespace, skip, limit);
+            return self.explain_text(
+                tx,
+                request,
+                &format!("{}.{}", namespace.0, namespace.1),
+                skip,
+                limit,
+            );
         }
         let projection = request
             .command
             .get_document("projection")
             .ok()
             .filter(|value| !value.is_empty());
+        if !self.plan_eof
+            && self.trial.is_none()
+            && self.merge.is_none()
+            && self.sort.is_some()
+            && crate::aggregate::FindScan::supports(&request.command, &self.projection)
+        {
+            let index = self.index.as_ref().expect("resolved explain index");
+            if index.wildcard.is_none() && !index.spec.contains_key("partialFilterExpression") {
+                return crate::aggregate::FindScan {
+                    query: &self.query,
+                    projection: &self.projection,
+                    path: crate::aggregate::FindPath::Secondary(index),
+                    filtered: false,
+                    allow_disk: self.allow_disk,
+                    skip,
+                    limit,
+                }
+                .explain(tx, namespace, request);
+            }
+        }
         let mut plan = self.explain_plan(skip, limit, projection)?;
-        let mut winning = plan.document(self, false);
-        winning.insert("isCached", false);
-        let mut result = doc! {"explainVersion":"1", "queryPlanner": {
-            "namespace":namespace, "parsedQuery":self.query.explain_secondary_parsed()?,
-            "indexFilterSet":false, "optimizationTimeMillis":started.elapsed().as_millis() as i64,
-            "winningPlan":winning, "rejectedPlans":[]
-        }};
+        let mut winning = doc! {"isCached":false};
+        winning.extend(plan.document(self, false));
+        let mut reply = Response::plan(
+            request,
+            namespace,
+            Some(self.query.explain_secondary_parsed()?),
+            false,
+            started,
+            winning,
+        );
         if request.verbosity != Verbosity::QueryPlanner {
             let execution = crate::explain::Execution::new();
             let started = Instant::now();
@@ -370,30 +407,22 @@ impl Cursor {
                     }
                 }
             }
-            let mut stages = plan.document(self, true);
-            stages.insert("isCached", false);
-            stages.insert(
-                "executionTimeMillisEstimate",
-                started.elapsed().as_millis() as i64,
-            );
-            let mut stats = doc! {
-                "executionSuccess":failure.is_none(), "nReturned":plan.stats.advanced,
-                "executionTimeMillis":started.elapsed().as_millis() as i64,
-                "totalKeysExamined":(self.scan.as_ref().map_or(0, |scan| scan.stats.keys) + self.merge.as_ref().map_or(0, |merge| merge.branches().map(|(scan, _)| scan.stats.keys).sum::<usize>())) as i64,
-                "totalDocsExamined":execution.counters().documents, "executionStages":stages,
+            let mut stages = doc! {"isCached":false};
+            stages.extend(plan.document(self, true));
+            let reads = crate::explain::read::Stats {
+                ms: started.elapsed().as_millis() as u64,
+                keys: (self.scan.as_ref().map_or(0, |scan| scan.stats.keys)
+                    + self.merge.as_ref().map_or(0, |merge| {
+                        merge
+                            .branches()
+                            .map(|(scan, _)| scan.stats.keys)
+                            .sum::<usize>()
+                    })) as u64,
+                docs: execution.counters().documents as u64,
+                ..Default::default()
             };
-            if let Some(error) = failure {
-                stats.insert("errorCode", error.code);
-                stats.insert("errorMessage", error.response().remove("errmsg").unwrap());
-                stats.insert("failed", true);
-            }
-            if request.verbosity == Verbosity::AllPlansExecution {
-                stats.insert("allPlansExecution", Bson::Array(Vec::new()));
-            }
-            result.insert("executionStats", stats);
+            reply.execution(&reads, plan.stats.advanced as u64, stages, failure);
         }
-        result.insert("command", request.command.clone());
-        result.insert("ok", 1.0);
-        Ok(result)
+        Ok(reply.finish())
     }
 }

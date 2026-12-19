@@ -120,7 +120,8 @@
         "Group explain includes classic stages, selected version 2 plans, indexed counts and chained groups. Exact slot instructions, memory and spill sizes, full optimizer coverage, additional index plans and concurrent execution need more work.",
         "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
-        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open."
+        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open.",
+        "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing."
       ],
       "evidence": [
         "tests/mongodb/aggregate_cases.py",
@@ -816,7 +817,15 @@
         "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
         "tests/mongodb/distinct_path_expression_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
-        "tests/mongodb/explain_group_trials_cases.py"
+        "tests/mongodb/explain_group_trials_cases.py",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
+        "tests/mongodb/explain_collation_bounds_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1670,7 +1679,8 @@
         "Count explain includes metadata counts, limits, skips, identifier and secondary scans, clustered intervals and selected multikey trials. Broader plan competition, nonbinary bounds, specialized indexes, additional view options, errors and precise work accounting remain open.",
         "Single-field point intersections and competing FETCH plans have trial, continuation and limit coverage. Remaining work includes larger intersections, OR branches, compound and identifier combinations, additional tie breakers, plan cache promotion, resource limits and concurrent data changes.",
         "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
-        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing."
+        "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
+        "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit."
       ],
       "evidence": [
         "crates/mako-mongodb/src/count.rs",
@@ -1897,7 +1907,12 @@
         "crates/mako-mongodb/src/aggregate_explain_trial.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
         "tests/mongodb/explain_group_trials_cases.py",
-        "tests/mongodb/explain_groups_cases.py"
+        "tests/mongodb/explain_groups_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_count_collations.hex",
+        "tests/mongodb/explain_count_collations_cases.py",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
+        "tests/mongodb/explain_collation_bounds_cases.py"
       ]
     },
     "create": {
@@ -2895,7 +2910,11 @@
         "crates/mako-mongodb/src/expression_serialization.rs",
         "crates/mako-mongodb/src/pipeline_stage.rs",
         "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
-        "tests/mongodb/distinct_path_expression_cases.py"
+        "tests/mongodb/distinct_path_expression_cases.py",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/src/secondary_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
+        "tests/mongodb/explain_collation_bounds_cases.py"
       ]
     },
     "drop": {
@@ -3430,11 +3449,35 @@
         "crates/mako-mongodb/tests/fixtures/distinct_path_expression.hex",
         "tests/mongodb/distinct_path_expression_cases.py",
         "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
-        "tests/mongodb/explain_group_trials_cases.py"
+        "tests/mongodb/explain_group_trials_cases.py",
+        "crates/mako-mongodb/src/map_reduce.rs",
+        "crates/mako-mongodb/src/map_reduce/output.rs",
+        "crates/mako-mongodb/src/authorization/policy.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_map_reduce.hex",
+        "tests/mongodb/explain_map_reduce_cases.py",
+        "tests/mongodb/javascript_driver.mjs",
+        "tests/mongodb/authorization_cases.py",
+        "tests/mongodb/scripting_settings_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/collation.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
+        "tests/mongodb/explain_collation_bounds_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_scans.hex",
+        "tests/mongodb/explain_find_scans_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_natural.hex",
+        "tests/mongodb/explain_find_natural_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_trials.hex",
+        "tests/mongodb/explain_find_trials_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_sorts.hex",
+        "tests/mongodb/explain_find_sorts_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_count_collations.hex",
+        "tests/mongodb/explain_count_collations_cases.py"
       ],
       "gaps": [
-        "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, trial plans and merge shapes beyond the verified hinted point-prefix products",
-        "Explain for mapReduce and other remaining command forms",
+        "Further secondary endpoints and predicates, covered multikey plans, wildcard and hashed sorts, multi-branch trials, explicit index filters and larger merges",
         "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
         "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar, multikey and hinted merged secondary scans, security and distributed execution",
@@ -3455,7 +3498,11 @@
         "Group explain includes classic stages, selected version 2 plans, indexed counts and chained groups. Exact slot instructions, memory and spill sizes, full optimizer coverage, additional index plans and concurrent execution need more work.",
         "Selected scalar DISTINCT_SCAN plans support uniform first or last accumulators, equality prefixes, compound order and cursor restoration. Remaining work includes partial, sparse, multikey, collation and competing indexes, broader merge and late materialization plans, exact batch and storage statistics, and concurrent DDL.",
         "Count and distinct explain expand nested views and describe their aggregation stages. More error ordering, hint, text, projection, collation, dynamic view definition and cursor execution cases need testing.",
-        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open."
+        "Selected version 2 group plans retain the classic index trials and consume the winning scan. Larger competitions, multikey and partial indexes, trial limits, plan cache interaction, exact spill metrics and other optimizer choices remain open.",
+        "Both mapReduce spellings support read-only explain with scripted stages, authorization and selected output options. Remaining cases include views, sharding, script failures, spills, finalizer interactions and exact stage metrics.",
+        "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
+        "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open.",
+        "Raw count bounds preserve comparison keys on selected non-binary indexes. Mixed-direction compound keys, objects, arrays, regexes, record endpoints and wider collation combinations need an audit."
       ]
     },
     "filemd5": {
@@ -3520,7 +3567,9 @@
         "Clustered find explain includes real visits, direction, projection, sorts and stopping limits. More trial plans, cache details, conflicting collations and exact work counters remain open.",
         "Clustered endpoint comparisons cover typed BSON ranges including NaN. More nested conditions, secondary selection, mixed collations and range restoration after concurrent writes need testing.",
         "Find and aggregate explain can expand views and evaluate selected pairs of bounded scans, including identifier intersections. More catalog, option and collation interactions, larger trials, specialized indexes and exact counters remain open.",
-        "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing."
+        "Simple _id equality explains distinguish clustered and ordinary indexes across incompatible collations. Additional value types, predicates, projection expressions, coverings and cache behavior need auditing.",
+        "Point projections, collation keys and clustered scans in competition with another index have reference coverage. Additional compound, sparse, multikey and locale combinations, residual expressions and sort limits need testing.",
+        "Find explain covers natural and empty scans, ordinary covered projections, blocking sorts and selected two-index trials. Additional metadata, min/max, positional projections, disjunctions, array bounds, unusual BSON values and exact work accounting are open."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4127,7 +4176,26 @@
         "tests/mongodb/explain_aggregate_pairs_cases.py",
         "crates/mako-mongodb/src/distinct/explain.rs",
         "crates/mako-mongodb/tests/fixtures/explain_point_collations.hex",
-        "tests/mongodb/explain_point_collations_cases.py"
+        "tests/mongodb/explain_point_collations_cases.py",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/query_explain_index.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_collation_bounds.hex",
+        "tests/mongodb/explain_collation_bounds_cases.py",
+        "crates/mako-mongodb/src/explain_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_find_scans.hex",
+        "tests/mongodb/explain_find_scans_cases.py",
+        "tests/mongodb/explain_identifier_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_natural.hex",
+        "tests/mongodb/explain_find_natural_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_trials.hex",
+        "tests/mongodb/explain_find_trials_cases.py",
+        "crates/mako-mongodb/tests/fixtures/explain_find_sorts.hex",
+        "tests/mongodb/explain_find_sorts_cases.py",
+        "tests/mongodb/explain_aggregate_sorts_cases.py"
       ]
     },
     "findAndModify": {
@@ -5419,11 +5487,17 @@
         "tests/mongodb/read_collation_driver.mjs",
         "tests/mongodb/aggregation_replay.py",
         "crates/mako-mongodb/tests/fixtures/collation_map_reduce.hex",
-        "tests/mongodb/collation_map_reduce_cases.py"
+        "tests/mongodb/collation_map_reduce_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/explain.rs",
+        "crates/mako-mongodb/src/aggregate_explain_stages.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_map_reduce.hex",
+        "tests/mongodb/explain_map_reduce_cases.py"
       ],
       "gaps": [
-        "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Explain output, uncommon BSON and JavaScript types, system.js, mixed-locale catalog changes, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open.",
-        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations."
+        "Command and alias parsing, inline returns, scope and code, replace, merge and reduce targets, validators and per-namespace access have differential coverage. Uncommon BSON and JavaScript types, system.js, mixed-locale catalog changes, exact script diagnostics, large value chunking, memory and spill accounting, concurrent catalog changes and distributed output remain open.",
+        "Source grouping, output collation, unique-index eligibility and destination matching have standalone tests. Remaining work includes concurrent catalog changes, partial batch progress and more expression and index combinations.",
+        "Both mapReduce spellings support read-only explain with scripted stages, authorization and selected output options. Remaining cases include views, sharding, script failures, spills, finalizer interactions and exact stage metrics."
       ]
     },
     "mergeAllChunksOnShard": {
@@ -12060,7 +12134,15 @@
         "crates/mako-mongodb/src/secondary_intersection.rs",
         "crates/mako-mongodb/tests/fixtures/explain_group_trials.hex",
         "tests/mongodb/explain_group_trials_cases.py",
-        "tests/mongodb/text_explain_cases.py"
+        "tests/mongodb/text_explain_cases.py",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py"
       ]
     },
     "$indexStats": {
@@ -12380,7 +12462,18 @@
         "crates/mako-mongodb/src/aggregate_explain_trial.rs",
         "tests/mongodb/group_distinct_cases.py",
         "tests/mongodb/explain_group_distinct_cases.py",
-        "crates/mako-mongodb/src/explain/read_merge.rs"
+        "crates/mako-mongodb/src/explain/read_merge.rs",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py"
       ]
     },
     "$merge": {
@@ -12526,7 +12619,15 @@
         "crates/mako-mongodb/src/distinct_view.rs",
         "crates/mako-mongodb/tests/fixtures/explain_view_reads.hex",
         "tests/mongodb/explain_view_reads_cases.py",
-        "tests/mongodb/explain_aggregate_driver.mjs"
+        "tests/mongodb/explain_aggregate_driver.mjs",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py"
       ]
     },
     "$querySettings": {
@@ -12927,7 +13028,18 @@
         "crates/mako-mongodb/tests/fixtures/explain_aggregate_pairs.hex",
         "tests/mongodb/group_distinct_cases.py",
         "tests/mongodb/explain_group_distinct_cases.py",
-        "crates/mako-mongodb/src/explain/read_merge.rs"
+        "crates/mako-mongodb/src/explain/read_merge.rs",
+        "crates/mako-mongodb/src/secondary_trial.rs",
+        "crates/mako-mongodb/src/secondary_trial_explain.rs",
+        "crates/mako-mongodb/src/aggregate_secondary.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_clustered_trials.hex",
+        "tests/mongodb/explain_clustered_trials_cases.py",
+        "crates/mako-mongodb/src/document_explain.rs",
+        "crates/mako-mongodb/src/projection.rs",
+        "crates/mako-mongodb/src/explain/read.rs",
+        "crates/mako-mongodb/tests/fixtures/explain_point_projections.hex",
+        "tests/mongodb/explain_point_projections_cases.py"
       ]
     },
     "$sortByCount": {

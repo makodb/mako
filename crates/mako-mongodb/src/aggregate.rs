@@ -24,7 +24,7 @@ mod diagnostic;
 mod distinct;
 #[path = "aggregate_explain.rs"]
 mod explain;
-pub(crate) use explain::PointFind;
+pub(crate) use explain::{FindPath, FindScan};
 #[path = "aggregate_external.rs"]
 mod external;
 #[path = "aggregate_facet.rs"]

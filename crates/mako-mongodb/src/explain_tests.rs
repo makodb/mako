@@ -118,9 +118,9 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
         nested.extend(options);
         let reply = context.execute(&doc! {"explain":nested,"$db":"explain"}, 1);
         let stats = reply.get_document("executionStats").unwrap();
-        assert_eq!(stats.get_i64("nReturned"), Ok(returned));
-        assert_eq!(stats.get_i64("totalDocsExamined"), Ok(documents));
-        assert_eq!(stats.get_i64("totalKeysExamined"), Ok(0));
+        assert_eq!(stats.get_i32("nReturned"), Ok(returned));
+        assert_eq!(stats.get_i32("totalDocsExamined"), Ok(documents));
+        assert_eq!(stats.get_i32("totalKeysExamined"), Ok(0));
         assert_eq!(stats.get_bool("executionSuccess"), Ok(true));
     }
     let failed = context.execute(
@@ -131,8 +131,8 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
     assert_eq!(stats.get_bool("executionSuccess"), Ok(false));
     assert_eq!(stats.get_i32("errorCode"), Ok(2));
     assert_eq!(stats.get_str("errorMessage"), Ok("can't $divide by zero"));
-    assert_eq!(stats.get_i64("nReturned"), Ok(5));
-    assert_eq!(stats.get_i64("totalDocsExamined"), Ok(6));
+    assert_eq!(stats.get_i32("nReturned"), Ok(5));
+    assert_eq!(stats.get_i32("totalDocsExamined"), Ok(6));
     assert!(engine.cursors.lock().unwrap().active.is_empty());
     assert_eq!(outer.counters().documents, 0);
     assert_eq!(outer.counters().projected, 0);
@@ -259,13 +259,13 @@ fn identifier_explain_scans_bounds_and_consumes_skipped_points() {
             1,
         );
         let stats = reply.get_document("executionStats").unwrap();
-        assert_eq!(stats.get_i64("nReturned"), Ok(returned), "{reply:?}");
+        assert_eq!(stats.get_i32("nReturned"), Ok(returned), "{reply:?}");
         assert_eq!(
-            stats.get_i64("totalDocsExamined"),
+            stats.get_i32("totalDocsExamined"),
             Ok(documents),
             "{reply:?}"
         );
-        assert_eq!(stats.get_i64("totalKeysExamined"), Ok(keys), "{reply:?}");
+        assert_eq!(stats.get_i32("totalKeysExamined"), Ok(keys), "{reply:?}");
         let mut stage = stats.get_document("executionStages").unwrap();
         while let Ok(child) = stage.get_document("inputStage") {
             stage = child;
@@ -312,19 +312,19 @@ fn blocking_sort_counts_input_output_and_early_failures() {
     assert_eq!(outer.counters().documents, 0);
     let result = context.execute(&doc! {"explain":nested,"$db":"explain"}, 1);
     let stats = result.get_document("executionStats").unwrap();
-    assert_eq!(stats.get_i64("totalDocsExamined"), Ok(233));
-    assert_eq!(stats.get_i64("nReturned"), Ok(3));
+    assert_eq!(stats.get_i32("totalDocsExamined"), Ok(233));
+    assert_eq!(stats.get_i32("nReturned"), Ok(3));
     let projection = stats.get_document("executionStages").unwrap();
     let skip = projection.get_document("inputStage").unwrap();
     let sort = skip.get_document("inputStage").unwrap();
     assert_eq!(sort.get_str("stage"), Ok("SORT"));
-    assert_eq!(sort.get_i64("limitAmount"), Ok(5));
-    assert_eq!(sort.get_i64("nReturned"), Ok(5));
+    assert_eq!(sort.get_i32("limitAmount"), Ok(5));
+    assert_eq!(sort.get_i32("nReturned"), Ok(5));
     assert_eq!(sort.get_bool("usedDisk"), Ok(false));
     assert_eq!(
         sort.get_document("inputStage")
             .unwrap()
-            .get_i64("nReturned"),
+            .get_i32("nReturned"),
         Ok(233)
     );
     let early = context.execute(
@@ -333,7 +333,7 @@ fn blocking_sort_counts_input_output_and_early_failures() {
         1,
     );
     let stats = early.get_document("executionStats").unwrap();
-    assert_eq!(stats.get_i64("nReturned"), Ok(231));
+    assert_eq!(stats.get_i32("nReturned"), Ok(231));
     let sort = stats
         .get_document("executionStages")
         .unwrap()
@@ -341,8 +341,8 @@ fn blocking_sort_counts_input_output_and_early_failures() {
         .unwrap();
     let projection = sort.get_document("inputStage").unwrap();
     assert_eq!(sort.get_str("stage"), Ok("SORT"));
-    assert_eq!(projection.get_str("stage"), Ok("PROJECTION_DEFAULT"));
-    assert_eq!(projection.get_i64("nReturned"), Ok(233));
+    assert_eq!(projection.get_str("stage"), Ok("PROJECTION_SIMPLE"));
+    assert_eq!(projection.get_i32("nReturned"), Ok(233));
     let failed = context.execute(
         &doc! {"explain":{"find":"rows","sort":{"a":1},"hint":{"$natural":1},
         "filter":{"$expr":{"$divide":[1,{"$subtract":["$_id",5]}]}}},"$db":"explain"},
@@ -350,15 +350,15 @@ fn blocking_sort_counts_input_output_and_early_failures() {
     );
     let stats = failed.get_document("executionStats").unwrap();
     assert_eq!(stats.get_bool("executionSuccess"), Ok(false));
-    assert_eq!(stats.get_i64("nReturned"), Ok(0));
-    assert_eq!(stats.get_i64("totalDocsExamined"), Ok(6));
+    assert_eq!(stats.get_i32("nReturned"), Ok(0));
+    assert_eq!(stats.get_i32("totalDocsExamined"), Ok(6));
     assert_eq!(
         stats
             .get_document("executionStages")
             .unwrap()
             .get_document("inputStage")
             .unwrap()
-            .get_i64("nReturned"),
+            .get_i32("nReturned"),
         Ok(5)
     );
     assert_eq!(outer.counters().documents, 0);
