@@ -50,7 +50,10 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| local.ip().to_string());
-    let operations = crate::operation::Registry::new(format!("{host}:{}", local.port()));
+    let operations = crate::operation::Registry::listening(
+        format!("{host}:{}", local.port()),
+        Arc::clone(&shutdown),
+    );
     let mut maintenance: Vec<JoinHandle<()>> = Vec::new();
     if let Some(engine) = &config.engine {
         type Maintenance = fn(&document::Engine, &AtomicBool) -> crate::error::Result<()>;
@@ -141,6 +144,7 @@ pub fn serve(listener: TcpListener, config: Config, shutdown: Arc<AtomicBool>) -
         Ok(())
     })();
     shutdown.store(true, Ordering::Release);
+    operations.interrupt_all();
     if let Some(engine) = &config.engine {
         engine.stop_backups();
     }
@@ -190,6 +194,9 @@ fn connection(
                 connection_id,
             ),
         };
+        if operations.stopping() {
+            return Ok(());
+        }
         if response.get_f64("ok") == Ok(1.0)
             && matches!(
                 request

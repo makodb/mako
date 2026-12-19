@@ -3,17 +3,18 @@ use crate::{administrative::Request, error::Result, parameters::Parameters, requ
 use bson::{doc, Document};
 
 pub(crate) fn handles(name: &str) -> bool {
-    matches!(
-        name,
-        "buildInfo"
-            | "buildinfo"
-            | "connectionStatus"
-            | "whatsmyuri"
-            | "listCommands"
-            | "getCmdLineOpts"
-            | "getParameter"
-            | "setParameter"
-    )
+    crate::server_admin::lookup(name).is_some()
+        || matches!(
+            name,
+            "buildInfo"
+                | "buildinfo"
+                | "connectionStatus"
+                | "whatsmyuri"
+                | "listCommands"
+                | "getCmdLineOpts"
+                | "getParameter"
+                | "setParameter"
+        )
 }
 
 pub(crate) fn execute(
@@ -23,6 +24,9 @@ pub(crate) fn execute(
     name: &str,
     parameters: &Parameters,
 ) -> Result<Document> {
+    if let Some(command_spec) = crate::server_admin::lookup(name) {
+        return command_spec.execute(command, raw, has_document_sequences);
+    }
     let name = if name == "buildinfo" {
         "buildInfo"
     } else {
@@ -256,7 +260,7 @@ mod tests {
                     );
                 } else {
                     assert_eq!(actual.get_f64("ok"), Ok(1.0), "case {count}: {actual:?}");
-                    assert_eq!(actual.get_document("commands").unwrap().len(), 90);
+                    assert_eq!(actual.get_document("commands").unwrap().len(), 96);
                     assert_eq!(actual.len(), 2);
                 }
             } else {

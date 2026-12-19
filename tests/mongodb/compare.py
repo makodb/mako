@@ -62,6 +62,8 @@ from commit_quorum_cases import commit_quorum_cases
 from reindex_cases import reindex_cases
 from compaction_cases import compaction_cases
 from backup_commands_cases import backup_commands_cases
+from server_admin_cases import server_admin_cases
+from server_lifecycle import server_lifecycle
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -157,6 +159,8 @@ SUITES = {suite.__name__: suite for suite in (
     reindex_cases,
     compaction_cases,
     backup_commands_cases,
+    server_admin_cases,
+    server_lifecycle,
     read_concern_validation, read_concern_phases, read_concern_raw, read_concern_wire,
     read_concern_operations, read_concern_cursors, shared_write_concerns, shared_write_concern_phases,
     shared_concern_order, concern_provenance, ddl_write_concerns, ddl_concern_phases,

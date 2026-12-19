@@ -46,9 +46,26 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 91 : 90);
+                listing.commands.refreshLogicalSessionCacheNow ? 97 : 96);
         }
         result.push(['replSetGetStatus','getDefaultRWConcern','shardingState'].map(name=>listing.commands[name]));
+        const admin=client.db('admin');
+        result.push(['getLog','logRotate','rotateCertificates','shutdown','connPoolStats','dropConnections']
+            .map(name=>listing.commands[name]));
+        result.push(await admin.command({getLog:'*'},{session}));
+        const pool=await admin.command({connPoolStats:1},{session});
+        assert.equal(pool.totalInUse,0);
+        assert.equal(pool.acquisitionWaitTimes.totalCount,0);
+        result.push(pool);
+        const peer=await admin.command({whatsmyuri:1},{session});
+        assert.equal((await admin.command({dropConnections:1,hostAndPort:['localhost:27017']},{session})).ok,1);
+        assert.deepEqual(await admin.command({whatsmyuri:1},{session}),peer);
+        await assert.rejects(admin.command({dropConnections:1,hostAndPort:['host:0']},{session}),e=>e.code===9);
+        await assert.rejects(client.db('sample').command({shutdown:1},{session}),e=>e.code===13);
+        assert.equal((await admin.command({rotateCertificates:1,message:'driver check'},{session})).ok,1);
+        assert.equal((await admin.command({logRotate:'server'},{session})).ok,1);
+        const lines=await admin.command({getLog:'global'},{session});
+        assert(lines.log.length>0 && lines.totalLinesWritten>=lines.log.length);
         assert.deepEqual(await client.db('admin').command({shardingState:1},{session}),{enabled:false,ok:1});
         await assert.rejects(client.db('admin').command({replSetGetStatus:1},{session}),error=>error.code===76);
         result.push(['find','dbHash','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));

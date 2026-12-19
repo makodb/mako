@@ -368,6 +368,16 @@ not claim full API support.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.
+- `shutdown` on the unauthenticated listener requires a loopback peer and
+  the admin database. Success closes the connection. The server interrupts
+  active work, releases backup locks and joins its workers. Replica stepdown
+  and quiescence do not apply to the standalone.
+- `connPoolStats` describes the empty outbound pool. `dropConnections`
+  validates remote addresses without disconnecting incoming clients.
+  `getLog` reports up to 1,024 recent listener events or startup warnings.
+  `logRotate` flushes the inherited stream and records the rotation request.
+  `rotateCertificates` accepts the no-TLS case. File rotation and live TLS
+  certificate replacement require additional configuration and implementation.
 - The local server reports sharding disabled and validates standalone requests
   for replica-set configuration, oplog management, cluster defaults and shard
   operations. It returns MongoDB's standalone errors where these require a
@@ -2101,8 +2111,8 @@ Those historical full runs remain failed.
 
 ## Command discovery
 
-`listCommands` now reports the 40 canonical commands with handlers in this
-standalone endpoint, including `isMaster` and discovery itself. With
+`listCommands` reports canonical commands with handlers in this standalone
+endpoint, including `isMaster` and discovery itself. With
 `enableTestCommands=true`, it also reports `refreshLogicalSessionCacheNow`.
 Descriptors retain the pinned reference's help, authentication requirement,
 secondary eligibility, admin-only flag and Stable API arrays. These descriptors

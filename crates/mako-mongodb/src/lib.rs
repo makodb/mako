@@ -94,6 +94,7 @@ mod secondary_trial;
 mod secondary_type_bounds;
 mod selection_order;
 pub mod server;
+mod server_admin;
 mod session;
 mod session_cache;
 mod session_command;

@@ -322,6 +322,11 @@ pub(crate) fn check_interrupt() -> Result<()> {
     match code {
         0 => Ok(()),
         237 => Err(Error::new(237, "CursorKilled", "operation was interrupted")),
+        11600 => Err(Error::new(
+            11600,
+            "InterruptedAtShutdown",
+            "interrupted at shutdown",
+        )),
         _ => Err(Error::new(code, "Interrupted", "operation was interrupted")),
     }
 }

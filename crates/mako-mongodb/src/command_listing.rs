@@ -72,6 +72,9 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         for (name,help) in crate::storage::backup::COMMANDS {
             catalog.insert(name,doc!{"help":help,"requiresAuth":true,"secondaryOk":true,"adminOnly":true,"apiVersions":[],"deprecatedApiVersions":[]});
         }
+        for entry in crate::server_admin::COMMANDS {
+            catalog.insert(entry.name, entry.descriptor());
+        }
         for entry in crate::deployment_command::COMMANDS {
             catalog.insert(entry.name, entry.descriptor());
         }

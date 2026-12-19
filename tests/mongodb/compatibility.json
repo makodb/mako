@@ -1134,8 +1134,21 @@
       ]
     },
     "connPoolStats": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connpoolstats/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/connPoolStats/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_admin.hex",
+        "tests/mongodb/server_admin_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "Only the empty standalone egress pool is represented. Replica and sharded pool metrics, monitor counters and remaining option and authorization checks are pending."
+      ]
     },
     "convertToCapped": {
       "status": "pending",
@@ -1965,8 +1978,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropallusersfromdatabase/"
     },
     "dropConnections": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropconnections/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/dropConnections/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_admin.hex",
+        "tests/mongodb/server_admin_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/address.rs"
+      ],
+      "gaps": [
+        "The standalone has no egress pool. Closing real replica or shard connections, exceptional address syntax, authorization and full wire validation need coverage."
+      ]
     },
     "dropDatabase": {
       "status": "partial",
@@ -2941,8 +2968,22 @@
       ]
     },
     "getLog": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getlog/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getLog/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_admin.hex",
+        "tests/mongodb/server_admin_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/logs.rs"
+      ],
+      "gaps": [
+        "Limited to local startup warnings, listener and rotation events. Comprehensive structured logging, diagnostic verbosity, redaction audit and authorization remain open."
+      ]
     },
     "getParameter": {
       "status": "partial",
@@ -3532,8 +3573,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logout/"
     },
     "logRotate": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logrotate/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/logRotate/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_admin.hex",
+        "tests/mongodb/server_admin_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/logs.rs"
+      ],
+      "gaps": [
+        "The listener uses parent-managed streams. Configurable file sinks, rename, reopen, signals, auditing and authorization are pending."
+      ]
     },
     "mapReduce": {
       "status": "pending",
@@ -4061,8 +4116,22 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rolesinfo/"
     },
     "rotateCertificates": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rotatecertificates/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/rotateCertificates/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_admin.hex",
+        "tests/mongodb/server_admin_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "crates/mako-mongodb/src/server_admin/logs.rs"
+      ],
+      "gaps": [
+        "No TLS configuration on the local listener. Certificate file loading, replacement, failure handling and privilege checks remain open."
+      ]
     },
     "serverStatus": {
       "status": "pending",
@@ -4208,8 +4277,23 @@
       ]
     },
     "shutdown": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shutdown/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/shutdown/",
+      "evidence": [
+        "crates/mako-mongodb/src/server_admin.rs",
+        "crates/mako-mongodb/src/operation.rs",
+        "crates/mako-mongodb/src/server.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/server_admin.hex",
+        "tests/mongodb/server_admin_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs",
+        "tests/mongodb/server_lifecycle.py",
+        "crates/mako-mongodb/tests/server.rs"
+      ],
+      "gaps": [
+        "Authenticated shutdown privileges, replica stepdown and quiescence, signal handling, distributed shutdown and interruption latency during native work."
+      ]
     },
     "split": {
       "status": "pending",

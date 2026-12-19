@@ -49,6 +49,8 @@ struct Phase {
 pub(crate) struct Registry {
     host: String,
     state: Mutex<State>,
+    shutdown: Option<Arc<AtomicBool>>,
+    pub(crate) logs: crate::server_admin::Logs,
 }
 
 fn poisoned() -> Error {
@@ -60,10 +62,51 @@ impl Registry {
         &self.host
     }
     pub fn new(host: String) -> Arc<Self> {
+        Self::configured(host, None)
+    }
+
+    pub fn listening(host: String, shutdown: Arc<AtomicBool>) -> Arc<Self> {
+        let registry = Self::configured(host, Some(shutdown));
+        registry.logs.started();
+        registry
+    }
+
+    fn configured(host: String, shutdown: Option<Arc<AtomicBool>>) -> Arc<Self> {
         Arc::new(Self {
             host,
             state: Mutex::new(State::default()),
+            shutdown,
+            logs: crate::server_admin::Logs::default(),
         })
+    }
+
+    pub fn request_shutdown(&self) -> Result<()> {
+        // The transport, never a client-supplied hostname or request field,
+        // determines whether this unauthenticated peer is local.
+        let local = client_address()
+            .ok()
+            .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
+            .is_some_and(|address| address.ip().to_canonical().is_loopback());
+        let Some(stop) = self.shutdown.as_ref().filter(|_| local) else {
+            return Err(Error::new(
+                13,
+                "Unauthorized",
+                "shutdown must run from localhost when running db without auth",
+            ));
+        };
+        stop.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn interrupt_all(&self) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for operation in state
+            .connections
+            .values()
+            .filter_map(|client| client.operation.as_ref())
+        {
+            crate::session_cache::mark_interrupted(&operation.interrupted, 11600);
+        }
     }
 
     pub fn connect(self: &Arc<Self>, id: i64, address: Option<String>) -> Result<Connection> {
@@ -83,6 +126,10 @@ impl Registry {
                 operation: None,
             },
         );
+        drop(state);
+        if self.shutdown.is_some() {
+            self.logs.connection(id, true);
+        }
         Ok(Connection {
             registry: Arc::clone(self),
             id,
@@ -248,9 +295,23 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
+    pub fn stopping(&self) -> bool {
+        self.registry
+            .shutdown
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+
     pub fn begin(&self, command: &Document) -> Result<Scope> {
         let command = Arc::new(command.clone());
         let mut state = self.registry.state.lock().map_err(|_| poisoned())?;
+        if self.stopping() {
+            return Err(Error::new(
+                11600,
+                "InterruptedAtShutdown",
+                "interrupted at shutdown",
+            ));
+        }
         if state
             .connections
             .get(&self.id)
@@ -313,6 +374,9 @@ impl Drop for Connection {
     fn drop(&mut self) {
         if let Ok(mut state) = self.registry.state.lock() {
             state.connections.remove(&self.id);
+        }
+        if self.registry.shutdown.is_some() {
+            self.registry.logs.connection(self.id, false);
         }
     }
 }
