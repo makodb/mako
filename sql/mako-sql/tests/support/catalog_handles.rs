@@ -229,14 +229,17 @@ fn sql_catalog_handles_journal_dirty_precedence_belongs_to_the_selected_alias() 
     assert_eq!(read(aux.as_ref()), 0);
     write(main.as_ref(), 10);
     let context = || JournalContext {
+        wait_for_readers: false,
         can_change_class: false,
     };
     assert_eq!(
-        aux.journal_mode(Some("memory"), context()).unwrap().mode,
+        aux.journal_mode(Some("memory"), &mut context())
+            .unwrap()
+            .mode,
         "memory"
     );
     assert_eq!(
-        main.journal_mode(Some("off"), context()).unwrap().mode,
+        main.journal_mode(Some("off"), &mut context()).unwrap().mode,
         "wal"
     );
     // Dirty history survives savepoint undo, but only for the written alias.
@@ -245,10 +248,15 @@ fn sql_catalog_handles_journal_dirty_precedence_belongs_to_the_selected_alias() 
     main.rollback_to(mark).unwrap();
     assert_eq!(read(aux.as_ref()), 0);
     assert_eq!(
-        aux.journal_mode(Some("persist"), context()).unwrap().mode,
+        aux.journal_mode(Some("persist"), &mut context())
+            .unwrap()
+            .mode,
         "memory"
     );
     main.rollback(false).unwrap();
-    assert_eq!(aux.journal_mode(None, context()).unwrap().mode, "memory");
+    assert_eq!(
+        aux.journal_mode(None, &mut context()).unwrap().mode,
+        "memory"
+    );
     visible(&database, 0);
 }

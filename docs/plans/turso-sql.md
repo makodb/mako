@@ -498,8 +498,13 @@ now cover twelve journal changes on MemoryBackend and both engines.
 Only the exact bound membership is exempt. The mock passes 20 KV tests,
 160 component tests, nine corpus runner tests and 434 SQL cases.
 
-Next, compare journal transitions through the public C API with pinned
-SQLite, including failure, retry and the lifetime of prepared statements.
+The [journal-mode C tests](../testing/turso-sql/journal-busy.md) now
+match SQLite for 18 cases and 98 observations on the model and both
+engines. Patch 0190 fixes statement state and callback selection after
+refusal. A third reader can still enter during a busy callback.
+
+Next, keep the original writer reservation during the callback and sleep.
+Test interruption, reset, drop, successful retry and lost rollback replies.
 Full SQLite compatibility and recovery qualification remain open.
 
 Compatibility remains partial. Codec-converting destinations still rebuild

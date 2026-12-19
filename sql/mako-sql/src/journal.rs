@@ -83,9 +83,10 @@ impl Session {
     pub(super) fn change_journal(
         &self,
         requested: Option<&str>,
-        context: JournalContext,
+        context: &mut JournalContext,
     ) -> Result<JournalMode> {
         use mako_sql_storage::Error as E;
+        context.wait_for_readers = false;
         let mut state = self.lock_state()?;
         state.healthy()?;
         let current = state.catalog(self.catalog_id).journal_name();
@@ -192,6 +193,9 @@ impl Session {
             let kv = |e| E::Backend(Failure::Kv(e));
             writer.admit_write(WriteMode::Reserved).map_err(kv)?;
             if writer.exclude_readers().map_err(kv)? != ReaderExclusion::Granted {
+                // Only the rollback journal's upgrade from Reserved to
+                // exclusive can wait here. Leaving WAL refuses immediately.
+                context.wait_for_readers = actual == JournalPolicy::Rollback;
                 return Err(kv(Error::new(
                     ErrorKind::TryAgain,
                     "SQL readers still active",

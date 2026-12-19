@@ -45,7 +45,9 @@ def main():
     paths = [Path(__file__), specs_path, wrapper, library, reference,
              ROOT / "dependencies/sqlite-oracle/pin.toml", sqlite / "sqlite3.c",
              sqlite / "sqlite3.h", ROOT / "sql/mako-sql-capi/include/mako_sql.h"]
-    paths += [frontend / "bindings/c/tests" / spec["file"] for spec in specs]
+    roots = {"frontend": frontend / "bindings/c/tests", "adapter": wrapper.parent}
+    sources = [roots[spec.get("source", "frontend")] / spec["file"] for spec in specs]
+    paths += sources
     inputs = {str(path): sha(path) for path in paths}
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -73,9 +75,8 @@ def main():
         return log.read_text()
 
     try:
-        for spec in specs:
+        for spec, source in zip(specs, sources, strict=True):
             name = spec["name"]
-            source = frontend / "bindings/c/tests" / spec["file"]
             defines = ["-D" + spec["guard"]] if spec["guard"] else []
             common = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I" + str(sqlite)]
             ref_binary = output / (name + "-sqlite")

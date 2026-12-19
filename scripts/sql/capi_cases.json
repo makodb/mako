@@ -2710,5 +2710,33 @@
     "guard": null,
     "paths": 1,
     "void": false
+  },
+  {
+    "name": "journal-transitions",
+    "source": "adapter",
+    "file": "c_journal_transitions.c",
+    "modes": {
+      "delete-open": 5,
+      "delete-pragma": 5,
+      "delete-literal": 5,
+      "delete-table": 5,
+      "delete-transaction": 5,
+      "delete-prepare": 7,
+      "delete-cursor": 7,
+      "wal-open": 5,
+      "wal-pragma": 5,
+      "wal-literal": 5,
+      "wal-table": 5,
+      "wal-transaction": 5,
+      "wal-prepare": 7,
+      "wal-cursor": 7,
+      "delete-retry": 5,
+      "delete-writer": 5,
+      "wal-retry": 5,
+      "wal-writer": 5
+    },
+    "guard": null,
+    "paths": 1,
+    "void": false
   }
 ]

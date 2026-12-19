@@ -1087,7 +1087,7 @@ impl logical::Catalog for Session {
     fn journal_mode(
         &self,
         requested: Option<&str>,
-        context: logical::JournalContext,
+        context: &mut logical::JournalContext,
     ) -> Result<logical::JournalMode> {
         self.change_journal(requested, context)
     }
