@@ -499,8 +499,10 @@ not claim full API support.
   To rank results, sort on `{rank: {$meta: "textScore"}, _id: 1}` and include
   `rank: {$meta: "textScore"}` in the projection. Text queries also work with
   count, distinct, and write selectors. MongoDB Stable API v1 strict mode
-  excludes text indexes. Explain output, alternate index plans, metadata
-  propagation and concurrent writes still need coverage.
+  excludes text indexes. Use `explain` with `executionStats` to inspect per-term
+  index reads, text rejections, and the effect of suffix filters. Alternate
+  plans, work counters, metadata propagation and concurrent writes still need
+  coverage.
 - `$near`, `$nearSphere` and the `$geoNear` pipeline source use geographic
   indexes to return documents in closest-first order. Legacy coordinates
   use planar distances or spherical radians. GeoJSON points use meters.

@@ -46,12 +46,70 @@ const TEXT_LANGUAGES: &str = include_str!("../tests/fixtures/text_languages.hex"
 const TEXT_OPTIONS: &str = include_str!("../tests/fixtures/text_options.hex");
 const TEXT_AGGREGATE: &str = include_str!("../tests/fixtures/text_aggregate.hex");
 const TEXT_COMMANDS: &str = include_str!("../tests/fixtures/text_commands.hex");
+const TEXT_EXPLAIN: &str = include_str!("../tests/fixtures/text_explain.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
+
+// Mirror the portable plan fields in text_explain_cases.py. Preserve order,
+// BSON number types, term lists and all key, document and rejection counts.
+fn text_explain_result(reply: &Document) -> Document {
+    fn stage(node: &Document) -> Bson {
+        let mut output = Document::new();
+        for (key, value) in node {
+            let value = match key.as_str() {
+                Some(
+                    "executionTimeMillisEstimate"
+                    | "works"
+                    | "advanced"
+                    | "needTime"
+                    | "needYield"
+                    | "saveState"
+                    | "restoreState"
+                    | "totalDataSizeSorted"
+                    | "spilledDataStorageSize",
+                ) => continue,
+                Some("inputStage") => stage(value.as_document().unwrap()),
+                Some("inputStages") => Bson::Array(
+                    value
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|child| stage(child.as_document().unwrap()))
+                        .collect(),
+                ),
+                _ => value.clone(),
+            };
+            output.insert(key, value);
+        }
+        Bson::Document(output)
+    }
+    let planner = reply.get_document("queryPlanner").unwrap();
+    let mut result = bson::doc! {
+        "parsedQuery": planner.get_document("parsedQuery").unwrap().clone(),
+        "winningPlan": stage(planner.get_document("winningPlan").unwrap()),
+    };
+    if let Ok(execution) = reply.get_document("executionStats") {
+        for field in ["nReturned", "totalKeysExamined", "totalDocsExamined"] {
+            result.insert(field, execution.get(field).unwrap().clone());
+        }
+        result.insert(
+            "executionStages",
+            stage(execution.get_document("executionStages").unwrap()),
+        );
+    }
+    result
+}
 
 fn observe(context: &mut Context, row: &Document) -> Document {
     let command = row.get_document("command").unwrap();
     let mut reply = context.execute(command, 1);
     if row.get_bool("reply") == Ok(true) {
+        if reply.contains_key("queryPlanner")
+            && row
+                .get_document("expected")
+                .is_ok_and(|expected| expected.contains_key("winningPlan"))
+        {
+            return text_explain_result(&reply);
+        }
         if let (Ok(name), Some(uuid)) = (command.get_str("validate"), reply.get("uuid")) {
             let list = context.execute(
                 &bson::doc! {
@@ -363,6 +421,19 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn text_explain_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_EXPLAIN, 1703));
+}
+
+#[test]
+fn text_explain_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_EXPLAIN, 1703);
     });
 }
 

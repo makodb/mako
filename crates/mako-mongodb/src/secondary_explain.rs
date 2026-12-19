@@ -340,9 +340,7 @@ impl Cursor {
     ) -> Result<Document> {
         let started = Instant::now();
         if self.text.is_some() {
-            return Err(Error::unsupported(
-                "explain for text indexes is not implemented",
-            ));
+            return self.explain_text(tx, request, namespace, skip, limit);
         }
         let projection = request
             .command

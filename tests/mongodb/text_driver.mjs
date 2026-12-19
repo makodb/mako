@@ -31,6 +31,13 @@ for (const uri of JSON.parse(process.argv[2])) {
         assert.equal(spec.textIndexVersion, 3);
         assert.deepEqual(spec.weights, {body: 1, title: 2});
         const expected = [{_id: 1, rank: 3}, {_id: 3, rank: 2.95}, {_id: 2, rank: 0.75}];
+        const plan = await books.find(filter, {projection, sort}).explain('executionStats');
+        assert.equal(plan.executionStats.nReturned, 3);
+        assert.equal(plan.executionStats.totalKeysExamined, 3);
+        const text = plan.queryPlanner.winningPlan.inputStage.inputStage;
+        assert.equal(text.stage, 'TEXT_MATCH');
+        assert.deepEqual(text.indexPrefix, {tenant: 3});
+        assert.equal(text.inputStage.stage, 'TEXT_OR');
         assert.deepEqual(await books.find(filter, {projection, sort, batchSize: 1}).toArray(), expected);
         const stages = [{$match: filter}, {$sort: sort}, {$project: projection}];
         assert.deepEqual(await books.aggregate(stages, {batchSize: 1}).toArray(), expected);

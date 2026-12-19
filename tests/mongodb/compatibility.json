@@ -2030,7 +2030,13 @@
         "crates/mako-mongodb/src/explain_work.rs",
         "crates/mako-mongodb/src/merge_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/merge_explain.hex",
-        "tests/mongodb/merge_explain_provenance.json"
+        "tests/mongodb/merge_explain_provenance.json",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/text_explain.hex",
+        "tests/mongodb/text_explain_cases.py",
+        "tests/mongodb/text_driver.mjs"
       ],
       "gaps": [
         "Broader secondary endpoints and predicates, covered plans, broader multikey query and sort shapes, secondary blocking sorts, trial plans and merge shapes beyond the verified hinted point-prefix products",
@@ -2038,7 +2044,8 @@
         "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
         "Full predicate/expression normalization, resource, cancellation and concurrency audit",
         "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar, multikey and hinted merged secondary scans, security and distributed execution",
-        "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics"
+        "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics",
+        "Text plans with alternate OR branches, larger resource and failure cases, precise work counters, and complete plan-cache metadata."
       ]
     },
     "filemd5": {
@@ -4729,11 +4736,14 @@
         "tests/mongodb/text_options_cases.py",
         "tests/mongodb/text_aggregate_cases.py",
         "tests/mongodb/text_commands_cases.py",
-        "tests/mongodb/smoke.py"
+        "tests/mongodb/smoke.py",
+        "crates/mako-mongodb/src/secondary_text_explain.rs",
+        "crates/mako-mongodb/tests/fixtures/text_explain.hex",
+        "tests/mongodb/text_explain_cases.py"
       ],
       "gaps": [
         "Audit legacy text index versions, language dictionaries, malformed input, resource limits, extremely long terms, embedded NULs and nested arrays.",
-        "Audit explain output, multi-plan and indexed OR execution, ordering without an explicit sort, cache filters, score propagation across stages and writes, and concurrent invalidation."
+        "Audit remaining explain plans, multi-plan and indexed OR execution, ordering without an explicit sort, cache filters, score propagation across stages and writes, and concurrent invalidation."
       ]
     },
     "$type": {

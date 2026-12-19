@@ -1328,6 +1328,37 @@ sizes, language edge cases, legacy versions, write conflicts and metadata
 propagation through additional pipeline optimizations. See the
 [operator inventory](../../tests/mongodb/compatibility.json) for open gaps.
 
+## Text query plans and suffix filters
+
+A [find explain](https://www.mongodb.com/docs/v8.0/reference/explain-results/)
+reports the text index, prefix equalities, search terms and original quoted
+phrases. A reverse seek scans each positive term. Without a score request,
+multiple seeks use `OR` to deduplicate record identities. `TEXT_OR` accounts
+for every posting when the plan requires scores. `TEXT_MATCH` records
+rejected documents before the residual filter. When an outer `FETCH`
+examines the same document again, MongoDB counts that examination too.
+
+For a compound text index, an exact comparison on a scalar suffix can
+reject a key before fetching its document. Missing fields use the null key,
+so a null comparison remains a document filter. The tests compare
+execution counts, plan trees, all three verbosity options, `returnKey`,
+early limits, projection and sort placement, and updates to the suffix.
+They omit timing, engine identifiers, plan hashes, scheduler counters and
+allocation sizes from the portable comparison.
+
+The `text_explain` trace has 1,703 cases and SHA-256
+`7ca2c3f39ee06c07514516603be1f74e059262a35e22a6ada3b730ee82428f64`.
+All 48 suites regenerated identically against MongoDB 8.0.38 and replayed
+30,446 cases in memory. The native build passed 580 tests and strict Clippy.
+Executable `498e9f19ef7ff6621a8e4c36e421e7bae8199df978988086df3fc4c570401376`
+passed 46,829 live checks across 33 suites, including PyMongo and Node.js
+text plans, and the separate driver smoke and durable restart checks.
+
+Remaining cases include an indexed disjunction with non-text branches,
+alternate plans, failed execution, server-specific scheduling counters,
+oversized output, and index invalidation under concurrent writes. Other
+commands still need their own explain implementations.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

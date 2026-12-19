@@ -48,6 +48,7 @@ from text_languages_cases import text_languages_cases
 from text_options_cases import text_options_cases
 from text_aggregate_cases import text_aggregate_cases
 from text_commands_cases import text_commands_cases
+from text_explain_cases import text_explain_cases
 from plan_cache_clear_cases import plan_cache_clear_cases, plan_cache_clear_raw_cases
 from plan_cache_clear_lifetime_cases import plan_cache_clear_lifetime_cases
 from plan_cache_namespace_cases import plan_cache_namespace_cases
@@ -126,6 +127,7 @@ SUITES = {suite.__name__: suite for suite in (
     text_options_cases,
     text_aggregate_cases,
     text_commands_cases,
+    text_explain_cases,
     plan_cache_clear_cases, plan_cache_clear_raw_cases, plan_cache_clear_lifetime_cases,
     plan_cache_namespace_cases, plan_cache_deadline_validation, plan_cache_generic_metadata,
     plan_cache_duplicate_fields,

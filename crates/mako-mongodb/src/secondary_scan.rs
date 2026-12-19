@@ -19,6 +19,9 @@ use bson::FieldPath;
 #[path = "secondary_explain.rs"]
 mod explain;
 
+#[path = "secondary_text_explain.rs"]
+mod text_explain;
+
 pub(crate) struct Index {
     pub id: [u8; 12],
     pub spec: Document,

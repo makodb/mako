@@ -316,6 +316,7 @@ from text_languages_cases import text_languages_cases
 from text_options_cases import text_options_cases
 from text_aggregate_cases import text_aggregate_cases
 from text_commands_cases import text_commands_cases
+from text_explain_cases import text_explain_cases
 from startup_options_cases import startup_options
 from parameter_cases import server_parameters
 from kill_all_sessions_cases import kill_all_sessions
@@ -1154,6 +1155,7 @@ def main():
                     text_options_checks = text_options_cases(addresses, client)
                     text_aggregate_checks = text_aggregate_cases(addresses, client)
                     text_commands_checks = text_commands_cases(addresses, client)
+                    text_explain_checks = text_explain_cases(addresses, client)
                     startup_checks = startup_options(addresses, client)
                     parameter_checks = server_parameters(addresses, client)
                     kill_all_checks = kill_all_sessions(addresses, client)
@@ -2160,6 +2162,7 @@ def main():
                               "python_text_options_cases": text_options_checks,
                               "python_text_aggregate_cases": text_aggregate_checks,
                               "python_text_commands_cases": text_commands_checks,
+                              "python_text_explain_cases": text_explain_checks,
                               "node_geo_scenarios": 1,
                               "node_text_scenarios": 1,
                               "python_startup_options": startup_checks,

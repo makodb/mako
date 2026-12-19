@@ -151,6 +151,98 @@ impl Query {
             .collect())
     }
 
+    /// A text index has one scalar suffix per document. Filter those key
+    /// components after deduplication, before reading the document. Missing
+    /// and null share an encoding, so leave null semantics to FETCH.
+    pub(crate) fn text_suffix(
+        &self,
+        index: &crate::secondary_scan::Index,
+    ) -> Result<Option<(crate::secondary_bounds::Plan, Self)>> {
+        use crate::index_bounds::Bounds;
+        fn exact(condition: &Condition) -> bool {
+            match condition {
+                Condition::Compare(_, value) => !matches!(
+                    value,
+                    Bson::Null | Bson::MinKey | Bson::MaxKey | Bson::Array(_) | Bson::Undefined
+                ),
+                Condition::In(list) | Condition::And(list) => list.iter().all(exact),
+                _ => false,
+            }
+        }
+        fn collect(
+            expr: &Expression,
+            names: &[&bson::FieldName],
+            bounds: &mut [Bounds],
+            filters: &mut Vec<Expression>,
+        ) -> Result<()> {
+            match expr {
+                Expression::And(children) => {
+                    for child in children {
+                        collect(child, names, bounds, filters)?;
+                    }
+                }
+                Expression::Field(path, condition) if exact(condition) => {
+                    let name = path.join_names(".");
+                    if let Some(pos) = names.iter().position(|field| **field == name) {
+                        if let Some(range) = super::bounds::secondary_condition(condition, false)? {
+                            bounds[pos] = bounds[pos].intersect(&range);
+                            filters.push(expr.clone());
+                        }
+                    }
+                }
+                _ => (),
+            }
+            Ok(())
+        }
+        let key = index.spec.get_document("key").expect("text index");
+        let start = key.keys().position(|k| k == "_ftsx").expect("text score") + 1;
+        if start == key.len() || self.trivially_false() {
+            return Ok(None);
+        }
+        let names: Vec<_> = key.keys().skip(start).collect();
+        let mut bounds = vec![Bounds::all(); key.len()];
+        let mut filters = Vec::new();
+        collect(&self.root, &names, &mut bounds[start..], &mut filters)?;
+        if filters.is_empty() {
+            return Ok(None);
+        }
+        let mut query = Self {
+            root: Expression::And(filters),
+            literal_id: false,
+            classic_group: false,
+        };
+        query.normalize();
+        query.order_secondary_explain_filter(Some(&names.into_iter().cloned().collect::<Vec<_>>()));
+        Ok(Some((
+            crate::secondary_bounds::Plan::from_logical(index, bounds)?,
+            query,
+        )))
+    }
+
+    /// Residual predicates for a single text branch. Prefix equality has
+    /// already been applied by the term seeks.
+    pub(crate) fn text_residual(&self, prefix: &Document) -> Self {
+        fn keep(expr: &mut Expression, prefix: &mut Document) -> bool {
+            match expr {
+                Expression::Text(_) => false,
+                Expression::And(list) => {
+                    list.retain_mut(|child| keep(child, prefix));
+                    !list.is_empty()
+                }
+                Expression::Field(path, Condition::Compare(super::Comparison::Eq, _)) => {
+                    prefix.remove(path.join_names(".")).is_none()
+                }
+                _ => true,
+            }
+        }
+        let mut result = self.clone();
+        if !keep(&mut result.root, &mut prefix.clone()) {
+            result.root = Expression::And(Vec::new());
+        }
+        result.normalize();
+        result
+    }
+
     /// Every other disjunct at each OR containing $text needs its own
     /// access path. A separate cursor visits these after the term scans.
     pub(crate) fn text_alternatives(&self) -> Vec<Query> {

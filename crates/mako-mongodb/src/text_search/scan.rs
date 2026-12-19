@@ -40,6 +40,16 @@ pub(crate) struct Scan {
     slots: Slots,
     alternatives: VecDeque<Alternative>,
     seen: RecordSet,
+    profile: Option<Vec<TermStats>>,
+    suffix: Option<Box<(Plan, Query)>>,
+    duplicates: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct TermStats {
+    pub work: crate::explain_work::Stats,
+    pub keys: usize,
+    pub seeks: usize,
 }
 
 impl Scan {
@@ -67,13 +77,44 @@ impl Scan {
         bounds.resize_with(index.spec.get_document("key").unwrap().len(), Bounds::all);
         Ok(Self {
             terms,
+            suffix: if alternatives.is_empty() {
+                query.text_suffix(index)?.map(Box::new)
+            } else {
+                None
+            },
+            duplicates: 0,
             bounds,
             term,
             current: None,
             slots: Slots::new(1),
             alternatives,
             seen: RecordSet::new(),
+            profile: None,
         })
+    }
+
+    pub(crate) fn num_terms(&self) -> usize {
+        self.terms.len()
+    }
+
+    pub(crate) fn duplicates(&self) -> usize {
+        self.duplicates
+    }
+
+    pub(crate) fn suffix(&self) -> Option<&(Plan, Query)> {
+        self.suffix.as_deref()
+    }
+
+    pub(crate) fn begin_profile(&mut self) {
+        self.profile = Some(
+            (0..self.num_terms())
+                .map(|_| TermStats::default())
+                .collect(),
+        );
+    }
+
+    pub(crate) fn profile(&self) -> &[TermStats] {
+        self.profile.as_deref().unwrap_or_default()
     }
 
     pub(crate) fn secondary_ids(&self) -> impl Iterator<Item = [u8; 12]> + '_ {
@@ -112,7 +153,16 @@ impl Scan {
                 }
             }
             let (step, source) = if let Some(scan) = &mut self.current {
-                (scan.work(tx, index, &mut self.slots)?, Some(index))
+                let start = self.profile.as_ref().map(|_| std::time::Instant::now());
+                let step = scan.work(tx, index, &mut self.slots);
+                if let (Some(start), Some(profile)) = (start, &mut self.profile) {
+                    let pos = profile.len() - self.terms.len() - 1;
+                    let stats = &mut profile[pos];
+                    stats.work.record(&step, start.elapsed(), scan.exhausted());
+                    stats.keys = scan.stats.keys;
+                    stats.seeks = scan.stats.seeks;
+                }
+                (step?, Some(index))
             } else {
                 match self.alternatives.front_mut() {
                     None => return Ok(None),
@@ -133,7 +183,16 @@ impl Scan {
                 }
                 Step::Advanced((key, record)) => {
                     if !self.seen.insert(record.dedup_key())? {
+                        self.duplicates += 1;
                         continue;
+                    }
+                    if let Some(filter) = &self.suffix {
+                        if !matches!(
+                            filter.0.step_check(&key, false)?,
+                            crate::secondary_bounds::Check::Valid
+                        ) {
+                            continue;
+                        }
                     }
                     let document = match source {
                         Some(index) => tx.fetch_secondary_reference(index, &key, &record)?,

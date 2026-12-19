@@ -23,6 +23,8 @@ struct Terms {
     negative: BTreeSet<String>,
     required: Vec<String>,
     excluded: Vec<String>,
+    // Explain shows the user's phrase spelling before case or accent folding.
+    phrases: Vec<(std::ops::Range<usize>, bool)>,
 }
 
 struct Search {
@@ -136,6 +138,7 @@ impl Request {
             let part = &input[start..offset];
             if quoted {
                 let phrase = lang.phrase(part, version, self.case, self.diacritic);
+                terms.phrases.push((start..offset, negated));
                 if negated {
                     terms.excluded.push(phrase);
                 } else {
@@ -186,6 +189,32 @@ impl Request {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn parsed_terms(&self) -> Result<Document> {
+        let terms = &self
+            .compiled
+            .as_ref()
+            .ok_or_else(|| Error::new(27, "IndexNotFound", "text index required for $text query"))?
+            .terms;
+        let phrases = |negative: bool| -> Vec<_> {
+            terms
+                .phrases
+                .iter()
+                .filter(|(_, negated)| *negated == negative)
+                .map(|(range, _)| Bson::String(self.search[range.clone()].to_owned()))
+                .collect()
+        };
+        let words = if self.case || self.diacritic {
+            &terms.positive
+        } else {
+            &terms.indexed
+        };
+        Ok(bson::doc! {
+            "terms": words.iter().cloned().collect::<Vec<_>>(),
+            "negatedTerms": terms.negative.iter().cloned().collect::<Vec<_>>(),
+            "phrases": phrases(false), "negatedPhrases": phrases(true),
+        })
     }
 
     pub(crate) fn indexed_terms(&self) -> impl Iterator<Item = Bson> + '_ {
