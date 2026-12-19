@@ -317,10 +317,11 @@ default for compatibility with the pinned SQLite build. An existing column
 takes precedence. To catch misspelled identifiers, set both
 `SQLITE_DBCONFIG_DQS_DML` and `SQLITE_DBCONFIG_DQS_DDL` to zero on each
 connection. Use single quotes for string literals.
-[Column renames](../docs/testing/turso-sql/alter-dqs.md) resolve quoted
-names before applying the new name. When DQS_DDL is on, a legacy string
+[Renaming or dropping a column](../docs/testing/turso-sql/alter-dqs.md)
+resolves quoted names against the original table. When DQS_DDL is on, a legacy string
 in a CHECK, generated column or index expression becomes single-quoted.
-When DQS_DDL is off, the same stored expression can block a rename.
+When DQS_DDL is off, the same expression can block either operation.
+Quoted strings in views and triggers still have known differences.
 
 Native `locking_mode` remains unsupported. `PRAGMA wal_autocheckpoint` keeps
 SQLite's connection-wide threshold, initially 1000. Mako produces no SQLite

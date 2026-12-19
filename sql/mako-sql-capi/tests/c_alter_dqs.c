@@ -137,9 +137,57 @@ static void undo(sqlite3 *db) {
     run(db, "INSERT INTO u VALUES('no')");
 }
 
+static void drop_column(sqlite3 *db, const char *mode, const char *path) {
+    if (!strcmp(mode, "drop-first")) {
+        run(db, "CREATE TABLE t(extra, x CHECK(\"x\"<>\"no\"), y AS (x||\"tag\") STORED)");
+    } else if (!strcmp(mode, "drop-last")) {
+        run(db, "CREATE TABLE t(x CHECK(\"x\"<>\"O'Brien\"), y AS (x||\"a\"\"b\") STORED, extra)");
+    } else {
+        run(db, "CREATE TABLE t(x CHECK(x<>\"no\"), extra, y AS (x||\"tag\") STORED)");
+    }
+    run(db, "CREATE INDEX i ON t(x||\"idx\")");
+    run(db, "CREATE INDEX p ON t(x) WHERE x<>\"bad\"");
+    run(db, "CREATE TABLE other(a CHECK(a<>\"untouched\"))");
+    run(db, "CREATE TEMP TABLE u(a CHECK(a<>\"temp\"))");
+    run(db, "INSERT INTO t(x,extra) VALUES('yes','old')");
+    run(db, "INSERT INTO t(x,extra) VALUES('second','discard')");
+    config(db, SQLITE_DBCONFIG_DQS_DML, mode[5]!='0', 1);
+    config(db, SQLITE_DBCONFIG_DQS_DDL, mode[6]!='0', 1);
+    run(db, "SAVEPOINT s");
+    run(db, "ALTER TABLE t DROP COLUMN extra");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "SELECT sql FROM temp.sqlite_schema");
+    run(db, "SELECT y FROM t INDEXED BY i ORDER BY rowid");
+    run(db, "ROLLBACK TO s");
+    run(db, "RELEASE s");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "SELECT sql FROM temp.sqlite_schema");
+    run(db, "SELECT extra FROM t ORDER BY rowid");
+    run(db, "ALTER TABLE t DROP COLUMN extra");
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "SELECT sql FROM temp.sqlite_schema");
+    run(db, "INSERT INTO t VALUES('new')");
+    run(db, "SELECT y FROM t INDEXED BY i ORDER BY rowid");
+    run(db, "PRAGMA integrity_check");
+    assert(sqlite3_close(db) == SQLITE_OK);
+    db = open_db(path);
+    config(db, SQLITE_DBCONFIG_DQS_DML, 0, 1);
+    config(db, SQLITE_DBCONFIG_DQS_DDL, 0, 1);
+    run(db, "SELECT sql FROM sqlite_schema ORDER BY name");
+    run(db, "SELECT y FROM t INDEXED BY p WHERE x<>'bad' ORDER BY rowid");
+    run(db, "INSERT INTO t(x) VALUES('no')");
+    run(db, "INSERT INTO t(x) VALUES('O''Brien')");
+    run(db, "PRAGMA integrity_check");
+    assert(sqlite3_close(db) == SQLITE_OK);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 4);
     sqlite3 *db = open_db(argv[2]);
+    if (!strncmp(argv[1], "drop-", 5)) {
+        drop_column(db, argv[1], argv[2]);
+        return 0;
+    }
     if (!strcmp(argv[1], "capture") || !strcmp(argv[1], "catalogs")) {
         if (!strcmp(argv[1], "capture")) capture(db);
         else catalogs(db, argv[3]);

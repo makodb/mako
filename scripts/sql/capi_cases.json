@@ -2950,7 +2950,13 @@
       "r11": 28,
       "capture": 17,
       "catalogs": 14,
-      "undo": 24
+      "undo": 24,
+      "drop-00": 32,
+      "drop-01": 32,
+      "drop-10": 32,
+      "drop-11": 32,
+      "drop-first": 32,
+      "drop-last": 32
     },
     "guard": null,
     "paths": 2,

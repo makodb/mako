@@ -201,3 +201,4 @@
 0200-configure-trust-for-stored-schema-functions.patch
 0201-resolve-double-quoted-strings-by-sql-context.patch
 0202-preserve-schema-literals-during-alter-table.patch
+0203-fix-schema-literals-before-dropping-columns.patch

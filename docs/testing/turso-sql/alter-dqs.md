@@ -68,5 +68,47 @@ needed its model integrity checker enabled to run ADD COLUMN validation.
 The focused rerun and full logical suite passed with that checker enabled
 for the new case.
 
-A follow-up mock probe found further differences in DROP COLUMN and
-in view and trigger bodies. These are outside the passing matrix above.
+## Dropping columns
+
+Patch 0203 resolves legacy literals in table and index expressions in
+the target catalog and TEMP before removing the column definition.
+The edit computes offsets from the updated text, since escaping quotes
+can change its length. With DQS_DDL disabled, the tested statements fail
+during execution and leave the original definitions and rows intact.
+
+All six new cases differed from SQLite before the fix. They cover first,
+middle and last columns, all four DQS settings, expression and partial
+indexes, generated values, savepoint rollback, retry and reopen with both
+options disabled. Together they add 192 observations.
+
+The new recovery cases drop a column and change rows in both the main and
+attached catalogs. After a crash before prepare, both original column
+values survive. After a durable commit, both owners see the smaller rows,
+updated values and matching expression indexes. The tests resolve the
+original transaction ID and check both owners after restart.
+
+| Check | Result |
+| --- | --- |
+| ALTER TABLE on mock, RocksDB and Masstree | 17 cases and 435 observations matched per backend |
+| Mock with five related suites | 88 cases and 1,473 observations matched |
+| Native with the DQS suite | 24 cases and 620 observations matched per engine |
+| Distributed recovery | Ten passed per engine, including the two new cases |
+| Turso logical storage | 277 passed |
+| Turso core | 1,906 passed, nine ignored |
+
+Use the mock command above. To reproduce the native checks, select each
+engine in turn and run the following commands in the SQL container.
+
+```sh
+SQL_BUILD_DIR=/build bash ci/sql.sh native-c-fixtures --suite dqs --suite alter-dqs
+python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml \
+  --package mako-sql --features test-hooks,masstree-engine --test distributed \
+  --case attached_recovery::sql_attached_drop_column_before_prepare_restores_values_and_indexes \
+  --case attached_recovery::sql_attached_drop_column_after_commit_recovers_smaller_rows_and_indexes
+```
+
+The [DROP COLUMN evidence](drop-dqs-logs.sha256) covers Turso tree
+`1817ccca4c80ed72bad500c597709b4d7a3d7df1`. A separate exploratory
+probe still found eight differences involving view and trigger bodies.
+For example, renaming `x` to `tag` in a view containing `x || "tag"`
+can turn the string into a column reference and change the query result.

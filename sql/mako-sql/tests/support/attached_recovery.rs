@@ -44,12 +44,23 @@ fn sql_attached_quoted_column_loss_after_commit_recovers_rewritten_literals() {
     recover(Outcome::Commit, Change::QuotedColumn);
 }
 
+#[test]
+fn sql_attached_drop_column_before_prepare_restores_values_and_indexes() {
+    recover(Outcome::Abort, Change::DropColumn);
+}
+
+#[test]
+fn sql_attached_drop_column_after_commit_recovers_smaller_rows_and_indexes() {
+    recover(Outcome::Commit, Change::DropColumn);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Change {
     Tables,
     Journal,
     LegacyRename,
     QuotedColumn,
+    DropColumn,
 }
 
 fn recover(expected: Outcome, change: Change) {
@@ -95,6 +106,19 @@ fn recover(expected: Outcome, change: Change) {
                CREATE INDEX aux.by_suffix ON q(x||"suffix");
                INSERT INTO main.q VALUES('old-main');
                INSERT INTO aux.q VALUES('old-aux');
+               COMMIT"#,
+        )
+        .unwrap();
+    }
+    if change == Change::DropColumn {
+        seed.execute(
+            r#"BEGIN;
+               CREATE TABLE main.q(x TEXT CHECK(x<>"bad"),extra,y TEXT AS (x||"suffix") STORED);
+               CREATE INDEX main.by_suffix ON q(x||"suffix");
+               CREATE TABLE aux.q(x TEXT CHECK(x<>"bad"),extra,y TEXT AS (x||"suffix") STORED);
+               CREATE INDEX aux.by_suffix ON q(x||"suffix");
+               INSERT INTO main.q VALUES('old-main',10);
+               INSERT INTO aux.q VALUES('old-aux',20);
                COMMIT"#,
         )
         .unwrap();
@@ -148,6 +172,18 @@ fn recover(expected: Outcome, change: Change) {
                      ALTER TABLE aux.q RENAME COLUMN x TO suffix;
                      UPDATE main.q SET suffix='new-main';
                      UPDATE aux.q SET suffix='new-aux'",
+                )
+                .unwrap();
+            None
+        }
+        Change::DropColumn => {
+            writer
+                .execute(
+                    "BEGIN EXCLUSIVE;
+                     ALTER TABLE main.q DROP COLUMN extra;
+                     ALTER TABLE aux.q DROP COLUMN extra;
+                     UPDATE main.q SET x='new-main';
+                     UPDATE aux.q SET x='new-aux'",
                 )
                 .unwrap();
             None
@@ -280,8 +316,25 @@ fn recover(expected: Outcome, change: Change) {
                 json!([[i32::from(renamed)]]),
             );
         }
-        if change == Change::QuotedColumn {
-            let (column, prefix, index_sql, table_sql) = if expected == Outcome::Commit {
+        if matches!(change, Change::QuotedColumn | Change::DropColumn) {
+            let (column, prefix, index_sql, table_sql) = if change == Change::DropColumn {
+                if expected == Outcome::Commit {
+                    (
+                        "x",
+                        "new",
+                        "CREATE INDEX by_suffix ON q(x||'suffix')",
+                        "CREATE TABLE q(x TEXT CHECK(x<>'bad'),y TEXT AS (x||'suffix') STORED)",
+                    )
+                } else {
+                    verify(&format!("SELECT extra FROM {schema}.q"), json!([[value]]));
+                    (
+                        "x",
+                        "old",
+                        r#"CREATE INDEX by_suffix ON q(x||"suffix")"#,
+                        r#"CREATE TABLE q(x TEXT CHECK(x<>"bad"),extra,y TEXT AS (x||"suffix") STORED)"#,
+                    )
+                }
+            } else if expected == Outcome::Commit {
                 (
                     "suffix",
                     "new",

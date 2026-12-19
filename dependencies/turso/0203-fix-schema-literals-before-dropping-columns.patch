@@ -1,0 +1,233 @@
+From 789be5caafd4a598f76d402e9993c19c24d01c6d Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 12:10:44 +0000
+Subject: [PATCH] sqlite: fix schema literals before dropping columns
+
+Resolve quoted strings in the target catalog and TEMP before computing source ranges for DROP COLUMN.
+---
+ core/function.rs                              |  4 +-
+ .../schema/sqlite_schema_alter_rows.rs        | 80 ++++++++++++-------
+ core/vdbe/execute.rs                          | 12 +--
+ tests/integration/logical_storage.rs          | 35 ++++++++
+ 4 files changed, 93 insertions(+), 38 deletions(-)
+
+diff --git a/core/function.rs b/core/function.rs
+index 7869e0fc5..a30a88c19 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -2058,7 +2058,7 @@ impl Display for MathFunc {
+ #[derive(Debug, Clone)]
+ pub enum AlterTableFunc {
+     FormatColumnSql,
+-    FixTempQuotes,
++    FixSchemaQuotes { database_id: usize },
+     RenameTable { database_id: usize },
+     AlterColumn,
+     RenameColumn { database_id: usize },
+@@ -2067,7 +2067,7 @@ pub enum AlterTableFunc {
+ impl Display for AlterTableFunc {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         match self {
+-            AlterTableFunc::FixTempQuotes => write!(f, "limbo_fix_temp_quotes"),
++            AlterTableFunc::FixSchemaQuotes { .. } => write!(f, "limbo_fix_schema_quotes"),
+             AlterTableFunc::FormatColumnSql => write!(f, "limbo_format_column_sql"),
+             AlterTableFunc::RenameTable { .. } => write!(f, "limbo_rename_table"),
+             AlterTableFunc::RenameColumn { .. } => write!(f, "limbo_rename_column"),
+diff --git a/core/translate/schema/sqlite_schema_alter_rows.rs b/core/translate/schema/sqlite_schema_alter_rows.rs
+index 85e4f0817..a0f82ff5b 100644
+--- a/core/translate/schema/sqlite_schema_alter_rows.rs
++++ b/core/translate/schema/sqlite_schema_alter_rows.rs
+@@ -151,36 +151,7 @@ pub(super) fn emit_rename_column_rows(
+         column.written_table_name,
+     );
+ 
+-    // SQLite also fixes legacy literals in the TEMP catalog, even in a
+-    // table unrelated to the rename. Its schema version stays unchanged.
+-    if ctx.database_id != TEMP_DB_ID && ctx.connection.temp.database.read().is_some() {
+-        let (cookie, needs_fix) = resolver.with_schema(TEMP_DB_ID, |schema| {
+-            let needs_fix = schema
+-                .tables(NamespaceId::ROOT)
+-                .filter_map(|table| table.btree())
+-                .any(|t| {
+-                    !t.check_constraints.is_empty()
+-                        || t.has_generated_columns()
+-                        || schema
+-                            .get_indices(NamespaceId::ROOT, &t.name)
+-                            .next()
+-                            .is_some()
+-                });
+-            (schema.schema_version, needs_fix)
+-        });
+-        if needs_fix {
+-            program.begin_write_on_database(TEMP_DB_ID, cookie)?;
+-            let temp = CmdContext::new(ctx.connection, resolver, TEMP_DB_ID);
+-            emit_rewrite_of_every_row(
+-                program,
+-                &temp,
+-                AlterTableFunc::FixTempQuotes,
+-                &[],
+-                SQLITE_TABLEID,
+-            );
+-            temp.close_sqlite_schema_cursor(program);
+-        }
+-    }
++    emit_temp_quote_fixes(program, ctx)?;
+     for trigger in column.triggers {
+         let stored_name = resolver.mangle_name(trigger.namespace, &trigger.name);
+         emit_update_of_stored_sql(
+@@ -258,12 +229,61 @@ pub(super) fn emit_add_column_rows(
+     Ok(())
+ }
+ 
++fn emit_temp_quote_fixes(program: &mut ProgramBuilder, ctx: &CmdContext<'_>) -> Result<()> {
++    let resolver = ctx.resolver;
++    // SQLite also fixes legacy literals in the TEMP catalog, even in a
++    // table unrelated to the change. Its schema version stays unchanged.
++    if ctx.database_id != TEMP_DB_ID && ctx.connection.temp.database.read().is_some() {
++        let (cookie, needs_fix) = resolver.with_schema(TEMP_DB_ID, |schema| {
++            let needs_fix = schema
++                .tables(NamespaceId::ROOT)
++                .filter_map(|table| table.btree())
++                .any(|t| {
++                    !t.check_constraints.is_empty()
++                        || t.has_generated_columns()
++                        || schema
++                            .get_indices(NamespaceId::ROOT, &t.name)
++                            .next()
++                            .is_some()
++                });
++            (schema.schema_version, needs_fix)
++        });
++        if needs_fix {
++            program.begin_write_on_database(TEMP_DB_ID, cookie)?;
++            let temp = CmdContext::new(ctx.connection, resolver, TEMP_DB_ID);
++            emit_rewrite_of_every_row(
++                program,
++                &temp,
++                AlterTableFunc::FixSchemaQuotes {
++                    database_id: TEMP_DB_ID,
++                },
++                &[],
++                SQLITE_TABLEID,
++            );
++            temp.close_sqlite_schema_cursor(program);
++        }
++    }
++    Ok(())
++}
++
+ /// Stores the `CREATE TABLE` text of a table without its dropped column.
+ pub(super) fn emit_drop_column_rows(
+     program: &mut ProgramBuilder,
+     ctx: &CmdContext<'_>,
+     column: &DropColumn<'_>,
+ ) -> Result<()> {
++    // The splice below reads the stored SQL, including comments and
++    // whitespace. Fix string tokens first so it computes fresh offsets.
++    emit_rewrite_of_every_row(
++        program,
++        ctx,
++        AlterTableFunc::FixSchemaQuotes {
++            database_id: ctx.database_id,
++        },
++        &[],
++        column.name,
++    );
++    emit_temp_quote_fixes(program, ctx)?;
+     emit_update_of_table_sql(
+         program,
+         ctx,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 9f0acf954..89f6e414c 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -11312,9 +11312,9 @@ fn parse_schema_sql_for_alter(
+ }
+ 
+ // Table renames validate the stored expressions under the current DQS
+-// setting. Column renames must also re-quote the legacy literals before
++// setting. Column renames and drops re-quote the legacy literals before
+ // resolving renamed columns. Reparse the edited SQL for fresh token offsets.
+-fn rename_schema_text(
++fn alter_schema_text(
+     connection: &Connection,
+     op: &AlterTableFunc,
+     kind: &str,
+@@ -11323,8 +11323,8 @@ fn rename_schema_text(
+     sql: Value,
+ ) -> Result<Value> {
+     let db = match op {
+-        AlterTableFunc::FixTempQuotes => crate::TEMP_DB_ID,
+-        AlterTableFunc::RenameColumn { database_id } => *database_id,
++        AlterTableFunc::FixSchemaQuotes { database_id }
++        | AlterTableFunc::RenameColumn { database_id } => *database_id,
+         AlterTableFunc::RenameTable { database_id } if !connection.get_dqs_ddl() => *database_id,
+         _ => return Ok(sql),
+     };
+@@ -11947,7 +11947,7 @@ pub fn op_function(
+                 panic!("sqlite_schema.root_page should be INTEGER")
+             };
+ 
+-            let sql = &rename_schema_text(
++            let sql = &alter_schema_text(
+                 connection,
+                 alter_func,
+                 entry_type.as_str()?,
+@@ -11958,7 +11958,7 @@ pub fn op_function(
+ 
+             let (new_name, new_tbl_name, new_sql) = match alter_func {
+                 AlterTableFunc::FormatColumnSql => unreachable!("handled above"),
+-                AlterTableFunc::FixTempQuotes => (name, tbl_name, None),
++                AlterTableFunc::FixSchemaQuotes { .. } => (name, tbl_name, None),
+                 AlterTableFunc::RenameTable { database_id } => {
+                     let temp_schema = *database_id == crate::TEMP_DB_ID;
+                     let legacy = connection.legacy_alter_table();
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 251251dd9..fdf842116 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -83,6 +83,41 @@ fn logical_data_rollback_preserves_initialized_literals() {
+     ));
+ }
+ 
++#[test]
++fn logical_drop_quoted_literals_keeps_indexes_and_original_values() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute(
++        r#"CREATE TABLE t(x, b, y AS (x||"tag") STORED);
++           CREATE INDEX i ON t(x||"idx");
++           CREATE TEMP TABLE u(a CHECK(a<>"temp"));
++           INSERT INTO t VALUES('first',42),('second',43)"#,
++    )
++    .unwrap();
++    let schemas = "SELECT sql FROM main.sqlite_schema UNION ALL SELECT sql FROM temp.sqlite_schema ORDER BY sql";
++    let before = super::common::limbo_exec_rows(&conn, schemas);
++    conn.set_dqs_ddl(false);
++    assert!(conn.execute("ALTER TABLE t DROP COLUMN b").is_err());
++    assert_eq!(super::common::limbo_exec_rows(&conn, schemas), before);
++    conn.set_dqs_ddl(true);
++    conn.execute("SAVEPOINT s; ALTER TABLE t DROP COLUMN b; ROLLBACK TO s; RELEASE s")
++        .unwrap();
++    assert_eq!(super::common::limbo_exec_rows(&conn, schemas), before);
++    conn.execute("ALTER TABLE t DROP COLUMN b").unwrap();
++    drop(conn);
++    let conn = model.open();
++    conn.set_dqs_ddl(false);
++    conn.set_dqs_dml(false);
++    assert!(conn.prepare("SELECT b FROM t").is_err());
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT y FROM t INDEXED BY i WHERE x||'idx'='secondidx'",
++        ),
++        vec![vec![rusqlite::types::Value::Text("secondtag".into())]]
++    );
++}
++
+ #[test]
+ fn logical_alter_quoted_literals_survive_undo_and_reopen() {
+     let model = Model::new();
+-- 
+2.43.0
+
