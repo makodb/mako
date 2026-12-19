@@ -87,6 +87,7 @@ mod session_cache;
 mod session_command;
 pub mod session_options;
 mod sort;
+pub mod startup;
 pub mod storage;
 mod transaction_command;
 mod update;

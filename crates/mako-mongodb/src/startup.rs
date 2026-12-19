@@ -1,0 +1,159 @@
+//! Command-line options accepted by the standalone compatibility server.
+//! Only flags validated here can be reported by getCmdLineOpts.
+use crate::session_options;
+use bson::{doc, Bson, Document};
+use std::num::NonZeroUsize;
+
+pub struct Startup {
+    pub bind: String,
+    pub dbpath: String,
+    pub max_connections: Option<NonZeroUsize>,
+    pub(crate) sessions: session_options::Options,
+    pub(crate) response: Document,
+}
+
+impl Startup {
+    /// Return None when --help was requested. The embedded server never
+    /// reads or exposes its host application's process arguments.
+    pub fn parse(argv: Vec<String>) -> Result<Option<Self>, String> {
+        let mut bind = None;
+        let mut dbpath = None;
+        let mut max_connections = None;
+        let mut sessions = session_options::Options::default();
+        let mut parameters = std::collections::BTreeMap::new();
+        let mut args = argv.iter().skip(1);
+        while let Some(argument) = args.next() {
+            match argument.as_str() {
+                "--bind" => bind = Some(args.next().ok_or("--bind requires an address")?.clone()),
+                "--dbpath" => {
+                    dbpath = Some(args.next().ok_or("--dbpath requires a directory")?.clone())
+                }
+                "--maxConns" => {
+                    max_connections = Some(
+                        args.next()
+                            .ok_or("--maxConns requires a value")?
+                            .parse::<NonZeroUsize>()
+                            .map_err(|_| "--maxConns requires a positive integer")?,
+                    );
+                }
+                "--setParameter" => {
+                    let parameter = args.next().ok_or("--setParameter requires name=value")?;
+                    sessions.set_parameter(parameter)?;
+                    let (name, value) = parameter.split_once('=').expect("validated parameter");
+                    parameters.insert(name, value);
+                }
+                "--help" => return Ok(None),
+                _ => return Err(format!("unknown argument {argument}")),
+            }
+        }
+        let dbpath = dbpath.ok_or("--dbpath is required")?;
+        let mut parsed = Document::new();
+        let mut net = Document::new();
+        let mut port = None;
+        if let Some(address) = &bind {
+            let (host, number) = address
+                .rsplit_once(':')
+                .ok_or("--bind requires host:port")?;
+            net.insert("bindIp", host.trim_start_matches('[').trim_end_matches(']'));
+            port = Some(
+                number
+                    .parse::<u16>()
+                    .map_err(|_| "--bind requires a valid port")?,
+            );
+        }
+        if let Some(limit) = max_connections {
+            let n = limit.get();
+            let value = if let Ok(count) = i32::try_from(n) {
+                Bson::Int32(count)
+            } else if let Ok(count) = i64::try_from(n) {
+                Bson::Int64(count)
+            } else {
+                Bson::String(n.to_string())
+            };
+            net.insert("maxIncomingConnections", value);
+        }
+        if let Some(port) = port {
+            net.insert("port", i32::from(port));
+        }
+        if !net.is_empty() {
+            parsed.insert("net", net);
+        }
+        if !parameters.is_empty() {
+            let mut settings = Document::new();
+            for (key, value) in parameters {
+                settings.insert(key, value);
+            }
+            parsed.insert("setParameter", settings);
+        }
+        parsed.insert("storage", doc! {"dbPath":&dbpath});
+        Ok(Some(Self {
+            bind: bind.unwrap_or_else(|| "127.0.0.1:27017".to_owned()),
+            dbpath,
+            max_connections,
+            sessions,
+            response: doc! {"argv":argv,"parsed":parsed,"ok":1.0},
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_reports_only_explicit_validated_settings() {
+        let command = ["mako-mongodb", "--dbpath", "data"];
+        let defaults = Startup::parse(command.map(str::to_owned).to_vec())
+            .unwrap()
+            .unwrap();
+        assert_eq!(defaults.bind, "127.0.0.1:27017");
+        assert_eq!(
+            defaults.response,
+            doc! {"argv":command.to_vec(),"parsed":{"storage":{"dbPath":"data"}},"ok":1.0}
+        );
+        let args = [
+            "mako-mongodb",
+            "--bind",
+            "[::1]:0",
+            "--dbpath",
+            "data",
+            "--maxConns",
+            "128",
+            "--setParameter",
+            "maxSessions=1024",
+            "--setParameter",
+            "enableTestCommands=true",
+        ];
+        let startup = Startup::parse(args.map(str::to_owned).to_vec())
+            .unwrap()
+            .unwrap();
+        assert!(startup.sessions.enable_test_commands);
+        assert_eq!(startup.sessions.maximum, 1024);
+        assert_eq!(startup.max_connections.unwrap().get(), 128);
+        assert_eq!(
+            startup.response,
+            doc! {"argv":args.to_vec(),"parsed":{
+                "net":{"bindIp":"::1","maxIncomingConnections":128,"port":0},
+                "setParameter":{"enableTestCommands":"true","maxSessions":"1024"},
+                "storage":{"dbPath":"data"}
+            },"ok":1.0}
+        );
+    }
+
+    #[test]
+    fn startup_rejects_invalid_or_unknown_arguments() {
+        for tail in [
+            ["--maxConns", "0"],
+            ["--bind", "x:99999"],
+            ["--setParameter", "privateKey=value"],
+            ["--unknown", "option"],
+        ] {
+            let args = ["mako-mongodb", "--dbpath", "data"]
+                .into_iter()
+                .chain(tail)
+                .map(str::to_owned)
+                .collect();
+            assert!(Startup::parse(args).is_err());
+        }
+    }
+}

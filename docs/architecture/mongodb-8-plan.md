@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, twenty-seven aggregate stages, including `$bucketAuto`, `$merge`, `$out`, `$graphLookup`, `$collStats`, `$sample`, `$redact`, `$unionWith`, and outer and foreign `$documents` sources, 152 expression entries and 22 group accumulators have partial support. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence implemented. Remaining stages and features pending |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy/zlib/Zstandard transport implemented; security, configuration and full protocol/resource audits pending |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, build/connection and live operation diagnostics implemented locally; replication, distributed execution, change streams and remaining operational commands pending |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | Initial command discovery, startup, build, connection and live operation diagnostics implemented locally. Replication, distributed execution, change streams and remaining operational commands pending |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | Pending |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -427,6 +427,34 @@ including all 353 cases, followed by ordinary and strict API tests
 with PyMongo and Node and a durable restart.
 All 476 native tests, formatting, strict Clippy checks and the server
 build passed. The inventory has 27 partial stages and 20 pending.
+
+## Standalone startup diagnostics
+
+`getCmdLineOpts` returns the executable and arguments passed to the
+standalone server and the explicit settings parsed from them. For
+example, the adapter's `--bind 127.0.0.1:0` appears in `argv`, with
+`net.bindIp` and a requested port of zero in `parsed`. The startup
+parser also records the data directory, connection limit and supported
+session settings. Embedded engines return empty arguments and options.
+They never inspect the parent process's arguments.
+
+The command requires the admin database and rejects strict Stable API
+requests. The endpoint still lacks authorization. Every connected client
+can see the startup options. Sensitive flags will require redaction before
+they can be supported. Configuration files, additional server parameters
+and complete validation, wire and resource audits remain open.
+
+Two reference captures produced identical results for 537 request
+envelopes after marking the server-specific success replies. Fixture
+SHA-256 is `d6086f2145851b391444c1cb5e3817e49db82cd8b1ccec33739585032a7828c8`.
+The in-process replay passed. The live tests validate the arguments and
+parsed BSON separately on each server and compare the error replies.
+All 1,326 selected checks passed, including 634 for startup options.
+The two drivers also passed the ordinary and strict smoke checks with a
+durable restart. A separate launch of both servers verified the explicit
+connection limit and two session flags with PyMongo and Node.
+All 479 native tests, formatting, strict Clippy checks and the server
+build passed. There are 42 partial command entries and 118 pending.
 
 ## References
 

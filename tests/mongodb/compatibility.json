@@ -2616,8 +2616,21 @@
       "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getclusterparameter/"
     },
     "getCmdLineOpts": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getcmdlineopts/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/command/getcmdlineopts/",
+      "evidence": [
+        "crates/mako-mongodb/src/startup.rs",
+        "crates/mako-mongodb/src/bin/mako-mongodb.rs",
+        "crates/mako-mongodb/src/connection_diagnostic.rs",
+        "crates/mako-mongodb/tests/fixtures/get_cmd_line_opts.tsv",
+        "tests/mongodb/startup_options_cases.py",
+        "tests/mongodb/connection_diagnostic_driver.mjs"
+      ],
+      "gaps": [
+        "The server reports its actual Mako command line, including --bind, and parsed values for the supported flags. Embedded engines report empty settings.",
+        "Configuration files, additional server switches, authentication and privilege checks remain unsupported. Future sensitive flags require redaction.",
+        "Generic option validation, raw protocol errors, session effects and the full resource audit remain incomplete."
+      ]
     },
     "getDefaultRWConcern": {
       "status": "pending",

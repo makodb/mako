@@ -46,9 +46,24 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             assert.equal(listing.commands.createUser,undefined);
             assert.equal(listing.commands.serverStatus,undefined);
             assert.equal(Object.keys(listing.commands).length,
-                listing.commands.refreshLogicalSessionCacheNow ? 42 : 41);
+                listing.commands.refreshLogicalSessionCacheNow ? 43 : 42);
         }
-        result.push(['find','filemd5','listCommands','getMore','ping'].map(name=>listing.commands[name]));
+        result.push(['find','filemd5','getCmdLineOpts','listCommands','getMore','ping'].map(name=>listing.commands[name]));
+        const startup=await client.db('admin').command({getCmdLineOpts:1},{session});
+        assert.deepEqual(Object.keys(startup),['argv','parsed','ok']);
+        assert.equal(startup.ok,1);
+        assert.equal(startup.parsed.storage.dbPath,startup.argv[startup.argv.indexOf('--dbpath')+1]);
+        assert.equal(startup.parsed.net.bindIp,'127.0.0.1');
+        assert.equal(startup.parsed.net.port,index===0 ? 0 : Number(address.split(':').at(-1)));
+        const settings={};
+        startup.argv.forEach((arg,i)=>{
+            if (arg==='--setParameter') {
+                const [name,value]=startup.argv[i+1].split('=');
+                settings[name]=value;
+            }
+        });
+        assert.deepEqual(startup.parsed.setParameter??{},settings);
+        await assert.rejects(client.db('sample').command({getCmdLineOpts:1},{session}),error=>error.code===13);
         let observedAddress;
         for (const database of ['admin','sample','other']) {
             const reply=await client.db(database).command({whatsmyuri:1},{session});
@@ -73,6 +88,7 @@ for (const [index,address] of JSON.parse(process.argv[2]).entries()) {
             [{buildinfo:1,writeConcern:{w:1}},72],
             [{whatsmyuri:1,apiVersion:'1',apiStrict:true},323],
             [{listCommands:1,apiVersion:'1',apiStrict:true},323],
+            [{getCmdLineOpts:1,apiVersion:'1',apiStrict:true},323],
         ]) {
             await assert.rejects(client.db('admin').command(command,{session}),error=>{
                 assert.equal(error.code,code);

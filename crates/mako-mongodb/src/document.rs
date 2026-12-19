@@ -39,6 +39,7 @@ pub struct Engine {
     cursors: Mutex<Cursors>,
     sessions: Arc<crate::session_cache::Cache>,
     session_options: crate::session_options::Options,
+    startup: Option<Document>,
 }
 
 struct Cursors {
@@ -500,8 +501,21 @@ impl Engine {
         store: Arc<Store>,
         options: crate::session_options::Options,
     ) -> Arc<Self> {
+        Self::configured(store, options, None)
+    }
+
+    pub fn with_startup(store: Arc<Store>, startup: crate::startup::Startup) -> Arc<Self> {
+        Self::configured(store, startup.sessions, Some(startup.response))
+    }
+
+    fn configured(
+        store: Arc<Store>,
+        options: crate::session_options::Options,
+        startup: Option<Document>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
+            startup,
             sessions: crate::session_cache::Cache::new(options.maximum),
             session_options: options,
             cursors: Mutex::new(Cursors {
@@ -672,6 +686,7 @@ impl Context {
                 has_document_sequences,
                 name,
                 self.engine.session_options.enable_test_commands,
+                self.engine.startup.as_ref(),
             )
             .unwrap_or_else(|error| error.response());
         }

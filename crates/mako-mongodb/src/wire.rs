@@ -571,6 +571,7 @@ impl<'a> Input<'a> {
                             | b"buildInfo"
                             | b"buildinfo"
                             | b"connectionStatus"
+                            | b"getCmdLineOpts"
                             | b"whatsmyuri"
                             | b"listCommands"
                             | b"explain"

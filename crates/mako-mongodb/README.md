@@ -254,6 +254,11 @@ not claim full API support.
 - `listCommands` reports the implemented command catalog with reference-compatible
   descriptors and an optional test-command entry. Listed commands still have the
   option and semantic gaps recorded in the compatibility inventory.
+- `getCmdLineOpts` on the `admin` database reports the standalone server's
+  arguments and explicit network, storage and session settings. A requested
+  port of zero stays zero in this reply. Embedded engines report empty
+  settings. Authentication is still unavailable, so any connected client
+  can read these settings, including the data directory.
 - `buildInfo` and its `buildinfo` alias report this adapter's build, compiler,
   architecture and STO/RocksDB engine. `version` is `8.0.0-mako-<adapter version>`;
   `versionArray` denotes the MongoDB compatibility target. The native adapter
