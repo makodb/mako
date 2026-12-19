@@ -124,6 +124,7 @@ impl Expression {
             ),
             Self::Field(path, condition) => condition.cache_shape(path),
             Self::Computed(_) => Shape::leaf(100, &[]),
+            Self::Text(_) => Shape::leaf(105, &[]),
             Self::Schema(schema) => {
                 let mut shape = Shape::leaf(104, &[]);
                 shape.extra = bson::to_vec(schema.source()).expect("validated schema BSON");

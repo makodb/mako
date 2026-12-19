@@ -104,6 +104,7 @@ impl Expression {
             Self::Random => object([("$rand", Value::object(Vec::new()))]),
             Self::RandVal => object([("$meta", string("randVal")?)]),
             Self::GeoDistance => object([("$meta", string("geoNearDistance")?)]),
+            Self::TextScore => object([("$meta", string("textScore")?)]),
             Self::GeoPoint => object([("$meta", string("geoNearPoint")?)]),
             Self::HashedIndex(value) => {
                 object([("$toHashedIndexKey", value.serialize_for_plan()?)])

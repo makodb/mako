@@ -103,6 +103,7 @@ fn expression(value: &Expression) -> Result<Document> {
         )),
         Expression::Field(path, value) => Ok(doc! {path.join_names("."):condition(value)?}),
         Expression::Schema(schema) => Ok(doc! {"$jsonSchema":schema.source()}),
+        Expression::Text(request) => Ok(doc! {"$text":request.serialized()}),
         Expression::Computed(value) => {
             let value = value.serialize_for_plan()?;
             let expression = doc! {"$expr":value.materialize(crate::MAX_BSON_BYTES)?};
@@ -254,6 +255,7 @@ fn order_secondary_explain(root: &mut Expression, indexed: Option<&[bson::FieldN
             Expression::Computed(_) => 23,
             Expression::Always(true) => 25,
             Expression::Schema(_) => 26,
+            Expression::Text(_) => 22,
         }
     }
     fn path(value: &Expression) -> Vec<u8> {

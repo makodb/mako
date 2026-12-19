@@ -50,6 +50,7 @@ impl Fixture {
                     Query::parse(&doc! {"n": {"$gte": 0}, "m": {"$gte": 0}})?,
                     &hint,
                     false,
+                    None,
                 )
             })
             .unwrap()
@@ -91,7 +92,7 @@ fn write_plan_optimization_preserves_query_expression_error_order() {
             let mut cursor = fixture
                 .store
                 .read_transaction(&mut fixture.worker, |tx| {
-                    Cursor::new(tx, "writes", "rows", query.clone(), &hint, false)
+                    Cursor::new(tx, "writes", "rows", query.clone(), &hint, false, None)
                 })
                 .unwrap();
             let error = loop {

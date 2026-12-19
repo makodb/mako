@@ -610,7 +610,8 @@
         "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
         "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
         "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
-        "tests/mongodb/array_access_diagnostic_provenance.json"
+        "tests/mongodb/array_access_diagnostic_provenance.json",
+        "tests/mongodb/text_aggregate_cases.py"
       ]
     },
     "analyzeShardKey": {
@@ -1141,7 +1142,8 @@
         "crates/mako-mongodb/src/group_builtin_tests.rs",
         "crates/mako-mongodb/tests/fixtures/group_builtins.tsv",
         "crates/mako-mongodb/tests/fixtures/group_builtin_order.tsv",
-        "tests/mongodb/group_builtin_provenance.json"
+        "tests/mongodb/group_builtin_provenance.json",
+        "tests/mongodb/text_commands_cases.py"
       ]
     },
     "create": {
@@ -1641,7 +1643,8 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "tests/mongodb/text_commands_cases.py"
       ]
     },
     "distinct": {
@@ -1757,7 +1760,8 @@
         "crates/mako-mongodb/tests/fixtures/index_hashed_keys.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_hashed_ttl.hex",
-        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_hashed_stored_values.tsv",
+        "tests/mongodb/text_commands_cases.py"
       ]
     },
     "drop": {
@@ -2553,7 +2557,8 @@
         "crates/mako-mongodb/src/explain_work.rs",
         "crates/mako-mongodb/src/merge_explain_tests.rs",
         "crates/mako-mongodb/tests/fixtures/merge_explain.hex",
-        "tests/mongodb/merge_explain_provenance.json"
+        "tests/mongodb/merge_explain_provenance.json",
+        "tests/mongodb/text_options_cases.py"
       ]
     },
     "findAndModify": {
@@ -2662,7 +2667,8 @@
         "crates/mako-mongodb/tests/fixtures/index_partial_specs.tsv",
         "crates/mako-mongodb/tests/fixtures/index_partial_edges.tsv",
         "crates/mako-mongodb/tests/fixtures/index_parallel_arrays.tsv",
-        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv"
+        "crates/mako-mongodb/tests/fixtures/index_partial_phases.tsv",
+        "tests/mongodb/text_commands_cases.py"
       ]
     },
     "flushRouterConfig": {
@@ -4071,7 +4077,8 @@
         "crates/mako-mongodb/src/array_access_diagnostic_tests.rs",
         "crates/mako-mongodb/tests/fixtures/array_access_diagnostic.hex",
         "crates/mako-mongodb/tests/fixtures/secondary_explain_error.hex",
-        "tests/mongodb/array_access_diagnostic_provenance.json"
+        "tests/mongodb/array_access_diagnostic_provenance.json",
+        "tests/mongodb/text_commands_cases.py"
       ]
     },
     "updateRole": {
@@ -4705,8 +4712,29 @@
       ]
     },
     "$text": {
-      "status": "pending",
-      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/text/"
+      "status": "partial",
+      "reference": "https://www.mongodb.com/docs/v8.0/reference/operator/query/text/",
+      "evidence": [
+        "crates/mako-mongodb/src/text_search/search.rs",
+        "crates/mako-mongodb/src/text_search/scan.rs",
+        "crates/mako-mongodb/src/query_text.rs",
+        "crates/mako-mongodb/src/storage/index_read.rs",
+        "crates/mako-mongodb/src/write_scan.rs",
+        "crates/mako-mongodb/src/aggregate_search.rs",
+        "crates/mako-mongodb/src/aggregation_replay_tests.rs",
+        "crates/mako-mongodb/tests/fixtures/text_query.hex",
+        "tests/mongodb/text_query_cases.py",
+        "tests/mongodb/text_driver.mjs",
+        "tests/mongodb/text_languages_cases.py",
+        "tests/mongodb/text_options_cases.py",
+        "tests/mongodb/text_aggregate_cases.py",
+        "tests/mongodb/text_commands_cases.py",
+        "tests/mongodb/smoke.py"
+      ],
+      "gaps": [
+        "Audit legacy text index versions, language dictionaries, malformed input, resource limits, extremely long terms, embedded NULs and nested arrays.",
+        "Audit explain output, multi-plan and indexed OR execution, ordering without an explicit sort, cache filters, score propagation across stages and writes, and concurrent invalidation."
+      ]
     },
     "$type": {
       "status": "partial",
@@ -4761,11 +4789,15 @@
         "tests/mongodb/near_find_cases.py",
         "tests/mongodb/near_options_cases.py",
         "crates/mako-mongodb/src/projection_find.rs",
-        "crates/mako-mongodb/tests/fixtures/metadata.hex"
+        "crates/mako-mongodb/tests/fixtures/metadata.hex",
+        "tests/mongodb/text_options_cases.py",
+        "tests/mongodb/text_aggregate_cases.py",
+        "tests/mongodb/text_commands_cases.py"
       ],
       "gaps": [
         "Audit geoNearDistance and geoNearPoint for all plans, projections, and writes.",
-        "Remaining metadata fields, nested projection paths, planner behavior and errors."
+        "Remaining metadata fields, nested projection paths, planner behavior and errors.",
+        "Audit textScore across alternate execution plans, mixed metadata, views, optimizer rewrites and concurrent updates."
       ]
     },
     "$slice": {
@@ -6375,11 +6407,15 @@
         "tests/mongodb/metadata_cases.py",
         "tests/mongodb/near_options_cases.py",
         "tests/mongodb/geo_near_cases.py",
-        "tests/mongodb/smoke.mjs"
+        "tests/mongodb/smoke.mjs",
+        "tests/mongodb/text_options_cases.py",
+        "tests/mongodb/text_aggregate_cases.py",
+        "tests/mongodb/text_commands_cases.py"
       ],
       "gaps": [
-        "Remaining metadata fields including recordId, indexKey, sortKey, text score and search metadata. Audit all paths for geographic metadata.",
-        "Audit Stable API restrictions, parse and execution error ordering, all propagation paths, ranked accumulators, storage plans and distributed operations."
+        "Remaining metadata fields including recordId, indexKey, sortKey and search metadata. Audit all paths for geographic metadata.",
+        "Audit Stable API restrictions, parse and execution error ordering, all propagation paths, ranked accumulators, storage plans and distributed operations.",
+        "Audit textScore across alternate execution plans, mixed metadata, views, optimizer rewrites and concurrent updates."
       ]
     },
     "$millisecond": {

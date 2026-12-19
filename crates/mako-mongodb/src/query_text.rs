@@ -1,0 +1,180 @@
+//! Query-tree rules for the native text predicate.
+use super::{Condition, Expression, Query};
+use crate::{
+    error::{Error, Result},
+    text_search::Request,
+};
+use bson::{Bson, Document, FieldPath};
+use std::sync::Arc;
+
+pub(super) fn validate(root: &Expression) -> Result<()> {
+    fn walk(expr: &Expression, nor: bool, count: &mut u32, forbidden: &mut bool, near: &mut bool) {
+        match expr {
+            Expression::Text(_) => {
+                *count += 1;
+                *forbidden |= nor;
+            }
+            Expression::Field(_, Condition::Near(_)) => *near = true,
+            Expression::And(children) | Expression::Or(children) | Expression::Nor(children) => {
+                for child in children {
+                    walk(
+                        child,
+                        nor || matches!(expr, Expression::Nor(_)),
+                        count,
+                        forbidden,
+                        near,
+                    );
+                }
+            }
+            _ => (),
+        }
+    }
+    let (mut count, mut nor, mut near) = (0, false, false);
+    walk(root, false, &mut count, &mut nor, &mut near);
+    if count > 1 {
+        return Err(Error::bad_value("Too many text expressions"));
+    }
+    if nor {
+        return Err(Error::bad_value("text expression not allowed in nor"));
+    }
+    if count > 0 && near {
+        return Err(Error::bad_value(
+            "text and geoNear not allowed in same query",
+        ));
+    }
+    Ok(())
+}
+
+fn request(expr: &Expression) -> Option<&Request> {
+    match expr {
+        Expression::Text(text) => Some(text),
+        Expression::And(children) | Expression::Or(children) => children.iter().find_map(request),
+        _ => None,
+    }
+}
+
+impl Query {
+    pub(crate) fn text(&self) -> Option<&Request> {
+        request(&self.root)
+    }
+
+    pub(crate) fn bind_text(&mut self, spec: &Document) -> Result<()> {
+        fn bind(expr: &mut Expression, spec: &Document) -> Result<()> {
+            match expr {
+                Expression::Text(request) => Arc::make_mut(request).bind(spec)?,
+                Expression::And(children) | Expression::Or(children) => {
+                    for child in children {
+                        bind(child, spec)?;
+                    }
+                }
+                _ => (),
+            }
+            Ok(())
+        }
+        bind(&mut self.root, spec)
+    }
+
+    pub(crate) fn text_score(&self, doc: &Document) -> Result<Option<f64>> {
+        // An alternate OR branch may have admitted the document without
+        // satisfying the other predicates on the branch containing TEXT.
+        fn score(e: &Expression, doc: &Document, inside_or: bool) -> Result<Option<f64>> {
+            match e {
+                Expression::Text(text) => text.score(doc),
+                Expression::Or(children) | Expression::And(children) => {
+                    let mut branch = None;
+                    let or = matches!(e, Expression::Or(_));
+                    for child in children {
+                        if request(child).is_some() {
+                            branch = Some(child);
+                        } else if !or && inside_or && !child.matches(doc.into())? {
+                            return Ok(None);
+                        }
+                    }
+                    match branch {
+                        Some(child) => score(child, doc, inside_or || or),
+                        None => Ok(None),
+                    }
+                }
+                _ => Ok(None),
+            }
+        }
+        score(&self.root, doc, false)
+    }
+
+    // The prefix must be constrained within the same OR branch as TEXT.
+    // The partial filter may also be implied by the surrounding conjunction.
+    pub(crate) fn text_prefix(&self, spec: &Document) -> Result<Option<Vec<Bson>>> {
+        fn branch(e: &Expression) -> Option<&Expression> {
+            match e {
+                Expression::Or(children) => {
+                    let child = children.iter().find(|e| request(e).is_some())?;
+                    branch(child).or(Some(child))
+                }
+                Expression::And(children) => children.iter().find_map(branch),
+                _ => None,
+            }
+        }
+        fn point(c: &Condition) -> Option<&Bson> {
+            match c {
+                Condition::Compare(super::Comparison::Eq, value) => Some(value),
+                Condition::And(list) => list.iter().find_map(point),
+                Condition::In(list) if list.len() == 1 => point(&list[0]),
+                _ => None,
+            }
+        }
+        fn equality<'a>(e: &'a Expression, name: &bson::FieldName) -> Option<&'a Bson> {
+            match e {
+                Expression::And(children) => children.iter().find_map(|e| equality(e, name)),
+                Expression::Field(path, c) if path.join_names(".") == *name => point(c),
+                _ => None,
+            }
+        }
+        let local = branch(&self.root);
+        if !self.permits_partial_index(spec)? {
+            let Some(child) = local else { return Ok(None) };
+            let restricted = Self {
+                root: child.clone(),
+                literal_id: false,
+                classic_group: false,
+            };
+            if !restricted.permits_partial_index(spec)? {
+                return Ok(None);
+            }
+        }
+        let root = local.unwrap_or(&self.root);
+        Ok(spec
+            .get_document("key")
+            .expect("text index")
+            .keys()
+            .take_while(|k| *k != "_fts")
+            .map(|name| equality(root, name).cloned())
+            .collect())
+    }
+
+    /// Every other disjunct at each OR containing $text needs its own
+    /// access path. A separate cursor visits these after the term scans.
+    pub(crate) fn text_alternatives(&self) -> Vec<Query> {
+        fn walk(expr: &Expression, out: &mut Vec<Query>) {
+            match expr {
+                Expression::Or(children) if request(expr).is_some() => {
+                    for child in children {
+                        if request(child).is_some() {
+                            walk(child, out);
+                        } else {
+                            out.push(Query {
+                                root: child.clone(),
+                                literal_id: false,
+                                classic_group: false,
+                            });
+                        }
+                    }
+                }
+                Expression::And(children) => children.iter().for_each(|e| walk(e, out)),
+                _ => (),
+            }
+        }
+        let mut result = Vec::new();
+        walk(&self.root, &mut result);
+        result
+    }
+}

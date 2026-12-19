@@ -99,7 +99,7 @@ impl Expression {
             }
             Self::Always(_) => (),
             Self::Computed(expression) => expression.dependencies(dependencies),
-            Self::Schema(_) => dependencies.whole = true,
+            Self::Schema(_) | Self::Text(_) => dependencies.whole = true,
             Self::Field(path, _) => dependencies.insert(&path[..numeric_parent(path)]),
         }
     }
@@ -154,7 +154,7 @@ impl Expression {
                 .iter_mut()
                 .all(|child| child.rewrite_paths(translate, apply)),
             Self::Always(value) => *value,
-            Self::Schema(_) => false,
+            Self::Schema(_) | Self::Text(_) => false,
             Self::Computed(expression) => {
                 // Random predicates retain their execution point, including
                 // when a lookup cache contains the stages before this filter.

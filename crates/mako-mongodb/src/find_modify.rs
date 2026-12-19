@@ -51,6 +51,7 @@ pub(crate) struct Prepared<'a> {
     context: crate::expression::Context,
     sort: Option<Sort>,
     selection_indexes: Vec<[u8; 12]>,
+    selected_text_score: Option<f64>,
 }
 
 pub(crate) struct Applied {
@@ -451,6 +452,7 @@ impl<'a> Request<'a> {
             let sort = self.sort.map(Sort::parse_find).transpose()?.flatten();
             if let Some(sort) = &sort {
                 sort.validate_distance(query.near().is_some())?;
+                sort.validate_text_score(query.text().is_some())?;
             }
             sort
         };
@@ -463,6 +465,7 @@ impl<'a> Request<'a> {
             context,
             sort,
             selection_indexes: Vec::new(),
+            selected_text_score: None,
         })
     }
 }
@@ -475,6 +478,7 @@ impl Prepared<'_> {
             &self
                 .context
                 .for_query()
+                .with_text_score(self.query.text().is_some())
                 .with_proximity(self.query.near().is_some()),
         )?;
         if self.request.new && projection.needs_position() {
@@ -537,7 +541,7 @@ impl Prepared<'_> {
                 self.projection
                     .as_ref()
                     .expect("selected collection has a projection")
-                    .apply(image, &self.query)
+                    .apply_with_score(image, &self.query, self.selected_text_score)
             })
             .transpose()
             .map_err(|error| {

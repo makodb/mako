@@ -321,7 +321,7 @@ impl Secondary {
 
 impl Pipeline {
     pub(crate) fn index_for_stats(&self, generation: [u8; 12]) -> Option<[u8; 12]> {
-        if let Some(source) = &self.geo {
+        if let Some(source) = &self.search {
             return source.index_id();
         }
         if let Some(prefix) = &self.source_prefix {
@@ -348,7 +348,7 @@ impl Pipeline {
         hint: &Hint,
         exists: bool,
     ) -> Result<()> {
-        if let Some(source) = &mut self.geo {
+        if let Some(source) = &mut self.search {
             return source.resolve(tx, database, collection, hint, self.api_strict);
         }
         if let Some(prefix) = &mut self.source_prefix {

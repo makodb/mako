@@ -83,6 +83,45 @@ impl Language {
         })
     }
 
+    /// V1 passes names directly to the stemmer. Short and ISO-639-2
+    /// aliases can stem words but do not select a stop-word dictionary.
+    /// Unknown and mixed-case names have no language processing.
+    pub(super) fn for_version(name: &str, version: i32) -> Option<Self> {
+        if version != 1 {
+            return Self::parse(name);
+        }
+        if name.bytes().any(|c| c.is_ascii_uppercase()) || name == "nb" {
+            return Some(Self::NONE);
+        }
+        let alias = match name {
+            "dan" => "da",
+            "dut" | "nld" => "nl",
+            "eng" => "en",
+            "fin" => "fi",
+            "fre" | "fra" => "fr",
+            "deu" | "ger" => "de",
+            "hun" => "hu",
+            "ita" => "it",
+            "no" | "nor" => "nb",
+            "por" => "pt",
+            "ron" | "rum" => "ro",
+            "rus" => "ru",
+            "spa" => "es",
+            "swe" => "sv",
+            "tur" => "tr",
+            _ => name,
+        };
+        let mut language = Self::parse(alias).unwrap_or(Self::NONE);
+        if language.name != name {
+            language.name = "none";
+        }
+        Some(language)
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        self.name
+    }
+
     fn fold(self, c: char, version: i32) -> char {
         if version >= 3 && self.algorithm == Some(Algorithm::Turkish) {
             match c {
@@ -99,13 +138,29 @@ impl Language {
     }
 
     fn delimiter(self, c: char, version: i32) -> bool {
-        if c == '\'' && self.algorithm == Some(Algorithm::English) {
+        if c == '\'' && self.name == "english" {
             return false;
         }
         if c.is_ascii() {
             return c.is_ascii_whitespace() || c.is_ascii_punctuation() && c != '_';
         }
         version >= 3 && lookup(c, DELIMITERS).is_some()
+    }
+
+    pub(super) fn phrase(self, text: &str, version: i32, case: bool, diacritic: bool) -> String {
+        text.split('\0')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter_map(|c| {
+                let c = if case { c } else { self.fold(c, version) };
+                if version < 3 || diacritic {
+                    Some(c)
+                } else {
+                    strip(c)
+                }
+            })
+            .collect()
     }
 
     pub(super) fn tokens<'a>(

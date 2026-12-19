@@ -34,6 +34,7 @@ enum Plan {
     Identifier(crate::index_scan::Scan),
     Branches(Box<crate::index_branches::Cursor>),
     Secondary(Box<Secondary>),
+    Text(Box<(Index, crate::text_search::Scan)>),
     Proximity {
         id: [u8; 12],
         references: Box<crate::sort::Sorted>,
@@ -65,8 +66,13 @@ impl Cursor {
         mut query: Query,
         hint: &Hint,
         strict: bool,
+        collation: Option<&Document>,
     ) -> Result<Self> {
         let generation = tx.collection_generation(database, collection)?;
+        if generation.is_none() && query.text().is_some() {
+            tx.text_entry(database, collection)
+                .map_err(Error::before_execution)?;
+        }
         let mut plan = Plan::Empty;
         if let Some(id) = generation {
             query.optimize().map_err(Error::before_execution)?;
@@ -76,6 +82,34 @@ impl Cursor {
             let policy = tx.index_filter(database, collection, &query, None, Vec::new, hint)?;
             let hint = policy.hint(hint);
             let natural = hint.natural_direction()?;
+            if query.text().is_some() {
+                let options = crate::text_search::Options {
+                    strict,
+                    hinted: hint.explicit(),
+                    ..Default::default()
+                };
+                let cursor = tx
+                    .text_index(database, collection, &mut query, &policy, options)
+                    .map_err(|error| {
+                        error
+                            .with_plan_context(|| {
+                                crate::query::PlanContext {
+                                    collation: collation.filter(|spec| !spec.is_empty()),
+                                    ..crate::query::PlanContext::new(database, collection, &query)
+                                }
+                                .format()
+                            })
+                            .before_execution()
+                    })?;
+                query.prepare_expression_constants(true);
+                tx.index_access(database, cursor.0.id);
+                return Ok(Self {
+                    generation,
+                    query,
+                    plan: Plan::Text(Box::new(cursor)),
+                    updated: RecordSet::new(),
+                });
+            }
             if query.near().is_some() {
                 let index = tx
                     .proximity_index(database, collection, &query, hint, strict, &policy)?
@@ -200,6 +234,10 @@ impl Cursor {
         self.generation
     }
 
+    pub(crate) fn text_query(&self) -> Option<&Query> {
+        matches!(self.plan, Plan::Text(_)).then_some(&self.query)
+    }
+
     pub fn validate(
         &self,
         tx: &mut DocumentTransaction<'_>,
@@ -218,6 +256,10 @@ impl Cursor {
                 tx.validate_secondary_cursor(database, collection, &plan.index.id)?
             }
             Plan::Proximity { id, .. } => tx.validate_secondary_cursor(database, collection, id)?,
+            Plan::Text(cursor) => {
+                tx.validate_secondary_cursor(database, collection, &cursor.0.id)?;
+                cursor.1.validate(tx, database, collection)?;
+            }
             _ => (),
         }
         Ok(())
@@ -251,6 +293,13 @@ impl Cursor {
     ) -> Result<Step<(RecordRef, Document)>> {
         let candidate = match &mut self.plan {
             Plan::Empty => return Ok(Step::Eof),
+            Plan::Text(cursor) => {
+                let (index, scan) = cursor.as_mut();
+                let Some(row) = scan.next(tx, database, collection, index)? else {
+                    return Ok(Step::Eof);
+                };
+                row
+            }
             Plan::Proximity {
                 references,
                 residual,

@@ -28,6 +28,12 @@ impl Prepared<'_> {
             self.check_deadline()?;
             let (selected, guard, change) = store.read_transaction(worker, |tx| {
                 let selected = self.select(tx)?;
+                // A post-image projection still refers to the original match.
+                // An upsert has no text metadata, even if it inserts matching terms.
+                self.selected_text_score = match &selected {
+                    Some(row) if self.query.text().is_some() => self.query.text_score(row)?,
+                    _ => None,
+                };
                 let guard = tx.write_guard(
                     self.request.database,
                     self.request.collection,
@@ -103,19 +109,26 @@ impl Prepared<'_> {
     }
 
     pub fn write_cursor(
-        &self,
+        &mut self,
         tx: &mut DocumentTransaction<'_>,
     ) -> Result<crate::write_scan::Cursor> {
         self.check_deadline()?;
-        crate::write_scan::Cursor::new(
+        let cursor = crate::write_scan::Cursor::new(
             tx,
             self.request.database,
             self.request.collection,
             self.query.clone(),
             &self.request.hint,
             self.request.strict,
+            self.request.collation,
         )
-        .map_err(|error| self.plan_error(error))
+        .map_err(|error| self.plan_error(error))?;
+        if let Some(bound) = cursor.text_query() {
+            // Rechecks after a concurrent change and positional updates need
+            // the language, fields and weights of the selected text index.
+            self.query = bound.clone();
+        }
+        Ok(cursor)
     }
 
     pub fn update_multi(
@@ -252,6 +265,10 @@ impl Prepared<'_> {
         let database = self.request.database;
         let collection = self.request.collection;
         let Some(generation) = tx.collection_generation(database, collection)? else {
+            if self.query.text().is_some() {
+                tx.text_entry(database, collection)
+                    .map_err(Error::before_execution)?;
+            }
             return Ok(None);
         };
         self.prepare_projection().map_err(Error::before_execution)?;
@@ -287,6 +304,39 @@ impl Prepared<'_> {
         )?;
         let hint = policy.hint(&self.request.hint);
         let natural = natural_sort.or(hint.natural_direction()?);
+        if self.query.text().is_some() {
+            let options = crate::text_search::Options {
+                strict: self.request.strict,
+                natural_sort: natural_sort.is_some(),
+                hinted: hint.explicit(),
+                ..Default::default()
+            };
+            let (index, mut scan) = tx
+                .text_index(database, collection, &mut self.query, &policy, options)
+                .map_err(|error| self.plan_error(error).before_execution())?;
+            self.selection_indexes.push(index.id);
+            self.selection_indexes.extend(scan.secondary_ids());
+            self.query.prepare_expression_constants(true);
+            tx.index_access(database, index.id);
+            let mut sorter = self
+                .sort
+                .as_ref()
+                .map(|sort| crate::sort::Sorter::new(sort.clone(), false, Some(1)));
+            while let Some((_, document)) = scan.next(tx, database, collection, &index)? {
+                if !self.query.matches(&document)? {
+                    continue;
+                }
+                let Some(sorter) = &mut sorter else {
+                    return Ok(Some(document));
+                };
+                let score = self.query.text_score(&document)?;
+                sorter.push_text(document, score)?;
+            }
+            return match sorter {
+                Some(sorter) => sorter.finish()?.next(),
+                None => Ok(None),
+            };
+        }
         if self.query.near().is_some() {
             if natural_sort.is_some() {
                 return Err(Error::bad_value(

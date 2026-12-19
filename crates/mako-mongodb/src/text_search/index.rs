@@ -44,7 +44,7 @@ pub(crate) struct Pattern {
     wildcard: bool,
     language: Language,
     language_field: FieldName,
-    version: i32,
+    pub(super) version: i32,
     pub(crate) term: usize,
 }
 
@@ -64,13 +64,16 @@ impl Pattern {
             }
             node.weight = Some(weight.as_i32().ok_or_else(invalid)?);
         }
-        let language = Language::parse(spec.get_str("default_language").map_err(|_| invalid())?)
-            .unwrap_or(Language::NONE);
+        let version = spec.get_i32("textIndexVersion").map_err(|_| invalid())?;
+        let language = Language::for_version(
+            spec.get_str("default_language").map_err(|_| invalid())?,
+            version,
+        )
+        .ok_or_else(invalid)?;
         let language_field = spec
             .get_str("language_override")
             .map_err(|_| invalid())?
             .into();
-        let version = spec.get_i32("textIndexVersion").map_err(|_| invalid())?;
         let term = spec
             .get_document("key")
             .unwrap()
@@ -98,10 +101,7 @@ impl Pattern {
                 "found language override field in document with non-string type",
             ));
         };
-        if self.version == 1 {
-            return Ok(Language::parse(name).unwrap_or(Language::NONE));
-        }
-        Language::parse(name).ok_or_else(|| {
+        Language::for_version(name, self.version).ok_or_else(|| {
             Error::new(
                 17262,
                 "Location17262",
@@ -161,36 +161,40 @@ impl Pattern {
         Ok(())
     }
 
-    fn scores(&self, doc: &Document) -> Result<BTreeMap<String, f64>> {
+    pub(super) fn strings<'a>(
+        &self,
+        doc: &'a Document,
+        emit: &mut impl FnMut(&'a str, Language, i32) -> Result<()>,
+    ) -> Result<()> {
+        self.visit_object(doc, Some(&self.fields), self.language, emit)
+    }
+
+    pub(super) fn scores(&self, doc: &Document) -> Result<BTreeMap<String, f64>> {
         let mut output = BTreeMap::new();
-        self.visit_object(
-            doc,
-            Some(&self.fields),
-            self.language,
-            &mut |text, lang, weight| {
-                let mut counts = BTreeMap::<String, u32>::new();
-                let mut total = 0u32;
-                for word in lang.tokens(text, self.version, false, false) {
-                    crate::session_cache::check_interrupt()?;
-                    *counts.entry(word).or_default() += 1;
-                    total += 1;
-                }
-                for (word, count) in counts {
-                    // Each repetition contributes half the previous amount.
-                    // The density component is per string, including in arrays.
-                    let frequency = 2. - 2.0f64.powi(1 - count as i32);
-                    let density = 0.5 * (1. + f64::from(count) / f64::from(total));
-                    let exact = if word.eq_ignore_ascii_case(text) {
-                        1.1
-                    } else {
-                        1.
-                    };
-                    let score = f64::from(weight) * frequency * density * exact;
-                    *output.entry(word).or_insert(0.) += score;
-                }
-                Ok(())
-            },
-        )?;
+        self.strings(doc, &mut |text, lang, weight| {
+            let text = text.split('\0').next().unwrap_or_default();
+            let mut counts = BTreeMap::<String, u32>::new();
+            let mut total = 0u32;
+            for word in lang.tokens(text, self.version, false, false) {
+                crate::session_cache::check_interrupt()?;
+                *counts.entry(word).or_default() += 1;
+                total += 1;
+            }
+            for (word, count) in counts {
+                // Each repetition contributes half the previous amount.
+                // The density component is per string, including in arrays.
+                let frequency = 2. - 2.0f64.powi(1 - count as i32);
+                let density = 0.5 * (1. + f64::from(count) / f64::from(total));
+                let exact = if word.eq_ignore_ascii_case(text) {
+                    1.1
+                } else {
+                    1.
+                };
+                let score = f64::from(weight) * frequency * density * exact;
+                *output.entry(word).or_insert(0.) += score;
+            }
+            Ok(())
+        })?;
         Ok(output)
     }
 

@@ -216,6 +216,7 @@ impl Expression {
             | Self::EmptyGroupRoot
             | Self::RandVal
             | Self::GeoDistance
+            | Self::TextScore
             | Self::GeoPoint
             | Self::Random => (),
             Self::Array { values, .. } | Self::Slice(values) => {

@@ -45,6 +45,8 @@ mod secondary_trials;
 #[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;
+#[path = "query_text.rs"]
+mod text;
 
 #[derive(Clone)]
 pub(crate) struct Query {
@@ -232,6 +234,7 @@ enum Expression {
     Nor(Vec<Expression>),
     Field(Arc<[bson::FieldName]>, Condition),
     Computed(Computation),
+    Text(Arc<crate::text_search::Request>),
     Schema(Arc<crate::collection_validator::schema::Schema>),
     Always(bool),
 }
@@ -317,6 +320,7 @@ impl Query {
 
     fn from_root(document: &Document, root: Expression) -> Result<Self> {
         near::validate(&root)?;
+        text::validate(&root)?;
         let literal_id = document.len() == 1 && document.get("_id").is_some_and(|value| {
             !matches!(value, Bson::Document(fields) if fields.keys().any(|key| key.starts_with('$')))
         });
@@ -556,6 +560,9 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     });
                 }
                 Some("$comment") => (),
+                Some("$not") => {
+                    return Err(Error::bad_value("unknown top level operator: $not. If you are trying to negate an entire expression, use $nor."));
+                }
                 Some("$alwaysFalse") | Some("$alwaysTrue") => {
                     expressions.push(constant_predicate(name, value)?);
                 }
@@ -596,7 +603,13 @@ fn parse_expression(document: &Document, depth: usize, mode: ParseMode) -> Resul
                     }
                     expressions.push(Expression::Schema(Arc::new(crate::collection_validator::schema::Schema::parse(value, depth+1)?)));
                 }
-                Some("$where") | Some("$text") => {
+                Some("$text") if matches!(mode, ParseMode::Nested) => {
+                    return Err(Error::bad_value("$text can only be applied to the top-level document"));
+                }
+                Some("$text") => {
+                    expressions.push(Expression::Text(Arc::new(crate::text_search::Request::parse(value)?)));
+                }
+                Some("$where") => {
                     return Err(Error::unsupported(format!(
                         "query operator {name} is not implemented"
                     )))
@@ -791,7 +804,11 @@ fn parse_operators(
                     && !expression.keys().next().is_some_and(|name| {
                         matches!(
                             name.as_str(),
-                            Some("$and") | Some("$or") | Some("$nor") | Some("$jsonSchema")
+                            Some("$and")
+                                | Some("$or")
+                                | Some("$nor")
+                                | Some("$jsonSchema")
+                                | Some("$text")
                         )
                     })
                 {
@@ -934,7 +951,7 @@ impl Expression {
                 }
                 *name = Some(&path[0]);
             }
-            Self::Computed(_) | Self::Schema(_) | Self::Always(_) => (),
+            Self::Computed(_) | Self::Schema(_) | Self::Text(_) | Self::Always(_) => (),
         }
         Ok(())
     }
@@ -962,7 +979,7 @@ impl Expression {
                 condition.matches_relative(ValueView::Bson(value), &path[1..])
             }
             Self::Always(value) => Ok(*value),
-            Self::Computed(_) => unreachable!("array filters reject expressions"),
+            Self::Computed(_) | Self::Text(_) => unreachable!("array filters reject expressions"),
             Self::Schema(schema) => Ok(schema.failures(value)?.is_empty()),
         }
     }
@@ -1094,6 +1111,16 @@ impl Expression {
         crate::session_cache::check_interrupt()?;
         match self {
             Self::Always(value) => Ok(*value),
+            Self::Text(request) => match document {
+                DocumentView::Bson(doc) => Ok(request.score(doc)?.is_some()),
+                _ => {
+                    let raw = document.to_value()?.materialize(crate::MAX_BSON_BYTES)?;
+                    match raw.as_document() {
+                        Some(doc) => Ok(request.score(doc)?.is_some()),
+                        None => Ok(false),
+                    }
+                }
+            },
             Self::Schema(schema) => {
                 let document = document.to_value()?.materialize(crate::MAX_BSON_BYTES)?;
                 Ok(schema.failures(&document)?.is_empty())

@@ -47,7 +47,7 @@ or advertised wire version does not establish complete compatibility.
 | 0 | Worktree, design, executable test entry point, initial compatibility inventory | Clean isolation and reproducible toolchain | Complete; detailed inventory audit remains in stage 9 |
 | 1 | Bounded BSON wire codec, handshake, ping, driver connection, error replies | Malformed-frame tests and real PyMongo/Node connections | Initial driver path passes; protocol audit pending |
 | 2 | Persistent collections, inserts, point reads, deletes, cursors | BSON round trips, duplicate keys, restart tests, differential CRUD | Basic CRUD, count/estimated counts, initial distinct reads, collection lifecycle and database drops pass; options and namespace audits remain |
-| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic containment, intersection and distance ordering have differential coverage. Text search, server-side JavaScript, remaining options and mutation audits are pending. |
+| 3 | Query predicates, projection, sorting, updates, bulk writes | Operator and option cases, mixed types, arrays, null/missing, write errors | Initial predicates, projections, sorting, pagination and updates pass. Geographic searches and native $text queries have differential coverage. Server-side JavaScript, remaining options, plans and mutation audits are pending. |
 | 4 | Index catalog, unique/compound/multikey/partial/sparse/TTL/text/geo/hashed/wildcard indexes | Concurrent enforcement, query correctness, rebuild/restart, explain | Ordered, hashed, text, 2d and 2dsphere keys share durable builds, transactional maintenance and unique enforcement. Tests cover partial and sparse membership, TTL and uniqueness changes, explicit hints, compound ranges, multikey history and selected automatic plans. Ordinary wildcard indexes, nonbinary collation, remaining options, planner behavior, recovery and diagnostic audits are open. |
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | Local session lifecycle, cursor ownership, interruption by session ID, user or pattern and concern parsing implemented; standalone transaction command validation implemented; retryable writes, replicated transactions and replicated concerns pending |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 152 expression entries and 22 group accumulators have partial coverage, including proximity and standalone deployment errors. Aggregation command variables, ordinary query validators and JSON Schema keyword execution with parser precedence are implemented. See the inventory for remaining options and execution gaps. |
@@ -1288,6 +1288,45 @@ databases after collecting their replies. Cross-collection ordering,
 legacy language processing, unusual encodings, large keys, build failures,
 recovery under concurrent writes, remaining command options and detailed
 query plans require more coverage.
+
+## Native text queries and scores
+
+The query planner binds [`$text`](https://www.mongodb.com/docs/v8.0/reference/operator/query/text/)
+to the collection's text index. It applies the index language and version,
+checks compound prefix equalities, and seeks each positive term by score.
+The cursor keeps a set of record identities across terms and indexed
+`$or` branches. Phrase tests, exclusions and sensitivity checks run against
+the original indexed fields. The [text score](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/)
+travels separately from user fields, including across aggregation sort
+spills. A projected `findAndModify` post-image retains the original match
+score. An upsert has no original score.
+
+The command tests cover missing collections, views, hidden and partial
+indexes, update and deletion scans, changes to the indexed text or scalar
+prefix, and Stable API errors. Pipeline tests include views, paginated reads,
+`$lookup`, `$unionWith`, metadata expressions and stage placement. The
+driver smoke test reopens a compound text index after updates, verifies
+the replacement keys and checks the scores and prefix isolation.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| `text_query` | 760 | `8c9feb32145f9f5c810f50fc7e62a4b677335d08bf432d5f7828b2e4f6e74516` |
+| `text_languages` | 1,989 | `90d85c3548a1b1d74b7325256818ad9137a4342bba4c99238c8718c8df7b100b` |
+| `text_options` | 1,003 | `6f75ef8f19dc4d03fe9396bda156e8be252e77787c3467874a1a49b52d8b4726` |
+| `text_aggregate` | 876 | `41c73a8a045918e408da2cab137ab8199981ca6601a8e552e4dd7d6e1c2ee3f6` |
+| `text_commands` | 1,416 | `e37a462bff09018430ac0a728c823e5149528a54e1711e6178faf17fc8669b2d` |
+
+The 47 captured suites regenerated byte-for-byte and replayed 28,743
+cases in memory. The native build passed 578 tests and strict Clippy.
+Executable `21e0dabb18b14e49b5c796e146a2f065cd0f4219aab8d67835081d649c67576b`
+passed 45,121 live checks in 32 suites. The smoke test passed in ordinary
+and strict API modes with PyMongo and Node.js, including a durable reopen.
+
+The next audits include text explain plans, ordering and score availability
+across competing or disjunctive plans, deep paths, extreme query and key
+sizes, language edge cases, legacy versions, write conflicts and metadata
+propagation through additional pipeline optimizations. See the
+[operator inventory](../../tests/mongodb/compatibility.json) for open gaps.
 
 ## References
 

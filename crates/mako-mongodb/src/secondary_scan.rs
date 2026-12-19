@@ -38,6 +38,8 @@ pub(crate) struct Cursor {
     reverse: bool,
     dedup: bool,
     scan: Option<Scan>,
+    text: Option<Box<crate::text_search::Scan>>,
+    return_key: bool,
     positions: Slots,
     bounds: crate::secondary_bounds::Plan,
     pending: Option<Document>,
@@ -77,6 +79,8 @@ impl Cursor {
             reverse: false,
             dedup: false,
             scan: None,
+            text: None,
+            return_key: false,
             positions: Slots::new(1),
             bounds: crate::secondary_bounds::Plan::empty(),
             pending: None,
@@ -154,6 +158,24 @@ impl Cursor {
         if let Some(trial) = &mut self.trial {
             trial.set_cache(key);
         }
+        Ok(())
+    }
+
+    pub fn resolve_text(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        database: &str,
+        collection: &str,
+        policy: &crate::plan_cache::filters::Policy,
+        options: crate::text_search::Options,
+        return_key: bool,
+    ) -> Result<()> {
+        let (index, scan) =
+            tx.text_index(database, collection, &mut self.query, policy, options)?;
+        self.query.prepare_expression_constants(true);
+        self.index = Some(index);
+        self.text = Some(Box::new(scan));
+        self.return_key = return_key;
         Ok(())
     }
 
@@ -323,7 +345,18 @@ impl Cursor {
             }
             return Ok((batch, !exhausted && *remaining != Some(0)));
         }
-        let scan = self.scan.as_mut().expect("resolved secondary scan");
+        if let Some(scan) = &self.text {
+            scan.validate(tx, database, collection)?;
+        }
+        let mut next = |tx: &mut DocumentTransaction<'_>| -> Result<Option<Document>> {
+            if let Some(scan) = &mut self.text {
+                return Ok(scan
+                    .next(tx, database, collection, index)?
+                    .map(|(_, doc)| doc));
+            }
+            let scan = self.scan.as_mut().expect("resolved secondary scan");
+            next_document(scan, &mut self.positions, tx, index)
+        };
         let proximity = self.query.near().is_some();
         if proximity && self.sorted.is_none() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
@@ -346,15 +379,20 @@ impl Cursor {
         } else if let Some(sort) = self.sort.take() {
             let top = remaining.and_then(|limit| limit.checked_add(*skip));
             let mut sorter = Sorter::new(sort, self.allow_disk, top);
-            while let Some(document) = next_document(scan, &mut self.positions, tx, index)? {
+            while let Some(document) = next(tx)? {
                 if self.query.matches(&document)? {
-                    sorter.push(document, &self.projection)?;
+                    if self.query.text().is_some() {
+                        let score = self.query.text_score(&document)?;
+                        sorter.push_text(document, score)?;
+                    } else {
+                        sorter.push(document, &self.projection)?;
+                    }
                 }
             }
             self.sorted = Some(sorter.finish()?);
         }
         if let Some(sorted) = &mut self.sorted {
-            let (batch, more) = sorted.page_filtered(
+            let (mut batch, more) = sorted.page_filtered(
                 size,
                 skip,
                 &self.projection,
@@ -362,6 +400,9 @@ impl Cursor {
                 false,
                 Budget::find(first),
             )?;
+            if self.return_key {
+                batch.fill(Document::new());
+            }
             if let Some(remaining) = remaining {
                 *remaining -= batch.len();
             }
@@ -378,7 +419,7 @@ impl Cursor {
         }
         let mut exhausted = false;
         while batch.len() < size {
-            let Some(document) = next_document(scan, &mut self.positions, tx, index)? else {
+            let Some(document) = next(tx)? else {
                 exhausted = true;
                 break;
             };
@@ -389,7 +430,11 @@ impl Cursor {
                 *skip -= 1;
                 continue;
             }
-            let document = self.projection.apply(document, &self.query)?;
+            let document = if self.return_key {
+                Document::new()
+            } else {
+                self.projection.apply(document, &self.query)?
+            };
             let bytes = crate::codec::encode(&document)?.len();
             if !budget.accepts(bytes) {
                 self.pending = Some(document);

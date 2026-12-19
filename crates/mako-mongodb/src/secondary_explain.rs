@@ -339,6 +339,11 @@ impl Cursor {
         limit: Option<usize>,
     ) -> Result<Document> {
         let started = Instant::now();
+        if self.text.is_some() {
+            return Err(Error::unsupported(
+                "explain for text indexes is not implemented",
+            ));
+        }
         let projection = request
             .command
             .get_document("projection")

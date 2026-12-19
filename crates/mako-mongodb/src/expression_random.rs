@@ -32,7 +32,12 @@ pub(super) fn evaluate() -> Result<Value> {
     Value::from_bson(Bson::Double(rand::random::<f64>()))
 }
 
-pub(super) fn metadata(value: &Bson, strict: bool, proximity: bool) -> Result<Expression> {
+pub(super) fn metadata(
+    value: &Bson,
+    strict: bool,
+    proximity: bool,
+    text_score: bool,
+) -> Result<Expression> {
     let name = value.as_string_bytes().ok_or_else(|| {
         Error::new(
             17307,
@@ -52,6 +57,7 @@ pub(super) fn metadata(value: &Bson, strict: bool, proximity: bool) -> Result<Ex
                 ),
             ))
         }
+        b"textScore" if text_score => Ok(Expression::TextScore),
         b"textScore" => Err(Error::new(
             40218,
             "Location40218",

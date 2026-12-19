@@ -149,6 +149,7 @@ pub(crate) enum Expression {
     Random,
     RandVal,
     GeoDistance,
+    TextScore,
     GeoPoint,
     ArrayFunction(arrays::Function),
     Quantile(Box<quantiles::Quantile>),
@@ -251,6 +252,7 @@ impl Expression {
             | Self::Random
             | Self::RandVal
             | Self::GeoDistance
+            | Self::TextScore
             | Self::GeoPoint => true,
             Self::Measure(function) => {
                 function.requires_classic() || function.operand.parsed_classic_group()
@@ -490,6 +492,7 @@ impl Expression {
             | Self::Random
             | Self::RandVal
             | Self::GeoDistance
+            | Self::TextScore
             | Self::GeoPoint => false,
             Self::Set(function) => function.is_constant(),
             Self::Lookup(function) => function.is_constant(),
@@ -664,9 +667,12 @@ impl Expression {
                             Self::ArrayFunction(arrays::Function::parse(operator, value, context)?),
                         ),
                         "$rand" => random::parse(value),
-                        "$meta" => {
-                            random::metadata(value, context.api_strict(), context.proximity())
-                        }
+                        "$meta" => random::metadata(
+                            value,
+                            context.api_strict(),
+                            context.proximity(),
+                            context.text_score(),
+                        ),
                         "$toHashedIndexKey" => {
                             Ok(Self::HashedIndex(Box::new(Self::parse(value, context)?)))
                         }
@@ -773,6 +779,11 @@ impl Expression {
             Self::DateTrunc(function) => Some(function.evaluate(root)?),
             Self::HashedIndex(operand) => Some(hashed_index::evaluate(operand.eval(root, None)?)?),
             Self::Random => Some(random::evaluate()?),
+            Self::TextScore => root
+                .root
+                .text_score()
+                .map(|s| Value::from_bson(Bson::Double(s)))
+                .transpose()?,
             Self::GeoDistance => root
                 .root
                 .proximity()

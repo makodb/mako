@@ -38,6 +38,8 @@ mod lookup_trial;
 mod plan;
 #[path = "aggregate_sample.rs"]
 mod sample;
+#[path = "aggregate_search.rs"]
+mod search;
 #[path = "aggregate_secondary.rs"]
 mod secondary;
 #[path = "aggregate_sort.rs"]
@@ -59,7 +61,7 @@ pub(crate) struct Pipeline {
     source_done: bool,
     source_uuid: Option<bson::Uuid>,
     source_prefix: Option<Box<Pipeline>>,
-    geo: Option<Box<crate::geo::stage::Source>>,
+    search: Option<search::Search>,
     native_query: bool,
     native_nested: bool,
     finish: usize,
@@ -452,6 +454,7 @@ impl Pipeline {
             ));
         }
         let geo_context = std::cell::OnceCell::new();
+        let text_context = std::cell::OnceCell::new();
         let mut stages = Vec::new();
         let mut context = context;
         let mut parsed_classic = context.is_lookup_pipeline();
@@ -608,14 +611,38 @@ impl Pipeline {
                 Some("$sort") => Stage::Sort(Box::new(sorting::Sorting::parse_stage(
                     operand,
                     allow_disk,
-                    context.proximity(),
+                    Some(context),
                 )?)),
                 Some("$unwind") => Stage::Unwind(Box::new(unwind::Unwind::parse(operand)?)),
                 Some("$match") => {
                     let document = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
-                    let query = Query::parse_unoptimized(document, context)?;
+                    let query = if context.text_score() {
+                        Query::parse_unoptimized(document, &context.clone().with_text_score(false))?
+                    } else {
+                        Query::parse_unoptimized(document, context)?
+                    };
+                    if query.text().is_some() {
+                        if index != 0 {
+                            return Err(Error::new(
+                                17313,
+                                "Location17313",
+                                "$match with $text is only allowed as the first pipeline stage",
+                            )
+                            .before_execution());
+                        }
+                        if !collection_source {
+                            return Err(Error::new(
+                                40218,
+                                "Location40218",
+                                "query requires text score metadata, but it is not available",
+                            ));
+                        }
+                        context =
+                            text_context.get_or_init(|| context.clone().with_text_score(true));
+                        parsed_classic = true;
+                    }
                     if query.near().is_some() {
                         return Err(crate::geo::near::prohibited());
                     }
@@ -889,12 +916,17 @@ impl Pipeline {
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         validate_expanded_length(&stages, source_stages)?;
-        let geo = if matches!(stages.first(), Some(Stage::GeoNear(_))) {
+        let search = if matches!(stages.first(), Some(Stage::GeoNear(_))) {
             let Stage::GeoNear(mut source) = stages.remove(0) else {
                 unreachable!()
             };
             plan::plan_proximity(&mut source, &mut stages);
-            Some(source)
+            Some(search::Search::Proximity(source))
+        } else if matches!(stages.first(),Some(Stage::Match(query)) if query.text().is_some()) {
+            let Stage::Match(query) = stages.remove(0) else {
+                unreachable!()
+            };
+            Some(search::Search::text(query, &stages))
         } else {
             None
         };
@@ -904,7 +936,7 @@ impl Pipeline {
         {
             return Err(crate::geo::stage::placement());
         }
-        let collection_source = collection_source && geo.is_none();
+        let collection_source = collection_source && search.is_none();
         for stage in &stages {
             match stage {
                 Stage::Sort(sort) => sort.validate()?,
@@ -1143,7 +1175,7 @@ impl Pipeline {
             source_done: false,
             source_uuid: None,
             source_prefix: None,
-            geo,
+            search,
             native_query: false,
             native_nested: false,
             finish: 0,
@@ -1481,7 +1513,7 @@ impl Pipeline {
 
     fn close_source(&mut self, finish: usize) {
         self.source_prefix = None;
-        self.geo = None;
+        self.search = None;
         self.source_branches = None;
         self.source_trial = None;
         self.lookup_trial_rows = None;
@@ -1608,18 +1640,16 @@ impl Pipeline {
         let first = std::mem::replace(&mut self.first, false);
         // A source missing at cursor creation remains empty after later creates.
         // A drained source no longer depends on the collection's incarnation.
-        if (((self.query_plan || self.geo.is_some()) && !self.source_done)
+        if (((self.query_plan || self.search.is_some()) && !self.source_done)
             || (self.native_query && !self.done))
             && generation.is_some()
             && tx.collection_generation(database, collection)? != generation
         {
             return Err(self.source_dropped(tx, database, collection)?);
         }
-        if let Some(source) = &mut self.geo {
+        if let Some(source) = &mut self.search {
             source.resolve(tx, database, collection, &Hint::None, self.api_strict)?;
-            if let Some(id) = source.index_id() {
-                tx.validate_secondary_cursor(database, collection, &id)?;
-            }
+            source.validate(tx, database, collection)?;
         }
         if self.native_query && !self.done && generation.is_some() {
             for stage in &self.stages {

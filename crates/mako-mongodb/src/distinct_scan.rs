@@ -9,6 +9,10 @@ use crate::{
 use bson::Bson;
 
 impl Request<'_> {
+    pub(crate) fn requires_text_index(&self) -> bool {
+        self.query.text().is_some()
+    }
+
     pub fn execute(
         &self,
         tx: &mut DocumentTransaction<'_>,
@@ -41,6 +45,33 @@ impl Request<'_> {
             &self.hint,
         )?;
         let hint = policy.hint(&self.hint);
+        if self.requires_text_index() {
+            let mut query = self.query.clone();
+            let options = crate::text_search::Options {
+                hinted: hint.explicit(),
+                ..Default::default()
+            };
+            let (index, mut scan) = tx
+                .text_index(database, collection, &mut query, &policy, options)
+                .map_err(|error| {
+                    error
+                        .with_plan_context(|| {
+                            crate::query::PlanContext {
+                                collation: self.collation,
+                                ..crate::query::PlanContext::new(database, collection, &query)
+                            }
+                            .format()
+                        })
+                        .before_execution()
+                })?;
+            tx.index_access(database, index.id);
+            while let Some((_, document)) = scan.next(tx, database, collection, &index)? {
+                if query.matches(&document)? {
+                    values.document(&document, &self.path)?;
+                }
+            }
+            return Ok(());
+        }
         if self.query.near().is_some() {
             let Some(index) = tx
                 .proximity_index(database, collection, &self.query, hint, false, &policy)

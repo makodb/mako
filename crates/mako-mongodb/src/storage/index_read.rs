@@ -10,6 +10,101 @@ fn killed() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    pub(crate) fn text_entry(
+        &mut self,
+        database: &str,
+        collection: &str,
+    ) -> Result<crate::catalog::Index> {
+        let missing = || {
+            Error::new(27,"IndexNotFound",
+            format!("text index required for $text query (no such collection '{database}.{collection}')"))
+        };
+        let metadata = match self.lookup_collection(database, collection) {
+            Ok(Some(metadata)) => metadata,
+            Ok(None) => return Err(missing()),
+            Err(err) if err.code == 166 => return Err(missing()),
+            Err(err) => return Err(err),
+        };
+        metadata
+            .indexes
+            .into_iter()
+            .find(|entry| {
+                entry.build.is_none() && crate::text_search::catalog::is_text(&entry.spec)
+            })
+            .ok_or_else(|| Error::new(27, "IndexNotFound", "text index required for $text query"))
+    }
+
+    pub(crate) fn text_index(
+        &mut self,
+        database: &str,
+        collection: &str,
+        query: &mut crate::query::Query,
+        policy: &Policy,
+        options: crate::text_search::Options,
+    ) -> Result<(crate::secondary_scan::Index, crate::text_search::Scan)> {
+        use crate::text_search::{planning, Alternative};
+        let entry = self.text_entry(database, collection)?;
+        query.bind_text(&entry.spec)?;
+        if options.natural_sort {
+            return Err(Error::bad_value(
+                "text expression not allowed with $natural sort order",
+            ));
+        }
+        if options.hinted {
+            return Err(Error::bad_value("text and hint not allowed in same query"));
+        }
+        if options.min_max {
+            return Err(planning(
+                "When using min()/max() a hint of which index to use must be provided",
+            ));
+        }
+        let empty = query.trivially_false();
+        if !empty
+            && (options.strict
+                || entry.spec.get_bool("hidden").unwrap_or(false)
+                || !policy.secondary(&entry.spec)?)
+        {
+            return Err(planning("need exactly one text index for $text query"));
+        }
+        let no_prefix = || {
+            planning("failed to use text index to satisfy $text query (if text index is compound, are equality predicates given for all prefix fields?)")
+        };
+        let prefix = if empty {
+            Vec::new()
+        } else {
+            query.text_prefix(&entry.spec)?.ok_or_else(no_prefix)?
+        };
+        let mut tree = Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
+        if !tree.root()?.is_some_and(|root| root.ready) {
+            return Err(killed());
+        }
+        let index = crate::secondary_scan::Index {
+            id: entry.id,
+            spec: entry.spec,
+            paths: tree.multikey_paths()?,
+        };
+        let mut alternatives = std::collections::VecDeque::new();
+        for sibling in query.text_alternatives() {
+            if policy.identifier() {
+                if let Some(bounds) = sibling.identifier_bounds()? {
+                    alternatives
+                        .push_back(Alternative::Primary(crate::index_scan::Scan::new(bounds)));
+                    continue;
+                }
+            }
+            let Some(other) =
+                self.automatic_read_index(database, collection, &sibling, false, policy)?
+            else {
+                return Err(planning("Failed to produce a solution for TEXT under OR - other non-TEXT clauses under OR have to be indexed as well."));
+            };
+            let plan = crate::secondary_bounds::Plan::new(&other, &sibling)?;
+            let scan = crate::secondary_step::Scan::new(plan, false, false, 0);
+            alternatives.push_back(Alternative::Secondary(other, Box::new(scan)));
+        }
+        let scan = crate::text_search::Scan::new(query, &index, prefix, alternatives)?;
+        Ok((index, scan))
+    }
+
     pub(crate) fn geographic_read_index(
         &mut self,
         database: &str,

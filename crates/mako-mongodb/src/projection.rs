@@ -215,8 +215,18 @@ impl Projection {
     }
 
     pub fn apply(&self, document: Document, query: &Query) -> Result<Document> {
+        let score = self.score(&document, query)?;
+        self.apply_with_score(document, query, score)
+    }
+
+    pub(crate) fn apply_with_score(
+        &self,
+        document: Document,
+        query: &Query,
+        score: Option<f64>,
+    ) -> Result<Document> {
         let Bson::Document(output) = self
-            .apply_shared(document, query)?
+            .project(document, query, score)?
             .materialize(crate::expression::MAX_RESULT_BYTES)?
         else {
             unreachable!("find projection produces a document")
@@ -398,7 +408,10 @@ impl Parser {
                 // A metadata projection alone retains the other fields and
                 // can be mixed with either inclusion or exclusion.
                 Action::Computed(
-                    Expression::RandVal | Expression::GeoDistance | Expression::GeoPoint,
+                    Expression::RandVal
+                    | Expression::GeoDistance
+                    | Expression::GeoPoint
+                    | Expression::TextScore,
                 ) => 5,
                 Action::Computed(_) => 4,
             };

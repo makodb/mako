@@ -27,6 +27,7 @@ pub(crate) struct Context {
     subpipeline_depth: u8,
     api_strict: bool,
     proximity: bool,
+    text_score: bool,
     database: Option<String>,
     local_reads: Vec<Arc<LocalReads>>,
 }
@@ -58,6 +59,7 @@ impl Default for Context {
             subpipeline_depth: 0,
             api_strict: false,
             proximity: false,
+            text_score: false,
             database: None,
             local_reads: Vec::new(),
         }
@@ -136,6 +138,15 @@ impl Context {
 
     pub(crate) fn api_strict(&self) -> bool {
         self.api_strict
+    }
+
+    pub(crate) fn with_text_score(mut self, available: bool) -> Self {
+        self.text_score = available;
+        self
+    }
+
+    pub(crate) fn text_score(&self) -> bool {
+        self.text_score
     }
 
     pub(crate) fn with_proximity(mut self, available: bool) -> Self {

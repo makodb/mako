@@ -1089,6 +1089,9 @@ impl Context {
             if let crate::index_catalog::Target::Name(name) = &target {
                 if tx.view_definition(database, name)?.is_some() {
                     let request = crate::distinct::Request::parse(command, &context, raw)?;
+                    if request.requires_text_index() {
+                        tx.text_entry(database, name)?;
+                    }
                     return request
                         .execute_view(tx, database, name, command, &aggregation_context)
                         .map(|values| (values, true));
@@ -1109,6 +1112,11 @@ impl Context {
                     error
                 })?;
             let request = crate::distinct::Request::parse(command, &context, raw)?;
+            if collection.is_none() && request.requires_text_index() {
+                if let crate::index_catalog::Target::Name(name) = &target {
+                    tx.text_entry(database, name)?;
+                }
+            }
             request
                 .execute(tx, database, collection.as_deref())
                 .map(|values| (values, false))
@@ -1582,7 +1590,7 @@ impl Context {
                     collection,
                     crate::operation_statement::ordinary(statement, false, deletion.multi, false),
                 )?;
-                let prepared = crate::find_modify::Write {
+                let mut prepared = crate::find_modify::Write {
                     database,
                     collection,
                     query: statement.get_document("q").unwrap(),
@@ -2014,10 +2022,19 @@ impl Context {
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
         }
+        let mut metadata_error = None;
         let mut pipeline = if collection.is_none() {
             crate::aggregate::Pipeline::parse_external(values, &context, allow_disk)?
         } else {
-            crate::aggregate::Pipeline::parse(values, &context, allow_disk, &hint)?
+            match crate::aggregate::Pipeline::parse(values, &context, allow_disk, &hint) {
+                // A view can supply a leading text match and its score. Only
+                // the expanded pipeline can determine metadata availability.
+                Err(error) if error.code == 40218 => {
+                    metadata_error = Some(error);
+                    crate::aggregate::Pipeline::parse(&[], &context, allow_disk, &Hint::None)?
+                }
+                result => result?,
+            }
         };
         pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
         let collection = collection.ok_or_else(|| {
@@ -2060,6 +2077,8 @@ impl Context {
                     **pipeline =
                         crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
                     pipeline.set_api_strict(command.get_bool("apiStrict").unwrap_or(false));
+                } else if let Some(error) = metadata_error {
+                    return Err(error);
                 }
                 *physical = source;
                 cursor.generation = tx.collection_generation(database, physical)?;
@@ -2254,8 +2273,24 @@ impl Context {
         let sort = sort.filter(|sort| sort.natural_reverse.is_none());
         let mut query = Query::parse_unoptimized(filter, &context)?;
         let proximity = query.near().is_some();
+        let text = query.text().is_some();
+        if text {
+            // Text index availability is checked before metadata projection
+            // and before a view can rewrite the find into a pipeline.
+            self.engine.store.read_transaction(&mut self.worker, |tx| {
+                tx.text_entry(database, collection).map(|_| ())
+            })?;
+        }
         if let Some(sort) = &sort {
             sort.validate_distance(proximity)?;
+            if command.get_bool("apiStrict") == Ok(true) && sort.has_text_score() {
+                return Err(Error::new(
+                    323,
+                    "APIStrictError",
+                    "Provided apiStrict is true with an unstable meta field \"textScore\"",
+                ));
+            }
+            sort.validate_text_score(text)?;
         }
         if proximity && natural_sort.is_some() {
             return Err(Error::bad_value(
@@ -2271,7 +2306,7 @@ impl Context {
         // constant $expr has different plan behavior, so inspect the original
         // predicate tree before optimization removes or creates this shape.
         let plan_eof = query.trivially_false();
-        let context = context.with_proximity(proximity);
+        let context = context.with_proximity(proximity).with_text_score(text);
         let mut projection = Projection::parse_unoptimized(projection_spec, &context)?;
         if projection.needs_position() && query.uses_expression() {
             return Err(Error::new(
@@ -2289,7 +2324,8 @@ impl Context {
         if projection.needs_position() {
             query.normalize();
         }
-        if explain.is_none()
+        if !text
+            && explain.is_none()
             && self.engine.store.read_transaction(&mut self.worker, |tx| {
                 Ok(tx.view_definition(database, collection)?.is_some())
             })?
@@ -2298,6 +2334,13 @@ impl Context {
         }
         // These options are parsed for view conversion. Their ordinary find
         // execution remains unsupported until its separate implementation.
+        if text {
+            view_option = command.keys().find(|key| {
+                views::is_find_field(key)
+                    && !matches!(key.as_str(), Some("min" | "max" | "returnKey"))
+                    && !(*key == "showRecordId" && command.get_bool("showRecordId") == Ok(false))
+            });
+        }
         if let Some(field) = view_option {
             return Err(crate::ddl_request::unknown("FindCommandRequest", field));
         }
@@ -2330,19 +2373,23 @@ impl Context {
                 } else {
                     sort
                 };
-                let geographic =
-                    if !proximity && !hint.explicit() && direction.is_none() && !plan_eof {
-                        tx.geographic_read_index(
-                            database,
-                            collection,
-                            &query,
-                            command.get_bool("apiStrict").unwrap_or(false),
-                            &policy,
-                        )?
-                    } else {
-                        None
-                    };
-                let secondary = proximity || hint.secondary() || geographic.is_some();
+                let geographic = if !text
+                    && !proximity
+                    && !hint.explicit()
+                    && direction.is_none()
+                    && !plan_eof
+                {
+                    tx.geographic_read_index(
+                        database,
+                        collection,
+                        &query,
+                        command.get_bool("apiStrict").unwrap_or(false),
+                        &policy,
+                    )?
+                } else {
+                    None
+                };
+                let secondary = text || proximity || hint.secondary() || geographic.is_some();
                 let primary = !secondary && policy.identifier() && direction.is_none();
                 let index_sort = primary && sort.as_ref().is_some_and(Sort::sorts_identifier);
                 let trial = if primary && !plan_eof && (sort.is_none() || index_sort) {
@@ -2497,7 +2544,23 @@ impl Context {
                         }
                     }
                     if let CursorSource::Secondary(source) = &mut cursor.source {
-                        if proximity {
+                        if text {
+                            source.resolve_text(
+                                tx,
+                                database,
+                                collection,
+                                &policy,
+                                crate::text_search::Options {
+                                    strict: command.get_bool("apiStrict") == Ok(true),
+                                    hinted: hint.explicit(),
+                                    natural_sort: natural_sort.is_some(),
+                                    min_max: ["min", "max"].iter().any(|name| {
+                                        command.get_document(name).is_ok_and(|d| !d.is_empty())
+                                    }),
+                                },
+                                command.get_bool("returnKey") == Ok(true),
+                            )?;
+                        } else if proximity {
                             if let Some(index) = tx.proximity_index(
                                 database,
                                 collection,

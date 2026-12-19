@@ -67,6 +67,7 @@ impl Drop for Inner {
 #[derive(Clone, Default)]
 pub(crate) struct RowMetadata {
     random: Option<f64>,
+    text_score: Option<f64>,
     near: Option<(f64, Value)>,
 }
 
@@ -341,6 +342,19 @@ impl Value {
             Data::Object { metadata, .. } => metadata.as_ref(),
             _ => None,
         }
+    }
+
+    pub(crate) fn text_score(&self) -> Option<f64> {
+        self.metadata()?.text_score
+    }
+
+    pub(crate) fn with_text_score(mut self, value: Option<f64>) -> Self {
+        if self.text_score() != value {
+            if let Data::Object { metadata, .. } = &mut Arc::make_mut(&mut self.0).data {
+                Arc::make_mut(metadata.get_or_insert_with(Default::default)).text_score = value;
+            }
+        }
+        self
     }
 
     pub(crate) fn rand_val(&self) -> Option<f64> {

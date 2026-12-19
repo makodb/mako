@@ -55,6 +55,13 @@ def main():
                     assert list(collection.aggregate([{"$bucketAuto": {"groupBy": "$n", "buckets": 3}}])) == [
                         {"_id": {"min": 3, "max": 3}, "count": 2},
                     ]
+            with client(address) as connection:
+                books = connection.storage_smoke.books
+                books.create_index([("tag", 1), ("title", "text")], name="titles", weights={"title": 2})
+                books.insert_many([{"_id": 1, "tag": 1, "title": "Blue lakes"},
+                                   {"_id": 2, "tag": 2, "title": "blue"},
+                                   {"_id": 3, "tag": 1, "title": "red"}])
+                books.update_one({"_id": 3}, {"$set": {"title": "blue blue"}})
             node_script = Path(paths["node_project"]) / "storage-smoke.mjs"
             shutil.copyfile(Path(__file__).with_suffix(".mjs"), node_script)
             node = subprocess.run([paths["node"], str(node_script), address], check=True,
@@ -70,6 +77,15 @@ def main():
                     assert collection.find_one({"_id": 1}) == {"_id": 1, "k": "a", "n": 3, **value}
                 assert connection.storage_smoke.node_plain.count_documents({}) == 2
                 assert connection.storage_smoke.node_stable.count_documents({}) == 2
+                books = connection.storage_smoke.books
+                query = {"tag": 1, "$text": {"$search": "blue"}}
+                score = {"$meta": "textScore"}
+                assert list(books.find(query, {"_id": 1, "rank": score}).sort([("rank", score)])) == [
+                    {"_id": 3, "rank": 3.0}, {"_id": 1, "rank": 1.5},
+                ]
+                assert books.find_one({"tag": 1, "$text": {"$search": "red"}}) is None
+                assert books.delete_many(query).deleted_count == 2
+                assert books.count_documents({"tag": 2, "$text": {"$search": "blue"}}) == 1
                 for name in ("out_plain", "out_stable"):
                     collection = connection.storage_smoke[name]
                     assert list(collection.find().sort("_id")) == [{"_id": 1, "k": "a"}, {"_id": 2, "k": "b"}]

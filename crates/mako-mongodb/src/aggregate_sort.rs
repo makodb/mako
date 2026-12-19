@@ -50,10 +50,14 @@ enum Output {
 
 impl Sorting {
     pub fn parse(operand: &Bson, allow_disk: bool) -> Result<Self> {
-        Self::parse_stage(operand, allow_disk, false)
+        Self::parse_stage(operand, allow_disk, None)
     }
 
-    pub(super) fn parse_stage(operand: &Bson, allow_disk: bool, proximity: bool) -> Result<Self> {
+    pub(super) fn parse_stage(
+        operand: &Bson,
+        allow_disk: bool,
+        context: Option<&crate::expression::Context>,
+    ) -> Result<Self> {
         let document = operand
             .as_document()
             .ok_or_else(|| Error::new(15973, "Location15973", "$sort needs an object"))?;
@@ -64,19 +68,23 @@ impl Sorting {
                 "$sort needs at least one key",
             ));
         }
-        Self::parse_pattern(document, allow_disk, proximity)
+        Self::parse_pattern(document, allow_disk, context)
     }
 
     pub fn accumulator_pattern(document: &Document) -> Result<Self> {
         // Ranked accumulators accept an empty pattern, making all keys equal.
-        Self::parse_pattern(document, false, false)
+        Self::parse_pattern(document, false, None)
     }
 
     pub fn directions(&self) -> impl Iterator<Item = bool> + '_ {
         self.pattern.fields.iter().map(|(_, ascending)| *ascending)
     }
 
-    fn parse_pattern(document: &Document, allow_disk: bool, proximity: bool) -> Result<Self> {
+    fn parse_pattern(
+        document: &Document,
+        allow_disk: bool,
+        context: Option<&crate::expression::Context>,
+    ) -> Result<Self> {
         let mut fields = Vec::new();
         let mut signature = Vec::new();
         let mut unavailable_metadata = false;
@@ -95,11 +103,21 @@ impl Sorting {
                     return Err(Error::new(
                         9,
                         "FailedToParse",
-                        "$meta sort has additional keys",
+                        "Cannot have additional keys in a $meta sort specification",
                     ));
                 }
                 let name = match meta.get_str("$meta").ok() {
-                    Some("geoNearDistance") if proximity => "geoNearDistance",
+                    Some("geoNearDistance") if context.is_some_and(|c| c.proximity()) => {
+                        "geoNearDistance"
+                    }
+                    Some("textScore") if context.is_some_and(|c| c.api_strict()) => {
+                        return Err(Error::new(
+                            323,
+                            "APIStrictError",
+                            "Provided apiStrict is true with an unstable meta field \"textScore\"",
+                        ))
+                    }
+                    Some("textScore") if context.is_some_and(|c| c.text_score()) => "textScore",
                     Some("geoNearPoint") => return Err(crate::sort::illegal_point_sort()),
                     Some(name @ ("textScore" | "geoNearDistance")) => {
                         unavailable_metadata = true;
@@ -155,6 +173,20 @@ impl Sorting {
     pub fn validate(&self) -> Result<()> {
         self.pattern.validate_collection()?;
         if self.unavailable_metadata {
+            if self
+                .signature
+                .iter()
+                .any(|(path, _)| path == &["\0meta", "textScore"])
+            {
+                return Err(Error::new(
+                    40218,
+                    "Location40218",
+                    "query requires text score metadata, but it is not available",
+                )
+                .with_context(
+                    "Failed to determine whether query system can provide a DISTINCT_SCAN grouping",
+                ));
+            }
             return Err(Error::new(
                 40218,
                 "Location40218",
@@ -190,6 +222,7 @@ impl Sorting {
                 if path[0] == "\0meta" {
                     let number = match path[1].as_str() {
                         Some("geoNearDistance") => row.proximity().map(|(distance, _)| *distance),
+                        Some("textScore") => row.text_score(),
                         _ => row.rand_val(),
                     };
                     let key = number.map_or(Bson::Null, Bson::Double);
@@ -393,6 +426,7 @@ impl Sorting {
         let shared = self.shared_spill
             || self.rows.iter().any(|record| {
                 record.row.rand_val().is_some()
+                    || record.row.text_score().is_some()
                     || record.row.proximity().is_some()
                     || record.row.has_missing_slots()
                     || record.key.iter().any(Value::has_missing_slots)
@@ -514,6 +548,27 @@ impl Sorting {
 
     pub fn allows_disk(&self) -> bool {
         self.allow_disk
+    }
+
+    pub(super) fn diagnostic_pattern(&self) -> Document {
+        use bson::FieldPath;
+        self.signature
+            .iter()
+            .enumerate()
+            .map(|(i, (path, ascending))| {
+                if path[0] == "\0meta" {
+                    (
+                        bson::FieldName::from(format!("$computed{i}")),
+                        Bson::Document(bson::doc! {"$meta":path[1].as_str().unwrap()}),
+                    )
+                } else {
+                    (
+                        path.join_names("."),
+                        Bson::Int32(if *ascending { 1 } else { -1 }),
+                    )
+                }
+            })
+            .collect()
     }
 
     pub fn index_pattern(&self) -> Option<&Sort> {
@@ -730,6 +785,31 @@ mod tests {
                 row.materialize(1024).unwrap(),
                 original.materialize(1024).unwrap()
             );
+        }
+        assert!(sort.next().unwrap().is_none());
+    }
+
+    #[test]
+    fn text_score_survives_sort_spills() {
+        let context = crate::expression::Context::default().with_text_score(true);
+        let mut sort = Sorting::parse_stage(
+            &Bson::Document(doc! {"score": {"$meta":"textScore"}, "_id":1}),
+            true,
+            Some(&context),
+        )
+        .unwrap();
+        sort.memory_limit = 256;
+        for id in 0..40 {
+            let row = Value::from_document(doc! {"_id": id}).unwrap();
+            sort.push(row.with_text_score(Some(f64::from(id / 2))))
+                .unwrap();
+        }
+        assert!(sort.runs.iter().any(Option::is_some));
+        sort.finish().unwrap();
+        for id in (0..40).rev() {
+            let row = sort.next().unwrap().unwrap();
+            assert_eq!(row.text_score(), Some(f64::from(id / 2)));
+            assert_eq!(row.get("_id").unwrap().scalar(), Some(&Bson::Int32(id ^ 1)));
         }
         assert!(sort.next().unwrap().is_none());
     }

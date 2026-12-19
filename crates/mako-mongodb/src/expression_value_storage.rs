@@ -103,6 +103,9 @@ fn encode(value: &Value, nodes: &mut HashMap<usize, i64>, bytes: &mut Vec<u8>) -
     record.insert("budget", value.0.budget.snapshot());
     record.insert("source_bson", value.0.source_bson);
     record.insert("array_set", value.0.array_set);
+    if let Some(score) = value.text_score() {
+        record.insert("text_score", score);
+    }
     if let Some(random) = value.rand_val() {
         record.insert("rand_val", random);
     }
@@ -173,6 +176,9 @@ pub(crate) fn decode(mut bytes: &[u8]) -> Result<Value> {
             3 => Value::missing(),
             _ => return Err(invalid("invalid node kind")),
         };
+        if let Ok(score) = record.get_f64("text_score") {
+            value = value.with_text_score(Some(score));
+        }
         if let Ok(random) = record.get_f64("rand_val") {
             value = value.with_rand_val(Some(random));
         }

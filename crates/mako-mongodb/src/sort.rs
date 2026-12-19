@@ -16,6 +16,7 @@ const UNDEFINED: Bson = Bson::Undefined;
 // A component containing NUL cannot be a BSON field. It reserves one
 // position in a compound key without looking up a field in the document.
 const DISTANCE: &str = "\0geoNearDistance";
+const TEXT_SCORE: &str = "\0textScore";
 
 pub(crate) fn illegal_point_sort() -> Error {
     Error::new(
@@ -87,6 +88,7 @@ impl Sort {
         let sort = Self::parse_find(document)?;
         if let Some(sort) = &sort {
             sort.validate_distance(false)?;
+            sort.validate_text_score(false)?;
         }
         Ok(sort)
     }
@@ -107,23 +109,26 @@ impl Sort {
                 if metadata.get_str("$meta") == Ok("geoNearPoint") {
                     return Err(illegal_point_sort());
                 }
-                if metadata.get_str("$meta") == Ok("geoNearDistance") {
+                if let Ok(key @ ("geoNearDistance" | "textScore")) = metadata.get_str("$meta") {
                     if metadata.len() != 1 {
                         return Err(Error::new(
                             9,
                             "FailedToParse",
-                            "$meta sort has additional keys",
+                            "Cannot have additional keys in a $meta sort specification",
                         ));
                     }
-                    fields.push((vec![DISTANCE.into()], false));
+                    let name = if key == "textScore" {
+                        TEXT_SCORE
+                    } else {
+                        DISTANCE
+                    };
+                    fields.push((vec![name.into()], false));
                     continue;
                 }
-                if metadata.get_str("$meta") == Ok("textScore") {
-                    return Err(Error::new(
-                        40218,
-                        "Location40218",
-                        "text score metadata is unavailable",
-                    ));
+                if let Some(meta) = metadata.get("$meta") {
+                    let mut message = b"Illegal $meta sort: $meta: ".to_vec();
+                    crate::bson_diagnostic::value(&mut message, meta)?;
+                    return Err(Error::from_bytes(31138, "Location31138", message));
                 }
                 return Err(Error::unsupported("metadata sort is not implemented"));
             }
@@ -139,6 +144,21 @@ impl Sort {
 
     fn distance_key(&self) -> bool {
         self.fields.iter().any(|(path, _)| path == &[DISTANCE])
+    }
+
+    pub(crate) fn has_text_score(&self) -> bool {
+        self.fields.iter().any(|(path, _)| path == &[TEXT_SCORE])
+    }
+
+    pub(crate) fn validate_text_score(&self, available: bool) -> Result<()> {
+        if !available && self.has_text_score() {
+            return Err(Error::new(
+                40218,
+                "Location40218",
+                "query requires text score metadata, but it is not available",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn validate_distance(&self, proximity: bool) -> Result<()> {
@@ -517,6 +537,16 @@ impl Sorter {
             distance: true,
             ..Self::new(sort, allow_disk, top)
         }
+    }
+
+    pub(crate) fn push_text(&mut self, document: Document, score: Option<f64>) -> Result<()> {
+        let mut key = self.sort.key(&document)?;
+        for ((path, _), item) in self.sort.fields.iter().zip(&mut key) {
+            if path == &[TEXT_SCORE] {
+                *item = score.map_or(Bson::Null, Bson::Double);
+            }
+        }
+        self.push_record(Record::keyed(key, document)?)
     }
 
     pub(crate) fn push_proximity(

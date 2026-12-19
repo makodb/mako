@@ -6,7 +6,7 @@ server is a local development deployment without authentication or replication.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)
-lists 160 command reference entries, 31 query operators/modifiers and 22 update
+lists 160 command reference entries, 32 query operators/modifiers and 22 update
 operators/modifiers, 153 expressions and 47 aggregation stages, and explicitly
 marks incomplete support.
 Command options and operator inventories still need a full audit.
@@ -493,6 +493,14 @@ not claim full API support.
   See [the language data notes](src/text_search/NOTICE.md) for the scope
   of the stop word lists and Unicode tables. Legacy language processing,
   key limits and concurrent builds need more testing.
+- `$text` searches terms, quoted phrases and exclusions using the collection's
+  text index. Supply equality predicates for each field before the text fields
+  in a compound index. For an aggregation, use `$text` in the first `$match`.
+  To rank results, sort on `{rank: {$meta: "textScore"}, _id: 1}` and include
+  `rank: {$meta: "textScore"}` in the projection. Text queries also work with
+  count, distinct, and write selectors. MongoDB Stable API v1 strict mode
+  excludes text indexes. Explain output, alternate index plans, metadata
+  propagation and concurrent writes still need coverage.
 - `$near`, `$nearSphere` and the `$geoNear` pipeline source use geographic
   indexes to return documents in closest-first order. Legacy coordinates
   use planar distances or spherical radians. GeoJSON points use meters.

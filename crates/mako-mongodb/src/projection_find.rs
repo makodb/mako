@@ -12,6 +12,24 @@ struct Mode<'a> {
 
 impl Projection {
     pub fn apply_shared(&self, document: Document, query: &Query) -> Result<Value> {
+        let score = self.score(&document, query)?;
+        self.project(document, query, score)
+    }
+
+    pub(super) fn score(&self, document: &Document, query: &Query) -> Result<Option<f64>> {
+        if !self.root.children.is_empty() && query.text().is_some() {
+            query.text_score(document)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn project(
+        &self,
+        document: Document,
+        query: &Query,
+        score: Option<f64>,
+    ) -> Result<Value> {
         let positional = self
             .positional
             .as_ref()
@@ -25,7 +43,9 @@ impl Projection {
         if self.root.children.is_empty() {
             return Value::from_document(document);
         }
-        let root = if let Some((path, near)) = query.near() {
+        let root = if query.text().is_some() {
+            Value::from_document(document)?.with_text_score(score)
+        } else if let Some((path, near)) = query.near() {
             let metadata = near
                 .closest(&document, path)?
                 .map(|hit| Ok::<_, Error>((hit.distance, Value::from_bson(hit.location.clone())?)))

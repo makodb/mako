@@ -176,6 +176,9 @@ impl<'a> Request<'a> {
         collection: Option<&str>,
     ) -> Result<u64> {
         let Some(collection) = collection else {
+            if self.query.text().is_some() && self.hint.explicit() {
+                return Err(Error::bad_value("text and hint not allowed in same query"));
+            }
             return Ok(0);
         };
         let policy = tx.index_filter(
@@ -197,6 +200,32 @@ impl<'a> Request<'a> {
             limit: self.limit,
             count: 0,
         };
+        if self.query.text().is_some() {
+            let mut query = self.query.clone();
+            let options = crate::text_search::Options {
+                strict: self.api_strict,
+                hinted: hint.explicit(),
+                ..Default::default()
+            };
+            let (index, mut scan) = tx
+                .text_index(database, collection, &mut query, &policy, options)
+                .map_err(|error| {
+                    error.with_plan_context(|| {
+                        crate::query::PlanContext {
+                            collation: self.collation,
+                            ..crate::query::PlanContext::new(database, collection, &query)
+                        }
+                        .format()
+                    })
+                })?;
+            tx.index_access(database, index.id);
+            while let Some((_, document)) = scan.next(tx, database, collection, &index)? {
+                if query.matches(&document)? && !counter.accept() {
+                    break;
+                }
+            }
+            return Ok(counter.count);
+        }
         if self.query.near().is_some() {
             let Some(index) = tx
                 .proximity_index(

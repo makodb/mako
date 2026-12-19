@@ -182,11 +182,16 @@ impl Pipeline {
         collection: &str,
         generation: Option<[u8; 12]>,
     ) -> Result<()> {
-        if self.geo.is_some() {
+        if self.search.is_some() {
             let mut bytes = self.source_batch.charge(self.source_materialized);
             loop {
                 crate::session_cache::check_interrupt()?;
-                let Some(row) = self.geo.as_mut().unwrap().next(tx)? else {
+                let Some(row) = self
+                    .search
+                    .as_mut()
+                    .unwrap()
+                    .next(tx, database, collection)?
+                else {
                     self.close_source(0);
                     break;
                 };

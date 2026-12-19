@@ -121,6 +121,11 @@ impl Error {
         self
     }
 
+    pub(crate) fn during_execution(mut self) -> Self {
+        self.phase = Phase::Execution;
+        self
+    }
+
     pub(crate) fn with_executor_context(self, context: &str) -> Self {
         // Plan selection and cursor restoration precede the command's executor
         // wrapper, even when a shared page method performs both phases.

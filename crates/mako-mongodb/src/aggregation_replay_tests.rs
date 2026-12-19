@@ -41,6 +41,11 @@ const NEAR_COMMANDS: &str = include_str!("../tests/fixtures/near_commands.hex");
 const NEAR_OPTIONS: &str = include_str!("../tests/fixtures/near_options.hex");
 const TEXT_INDEXES: &str = include_str!("../tests/fixtures/text_indexes.hex");
 const TEXT_CATALOG: &str = include_str!("../tests/fixtures/text_catalog.hex");
+const TEXT_QUERY: &str = include_str!("../tests/fixtures/text_query.hex");
+const TEXT_LANGUAGES: &str = include_str!("../tests/fixtures/text_languages.hex");
+const TEXT_OPTIONS: &str = include_str!("../tests/fixtures/text_options.hex");
+const TEXT_AGGREGATE: &str = include_str!("../tests/fixtures/text_aggregate.hex");
+const TEXT_COMMANDS: &str = include_str!("../tests/fixtures/text_commands.hex");
 const SESSION_LISTING: &str = include_str!("../tests/fixtures/session_listing.hex");
 
 fn observe(context: &mut Context, row: &Document) -> Document {
@@ -358,6 +363,71 @@ fn captured_files_in_memory() {
             println!("Replaying {count} cases from {}", path.display());
             replay(Store::in_memory().unwrap(), &fixture, count);
         }
+    });
+}
+
+#[test]
+fn text_commands_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_COMMANDS, 1416));
+}
+
+#[test]
+fn text_commands_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_COMMANDS, 1416);
+    });
+}
+
+#[test]
+fn text_aggregate_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_AGGREGATE, 876));
+}
+
+#[test]
+fn text_aggregate_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_AGGREGATE, 876);
+    });
+}
+
+#[test]
+fn text_options_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_OPTIONS, 1003));
+}
+
+#[test]
+fn text_options_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_OPTIONS, 1003);
+    });
+}
+
+#[test]
+fn text_languages_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_LANGUAGES, 1989));
+}
+
+#[test]
+fn text_languages_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_LANGUAGES, 1989);
+    });
+}
+
+#[test]
+fn text_query_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), TEXT_QUERY, 760));
+}
+
+#[test]
+fn text_query_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), TEXT_QUERY, 760);
     });
 }
 
