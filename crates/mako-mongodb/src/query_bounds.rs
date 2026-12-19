@@ -1,8 +1,8 @@
 //! Candidate index intervals and placement of branch and outer predicates.
 use super::{Comparison, Condition, Expression, Query};
+use crate::collation::key as encode;
 use crate::error::Result;
 use crate::index_bounds::{Bounds, Endpoint};
-use crate::ordered_key::encode;
 use bson::Bson;
 use bson::FieldPath;
 use std::collections::BTreeSet;

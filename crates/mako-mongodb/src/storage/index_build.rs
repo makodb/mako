@@ -37,6 +37,9 @@ fn group(metadata: &Collection, uuid: Uuid) -> Build {
 }
 
 fn same_signature(left: &Document, right: &Document) -> Result<bool> {
+    if left.get("collation") != right.get("collation") {
+        return Ok(false);
+    }
     Ok(crate::compare::compare(
         left.get("key").expect("normalized index"),
         right.get("key").expect("normalized index"),
@@ -47,7 +50,10 @@ fn same_signature(left: &Document, right: &Document) -> Result<bool> {
             right.get_document("partialFilterExpression").ok(),
         ) {
             (None, None) => true,
-            (Some(left), Some(right)) => crate::query::Query::partial_equivalent(left, right)?,
+            (Some(a), Some(b)) => {
+                let _scope = crate::collation::Collation::for_index(left)?.enter();
+                crate::query::Query::partial_equivalent(a, b)?
+            }
             _ => false,
         }
         && ["unique", "sparse"].iter().all(|field| {
@@ -100,7 +106,7 @@ impl Store {
                 .iter()
                 .map(|spec| spec.finish_catalog(exists))
                 .collect::<Result<Vec<_>>>()?;
-            tx.start_indexes(database, collection, &normalized)
+            tx.start_indexes_from(database, collection, &normalized, Some(specs))
         })?;
         self.finish_started_indexes(worker, database, collection, started, specs.len())
     }
@@ -351,6 +357,16 @@ impl DocumentTransaction<'_> {
         collection: &str,
         specs: &[Document],
     ) -> Result<Started> {
+        self.start_indexes_from(database, collection, specs, None)
+    }
+
+    fn start_indexes_from(
+        &mut self,
+        database: &str,
+        collection: &str,
+        specs: &[Document],
+        requested: Option<&[crate::index_spec::CommandSpec]>,
+    ) -> Result<Started> {
         let metadata = self.metadata(database, collection, false)?;
         let created = metadata.is_none();
         let populated = if let Some(metadata) = &metadata {
@@ -373,7 +389,7 @@ impl DocumentTransaction<'_> {
         let before = existing.len();
         let mut reused = 0;
         let mut joining = Vec::new();
-        for spec in specs {
+        for (ordinal, spec) in specs.iter().enumerate() {
             let name = spec.get_str("name").expect("normalized index");
             let mut equivalent = None;
             for (position, other) in existing.iter().enumerate() {
@@ -440,7 +456,10 @@ impl DocumentTransaction<'_> {
                     }
                 }
                 existing.push(spec.clone());
-                information.push(crate::index_spec::information(spec));
+                information.push(match requested {
+                    Some(requests) => requests[ordinal].information(spec),
+                    None => crate::index_spec::information(spec),
+                });
             }
         }
         if existing.len() > 64 {
@@ -463,7 +482,7 @@ impl DocumentTransaction<'_> {
             .collect();
         if existing.len() > before {
             let uuid = Uuid::new();
-            for spec in &existing[before..] {
+            for (spec, descriptor) in existing[before..].iter().zip(&information[before..]) {
                 crate::index_spec::validate_plugin(spec).map_err(|error| {
                     if created {
                         return error;
@@ -482,7 +501,7 @@ impl DocumentTransaction<'_> {
                 let index = Index {
                     id: ObjectId::new().bytes(),
                     spec: spec.clone(),
-                    information: Some(crate::index_spec::information(spec)),
+                    information: Some(descriptor.clone()),
                     build: populated.then_some(IndexBuild { uuid, after: None }),
                 };
                 Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?

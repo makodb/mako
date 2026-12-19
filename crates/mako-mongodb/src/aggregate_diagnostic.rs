@@ -6,7 +6,7 @@ use crate::{
     query::{PlanContext, ProjectionSpec, Query},
 };
 use bson::FieldPath;
-use bson::{doc, Bson, Document};
+use bson::{Bson, Document};
 
 impl Pipeline {
     pub fn hint_diagnostic(&mut self, database: &str, collection: &str) -> Result<Vec<u8>> {
@@ -91,7 +91,7 @@ impl Pipeline {
             Some(Stage::Match(query)) if self.source_end != 0 => query,
             _ => &empty_query,
         };
-        let collation = doc! {"locale": "simple"};
+        let collation = crate::collation::description();
         PlanContext {
             skip,
             limit: end.map(|end| end.saturating_sub(skip)),

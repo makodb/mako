@@ -199,6 +199,9 @@ pub(crate) fn first_batch(spec: &mut Document) -> Result<()> {
         }
         None => return Ok(()),
     }
+    if let Some(value) = spec.get("collation") {
+        output.insert("collation", value.clone());
+    }
     if let Some(value) = spec.get("prepareUnique") {
         output.insert("prepareUnique", value.clone());
     }

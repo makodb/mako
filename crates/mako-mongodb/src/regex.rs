@@ -49,7 +49,9 @@ impl Regex {
             options: self.options.clone(),
         });
         let prefix = index_prefix(self.compiled.as_str().as_bytes(), &self.options);
-        let strings = if prefix.is_empty() {
+        // A regex reads the source bytes. An ICU sort key has no usable
+        // literal regex prefix, even with a case-sensitive collation.
+        let strings = if prefix.is_empty() || !crate::collation::simple() {
             crate::query::bounds::type_bounds(15)
         } else {
             let lower = crate::ordered_key::string_boundary(&prefix);

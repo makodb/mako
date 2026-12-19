@@ -88,7 +88,7 @@ impl Search {
                         sort: sort.as_ref(),
                         limit,
                         skip,
-                        collation: Some(&bson::doc! {"locale":"simple"}),
+                        collation: Some(&crate::collation::description()),
                         ..crate::query::PlanContext::new(database, collection, query)
                     }
                     .format()

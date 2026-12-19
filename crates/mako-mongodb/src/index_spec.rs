@@ -6,6 +6,7 @@ use crate::text_search::catalog as text;
 use crate::wildcard;
 use bson::{doc, Bson, Document};
 use std::cmp::Ordering;
+mod ordering;
 
 fn cannot_create(message: impl Into<String>) -> Error {
     Error::new(67, "CannotCreateIndex", message)
@@ -237,7 +238,7 @@ pub(crate) fn information(spec: &Document) -> Document {
 }
 
 pub(crate) fn normalize(input: &Document) -> Result<Document> {
-    let normalized = normalize_base(input)?;
+    let normalized = ordering::resolve(input, normalize_base(input)?, None)?;
     wildcard::options(input, &normalized)?;
     finish_plugin(text::catalog(
         input,
@@ -256,6 +257,31 @@ pub(crate) struct CommandSpec {
 }
 
 impl CommandSpec {
+    /// getMore exposes the stored descriptor. Ordinary options keep the
+    /// order supplied at creation after the fixed catalog fields.
+    pub(crate) fn information(&self, spec: &Document) -> Document {
+        if geo::geographic(spec) || text::is_text(spec) {
+            return information(spec);
+        }
+        let mut output = Document::new();
+        for field in ["v", "unique", "hidden", "prepareUnique", "key", "name"] {
+            if let Some(value) = spec.get(field) {
+                output.insert(field, value.clone());
+            }
+        }
+        for field in self.original.keys() {
+            if field != "collation" && !output.contains_key(field) {
+                if let Some(value) = spec.get(field) {
+                    output.insert(field, value.clone());
+                }
+            }
+        }
+        if let Some(locale) = spec.get("collation") {
+            output.insert("collation", locale.clone());
+        }
+        output
+    }
+
     pub fn parse(input: &Document) -> Result<Self> {
         let normalized = normalize_base(input).map_err(|error| {
             if error.code == 67 {
@@ -271,19 +297,20 @@ impl CommandSpec {
     }
 
     pub fn finish_catalog(&self, collection_exists: bool) -> Result<Document> {
+        let normalized = ordering::resolve(&self.original, self.normalized.clone(), None)?;
         if collection_exists {
-            wildcard::options(&self.original, &self.normalized)?;
+            wildcard::options(&self.original, &normalized)?;
         }
         let output = if collection_exists {
             finish_ttl(
                 &self.original,
-                finish_partial(&self.original, self.normalized.clone())?,
+                finish_partial(&self.original, normalized)?,
                 false,
             )
         } else {
             finish_partial(
                 &self.original,
-                finish_ttl(&self.original, self.normalized.clone(), false)?,
+                finish_ttl(&self.original, normalized, false)?,
             )
         }?;
         if !collection_exists {
@@ -313,6 +340,7 @@ pub(crate) fn specification_context(spec: &Document, error: Error) -> Error {
 
 fn finish_partial(input: &Document, output: Document) -> Result<Document> {
     if let Ok(filter) = output.get_document("partialFilterExpression") {
+        let _ordering = crate::collation::Collation::for_index(&output)?.enter();
         let check = if output.get_bool("sparse").unwrap_or(false) {
             Err(cannot_create(
                 "cannot mix \"partialFilterExpression\" and \"sparse\" options",
@@ -332,6 +360,9 @@ fn finish_partial(input: &Document, output: Document) -> Result<Document> {
             spec.remove("collation");
             if !spec.contains_key("v") {
                 spec.insert("v", output.get("v").unwrap().clone());
+            }
+            if let Ok(locale) = output.get_document("collation") {
+                spec.insert("collation", locale);
             }
             specification_context(&spec, error)
         })?;
@@ -363,6 +394,9 @@ fn finish_ttl(input: &Document, mut output: Document, stored: bool) -> Result<Do
             return Err(Error::from_bytes(67, "CannotCreateIndex", message));
         }
         output.insert("expireAfterSeconds", seconds);
+    }
+    if let Some(locale) = output.remove("collation") {
+        output.insert("collation", locale);
     }
     if let Some(prepared) = output.remove("prepareUnique") {
         output.insert("prepareUnique", prepared);
@@ -524,15 +558,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
                     ));
                 }
             }
-            Some("collation") => {
-                let value = value
-                    .as_document()
-                    .ok_or_else(|| wrong_type(field, "an object"))?;
-                if value.is_empty() {
-                    return Err(Error::bad_value("collation cannot be empty"));
-                }
-                crate::collation::binary(value)?;
-            }
+            Some("collation") => ordering::check(input, value)?,
             Some("partialFilterExpression") => {
                 let parsed = value
                     .as_document()
@@ -569,6 +595,7 @@ fn normalize_base(input: &Document) -> Result<Document> {
         );
         return Err(Error::from_bytes(67, "CannotCreateIndex", message));
     }
+    ordering::check_version(input, version)?;
     let pattern = match pattern {
         Some(pattern) => pattern,
         None => {

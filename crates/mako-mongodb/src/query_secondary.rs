@@ -21,6 +21,26 @@ pub(crate) struct FieldBounds {
 }
 
 impl Query {
+    /// A standalone regex has no useful string bounds on an ICU index.
+    /// Explicit hints can still choose a path scan with a FETCH filter.
+    pub(crate) fn regex_needs_binary_index(&self, spec: &bson::Document) -> bool {
+        fn regex(value: &Condition) -> bool {
+            match value {
+                Condition::And(children) => children.len() == 1 && regex(&children[0]),
+                Condition::Regex(_) => true,
+                _ => false,
+            }
+        }
+        fn standalone(expr: &Expression) -> bool {
+            match expr {
+                Expression::And(children) => children.len() == 1 && standalone(&children[0]),
+                Expression::Field(_, value) => regex(value),
+                _ => false,
+            }
+        }
+        spec.contains_key("collation") && standalone(&self.root)
+    }
+
     /// The proximity planner can assign a nonleading geographic key only
     /// if a predicate can use the first key of the same index.
     pub(crate) fn proximity_prefix(&self, spec: &bson::Document) -> Result<bool> {
@@ -38,6 +58,7 @@ impl Query {
         }
         let context = Context {
             field,
+            same_order: crate::collation::matches_index(spec),
             arrays: None,
             sparse: true,
             hashed: false,
@@ -244,9 +265,6 @@ impl Query {
         index: &crate::secondary_scan::Index,
         position: usize,
     ) -> Result<FieldBounds> {
-        if !crate::collation::matches_index(&index.spec) {
-            return Ok(FieldBounds::default());
-        }
         if let Some(scan) = &index.wildcard {
             if position == scan.position {
                 return Ok(FieldBounds {
@@ -257,6 +275,12 @@ impl Query {
             if position == scan.position + 1 && scan.broad {
                 return Ok(FieldBounds::default());
             }
+        }
+        // A wildcard path is a binary field name even if its associated
+        // value uses a different collation. Keep the path bound above.
+        let same_order = crate::collation::matches_index(&index.spec);
+        if !same_order && index.spec.contains_key("partialFilterExpression") {
+            return Ok(FieldBounds::default());
         }
         // A hint on a text index visits its members. Its term and score
         // columns have no correspondence to user fields named _fts/_ftsx.
@@ -298,6 +322,7 @@ impl Query {
             return Ok(FieldBounds::default());
         }
         let context = Context {
+            same_order,
             field: index
                 .spec
                 .get_document("key")
@@ -320,10 +345,23 @@ impl Query {
 }
 
 struct Context<'a> {
+    same_order: bool,
     field: &'a bson::FieldName,
     arrays: Option<&'a BTreeSet<usize>>,
     sparse: bool,
     hashed: bool,
+}
+
+// Scalar comparisons that cannot involve a string have the same ordered
+// encoding for every locale. Other clauses remain FETCH predicates.
+fn independent(value: &Condition) -> bool {
+    match value {
+        Condition::Compare(_, value) => !matches!(crate::compare::rank(value), 15 | 20 | 25),
+        Condition::In(values) => values.iter().all(independent),
+        Condition::Not(child) => independent(child),
+        Condition::Exists | Condition::Types(_) | Condition::Modulo(_) | Condition::Never => true,
+        _ => false,
+    }
 }
 
 impl Context<'_> {
@@ -398,6 +436,7 @@ impl Context<'_> {
                 result
             }
             _ if path != self.field.as_bytes() => Ok(FieldBounds::default()),
+            _ if !self.same_order && !independent(value) => Ok(FieldBounds::default()),
             _ if self.hashed => Ok(FieldBounds {
                 bounds: hashed_condition(value, self.sparse)?,
                 scope: scope.clone(),
@@ -477,9 +516,12 @@ impl Context<'_> {
 pub(super) fn hashed_condition(value: &Condition, sparse: bool) -> Result<Option<Bounds>> {
     use bson::Bson;
     let point = |value: &Bson| -> Result<Bounds> {
-        Ok(Bounds::point(crate::ordered_key::encode(
-            &crate::expression::hashed_index_key(value)?,
-        )?))
+        let hashed = if crate::collation::simple() {
+            crate::expression::hashed_index_key(value)?
+        } else {
+            crate::expression::hashed_index_key(&crate::collation::comparison_value(value)?)?
+        };
+        Ok(Bounds::point(crate::ordered_key::encode(&hashed)?))
     };
     Ok(match value {
         Condition::Compare(super::Comparison::Eq, value)

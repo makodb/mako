@@ -83,6 +83,9 @@ impl DocumentTransaction<'_> {
         Tree::new(&mut self.inner, self.table, replacement.identifier, false).initialize(true)?;
         for index in &mut replacement.indexes {
             index.id = ObjectId::new().bytes();
+            // Rebuilding reparses the stored descriptor. Flags appended by
+            // collMod return to their creation positions in the new catalog.
+            index.information = Some(crate::index_spec::information(&index.information()));
             self.queue_cleanup(&index.id)?;
             Tree::secondary(&mut self.inner, self.table, index.id, &index.spec, false)?
                 .initialize(true)?;

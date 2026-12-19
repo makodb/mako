@@ -1,9 +1,9 @@
 //! Trial eligibility and BSON-aware prefix ranking for FETCH/IXSCAN families.
 use super::{secondary_assignments::Assignment, Condition, Expression, Query};
 use crate::{
+    collation::key as encode,
     error::Result,
     index_bounds::{Bounds, Endpoint},
-    ordered_key::encode,
     secondary_bounds::Plan,
     secondary_scan::Index,
 };

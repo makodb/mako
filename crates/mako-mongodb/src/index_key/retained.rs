@@ -31,6 +31,7 @@ pub(super) fn normalized_nan(value: &Bson) -> Bson {
 
 impl Pattern {
     fn typed_keys(&self, document: &Document) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
+        let _scope = self.ordering.enter();
         let mut result = BTreeMap::new();
         self.visit(
             document,
@@ -40,13 +41,15 @@ impl Pattern {
                 if let std::collections::btree_map::Entry::Vacant(entry) = result.entry(key) {
                     let values: Vec<Bson> = cursors
                         .iter()
-                        .map(|cursor| {
+                        .enumerate()
+                        .map(|(field, cursor)| {
                             let Cursor::Value(value) = cursor else {
                                 unreachable!("complete index tuple")
                             };
-                            normalized_nan(value.unwrap_or(&Bson::Null))
+                            let component = self.component(field, value.unwrap_or(&Bson::Null))?;
+                            Ok(normalized_nan(&component))
                         })
-                        .collect();
+                        .collect::<Result<_>>()?;
                     entry.insert(crate::codec::encode(&bson::doc! {"values":values})?);
                 }
                 Ok(true)

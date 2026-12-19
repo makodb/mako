@@ -277,16 +277,32 @@ impl DocumentTransaction<'_> {
         collection: &str,
         policy: &Policy,
     ) -> Result<Vec<crate::secondary_scan::Index>> {
+        self.read_candidates(database, collection, policy, None)
+    }
+
+    pub(crate) fn read_candidates(
+        &mut self,
+        database: &str,
+        collection: &str,
+        policy: &Policy,
+        sorted: Option<&crate::query::Query>,
+    ) -> Result<Vec<crate::secondary_scan::Index>> {
         let Some(metadata) = self.lookup_collection(database, collection)? else {
             return Ok(Vec::new());
         };
         let mut indexes = Vec::new();
         for entry in metadata.indexes {
+            let same_order = crate::collation::matches_index(&entry.spec);
             if entry.build.is_some()
-                || !crate::collation::matches_index(&entry.spec)
+                || sorted.is_none() && !same_order
+                || sorted.is_some_and(|q| q.regex_needs_binary_index(&entry.spec))
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
-                || crate::wildcard::is_wildcard(&entry.spec)
+                // Matching wildcard scans already have a dedicated planner
+                // that derives residual filters from projected index keys.
+                // Only add otherwise skipped, differently ordered path scans
+                // to the sort trial for collation-independent predicates.
+                || (same_order || sorted.is_none()) && crate::wildcard::is_wildcard(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
                 || entry.spec.contains_key("partialFilterExpression")
                 || !policy.secondary(&entry.spec)?
@@ -296,12 +312,19 @@ impl DocumentTransaction<'_> {
             let mut tree =
                 Tree::secondary(&mut self.inner, self.table, entry.id, &entry.spec, true)?;
             if tree.root()?.is_some_and(|root| root.ready) {
-                indexes.push(crate::secondary_scan::Index {
+                let index = crate::secondary_scan::Index {
                     wildcard: None,
                     id: entry.id,
                     spec: entry.spec,
                     paths: tree.multikey_paths()?,
-                });
+                };
+                if let Some(query) = sorted {
+                    if let Some(index) = query.expand_wildcard(index, &mut tree, false)? {
+                        indexes.push(index);
+                    }
+                } else {
+                    indexes.push(index);
+                }
             }
         }
         Ok(indexes)
@@ -330,6 +353,7 @@ impl DocumentTransaction<'_> {
             crate::session_cache::check_interrupt()?;
             if entry.build.is_some()
                 || !crate::collation::matches_index(&entry.spec)
+                || query.regex_needs_binary_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)
@@ -376,7 +400,9 @@ impl DocumentTransaction<'_> {
         api_strict: bool,
         policy: &Policy,
     ) -> Result<Option<crate::secondary_scan::Index>> {
-        if policy.identifier() && (sort.sorts_identifier() || query.identifier_bounds()?.is_some())
+        if policy.identifier()
+            && ((crate::collation::simple() && sort.sorts_identifier())
+                || query.identifier_bounds()?.is_some())
         {
             return Ok(None);
         }
@@ -388,6 +414,7 @@ impl DocumentTransaction<'_> {
         for entry in metadata.indexes {
             if entry.build.is_some()
                 || !crate::collation::matches_index(&entry.spec)
+                || query.regex_needs_binary_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)
                 || entry.spec.get_bool("hidden").unwrap_or(false)

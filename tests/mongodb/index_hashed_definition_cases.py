@@ -20,7 +20,7 @@ def options():
             {'collation':{'locale':'simple'}}, {'collation':{'locale':'en'}}]
 
 def scenarios():
-    return product(range(len(patterns())),range(len(options())-1),range(4))
+    return product(range(len(patterns())), range(len(options())), range(4))
 
 def capture(address,client,rows=None):
     if rows is None:rows=[]

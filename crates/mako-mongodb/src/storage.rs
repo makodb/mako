@@ -1209,14 +1209,7 @@ impl DocumentTransaction<'_> {
                     "inconsistent secondary index readiness",
                 ));
             }
-            let spec = if crate::geo::index::geographic(&index.spec)
-                || crate::text_search::catalog::is_text(&index.spec)
-                || crate::wildcard::is_wildcard(&index.spec)
-            {
-                index.information()
-            } else {
-                index.spec.clone()
-            };
+            let spec = index.information();
             snapshot.push(&if build_info {
                 doc! {"spec": spec}
             } else {

@@ -1,4 +1,4 @@
-//! Compound simple-collation keys. Paths sharing an array advance together;
+//! Compound index keys. Paths sharing an array advance together;
 //! independent arrays cannot produce a Cartesian product in an ordered index.
 use crate::error::{Error, Result};
 use bson::FieldPath;
@@ -19,6 +19,7 @@ pub(crate) struct Keys {
 }
 
 pub(crate) struct Pattern {
+    ordering: crate::collation::Collation,
     fields: Vec<(Vec<bson::FieldName>, bool)>,
     hashed: Option<usize>,
     geographic: Option<crate::geo::keys::Pattern>,
@@ -37,6 +38,8 @@ enum Cursor<'a> {
 
 impl Pattern {
     pub fn new(spec: &Document) -> Result<Self> {
+        let ordering = crate::collation::Collation::for_index(spec)?;
+        let _scope = ordering.enter();
         let key = spec
             .get_document("key")
             .map_err(|_| Error::new(1, "InternalError", "missing ordered index key pattern"))?;
@@ -58,6 +61,7 @@ impl Pattern {
             fields.insert(pattern.position, (vec!["$_path".into()], false));
         }
         Ok(Self {
+            ordering,
             fields,
             wildcard,
             geographic: crate::geo::keys::Pattern::new(spec)?,
@@ -109,6 +113,7 @@ impl Pattern {
     }
 
     pub fn keys_with_paths(&self, document: &Document) -> Result<Keys> {
+        let _scope = self.ordering.enter();
         let mut keys = Keys {
             values: BTreeSet::new(),
             multikey: self.empty_paths(),
@@ -149,6 +154,7 @@ impl Pattern {
     /// Ordered keys deliberately merge numeric types. The first generated
     /// tuple preserves the type chosen when duplicate array keys are removed.
     pub fn value_for_key(&self, document: &Document, key: &[u8], field: usize) -> Result<Bson> {
+        let _scope = self.ordering.enter();
         let end = key
             .len()
             .checked_sub(12)
@@ -174,6 +180,7 @@ impl Pattern {
 
     /// Recover the incoming typed tuple before a unique key gains its locator.
     pub fn document_for_key(&self, document: &Document, key: &[u8]) -> Result<Document> {
+        let _scope = self.ordering.enter();
         let mut found = None;
         self.visit(
             document,
@@ -188,20 +195,31 @@ impl Pattern {
                     let Cursor::Value(value) = cursor else {
                         unreachable!("complete index tuple");
                     };
-                    values.insert(
-                        path.join_names("."),
-                        if self.hashed == Some(field) {
-                            crate::expression::hashed_index_key(value.unwrap_or(&Bson::Null))?
-                        } else {
-                            retained::normalized_nan(value.unwrap_or(&Bson::Null))
-                        },
-                    );
+                    let component = self.component(field, value.unwrap_or(&Bson::Null))?;
+                    values.insert(path.join_names("."), retained::normalized_nan(&component));
                 }
                 found = Some(values);
                 Ok(false)
             },
         )?;
         found.ok_or_else(|| Error::new(1, "InternalError", "index key has no document value"))
+    }
+
+    fn component<'a>(&self, field: usize, value: &'a Bson) -> Result<std::borrow::Cow<'a, Bson>> {
+        use std::borrow::Cow;
+        // Wildcard paths denote field names and always compare bytewise.
+        let value = if self.ordering.spec().is_some()
+            && !self.wildcard.as_ref().is_some_and(|w| w.position == field)
+        {
+            Cow::Owned(crate::collation::comparison_value(value)?)
+        } else {
+            Cow::Borrowed(value)
+        };
+        if self.hashed == Some(field) {
+            Ok(Cow::Owned(crate::expression::hashed_index_key(&value)?))
+        } else {
+            Ok(value)
+        }
     }
 
     fn resolve<'a>(&self, field: usize, cursor: Cursor<'a>) -> Cursor<'a> {
@@ -339,11 +357,8 @@ impl Pattern {
                     unreachable!("all paths have reached a value")
                 };
                 let value = value.unwrap_or(&Bson::Null);
-                let mut component = if self.hashed == Some(field) {
-                    crate::ordered_key::encode(&crate::expression::hashed_index_key(value)?)?
-                } else {
-                    crate::ordered_key::encode(value)?
-                };
+                let mut component =
+                    crate::ordered_key::encode(self.component(field, value)?.as_ref())?;
                 if self.fields[field].1 {
                     for byte in &mut component {
                         *byte = !*byte;

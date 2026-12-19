@@ -10,7 +10,7 @@ use crate::query::{PlanContext, Query};
 use crate::secondary_scan::Index;
 use crate::sort::Sorted;
 use crate::storage::DocumentTransaction;
-use bson::{doc, Bson, Document, FieldName};
+use bson::{Bson, Document, FieldName};
 
 pub(crate) struct Source {
     center: Expression,
@@ -259,7 +259,7 @@ impl Source {
             .map_err(|e| {
                 e.with_plan_context(|| {
                     PlanContext {
-                        collation: Some(&doc! {"locale":"simple"}),
+                        collation: Some(&crate::collation::description()),
                         ..PlanContext::new(db, collection, &query)
                     }
                     .format()

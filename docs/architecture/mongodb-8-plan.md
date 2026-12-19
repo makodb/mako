@@ -2280,6 +2280,47 @@ Staged tree `df11c42fd` passed formatting, strict Clippy, 714 native tests,
 32,497 live comparisons across 30 suites, four driver smoke scenarios with
 restart and all 625 security and scripting checks.
 
+## Secondary index collations
+
+Explicit index collations use normalized ICU options in the durable index
+descriptor. [Case-insensitive index rules](https://www.mongodb.com/docs/v8.0/core/index-case-insensitive/) determine
+when a string comparison can use index bounds. The [partial index rules](https://www.mongodb.com/docs/v8.0/core/index-partial/)
+also apply to equivalent filters and membership. The tested operations cover
+ordered, hashed, wildcard, compound and multikey cases, selected mixed
+collations, uniqueness, error payloads, raw index metadata and hints. A
+wildcard path is always a binary field name. A regex checks source strings.
+A hashed key cannot supply the original field for a late aggregation sort.
+
+Catalog continuation batches use the stored descriptor. A rebuild restores
+the creation positions of flags added by `collMod`. A separate durable test
+reopens the store twice during partial-index changes. A per-thread cache
+retains at most 16 immutable ICU handles. Tests check eviction, stale version
+rejection, locale defaults and request isolation.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| collation_indexes | 582 | `bfed6a7b8a0b1d7d262f78ca47ea245b99f8dd5f0c841fc493f7777f0ed5b5ff` |
+| collation_index_reads | 1,304 | `9121b95ff1a6a09578721b04b03a2be2e055260656e1c9eb93522bc69c765fc1` |
+| collation_index_keys | 216 | `5b8fda0b239d40b63b29a9a81552f190ad3c58ca0039e950aab18ce4e7f46b9f` |
+
+The 87 replay suites contain 71,867 cases. Incremental binary `96d3f3aa`
+matched these 2,102 new cases and all 864 hashed definition scenarios
+including the 48 English-locale cases previously omitted. It passed the
+Node collation and rebuild suites and four driver smoke scenarios with
+restart. Collection defaults, mixed-locale query planning, large keys,
+build diagnostics, resource limits and concurrent changes still need work.
+
+The first full replay found an automatic wildcard planner regression
+for an empty object after excluding child fields. Matching wildcard indexes
+again apply their own projection-aware residual predicates. Corrected staged
+tree `fabb81c64` passed the 71,867-case in-memory replay in 315 seconds.
+Its native checkpoint passed 722 tests, formatting, strict Clippy, 41,707
+live comparisons in 42 suites, four PyMongo and Node smoke scenarios with
+durable restart and 625 security and scripting checks including TLS and
+X.509. The native binary SHA-256 was
+`187ffe05b69f8cacf03a2f93e7aedc45c606755e039743be747651074e9f2e5d`.
+This leaves the broader API and deployment audit open.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

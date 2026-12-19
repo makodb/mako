@@ -34,6 +34,7 @@ from validate_metadata_cases import validate_metadata_cases
 from validate_cases import validate_cases
 from catalog_stage_cases import catalog_stage_cases
 from index_stats_cases import index_stats_cases
+from index_hashed_definition_cases import index_hashed_definition
 from plan_cache_stats_cases import plan_cache_stats_cases
 from plan_cache_filters_cases import plan_cache_filters_cases
 from query_sources_cases import query_sources_cases
@@ -90,6 +91,9 @@ from collation_reads_cases import collation_reads_cases
 from collation_commands_cases import collation_commands_cases
 from collation_raw_cases import collation_raw_cases
 from collation_writes_cases import collation_writes_cases
+from collation_indexes_cases import collation_indexes_cases
+from collation_index_reads_cases import collation_index_reads_cases
+from collation_index_keys_cases import collation_index_keys_cases
 from read_collation_cases import read_collation_parser, read_collation_phases, read_collation_binary
 from tailable_runtime_cases import tailable_runtime
 from natural_cases import natural_cases
@@ -180,6 +184,7 @@ SUITES = {suite.__name__: suite for suite in (
     validate_cases,
     catalog_stage_cases,
     index_stats_cases,
+    index_hashed_definition,
     plan_cache_stats_cases,
     plan_cache_filters_cases,
     query_sources_cases,
@@ -236,6 +241,9 @@ SUITES = {suite.__name__: suite for suite in (
     collation_commands_cases,
     collation_raw_cases,
     collation_writes_cases,
+    collation_indexes_cases,
+    collation_index_reads_cases,
+    collation_index_keys_cases,
     tailable_runtime,
     node_tailable,
     node_record_ids,

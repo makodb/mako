@@ -367,16 +367,32 @@ impl Request<'_> {
                 return Ok(());
             }
         }
+        // A collated DISTINCT_SCAN must fetch the original spelling. For an
+        // unfiltered leading key it visits the first record in each class
+        // and contributes every value from that record's distinct path.
+        let fetch_prefix = covered && self.empty_query && !crate::collation::simple();
+        let descending = plan.components[0].descending;
+        let mut last_prefix = Vec::new();
         let mut scan = crate::secondary_step::Scan::new(plan, false, !covered, 0);
         let mut positions = crate::merge_slots::Slots::new(1);
         loop {
             self.check_deadline()?;
             match scan.work(tx, index, &mut positions)? {
                 Step::Advanced((key, record)) => {
+                    if fetch_prefix {
+                        let length = crate::ordered_key::component_len(&key, descending)?;
+                        if last_prefix == key[..length] {
+                            continue;
+                        }
+                        last_prefix.clear();
+                        last_prefix.extend_from_slice(&key[..length]);
+                    }
                     let Some(document) = tx.fetch_secondary_reference(index, &key, &record)? else {
                         continue;
                     };
-                    if covered {
+                    if fetch_prefix {
+                        values.document(&document, &self.path)?;
+                    } else if covered {
                         let value = pattern.value_for_key(
                             &document,
                             &key,

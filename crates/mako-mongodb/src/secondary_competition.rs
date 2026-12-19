@@ -33,7 +33,7 @@ impl Competition {
         {
             return Ok(None);
         }
-        let mut available = tx.filtered_read_indexes(database, collection, policy)?;
+        let mut available = tx.read_candidates(database, collection, policy, Some(query))?;
         if available.is_empty() {
             return Ok(None);
         }

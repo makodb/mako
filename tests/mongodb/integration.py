@@ -353,6 +353,9 @@ from collation_reads_cases import collation_reads_cases
 from collation_commands_cases import collation_commands_cases
 from collation_raw_cases import collation_raw_cases
 from collation_writes_cases import collation_writes_cases
+from collation_indexes_cases import collation_indexes_cases
+from collation_index_reads_cases import collation_index_reads_cases
+from collation_index_keys_cases import collation_index_keys_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1230,6 +1233,9 @@ def main():
                     collation_commands_checks = collation_commands_cases(addresses, client)
                     collation_raw_checks = collation_raw_cases(addresses, client)
                     collation_writes_checks = collation_writes_cases(addresses, client)
+                    collation_indexes_checks = collation_indexes_cases(addresses, client)
+                    collation_index_reads_checks = collation_index_reads_cases(addresses, client)
+                    collation_index_keys_checks = collation_index_keys_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2275,6 +2281,9 @@ def main():
                               "python_collation_commands_cases": collation_commands_checks,
                               "python_collation_raw_cases": collation_raw_checks,
                               "python_collation_writes_cases": collation_writes_checks,
+                              "python_collation_indexes_cases": collation_indexes_checks,
+                              "python_collation_index_reads_cases": collation_index_reads_checks,
+                              "python_collation_index_keys_cases": collation_index_keys_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

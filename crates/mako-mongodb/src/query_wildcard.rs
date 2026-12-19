@@ -28,16 +28,18 @@ struct Candidate {
 
 #[derive(Default)]
 struct Candidates {
+    mismatched: bool,
     usable: Vec<Candidate>,
     referenced: BTreeSet<FieldName>,
 }
 
-fn admissible(value: &Condition) -> bool {
+fn admissible(value: &Condition, mismatched: bool) -> bool {
     match value {
         Condition::Compare(Comparison::Eq | Comparison::Lte | Comparison::Gte, Bson::Null) => false,
         Condition::Compare(_, Bson::Array(a)) => a.is_empty(),
         Condition::Compare(_, Bson::Document(d)) => d.is_empty(),
-        Condition::In(values) => values.iter().all(admissible),
+        Condition::Compare(_, value) if mismatched && crate::compare::rank(value) == 15 => false,
+        Condition::In(values) => values.iter().all(|v| admissible(v, mismatched)),
         Condition::Compare(..)
         | Condition::Regex(_)
         | Condition::Types(_)
@@ -66,7 +68,10 @@ impl Candidates {
                 let mut union = Candidate::default();
                 let mut covered = true;
                 for child in children {
-                    let mut branch = Self::default();
+                    let mut branch = Self {
+                        mismatched: self.mismatched,
+                        ..Default::default()
+                    };
                     branch.expression(child, prefix, pattern);
                     self.referenced.extend(branch.referenced);
                     if let Some(candidate) = branch.usable.into_iter().next() {
@@ -98,7 +103,7 @@ impl Candidates {
             _ => {
                 let field = path.join_names(".");
                 self.referenced.insert(field.clone());
-                if admissible(condition) {
+                if admissible(condition, self.mismatched) {
                     let descendants = match condition {
                         Condition::Exists => true,
                         Condition::Types(types) => types.matches_code(3) || types.matches_code(4),
@@ -194,7 +199,10 @@ impl Query {
             return Ok(Some(index));
         };
         let position = pattern.position;
-        let mut candidates = Candidates::default();
+        let mut candidates = Candidates {
+            mismatched: !crate::collation::matches_index(&index.spec),
+            ..Default::default()
+        };
         candidates.expression(&self.root, &[], &pattern);
         candidates.usable.sort_by(|a, b| a.fields.cmp(&b.fields));
         let leading = position == 0 || self.secondary_index_bounds(&index, 0)?.bounds.is_some();

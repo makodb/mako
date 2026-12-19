@@ -131,8 +131,10 @@ impl Secondary {
                         .iter()
                         .map(|(path, _)| {
                             bounds.components.iter().enumerate().find_map(|(i, field)| {
-                                (field.name == path.join_names(".") && paths[i].is_empty())
-                                    .then_some(i)
+                                (!field.hashed
+                                    && field.name == path.join_names(".")
+                                    && paths[i].is_empty())
+                                .then_some(i)
                             })
                         })
                         .collect();

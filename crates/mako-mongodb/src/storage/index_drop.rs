@@ -10,14 +10,14 @@ fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
         Selection::Key(key) => {
             let mut matches = Vec::new();
             for spec in std::iter::once(Collection::identifier_index_spec())
-                .chain(metadata.indexes.iter().map(|index| index.spec.clone()))
+                .chain(metadata.indexes.iter().map(|index| index.information()))
             {
                 if crate::compare::compare(
                     spec.get("key").expect("normalized index"),
                     &Bson::Document(key.clone()),
                 )? == std::cmp::Ordering::Equal
                 {
-                    matches.push(spec.get_str("name").expect("normalized index").to_owned());
+                    matches.push(spec);
                 }
             }
             match matches.len() {
@@ -26,13 +26,19 @@ fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
                     crate::bson_diagnostic::document(&mut message, key)?;
                     return Err(Error::from_bytes(27, "IndexNotFound", message));
                 }
-                1 => matches,
+                1 => vec![matches[0]
+                    .get_str("name")
+                    .expect("normalized index")
+                    .to_owned()],
                 _ => {
-                    return Err(Error::new(
-                        181,
-                        "AmbiguousIndexKeyPattern",
-                        "multiple indexes match the key pattern; identify by name",
-                    ))
+                    let mut message =
+                        format!("{} indexes found for key: ", matches.len()).into_bytes();
+                    crate::bson_diagnostic::document(&mut message, key)?;
+                    message.extend_from_slice(b", identify by name instead. Conflicting indexes: ");
+                    crate::bson_diagnostic::document(&mut message, &matches[0])?;
+                    message.extend_from_slice(b", ");
+                    crate::bson_diagnostic::document(&mut message, &matches[1])?;
+                    return Err(Error::from_bytes(181, "AmbiguousIndexKeyPattern", message));
                 }
             }
         }

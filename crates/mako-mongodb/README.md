@@ -497,8 +497,14 @@ and exact syntax and stack diagnostics remain open.
   for selection and update expressions, including array filters, `$pullAll`
   and `$addToSet`. A replacement cannot change the spelling of an immutable
   identifier. Index membership and collection validators remain independent
-  of a write's locale. Collection, view and index collation definitions and
-  several planner optimizations remain open.
+  of a write's locale.
+- Ordered, hashed and wildcard secondary indexes accept explicit collation
+  definitions. They retain their comparison rules across reopen and
+  `reIndex`. Partial membership, duplicate keys, wildcard path bounds,
+  raw index metadata, and first and later catalog batches have reference
+  coverage. A worker retains at most 16 recent ICU handles for reuse.
+  Collection and view defaults, remaining planner choices, mixed locale
+  diagnostics, large index keys and concurrency need further testing.
 - BSON framing for `OP_MSG` and initial `OP_QUERY` handshakes, document sequences,
   checksum validation and checksummed replies, message limits, and the default 200-level BSON wire
   depth limit. Empty containers count toward that limit; JavaScript code with
@@ -4205,9 +4211,9 @@ sort elision. A separate 1,536-case matrix adds unique identifier tie-breakers.
 The discovery captures retain 143 failed-array-build differences in collection
 scan progress wording. Registered checks compare their code, name, namespace and
 causal path but omit that validated progress clause. Mako's builder still scans
-identifier order; full natural-order build diagnostics remain pending. All 48
-nonbinary-collation definition probes remain outside registration; 24 differ and
-24 fail earlier index validation. Full hashed explain output, broader planner
+identifier order. Full natural-order build diagnostics remain pending. The
+48 English-locale definition probes excluded from this historical run now
+participate in the live comparison. Full hashed explain output, broader planner
 and concurrent-build behavior, other index families and complete MongoDB 8.0
 support remain open. The command inventory stays at 40 partial and 120 pending.
 

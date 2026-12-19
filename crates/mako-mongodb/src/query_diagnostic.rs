@@ -358,9 +358,7 @@ fn condition(path: impl AsRef<[u8]>, value: &Condition) -> Result<Node> {
             let mut values = BTreeMap::new();
             for child in children {
                 if let Condition::Compare(_, value) = child {
-                    values
-                        .entry(crate::ordered_key::encode(value)?)
-                        .or_insert(value);
+                    values.entry(crate::collation::key(value)?).or_insert(value);
                 }
             }
             for value in values.into_values() {

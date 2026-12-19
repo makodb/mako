@@ -53,6 +53,19 @@ for (const address of JSON.parse(process.argv[2])) {
             const removed = await rows.deleteMany({k: 'e'}, {collation: english});
             assert.equal(removed.deletedCount, 2);
             assert.equal(await rows.countDocuments({}), 4);
+            const names = db.collection('names');
+            await names.createIndex({name: 1}, {name: 'binary'});
+            await names.createIndex({name: 1}, {name: 'english', unique: true, collation: english});
+            await names.insertMany([{_id: 1, name: 'Á02'}, {_id: 2, name: 'a10'}]);
+            await assert.rejects(names.insertOne({_id: 3, name: 'a2'}), {code: 11000});
+            const match = await names.findOne({name: 'a2'}, {hint: 'english', collation: english});
+            assert.equal(match._id, 1);
+            assert.equal(await names.findOne({name: 'a2'}, {hint: 'binary'}), null);
+            const ordered = await names.find({}).hint('english').collation(english).sort({name: 1}).toArray();
+            assert.deepEqual(ordered.map(row => row._id), [1, 2]);
+            const indexes = await names.listIndexes({batchSize: 1}).toArray();
+            assert.equal(indexes.find(index => index.name === 'english').collation.version, '57.1');
+            assert.equal(indexes.find(index => index.name === 'binary').collation, undefined);
             await assert.rejects(rows.find({}).collation({locale: 1}).toArray(), {code: 14});
             await assert.rejects(rows.aggregate([], {collation: {locale: 'simple', strength: 6}}).toArray(), {code: 2});
         } finally {
@@ -61,4 +74,4 @@ for (const address of JSON.parse(process.argv[2])) {
         }
     }
 }
-console.log('Node collation reads, writes, cursor continuation and Stable API passed');
+console.log('Node collation reads, writes, indexes, cursor continuation and Stable API passed');

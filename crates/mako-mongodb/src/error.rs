@@ -19,6 +19,44 @@ pub struct Error {
     extra: Option<Box<Document>>,
 }
 
+// Top-level string components are comparison bytes and may contain invalid
+// UTF-8. MongoDB distinguishes their diagnostic spelling from keyValue.
+fn collated_duplicate(
+    mut key: Document,
+    collation: &Document,
+    message: &mut Vec<u8>,
+    extra: &mut Document,
+) -> Result<()> {
+    use std::fmt::Write;
+    message.extend_from_slice(b" collation: ");
+    crate::bson_diagnostic::document(message, collation)?;
+    message.extend_from_slice(b" dup key: ");
+    let mut printable = Document::new();
+    let mut flags = Vec::with_capacity(key.len());
+    for (name, value) in key.iter_mut() {
+        let encoded = matches!(value, Bson::String(_) | Bson::RawString(_));
+        flags.push(encoded);
+        if encoded {
+            let bytes = crate::legacy_value::text(value).expect("string comparison key");
+            let mut hex = String::with_capacity(bytes.len() * 2);
+            for byte in bytes {
+                write!(hex, "{byte:02x}").expect("write to string");
+            }
+            printable.insert(name, format!("CollationKey(0x{hex})"));
+            *value = Bson::String(hex);
+        } else {
+            printable.insert(name, value.clone());
+        }
+    }
+    crate::bson_diagnostic::document(message, &printable)?;
+    extra.insert("keyValue", key);
+    if flags.contains(&true) {
+        extra.insert("hexEncoded", flags);
+    }
+    extra.insert("collation", collation);
+    Ok(())
+}
+
 impl Error {
     pub fn new(code: i32, name: &'static str, message: impl Into<String>) -> Self {
         Self::from_bytes(code, name, message.into().into_bytes())
@@ -93,14 +131,23 @@ impl Error {
         };
         let name = spec.get_str("name").expect("validated index name");
         let pattern = spec.get_document("key").expect("validated index pattern");
-        let mut message = format!("E11000 duplicate key error collection: {database}.{collection} index: {name} dup key: ").into_bytes();
-        if let Err(error) = crate::bson_diagnostic::document(&mut message, &value) {
-            return error;
+        let mut message =
+            format!("E11000 duplicate key error collection: {database}.{collection} index: {name}")
+                .into_bytes();
+        let mut extra = doc! {"keyPattern": pattern};
+        if let Ok(locale) = spec.get_document("collation") {
+            if let Err(error) = collated_duplicate(*value, locale, &mut message, &mut extra) {
+                return error;
+            }
+        } else {
+            message.extend_from_slice(b" dup key: ");
+            if let Err(error) = crate::bson_diagnostic::document(&mut message, &value) {
+                return error;
+            }
+            extra.insert("keyValue", *value);
         }
         self.message = message;
-        self.extra = Some(Box::new(
-            doc! {"keyPattern": pattern.clone(), "keyValue": *value},
-        ));
+        self.extra = Some(Box::new(extra));
         self
     }
 

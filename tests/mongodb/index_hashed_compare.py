@@ -1,9 +1,8 @@
 """Hashed command comparisons, with explicit diagnostic and sort limits.
 
 The failed-build collection-scan progress clause is retained in captures but
-not compared. Mako's builder still scans identifier order and lacks MongoDB's
-record-position diagnostics. Nonbinary collation and explain replies are also
-outside these command-result checks.
+not compared. Mako lacks MongoDB's record-position diagnostics. Definition
+cases include the English locale. Explain replies are outside these checks.
 """
 from collections import Counter
 from decimal import Decimal

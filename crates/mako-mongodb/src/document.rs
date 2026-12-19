@@ -1666,9 +1666,11 @@ impl Context {
             } else {
                 row
             };
-            crate::geo::index::first_batch(spec)?;
-            crate::text_search::catalog::first_batch(spec);
-            if crate::wildcard::is_wildcard(spec) {
+            if crate::geo::index::geographic(spec) {
+                crate::geo::index::first_batch(spec)?;
+            } else if crate::text_search::catalog::is_text(spec) {
+                crate::text_search::catalog::first_batch(spec);
+            } else if spec.get_str("name") != Ok("_id_") {
                 *spec = crate::index_spec::normalize(spec)?;
             }
         }

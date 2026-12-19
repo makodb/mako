@@ -14,11 +14,17 @@ pub(crate) struct Collation(Option<Arc<Locale>>);
 #[derive(Debug)]
 struct Locale {
     collator: Collator,
+    requested: Options,
     spec: Document,
 }
 
 thread_local! {
     static ACTIVE: RefCell<Collation> = const { RefCell::new(Collation(None)) };
+    // Catalog lookups and FETCH can reopen the same index for each row.
+    // Share only successfully initialized, immutable handles. An evicted
+    // handle remains valid for cursors that still own it.
+    static RECENT: RefCell<std::collections::VecDeque<Arc<Locale>>> =
+        const { RefCell::new(std::collections::VecDeque::new()) };
 }
 
 #[must_use]
@@ -36,6 +42,13 @@ pub(crate) fn current() -> Collation {
 
 pub(crate) fn simple() -> bool {
     ACTIVE.with_borrow(|current| current.0.is_none())
+}
+
+pub(crate) fn description() -> Document {
+    current()
+        .spec()
+        .cloned()
+        .unwrap_or_else(|| bson::doc! {"locale":"simple"})
 }
 
 pub(crate) fn matches_index(index: &Document) -> bool {
@@ -113,6 +126,10 @@ impl Collation {
         self.0.as_ref().map(|value| &value.spec)
     }
 
+    pub(crate) fn for_index(index: &Document) -> Result<Self> {
+        Self::for_read(index.get_document("collation").ok())
+    }
+
     pub(crate) fn for_read(spec: Option<&Document>) -> Result<Self> {
         match spec {
             Some(spec) if !spec.is_empty() => Self::parse(spec),
@@ -124,6 +141,18 @@ impl Collation {
         let (locale, version, options) = parse_idl(document)?;
         if locale == "simple" {
             return Ok(Self::default());
+        }
+        if version.is_none_or(|v| v == VERSION) {
+            if let Some(found) = RECENT.with_borrow(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| {
+                        entry.requested == options && entry.spec.get_str("locale") == Ok(locale)
+                    })
+                    .cloned()
+            }) {
+                return Ok(Self(Some(found)));
+            }
         }
         if locale.is_empty() {
             return Err(invalid_spec(
@@ -204,7 +233,18 @@ impl Collation {
             "backwards": backwards,
             "version": VERSION
         };
-        Ok(Self(Some(Arc::new(Locale { collator, spec }))))
+        let entry = Arc::new(Locale {
+            collator,
+            requested: options,
+            spec,
+        });
+        RECENT.with_borrow_mut(|entries| {
+            if entries.len() >= 16 {
+                entries.pop_back();
+            }
+            entries.push_front(entry.clone());
+        });
+        Ok(Self(Some(entry)))
     }
 }
 
@@ -336,9 +376,42 @@ fn parse_idl(document: &Document) -> Result<(&str, Option<&str>, Options)> {
 }
 
 #[cfg(test)]
+mod storage_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn cached_collators_do_not_skip_validation_or_override_locale_defaults() {
+        let english = doc! {"locale":"en","strength":1};
+        let first = Collation::parse(&english).unwrap();
+        let again = Collation::parse(&english).unwrap();
+        assert!(Arc::ptr_eq(
+            first.0.as_ref().unwrap(),
+            again.0.as_ref().unwrap()
+        ));
+        for (key, value, code) in [
+            ("version", Bson::String("5.0".into()), 161),
+            ("caseLevel", Bson::Int32(1), 14),
+        ] {
+            let mut invalid = english.clone();
+            invalid.insert(key, value);
+            assert_eq!(Collation::parse(&invalid).unwrap_err().code, code);
+        }
+        let upper = Collation::parse(&doc! {"locale":"da"}).unwrap();
+        let off = Collation::parse(&doc! {"locale":"da", "caseFirst":"off"}).unwrap();
+        assert_ne!(upper.spec(), off.spec());
+        let _scope = first.enter();
+        for locale in ["de", "ja", "fr", "es", "sv", "it", "en", "he", "tr"] {
+            for strength in [2, 3, 4] {
+                Collation::parse(&doc! {"locale":locale,"strength":strength}).unwrap();
+            }
+        }
+        assert_eq!(RECENT.with_borrow(|entries| entries.len()), 16);
+        assert_eq!(compare(b"A", b"a").unwrap(), Ordering::Equal);
+    }
 
     #[test]
     fn nested_operations_restore_their_collation_after_errors() {
