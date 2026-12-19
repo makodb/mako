@@ -154,6 +154,38 @@ impl Cursor {
             {
                 return self.explain_clustered(tx, request);
             }
+            if let CursorSource::Data {
+                query,
+                projection,
+                allow_disk,
+                tail: None,
+                plan_eof: false,
+                branches: None,
+                disable_point: false,
+                ..
+            } = &self.source
+            {
+                let command = &request.command;
+                if query.canonical_point_id().is_some()
+                    && projection.explain_simple()
+                    && command.get_bool("returnKey") != Ok(true)
+                    && command.get_bool("showRecordId") != Ok(true)
+                    && !command.contains_key("hint")
+                    && command.get_document("sort").ok().is_none_or(|sort| {
+                        !sort.contains_key("$natural")
+                            && sort.values().all(|v| v.as_document().is_none())
+                    })
+                {
+                    return crate::aggregate::PointFind {
+                        query,
+                        projection,
+                        allow_disk: *allow_disk,
+                        skip: self.skip,
+                        limit: self.remaining,
+                    }
+                    .explain(tx, (&self.database, &self.collection), request);
+                }
+            }
             if let CursorSource::Secondary(source) = &mut self.source {
                 return source.explain(
                     tx,

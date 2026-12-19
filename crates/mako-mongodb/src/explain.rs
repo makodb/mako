@@ -105,21 +105,29 @@ impl<'a> Response<'a> {
 
     pub(crate) fn pipeline(
         self,
+        stages: Vec<Document>,
+        counts: Option<&[i64]>,
+        elapsed: i64,
+    ) -> Document {
+        let cursor = bson::doc! {"$cursor":self.body.into_iter().filter(|(k,_)| k!="explainVersion").collect::<Document>()};
+        Self::source_pipeline(self.request, cursor, stages, counts, elapsed)
+    }
+
+    pub(crate) fn source_pipeline(
+        request: &Request,
+        source: Document,
         mut stages: Vec<Document>,
         counts: Option<&[i64]>,
         elapsed: i64,
     ) -> Document {
-        let mut cursor = bson::doc! {"$cursor":self.body.into_iter().filter(|(k,_)| k!="explainVersion").collect::<Document>()};
+        stages.insert(0, source);
         if let Some(rows) = counts {
-            cursor.insert("nReturned", rows[0]);
-            cursor.insert("executionTimeMillisEstimate", elapsed);
             for (i, stage) in stages.iter_mut().enumerate() {
-                stage.insert("nReturned", rows.get(i + 1).copied().unwrap_or(0));
+                stage.insert("nReturned", rows.get(i).copied().unwrap_or(0));
                 stage.insert("executionTimeMillisEstimate", elapsed);
             }
         }
-        stages.insert(0, cursor);
-        doc! {"explainVersion":"1","stages":stages,"command":&self.request.command,"ok":1.0}
+        doc! {"explainVersion":"1","stages":stages,"command":&request.command,"ok":1.0}
     }
 
     pub fn finish_as(mut self, command: &Document) -> Document {

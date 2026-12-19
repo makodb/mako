@@ -87,16 +87,13 @@ impl Pipeline {
         let residual = self.source_end < self.stages.len() || terminal.is_some();
         let filtered = choice.filtered;
         let clustered = tx.record_layout(db, name)?.1;
-        if let Some(competition) = choice.competition.take() {
-            if residual {
-                return Err(Error::unsupported(
-                    "explain for residual stages after a competing sort",
-                ));
+        if exists && !choice.explicit && !choice.filtered {
+            if let Some(runs) = self.explain_candidates(tx, ns, &query, clustered, &mut choice)? {
+                return self.explain_trial(tx, ns, query, runs, request, terminal);
             }
-            return self.explain_trial(tx, ns, query, competition, request, started);
         }
         let parsed = query.explain_secondary_parsed()?;
-        let mut plan = self.explain_prefix(query, choice, exists, clustered)?;
+        let mut plan = self.explain_prefix(query, choice, exists, clustered, None)?;
         let mut reply = Response::plan(
             request,
             ns,
@@ -109,21 +106,7 @@ impl Pipeline {
             return self.explain_stages(tx, ns, request, plan, reply, terminal);
         }
         reply.optimized_pipeline();
-        if request.verbosity != Verbosity::QueryPlanner {
-            let mut metrics = Metrics::default();
-            let failure = plan.run(tx, ns, &mut metrics, |_| Ok(())).err();
-            if failure.is_some() {
-                metrics.failed = true;
-                metrics.read.stopped = true;
-            }
-            reply.execution(
-                &metrics.read,
-                metrics.returned,
-                plan.render(Some(&metrics)),
-                failure,
-            );
-        }
-        Ok(reply.finish())
+        Ok(plan.finish(tx, ns, request, reply))
     }
 
     fn explain_prefix(
@@ -132,8 +115,21 @@ impl Pipeline {
         choice: Choice,
         exists: bool,
         clustered: bool,
+        trial_source: Option<Source>,
     ) -> Result<Plan> {
         let mut projection = self.source_projection.as_deref().cloned();
+        if projection.is_some() && self.source_sort.is_some() {
+            // A sort field needed inside the query executor is not itself
+            // a dependency of the stages after the cursor.
+            let mut dependencies = crate::expression::Dependencies::default();
+            super::plan::residual_dependencies(
+                &mut self.stages[self.source_end..],
+                &mut dependencies,
+            );
+            if !dependencies.whole && !dependencies.paths.is_empty() {
+                projection = Some(Projection::from_dependencies(dependencies)?);
+            }
+        }
         let (skip, end) = self.source_cardinality();
         let mut sort = None;
         let direction = self.source_sort.and_then(|i| self.identifier_direction(i));
@@ -157,8 +153,9 @@ impl Pipeline {
         let express = !choice.explicit
             && !choice.filtered
             && skip == 0
-            && (query.literal_id || (!clustered && projection.is_none() && sort.is_none()))
-            && query.fast_point_id().is_some();
+            && ((query.literal_id && crate::collation::matches_identifier())
+                || (!clustered && projection.is_none() && sort.is_none()))
+            && query.express_point_id().is_some();
         let mut ordered = false;
         let access;
         let mut source = if empty {
@@ -167,10 +164,12 @@ impl Pipeline {
         } else if express {
             access = Access::Express { clustered };
             ordered = true;
-            Source::point(query.fast_point_id().unwrap())
+            Source::point(query.express_point_id().unwrap())
         } else {
             access = Access::Scan;
-            if let Some(index) = choice.index {
+            if let Some(source) = trial_source {
+                source
+            } else if let Some(index) = choice.index {
                 query.prepare_secondary_expression_constants(&index)?;
                 Source::secondary(&query, index, false)?
             } else if clustered {
@@ -180,9 +179,11 @@ impl Pipeline {
                 }
                 let reverse = direction.unwrap_or_else(|| self.source_order.reverse());
                 ordered = direction.is_some()
-                    && sort
-                        .as_ref()
-                        .is_some_and(|s| s.identifier_direction() == Some(reverse));
+                    && sort.as_ref().is_some_and(|s| {
+                        s.identifier_direction() == Some(reverse)
+                            || self.bounded_clustered_direction.is_some()
+                                && s.index_pattern().is_some_and(|p| p.sorts_identifier())
+                    });
                 Source::documents(&query, &parsed, reverse, true)?
             } else if self.source_order.identifier() || direction.is_some() {
                 let bounds = self
@@ -268,7 +269,125 @@ impl Pipeline {
     }
 }
 
+/// A simple find on one _id equality shares the query executor's plan
+/// with aggregation. Find preserves the original projection syntax.
+pub(crate) struct PointFind<'a> {
+    pub query: &'a Query,
+    pub projection: &'a Projection,
+    pub allow_disk: bool,
+    pub skip: usize,
+    pub limit: Option<usize>,
+}
+
+impl PointFind<'_> {
+    pub fn explain(
+        self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+    ) -> Result<Document> {
+        let started = Instant::now();
+        let query = self.query;
+        let parsed = query.explain_secondary_parsed()?;
+        let fields = request
+            .command
+            .get_document("projection")
+            .ok()
+            .filter(|p| !p.is_empty());
+        let order = request
+            .command
+            .get_document("sort")
+            .ok()
+            .filter(|p| !p.is_empty());
+        let point = query.express_point_id().filter(|_| {
+            self.skip == 0
+                && (query.literal_id && crate::collation::matches_identifier()
+                    || fields.is_none() && order.is_none())
+        });
+        let (access, mut source) = if let Some(value) = point {
+            (Access::Express { clustered: false }, Source::point(value))
+        } else if let Some(bounds) = query.identifier_bounds()? {
+            (Access::Scan, Source::identifier(query, bounds, false)?)
+        } else {
+            (
+                Access::Scan,
+                Source::documents(query, &parsed, false, false)?,
+            )
+        };
+        let mut sort = None;
+        if let Some(order) = order.filter(|_| point.is_none()) {
+            let pattern = crate::sort::Sort::parse_find(order)?.expect("nonempty sort");
+            pattern.validate_collection()?;
+            if !source.order_index(query, &pattern)? {
+                let mut blocking = Sorting::parse(&Bson::Document(order.clone()), self.allow_disk)?;
+                blocking.top = self
+                    .limit
+                    .and_then(|limit| limit.checked_add(self.skip))
+                    .map(|n| n as u64);
+                sort = Some(Box::new(blocking));
+            }
+        }
+        let skip = self.skip as u64;
+        let skip_keys = if sort.is_none() && source.can_skip_keys() {
+            skip
+        } else {
+            0
+        };
+        let projection = fields.map(|fields| Project {
+            projection: self.projection.clone(),
+            spec: fields.clone(),
+            kind: "PROJECTION_SIMPLE",
+            before_sort: self.limit.is_none()
+                && sort
+                    .as_ref()
+                    .and_then(|s| s.index_pattern())
+                    .is_some_and(|s| self.projection.can_project_before_sort(&s.fields)),
+        });
+        let limit = if sort.is_some() {
+            None
+        } else {
+            self.limit.map(|n| n as u64)
+        };
+        let mut plan = Plan {
+            access,
+            source,
+            query: query.clone(),
+            projection,
+            skip,
+            skip_keys,
+            limit,
+            sort,
+        };
+        let reply = Response::plan(request, ns, Some(parsed), false, started, plan.render(None));
+        Ok(plan.finish(tx, ns, request, reply))
+    }
+}
+
 impl Plan {
+    fn finish(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+        mut reply: Response<'_>,
+    ) -> Document {
+        if request.verbosity != Verbosity::QueryPlanner {
+            let mut metrics = Metrics::default();
+            let failure = self.run(tx, ns, &mut metrics, |_| Ok(())).err();
+            if failure.is_some() {
+                metrics.failed = true;
+                metrics.read.stopped = true;
+            }
+            reply.execution(
+                &metrics.read,
+                metrics.returned,
+                self.render(Some(&metrics)),
+                failure,
+            );
+        }
+        reply.finish()
+    }
+
     fn run(
         &mut self,
         tx: &mut DocumentTransaction<'_>,
@@ -382,6 +501,9 @@ impl Plan {
         if let Some(sort) = &self.sort {
             if let Some(p) = self.projection.as_ref().filter(|p| p.before_sort) {
                 input = project(p, s.matched, input);
+                if metrics.is_some() {
+                    input.insert("isEOF", i32::from(!s.stopped));
+                }
             }
             let mut sorted = stage(
                 "SORT",

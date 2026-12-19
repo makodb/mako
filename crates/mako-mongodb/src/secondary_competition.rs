@@ -19,6 +19,28 @@ impl Competition {
         self.plans.len() == 2 && self.positions == [0, 1]
     }
 
+    /// An unprojected unique point removes other predicate assignments.
+    /// A separate ordered index can still compete as a full scan, with
+    /// every predicate checked against the fetched document.
+    pub(crate) fn unique_point(mut self, query: &Query, sort: &Sort) -> Result<Option<Self>> {
+        if !self.two_scans() || !self.indexes[0].identifier() {
+            return Ok(Some(self));
+        }
+        if sort.sorts_identifier() {
+            return Ok(None);
+        }
+        let index = &self.indexes[1];
+        if !self.blocking.contains(&0) || index.spec.get_bool("sparse") == Ok(true) {
+            return Ok(None);
+        }
+        let plan = Plan::new(index, &Query::parse(&Document::new())?)?;
+        let Some(reverse) = index_order(index, sort, &plan)? else {
+            return Ok(None);
+        };
+        self.plans[1] = (plan, 0, reverse, query.clone());
+        Ok(Some(self))
+    }
+
     pub(crate) fn plan(
         tx: &mut DocumentTransaction<'_>,
         database: &str,

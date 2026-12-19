@@ -66,10 +66,35 @@ for (const address of JSON.parse(process.argv[2])) {
                 assert.equal((await rows.aggregate(pipe).toArray()).length, 3);
                 assert.equal(await used(), 5);
             }
+            const documents = await db.aggregate([
+                {$documents: [{n: 1}, {n: 2}, {n: 3}]}, {$limit: 2},
+            ]).explain('executionStats');
+            assert.deepEqual(documents.stages.map(stage => Object.keys(stage)[0]),
+                ['$queue', '$project', '$unwind', '$replaceRoot', '$limit']);
+            assert.deepEqual(documents.stages.map(stage => stage.nReturned), [1, 1, 2, 2, 2]);
+            const stats = await rows.aggregate([{$collStats: {count: {}}}]).explain('executionStats');
+            assert.equal(stats.stages[0].nReturned, 1);
+            const indexes = rows.aggregate([{$indexStats: {}}, {$limit: 1}]);
+            if (strict) {
+                await assert.rejects(indexes.explain('executionStats'), {code: 323});
+            } else {
+                const scan = await indexes.explain('executionStats');
+                assert.deepEqual(scan.stages.map(stage => stage.nReturned), [1, 1]);
+            }
+            const view = await db.createCollection('category', {viewOn: 'events', pipeline: [match]});
+            const fromView = await view.find({}).limit(2).explain('executionStats');
+            assert.equal(fromView.command.aggregate, 'events');
+            assert.deepEqual(fromView.command.pipeline, [match, {$limit: 2}]);
+            assert.deepEqual(fromView.command.collation, {locale: 'simple'});
+            assert.equal(fromView.queryPlanner.namespace, db.databaseName + '.events');
+            assert.equal(fromView.executionStats.nReturned, 2);
+            const expanded = await view.aggregate([{$unwind: '$items'}]).explain('executionStats');
+            assert.equal(expanded.command.aggregate, 'events');
+            assert.deepEqual(expanded.stages.map(stage => stage.nReturned), [6, 12]);
         } finally {
             await db.dropDatabase();
             await client.close();
         }
     }
 }
-console.log('Node aggregation explain, trial counts, index use, dry runs and Stable API passed');
+console.log('Node aggregation explain, trials, dry runs, sources, views and Stable API passed');

@@ -4,15 +4,84 @@ use super::*;
 use crate::aggregate::external::Input;
 
 impl Pipeline {
-    pub(super) fn explain_stages(
+    /// Sources such as $documents do not create a query executor. Pull
+    /// their values with the regular streaming pipeline and drop the
+    /// output, even if the command ends in $merge or $out.
+    pub(crate) fn explain_external(
         mut self,
-        tx: &mut DocumentTransaction<'_>,
-        ns: (&str, &str),
         request: &Request,
-        mut plan: Plan,
-        mut reply: Response<'_>,
+        mut source: Document,
+        mut next: impl FnMut() -> Result<Option<Value>>,
+        mut storage: Option<(&mut DocumentTransaction<'_>, &str)>,
         terminal: Option<Document>,
     ) -> Result<Document> {
+        let start = Instant::now();
+        let mut descriptions = self.describe_stages(request)?;
+        descriptions.extend(terminal);
+        if request.verbosity != Verbosity::QueryPlanner {
+            self.explain_rows = Some(vec![0; self.stages.len() + 1].into_boxed_slice());
+            loop {
+                let (_, more) = self.page_external_values(
+                    &mut next,
+                    storage.as_mut().map(|(tx, db)| (&mut **tx, *db)),
+                )?;
+                if !more {
+                    break;
+                }
+            }
+            if self.explain_rows.as_ref().unwrap()[0] != 0 {
+                if let Ok(queue) = source.get_array_mut("$queue") {
+                    queue.clear();
+                }
+            }
+            self.stage_stats(&mut descriptions);
+        }
+        let mut rows = self.explain_rows.as_deref();
+        // The cache stage includes an adjacent match in its description
+        // and reports only the rows surviving that filter.
+        if source.contains_key("$planCacheStats") {
+            let values = request.command.get_array("pipeline").unwrap();
+            let filter = values
+                .iter()
+                .find_map(|v| v.as_document()?.get_document("$match").ok());
+            if let Some(filter) = filter {
+                if matches!(self.stages.first(), Some(Stage::Match(_))) {
+                    descriptions.remove(0);
+                    rows = rows.map(|r| &r[1..]);
+                    source = doc! {"$planCacheStats":{"match":filter,"allHosts":false}};
+                } else if filter.is_empty()
+                    && values
+                        .get(1)
+                        .is_some_and(|v| v.as_document().is_some_and(|s| s.contains_key("$match")))
+                {
+                    source = doc! {"$planCacheStats":{"match":filter,"allHosts":false}};
+                }
+            }
+        }
+        Ok(Response::source_pipeline(
+            request,
+            source,
+            descriptions,
+            rows,
+            start.elapsed().as_millis() as i64,
+        ))
+    }
+
+    pub(super) fn stage_stats(&self, descriptions: &mut [Document]) {
+        for (stage, desc) in self.stages.iter().zip(descriptions) {
+            if let Stage::Sort(sort) = stage {
+                desc.extend(doc! {"totalDataSizeSortedBytesEstimate":sort.input_bytes,
+                "usedDisk":sort.spills>0,"spills":sort.spills,
+                "spilledDataStorageSize":sort.spilled_bytes});
+            }
+        }
+    }
+
+    pub(super) fn prepare_explain_stages(
+        &mut self,
+        request: &Request,
+        terminal: Option<Document>,
+    ) -> Result<Vec<Document>> {
         // The prefix is owned by Plan. Remaining stages can use the
         // existing incremental external producer, including blocking sorts,
         // early limits and one-to-many expansions.
@@ -24,13 +93,26 @@ impl Pipeline {
         self.query_plan = false;
         self.native_query = false;
         let mut descriptions = self.describe_stages(request)?;
-        if let Some(output) = terminal {
-            descriptions.push(output);
+        descriptions.extend(terminal);
+        if request.verbosity != Verbosity::QueryPlanner {
+            self.explain_rows = Some(vec![0; self.stages.len() + 1].into_boxed_slice());
         }
+        Ok(descriptions)
+    }
+
+    pub(super) fn explain_stages(
+        mut self,
+        tx: &mut DocumentTransaction<'_>,
+        ns: (&str, &str),
+        request: &Request,
+        mut plan: Plan,
+        mut reply: Response<'_>,
+        terminal: Option<Document>,
+    ) -> Result<Document> {
+        let mut descriptions = self.prepare_explain_stages(request, terminal)?;
         plan.source.cursor_access(tx, ns)?;
         let start = Instant::now();
         if request.verbosity != Verbosity::QueryPlanner {
-            self.explain_rows = Some(vec![0; self.stages.len() + 1].into_boxed_slice());
             let mut m = Metrics::default();
             // A zero-sized sample never asks for the first cursor batch.
             if self.source_done {
@@ -44,13 +126,7 @@ impl Pipeline {
                 })?;
             }
             self.feed_explain(None)?;
-            for (stage, desc) in self.stages.iter().zip(&mut descriptions) {
-                if let Stage::Sort(sort) = stage {
-                    desc.extend(doc! {"totalDataSizeSortedBytesEstimate":sort.input_bytes,
-                    "usedDisk":sort.spills>0,"spills":sort.spills,
-                    "spilledDataStorageSize":sort.spilled_bytes});
-                }
-            }
+            self.stage_stats(&mut descriptions);
             reply.execution(&m.read, m.returned, plan.render(Some(&m)), None);
         }
         Ok(reply.pipeline(
@@ -60,7 +136,7 @@ impl Pipeline {
         ))
     }
 
-    fn feed_explain(&mut self, mut value: Option<Value>) -> Result<()> {
+    pub(super) fn feed_explain(&mut self, mut value: Option<Value>) -> Result<()> {
         let eof = value.is_none();
         while !self.done {
             let (_, more, paused) = self.page_facet_values(
@@ -101,7 +177,8 @@ impl Pipeline {
                     stage
                 }
                 Transform::Replace{expression,..}=>doc!{"$replaceRoot":{"newRoot":expression.serialize_for_plan()?.materialize(crate::expression::MAX_RESULT_BYTES)?}},
-                _=>return Err(Error::unsupported("explain for this document source is not implemented")),
+                Transform::DocumentsArray(projection)=>doc!{"$project":projection.explain_pipeline()?},
+                Transform::DocumentsRoot=>doc!{"$replaceRoot":{"newRoot":"$_tempDocumentsField"}},
             },
             Stage::Unwind(u)=>u.explain(),
             Stage::Sample(sort)=>doc!{"$sample":{"size":sort.top.unwrap_or(0) as i64}},

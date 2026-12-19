@@ -16,6 +16,38 @@ impl Query {
     }
 
     pub fn and(self, other: Self) -> Self {
+        // Adjacent $match stages can repeat one comparison. Collapse
+        // identical scalar predicates without comparing whole BSON objects
+        // (where field order matters), or folding dynamic expressions.
+        fn comparison(
+            expr: &Expression,
+        ) -> Option<(&[bson::FieldName], super::Comparison, &bson::Bson)> {
+            let mut expr = expr;
+            while let Expression::And(children) = expr {
+                let [child] = children.as_slice() else {
+                    return None;
+                };
+                expr = child;
+            }
+            let Expression::Field(path, condition) = expr else {
+                return None;
+            };
+            let mut condition = condition;
+            while let Condition::And(children) = condition {
+                let [child] = children.as_slice() else {
+                    return None;
+                };
+                condition = child;
+            }
+            let Condition::Compare(op, value) = condition else {
+                return None;
+            };
+            (!matches!(value, bson::Bson::Document(_) | bson::Bson::Array(_)))
+                .then_some((path, *op, value))
+        }
+        if comparison(&self.root).is_some_and(|left| Some(left) == comparison(&other.root)) {
+            return self;
+        }
         let mut children = match self.root {
             Expression::And(children) => children,
             root => vec![root],

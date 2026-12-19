@@ -123,6 +123,11 @@ const EXPLAIN_AGGREGATE: &str = "explain_aggregate.hex";
 const EXPLAIN_AGGREGATE_SORTS: &str = "explain_aggregate_sorts.hex";
 const EXPLAIN_AGGREGATE_STAGES: &str = "explain_aggregate_stages.hex";
 const EXPLAIN_AGGREGATE_OPTIONS: &str = "explain_aggregate_options.hex";
+const EXPLAIN_DOCUMENTS: &str = "explain_documents.hex";
+const EXPLAIN_SOURCES: &str = "explain_sources.hex";
+const EXPLAIN_VIEWS: &str = "explain_views.hex";
+const EXPLAIN_AGGREGATE_PAIRS: &str = "explain_aggregate_pairs.hex";
+const EXPLAIN_POINT_COLLATIONS: &str = "explain_point_collations.hex";
 const SESSION_LISTING: &str = "session_listing.hex";
 
 // Mirror the shared portable plan fields in text_explain_cases.py. Preserve order,
@@ -902,6 +907,83 @@ fn map_reduce_inline_counts_the_array_separately_from_the_reply() {
                 ));
             }
         }
+    });
+}
+
+#[test]
+fn explain_point_collations_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_POINT_COLLATIONS, 1008));
+}
+
+#[test]
+fn explain_point_collations_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_POINT_COLLATIONS,
+            1008,
+        );
+    });
+}
+
+#[test]
+fn explain_aggregate_pairs_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_AGGREGATE_PAIRS, 3600));
+}
+
+#[test]
+fn explain_aggregate_pairs_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_AGGREGATE_PAIRS,
+            3600,
+        );
+    });
+}
+
+#[test]
+fn explain_views_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_VIEWS, 2179));
+}
+
+#[test]
+fn explain_views_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_VIEWS, 2179);
+    });
+}
+
+#[test]
+fn explain_sources_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_SOURCES, 896));
+}
+
+#[test]
+fn explain_sources_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(Store::open(directory.path()).unwrap(), EXPLAIN_SOURCES, 896);
+    });
+}
+
+#[test]
+fn explain_documents_reference_in_memory() {
+    on_worker(|| replay(Store::in_memory().unwrap(), EXPLAIN_DOCUMENTS, 588));
+}
+
+#[test]
+fn explain_documents_reference_on_mako() {
+    on_worker(|| {
+        let directory = tempfile::tempdir().unwrap();
+        replay(
+            Store::open(directory.path()).unwrap(),
+            EXPLAIN_DOCUMENTS,
+            588,
+        );
     });
 }
 

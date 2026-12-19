@@ -190,7 +190,11 @@ impl Context {
         })
     }
 
-    pub(super) fn find_view(&mut self, command: &Document) -> Result<Document> {
+    pub(super) fn find_view(
+        &mut self,
+        command: &Document,
+        explain: Option<&crate::explain::Request>,
+    ) -> Result<Document> {
         let unsupported = |name: &str| {
             Error::new(
                 168,
@@ -290,8 +294,59 @@ impl Context {
         if let Some(natural) = natural {
             aggregate.insert("hint", natural);
         }
-        self.aggregate(&aggregate, None, None)
+        self.aggregate(&aggregate, None, explain)
     }
+}
+
+/// The view resolver submits a fresh aggregate command. The wire response
+/// describes the physical namespace and the expanded, unoptimized pipeline.
+pub(super) fn expanded_explain(
+    request: &crate::explain::Request,
+    aggregate: &Document,
+    collection: &str,
+    prefix: &[Bson],
+) -> Result<crate::explain::Request> {
+    let find = request.command.contains_key("find");
+    let mut pipeline = prefix.to_vec();
+    pipeline.extend_from_slice(aggregate.get_array("pipeline").unwrap());
+    let mut command = doc! {"aggregate":collection,"pipeline":pipeline,"cursor":{}};
+    if let Ok(value) = aggregate.get_bool("allowDiskUse") {
+        command.insert("allowDiskUse", value);
+    }
+    if let Some(value) = aggregate.get("maxTimeMS") {
+        if let Some(ms) = crate::key::numeric_i64(value)?.filter(|ms| !find || *ms != 0) {
+            command.insert("maxTimeMS", ms);
+        }
+    }
+    if let Ok(value) = aggregate.get_bool("bypassDocumentValidation") {
+        command.insert("bypassDocumentValidation", value);
+    }
+    if let Ok(value) = aggregate.get_document("readConcern") {
+        command.insert("readConcern", value);
+    }
+    command.insert("collation", crate::collation::description());
+    match aggregate.get("hint") {
+        Some(Bson::Document(spec)) if !spec.is_empty() => {
+            command.insert("hint", spec);
+        }
+        Some(value) if value.as_string_bytes().is_some() => {
+            command.insert("hint", doc! {"$hint":value});
+        }
+        _ => (),
+    }
+    if find {
+        command.insert("querySettings", doc! {});
+    }
+    if let Ok(value) = aggregate.get_document("let") {
+        command.insert("let", value);
+    }
+    Ok(crate::explain::Request {
+        command,
+        verbosity: request.verbosity,
+        deadline: request.deadline,
+        help: false,
+        metadata: request.metadata.clone(),
+    })
 }
 
 // Parse view-conversion options in command field order, before query parsing.

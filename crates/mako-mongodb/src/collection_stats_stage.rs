@@ -7,7 +7,7 @@ use crate::{
     expression_value::Value,
     storage::{Store, Worker},
 };
-use bson::{doc, Bson};
+use bson::{doc, Bson, Document};
 
 #[derive(Default)]
 pub(crate) struct Stage {
@@ -96,6 +96,30 @@ impl Stage {
             return Err(placement());
         }
         Ok((stage, &values[1..]))
+    }
+
+    pub(crate) fn describe(&self, spec: &Document) -> Document {
+        let mut options = Document::new();
+        if let Some(scale) = self.storage_scale {
+            let original = spec.get_document("storageStats").unwrap();
+            let mut storage = Document::new();
+            if !matches!(
+                original.get("scale"),
+                None | Some(Bson::Null | Bson::Undefined)
+            ) {
+                storage.insert("scale", scale);
+            }
+            storage.extend(doc! {
+                "verbose":original.get_bool("verbose").unwrap_or(false),
+                "waitForLock":self.wait_for_lock,
+                "numericOnly":original.get_bool("numericOnly").unwrap_or(false)
+            });
+            options.insert("storageStats", storage);
+        }
+        if self.count {
+            options.insert("count", doc! {});
+        }
+        doc! {"$collStats":options}
     }
 
     pub(crate) fn read(

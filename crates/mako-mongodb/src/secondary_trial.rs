@@ -129,7 +129,13 @@ impl Candidate {
         slots: &mut Slots,
     ) -> Result<Step<crate::secondary_scan::Fetched>> {
         let step = if let Some(both) = &mut self.intersection {
-            both.work(tx, &mut self.scan, index, slots)?
+            both.work(
+                tx,
+                &mut self.scan,
+                index,
+                slots,
+                self.identifier.as_deref_mut(),
+            )?
         } else if let Some(id) = &mut self.identifier {
             id.scan
                 .work(tx, &id.database, &id.collection, self.scan.reversed())?
@@ -304,13 +310,16 @@ impl Executor {
             let index = &indexes[candidate.index_position];
             candidate.scan.set_dedup_before_start(index.dedup());
             if index.identifier() {
+                let bounds = candidate.scan.plan.components[0].logical.clone();
                 candidate.identifier = Some(Box::new(Identifier {
                     database: database.into(),
                     collection: collection.into(),
                     clustered,
-                    scan: crate::index_scan::Scan::new(
-                        candidate.scan.plan.components[0].logical.clone(),
-                    ),
+                    scan: if clustered {
+                        crate::index_scan::Scan::clustered(bounds)
+                    } else {
+                        crate::index_scan::Scan::new(bounds)
+                    },
                 }));
             }
         }

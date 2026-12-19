@@ -196,10 +196,14 @@ impl Request<'_> {
                 !identifier
             }
         {
-            if let Some(id) = query
-                .canonical_point_id()
-                .filter(|_| crate::collation::matches_identifier())
-            {
+            let point = if crate::collation::matches_identifier() {
+                query.canonical_point_id()
+            } else if !clustered {
+                query.express_point_id()
+            } else {
+                None
+            };
+            if let Some(id) = point {
                 return Ok(simple(Plan::Express {
                     id: id.clone(),
                     clustered,

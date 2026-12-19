@@ -9,12 +9,7 @@ use crate::{
 use bson::{Bson, Document};
 
 pub(crate) struct Pipeline {
-    stages: Vec<Stage>,
-}
-
-enum Stage {
-    Transform(Transform),
-    Forbidden,
+    stages: Vec<Transform>,
 }
 
 impl Pipeline {
@@ -34,19 +29,21 @@ impl Pipeline {
             ));
         }
         let mut stages = Vec::new();
+        let mut forbidden = false;
         for value in values {
             let (name, operand) = value.as_document().unwrap().iter().next().unwrap();
             if let Some(transform) = Transform::parse(name, operand, context)? {
-                stages.push(Stage::Transform(transform));
+                stages.push(transform);
                 continue;
             }
-            stages.push(match name.as_str() {
+            // Parse the remaining operands before reporting placement.
+            forbidden = true;
+            match name.as_str() {
                 Some("$match") => {
                     let query = operand.as_document().ok_or_else(|| {
                         Error::new(15959, "Location15959", "$match needs an object")
                     })?;
                     crate::query::Query::validate_unoptimized(query, context)?;
-                    Stage::Forbidden
                 }
                 Some("$sort") => {
                     let spec = operand.as_document().ok_or_else(|| {
@@ -60,16 +57,15 @@ impl Pipeline {
                         ));
                     }
                     crate::sort::Sort::parse(spec)?;
-                    Stage::Forbidden
                 }
                 _ => {
                     return Err(Error::unsupported(format!(
                         "validation for pipeline stage {name} is not implemented"
                     )))
                 }
-            });
+            }
         }
-        if stages.iter().any(|stage| matches!(stage, Stage::Forbidden)) {
+        if forbidden {
             return Err(Error::new(
                 72,
                 "InvalidOptions",
@@ -82,10 +78,7 @@ impl Pipeline {
     pub fn apply(&self, old: &Document) -> Result<Document> {
         let mut value = Value::from_document(old.clone())?;
         for stage in &self.stages {
-            value = match stage {
-                Stage::Transform(transform) => transform.apply(&value)?,
-                Stage::Forbidden => unreachable!(),
-            };
+            value = stage.apply(&value)?;
         }
         // The reference accepts deep intermediate documents. The final BSON
         // serialization allows 180 container levels on the pinned server.

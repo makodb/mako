@@ -501,6 +501,12 @@ pub(crate) fn record_id(key: &[u8]) -> Option<i64> {
 }
 
 impl RecordRef {
+    /// All index entries for one collection refer to the same ordered
+    /// record keys, even when the indexes encode different BSON types.
+    pub(crate) fn address(&self) -> &[u8] {
+        &self.key
+    }
+
     pub(crate) fn record_id(&self) -> Option<i64> {
         record_id(&self.key)
     }

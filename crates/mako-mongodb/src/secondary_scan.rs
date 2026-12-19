@@ -26,6 +26,7 @@ pub(crate) use competition::Competition;
 #[path = "secondary_text_explain.rs"]
 mod text_explain;
 
+#[derive(Clone)]
 pub(crate) struct Index {
     pub id: [u8; 12],
     pub spec: Document,
@@ -621,8 +622,7 @@ pub(crate) fn index_order(
     sort: &Sort,
     plan: &crate::secondary_bounds::Plan,
 ) -> Result<Option<bool>> {
-    if !crate::collation::matches_index(&index.spec)
-        || crate::geo::index::geographic(&index.spec)
+    if crate::geo::index::geographic(&index.spec)
         || crate::text_search::catalog::is_text(&index.spec)
     {
         return Ok(None);
@@ -634,6 +634,7 @@ pub(crate) fn index_order(
         let bounds = &plan.components[i].logical;
         bounds.intervals.len() == 1 && bounds.intervals[0].lower == bounds.intervals[0].upper
     };
+    let same_order = crate::collation::matches_index(&index.spec);
     let mut reverse = None;
     let mut position = 0;
     for (path, ascending) in &sort.fields {
@@ -648,6 +649,11 @@ pub(crate) fn index_order(
             .any(|(i, field)| field.name == name && paths[i].is_empty() && point(i))
         {
             continue;
+        }
+        // A constant scalar key does not affect order. All other
+        // sort components need the operation's collation.
+        if !same_order {
+            return Ok(None);
         }
         while position < plan.components.len()
             && plan.components[position].name != name

@@ -219,7 +219,15 @@ impl Parser {
             }
             if let Bson::Document(nested) = value {
                 if nested.is_empty() && !add_fields {
-                    return Err(projection_error!(51270, "empty nested projection"));
+                    return Err(Error::from_bytes(
+                        51270,
+                        "Location51270",
+                        [
+                            b"Invalid empty sub-projection: ".as_slice(),
+                            name.as_bytes(),
+                        ]
+                        .concat(),
+                    ));
                 }
                 if add_fields && nested.len() > 1 && nested.keys().next().unwrap().starts_with('$')
                 {

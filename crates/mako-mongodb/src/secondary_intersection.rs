@@ -17,7 +17,6 @@ pub(super) struct Intersection {
 struct Pending {
     side: usize,
     key: Vec<u8>,
-    offset: usize,
     record: RecordRef,
 }
 
@@ -28,24 +27,28 @@ impl Intersection {
         left: &mut Scan,
         index: &Index,
         positions: &mut Slots,
+        primary: Option<&mut Identifier>,
     ) -> Result<Step<(Vec<u8>, RecordRef)>> {
         let side = self.pending.as_ref().map_or(0, |prev| 1 - prev.side);
-        let (scan, index, slots) = if side == 0 {
-            (left, index, positions)
-        } else {
-            (&mut self.scan, &self.right, &mut self.positions)
-        };
         self.works[side] += 1;
-        let (key, record) = match scan.work(tx, index, slots)? {
+        let step = if side == 0 {
+            if let Some(id) = primary {
+                id.scan.work(tx, &id.database, &id.collection, false)?
+            } else {
+                left.work(tx, index, positions)?
+            }
+        } else {
+            self.scan.work(tx, &self.right, &mut self.positions)?
+        };
+        let (key, record) = match step {
             Step::Advanced(entry) => entry,
             Step::NeedTime => return Ok(Step::NeedTime),
             Step::Eof => return Ok(Step::Eof),
         };
         // A clustered record address includes its order key. Comparing the
         // sequence numbers alone would lose that physical ordering.
-        let offset = crate::ordered_key::component_len(&key, scan.plan.components[0].descending)?;
         if let Some(prev) = &self.pending {
-            match key[offset..].cmp(&prev.key[prev.offset..]) {
+            match record.address().cmp(prev.record.address()) {
                 Ordering::Less => return Ok(Step::NeedTime),
                 Ordering::Equal => {
                     let prev = self.pending.take().unwrap();
@@ -59,12 +62,7 @@ impl Intersection {
                 Ordering::Greater => self.failed[prev.side] += 1,
             }
         }
-        self.pending = Some(Pending {
-            side,
-            key,
-            offset,
-            record,
-        });
+        self.pending = Some(Pending { side, key, record });
         Ok(Step::NeedTime)
     }
 }
@@ -76,10 +74,31 @@ impl Executor {
         positions: &[usize],
         output: Output,
     ) -> Result<Self> {
+        Self::read_choices_with_limits(query, indexes, positions, output, Vec::new())
+    }
+
+    pub(crate) fn read_choices_with_limits(
+        query: &Query,
+        indexes: &[Index],
+        positions: &[usize],
+        output: Output,
+        cardinality: Vec<Cardinality>,
+    ) -> Result<Self> {
         let mut plans = Vec::new();
         let mut assignments = Vec::new();
         for &pos in positions {
             let index = &indexes[pos];
+            if index.identifier() {
+                let bounds = query.identifier_bounds()?.expect("bounded primary trial");
+                plans.push((
+                    Plan::from_logical(index, vec![bounds])?,
+                    0,
+                    false,
+                    query.clone(),
+                ));
+                assignments.push(pos);
+                continue;
+            }
             let mut filter = query.clone();
             filter.prepare_secondary_expression_constants(index)?;
             for (plan, prefix, filter) in filter.secondary_fetch_plans(index)? {
@@ -97,15 +116,11 @@ impl Executor {
                 && point(right)
                 && left.components[0].name != right.components[0].name
                 && indexes[assignments[0]].wildcard.is_none()
+                && !rhs.identifier()
                 && rhs.wildcard.is_none()
             {
                 let both = Box::new(Intersection {
-                    right: Index {
-                        id: rhs.id,
-                        spec: rhs.spec.clone(),
-                        paths: rhs.paths.clone(),
-                        wildcard: None,
-                    },
+                    right: rhs.clone(),
                     scan: Scan::new(right.clone(), false, rhs.dedup(), 0),
                     positions: Slots::new(1),
                     pending: None,
@@ -122,7 +137,7 @@ impl Executor {
             None
         };
         let mut exec =
-            Self::with_output(plans, false, output, Vec::new()).with_index_positions(&assignments);
+            Self::with_output(plans, false, output, cardinality).with_index_positions(&assignments);
         for candidate in &mut exec.candidates {
             candidate
                 .scan
@@ -132,6 +147,38 @@ impl Executor {
             exec.candidates.last_mut().unwrap().intersection = Some(both);
         }
         Ok(exec)
+    }
+
+    /// A merge intersection is ordered by record address, so it cannot
+    /// supply a requested field order even when either input could do so.
+    pub(crate) fn order_choices(
+        &mut self,
+        indexes: &[Index],
+        sort: &crate::sort::Sort,
+        allow_disk: bool,
+    ) -> Result<()> {
+        for (slot, candidate) in self.candidates.iter_mut().enumerate() {
+            let index = &indexes[candidate.index_position];
+            let order = if candidate.intersection.is_some() {
+                None
+            } else {
+                crate::secondary_scan::index_order(index, sort, &candidate.scan.plan)?
+            };
+            match order {
+                None => {
+                    candidate.sort = Some(crate::secondary_sort_trial::Blocking::new(
+                        sort.clone(),
+                        allow_disk,
+                    ))
+                }
+                Some(true) => {
+                    candidate.scan =
+                        Scan::new(candidate.scan.plan.clone(), true, index.dedup(), slot)
+                }
+                Some(false) => (),
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn register_access(

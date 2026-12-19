@@ -52,6 +52,49 @@ enum Path {
         cluster: Option<Box<Range>>,
     },
     Index(Box<Indexed>),
+    Intersection(Box<Pair>),
+}
+
+struct Pair {
+    fields: [Document; 2],
+    // A missing id represents the primary index on this namespace.
+    indexes: [Option<[u8; 12]>; 2],
+}
+
+pub(crate) fn intersection_stage(
+    fields: &Document,
+    right: &Document,
+    filter: &Document,
+    stats: Option<&Stats>,
+) -> Document {
+    let empty = Stats::default();
+    let s = stats.unwrap_or(&empty);
+    let mut node = stage(
+        "AND_SORTED",
+        &Document::new(),
+        stats,
+        s.works,
+        s.visited,
+        !s.stopped,
+    );
+    let mut fetch = stage("FETCH", filter, stats, s.works, s.matched, !s.stopped);
+    let details = s.intersection.as_deref();
+    if let Some(data) = details {
+        node.extend(
+            doc! {"failedAnd_0":number(data.failed[0]),"failedAnd_1":number(data.failed[1])},
+        );
+        fetch.extend(doc! {"docsExamined":number(s.docs),"alreadyHasObj":0});
+    }
+    node.insert(
+        "inputStages",
+        [
+            index_stage(fields, false, None, details.map(|d| &d.scans[0])),
+            index_stage(right, false, None, details.map(|d| &d.scans[1])),
+        ]
+        .to_vec(),
+    );
+    fetch.insert("inputStage", node);
+    fetch
 }
 
 struct Indexed {
@@ -167,6 +210,57 @@ impl Source {
     }
     pub fn secondary(query: &Query, index: Index, count: bool) -> Result<Self> {
         let plan = secondary_bounds::Plan::new(&index, query)?;
+        Self::secondary_plan(query, index, count, plan)
+    }
+
+    pub(crate) fn intersection(query: &Query, indexes: &[Index]) -> Result<Self> {
+        let [left, right] = indexes else {
+            unreachable!("two equality indexes")
+        };
+        let fields = |index: &Index| -> Result<Document> {
+            let plan = secondary_bounds::Plan::new(index, query)?;
+            let bounds = query.explain_secondary_bounds(&plan, false)?;
+            index_fields(
+                &index.spec,
+                (!index.identifier()).then_some(index),
+                false,
+                bounds,
+            )
+        };
+        let pair = Pair {
+            fields: [fields(left)?, fields(right)?],
+            indexes: [left, right].map(|index| (!index.identifier()).then_some(index.id)),
+        };
+        let mut recheck = query.clone();
+        recheck.normalize();
+        let names = pair.fields.each_ref().map(|fields| {
+            fields
+                .get_document("keyPattern")
+                .unwrap()
+                .keys()
+                .next()
+                .unwrap()
+                .clone()
+        });
+        recheck.order_secondary_explain_filter(Some(&names));
+        Ok(Self {
+            path: Path::Intersection(Box::new(pair)),
+            filter: recheck.explain_ordered_filter()?,
+        })
+    }
+
+    pub(crate) fn full_index(query: &Query, index: Index) -> Result<Self> {
+        let mut source = Self::secondary(&Query::parse(&Document::new())?, index, false)?;
+        source.filter = query.explain_secondary_parsed()?;
+        Ok(source)
+    }
+
+    fn secondary_plan(
+        query: &Query,
+        index: Index,
+        count: bool,
+        plan: secondary_bounds::Plan,
+    ) -> Result<Self> {
         let fetch = !count || !query.count_secondary_exact(&plan, &index)?;
         let count = !fetch && plan.step_single();
         let filter = if fetch && !query.distinct_secondary_exact(&plan, &index)? {
@@ -211,8 +305,12 @@ impl Source {
                 return Ok(false);
             };
             reverse
-        } else if sort.sorts_identifier() && crate::collation::matches_identifier() {
-            !sort.fields[0].1
+        } else if sort.sorts_identifier()
+            && (crate::collation::matches_identifier() || index.primary.is_point())
+        {
+            // A constant needs no reordering. A mismatched collation
+            // cannot select an index for the requested sort direction.
+            crate::collation::matches_identifier() && !sort.fields[0].1
         } else {
             return Ok(false);
         };
@@ -246,6 +344,15 @@ impl Source {
         match &self.path {
             Path::Point(_) if !tx.record_layout(ns.0, ns.1)?.1 => {
                 tx.identifier_access(ns.0, ns.1)?
+            }
+            Path::Intersection(pair) => {
+                for id in &pair.indexes {
+                    if let Some(id) = id {
+                        tx.index_access(ns.0, *id)
+                    } else {
+                        tx.identifier_access(ns.0, ns.1)?;
+                    }
+                }
             }
             Path::Index(index) => match &index.secondary {
                 Some((index, _)) => tx.index_access(ns.0, index.id),
@@ -298,6 +405,9 @@ impl Source {
         let node = |kind| stage(kind, &self.filter, stats, s.works, s.matched, eof);
         match &self.path {
             Path::Eof => node("EOF"),
+            Path::Intersection(pair) => {
+                intersection_stage(&pair.fields[0], &pair.fields[1], &self.filter, stats)
+            }
             Path::Point(_) => {
                 let mut doc = node("IDHACK");
                 if stats.is_some() {
@@ -369,6 +479,7 @@ impl Source {
         };
         match &self.path {
             Path::Eof => stats.works = 1,
+            Path::Intersection(_) => unreachable!("multi-plan executor owns the two input scans"),
             Path::Point(id) => {
                 stats.works = 1;
                 if let Some(doc) = tx.get(db, name, id)? {
@@ -437,7 +548,9 @@ impl Source {
                         }
                     }
                     stats.keys = scan.stats.keys as u64;
-                    stats.seeks = scan.stats.seeks as u64;
+                    // An empty intersection still opens the index once
+                    // before the bounds checker reports EOF.
+                    stats.seeks = (scan.stats.seeks as u64).max(1);
                     stats.checks = scan.stats.duplicate_checks as u64;
                     stats.duplicates = scan.stats.duplicates as u64;
                 } else {

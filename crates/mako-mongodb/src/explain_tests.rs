@@ -154,9 +154,10 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
                 .get_str("stage"),
             Ok("EXPRESS_IXSCAN")
         );
-        assert_eq!(stats.get_i64("nReturned"), Ok(1));
-        assert_eq!(stats.get_i64("totalDocsExamined"), Ok(1));
-        assert_eq!(stats.get_i64("totalKeysExamined"), Ok(1));
+        // MongoDB emits BSON int32 for small counters on these plans.
+        assert_eq!(stats.get_i32("nReturned"), Ok(1));
+        assert_eq!(stats.get_i32("totalDocsExamined"), Ok(1));
+        assert_eq!(stats.get_i32("totalKeysExamined"), Ok(1));
         let projected = context.execute(
             &doc! {"explain":{"find":"rows","filter":filter,
             "projection":{"_id":0,"den":1}},"$db":"explain"},
@@ -169,7 +170,7 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
             .get_document("inputStage")
             .unwrap();
         assert_eq!(fetch.get_str("stage"), Ok("FETCH"));
-        assert_eq!(fetch.get_i64("docsExamined"), Ok(1));
+        assert_eq!(fetch.get_i32("docsExamined"), Ok(1));
         assert_eq!(
             fetch.get_document("inputStage").unwrap().get_str("stage"),
             Ok("IXSCAN")
@@ -178,7 +179,7 @@ fn explain_counts_reads_and_prior_results_without_opening_cursors() {
             fetch
                 .get_document("inputStage")
                 .unwrap()
-                .get_i64("keysExamined"),
+                .get_i32("keysExamined"),
             Ok(1)
         );
     }

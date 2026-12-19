@@ -268,7 +268,7 @@ enum Condition {
     Never,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Comparison {
     Eq,
     Lt,
@@ -457,6 +457,10 @@ impl Query {
         if !crate::collation::matches_identifier() {
             return None;
         }
+        self.indexable_id()
+    }
+
+    fn indexable_id(&self) -> Option<&Bson> {
         let mut root = &self.root;
         while let Expression::And(expressions) = root {
             if expressions.len() != 1 {
@@ -475,7 +479,11 @@ impl Query {
             condition => condition,
         };
         match condition {
-            Condition::Compare(Comparison::Eq, value) => Some(value),
+            Condition::Compare(Comparison::Eq, value)
+                if crate::collation::matches_identifier() || secondary::independent(condition) =>
+            {
+                Some(value)
+            }
             _ => None,
         }
     }
@@ -485,6 +493,13 @@ impl Query {
     /// when the identifier lookup itself can find at most one stored document.
     pub fn fast_point_id(&self) -> Option<&Bson> {
         self.point_id().filter(|value| point::eligible(value))
+    }
+
+    /// An unprojected and unsorted read can use an ordinary _id index
+    /// across collations if the equality is independent of the collator.
+    /// Count, writes and clustered scans have separate shortcut rules.
+    pub fn express_point_id(&self) -> Option<&Bson> {
+        self.indexable_id().filter(|value| point::eligible(value))
     }
 }
 

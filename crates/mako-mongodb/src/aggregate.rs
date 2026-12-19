@@ -22,6 +22,7 @@ mod densify;
 mod diagnostic;
 #[path = "aggregate_explain.rs"]
 mod explain;
+pub(crate) use explain::PointFind;
 #[path = "aggregate_external.rs"]
 mod external;
 #[path = "aggregate_facet.rs"]
@@ -205,7 +206,12 @@ fn validate_expanded_length(stages: &[Stage], source_stages: usize) -> Result<()
 
 /// Move independent matches and cardinality stages before transforms. Parsing
 /// has already visited every operand; expression folding happens afterward.
-fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &[bson::FieldName]) {
+fn reorder(
+    stages: &mut Vec<Stage>,
+    correlated: &mut Vec<bool>,
+    binding_names: &[bson::FieldName],
+    collection_source: bool,
+) {
     debug_assert_eq!(stages.len(), correlated.len());
     let mut index = 0;
     while index + 1 < stages.len() {
@@ -298,6 +304,19 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                 continue;
             }
         }
+        if let (Stage::Skip(previous), Stage::Skip(next)) = (&stages[index], &stages[index + 1]) {
+            // Keep two skips if a combined count would not fit in BSON.
+            if let Some(sum) = previous
+                .checked_add(*next)
+                .filter(|n| *n <= i64::MAX as u64)
+            {
+                stages[index] = Stage::Skip(sum);
+                stages.remove(index + 1);
+                let next = correlated.remove(index + 1);
+                correlated[index] |= next;
+                continue;
+            }
+        }
         if let (Stage::Limit(previous), Stage::Limit(next)) = (&stages[index], &stages[index + 1]) {
             stages[index] = Stage::Limit((*previous).min(*next));
             stages.remove(index + 1);
@@ -316,21 +335,22 @@ fn reorder(stages: &mut Vec<Stage>, correlated: &mut Vec<bool>, binding_names: &
                 continue;
             }
         }
-        // A skip can always commute with a transform. A limit crosses
+        // Skip and sample can commute with a one-to-one transform. A limit crosses
         // projections when extracted into the initial query, and otherwise
         // stays after them (for example, after an unwind).
         if matches!(&stages[index], Stage::Transform(_))
-            && (matches!(&stages[index + 1], Stage::Skip(_))
-                || (matches!(&stages[index + 1], Stage::Limit(_))
-                    && stages[..index].iter().all(|s| {
-                        matches!(
-                            s,
-                            Stage::Match(_)
-                                | Stage::Transform(_)
-                                | Stage::Skip(_)
-                                | Stage::Limit(_)
-                                | Stage::Sort(_)
-                        )
+            && (matches!(&stages[index + 1], Stage::Skip(_) | Stage::Sample(_))
+                || (collection_source
+                    && matches!(&stages[index + 1], Stage::Limit(_))
+                    && stages[..index].iter().enumerate().all(|(i, s)| {
+                        (i == 0 && matches!(s, Stage::Match(_)))
+                            || matches!(
+                                s,
+                                Stage::Transform(_)
+                                    | Stage::Skip(_)
+                                    | Stage::Limit(_)
+                                    | Stage::Sort(_)
+                            )
                     })))
         {
             stages.swap(index, index + 1);
@@ -501,10 +521,16 @@ impl Pipeline {
                 crate::query_source::nested(key, operand, context, collection_source)?;
             }
             if name == "$documents" {
-                let expression = crate::expression::Expression::parse(operand, context)
-                    .map_err(|error| error.with_context("Invalid $documents"))?;
+                // The server expands $documents into a projection. This
+                // matters for bare projection flags and nested objects.
+                let projection = crate::projection::Projection::parse_pipeline(
+                    &bson::doc! {"_tempDocumentsField":operand},
+                    false,
+                    context,
+                )
+                .map_err(|error| error.with_context("Invalid $documents"))?;
                 stages.push(Stage::Transform(Box::new(Transform::DocumentsArray(
-                    expression,
+                    projection,
                 ))));
                 after_stage(index);
                 stages.push(Stage::Unwind(Box::new(unwind::Unwind::parse(
@@ -752,7 +778,7 @@ impl Pipeline {
             .saturating_sub(usize::from(documents_source));
         validate_expanded_length(&stages, source_stages + document_queues)?;
         if !documents.is_empty() {
-            if collection_source {
+            if collection_source && documents[0] == 0 {
                 return Err(Error::new(
                     73,
                     "InvalidNamespace",
@@ -904,7 +930,12 @@ impl Pipeline {
         if let Some((mut correlated, mut cache)) = cache {
             // Place the cache after stage movement but before expression
             // folding removes references, empty matches or zero skips.
-            reorder(&mut stages, &mut correlated, binding_names);
+            reorder(
+                &mut stages,
+                &mut correlated,
+                binding_names,
+                collection_source,
+            );
             cache.start();
             let split = correlated
                 .iter()
@@ -922,7 +953,7 @@ impl Pipeline {
         } else {
             stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
             let mut correlated = vec![false; stages.len()];
-            reorder(&mut stages, &mut correlated, &[]);
+            reorder(&mut stages, &mut correlated, &[], collection_source);
         }
         stages.retain(|stage| !matches!(stage, Stage::Skip(0)));
         let mut elided_query_classic = false;
@@ -945,7 +976,7 @@ impl Pipeline {
         }
         stages.retain(|stage| !matches!(stage, Stage::Match(query) if query.match_all()));
         let mut correlated = vec![false; stages.len()];
-        reorder(&mut stages, &mut correlated, &[]);
+        reorder(&mut stages, &mut correlated, &[], collection_source);
         for stage in &mut stages {
             if let Stage::Match(query) = stage {
                 query.optimize().map_err(optimization_error)?;

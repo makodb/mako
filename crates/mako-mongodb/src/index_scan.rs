@@ -19,6 +19,7 @@ pub(crate) struct Scan {
     interval: usize,
     seek: bool,
     exhausted: bool,
+    clustered: bool,
 }
 
 impl Scan {
@@ -31,6 +32,21 @@ impl Scan {
             interval: 0,
             seek: true,
             exhausted: false,
+            clustered: false,
+        }
+    }
+
+    // A clustered scan observes every record between the outer bounds
+    // (the query rechecks gaps), including the first read past the end.
+    pub fn clustered(mut bounds: Bounds) -> Self {
+        if bounds.intervals.len() > 1 {
+            let last = bounds.intervals.pop().unwrap();
+            bounds.intervals[0].upper = last.upper;
+            bounds.intervals.truncate(1);
+        }
+        Self {
+            clustered: true,
+            ..Self::new(bounds)
         }
     }
 
@@ -51,10 +67,10 @@ impl Scan {
             self.exhausted = true;
             return Ok(Step::Eof);
         }
-        // A single interval uses an end position. Multiple intervals inspect
-        // the next physical key; a key in a gap costs a step before seeking.
-        let multiple = self.bounds.intervals.len() > 1;
-        let range = if multiple {
+        // A single _id index lookup uses an end position. Otherwise inspect
+        // the next physical key. A gap costs a step before seeking.
+        let check_end = self.clustered || self.bounds.intervals.len() > 1;
+        let range = if check_end {
             let all = Bounds::all();
             Some(if self.seek {
                 let interval = &self.bounds.intervals[self.index(reverse)];
@@ -88,7 +104,7 @@ impl Scan {
         self.seek = false;
         self.keys_examined += 1;
         self.after = Some(key.clone());
-        if multiple {
+        if check_end {
             loop {
                 let interval = &self.bounds.intervals[self.index(reverse)];
                 let passed = if reverse {

@@ -148,6 +148,11 @@ from explain_aggregate_cases import explain_aggregate_cases
 from explain_aggregate_sorts_cases import explain_aggregate_sorts_cases
 from explain_aggregate_stages_cases import explain_aggregate_stages_cases
 from explain_aggregate_options_cases import explain_aggregate_options_cases
+from explain_documents_cases import explain_documents_cases
+from explain_sources_cases import explain_sources_cases
+from explain_views_cases import explain_views_cases
+from explain_aggregate_pairs_cases import explain_aggregate_pairs_cases
+from explain_point_collations_cases import explain_point_collations_cases
 from hint_diagnostic_cases import hint_diagnostics
 from hint_diagnostic_edge_cases import (
     hint_diagnostic_normalization, hint_diagnostic_values,
@@ -376,6 +381,11 @@ SUITES = {suite.__name__: suite for suite in (
     explain_aggregate_sorts_cases,
     explain_aggregate_stages_cases,
     explain_aggregate_options_cases,
+    explain_documents_cases,
+    explain_sources_cases,
+    explain_views_cases,
+    explain_aggregate_pairs_cases,
+    explain_point_collations_cases,
     hint_diagnostics,
     hint_diagnostic_normalization,
     hint_diagnostic_values,

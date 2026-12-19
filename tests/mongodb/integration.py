@@ -390,6 +390,11 @@ from explain_aggregate_cases import explain_aggregate_cases
 from explain_aggregate_sorts_cases import explain_aggregate_sorts_cases
 from explain_aggregate_stages_cases import explain_aggregate_stages_cases
 from explain_aggregate_options_cases import explain_aggregate_options_cases
+from explain_documents_cases import explain_documents_cases
+from explain_sources_cases import explain_sources_cases
+from explain_views_cases import explain_views_cases
+from explain_aggregate_pairs_cases import explain_aggregate_pairs_cases
+from explain_point_collations_cases import explain_point_collations_cases
 from tailable_runtime_cases import tailable_runtime
 from server_lifecycle import server_lifecycle
 from startup_options_cases import startup_options
@@ -1304,6 +1309,11 @@ def main():
                     explain_aggregate_sorts_checks = explain_aggregate_sorts_cases(addresses, client)
                     explain_aggregate_stages_checks = explain_aggregate_stages_cases(addresses, client)
                     explain_aggregate_options_checks = explain_aggregate_options_cases(addresses, client)
+                    explain_documents_checks = explain_documents_cases(addresses, client)
+                    explain_sources_checks = explain_sources_cases(addresses, client)
+                    explain_views_checks = explain_views_cases(addresses, client)
+                    explain_aggregate_pairs_checks = explain_aggregate_pairs_cases(addresses, client)
+                    explain_point_collations_checks = explain_point_collations_cases(addresses, client)
                     tailable_runtime_checks = tailable_runtime(addresses, client)
                     lifecycle_checks = server_lifecycle(addresses, client)
                     startup_checks = startup_options(addresses, client)
@@ -2386,6 +2396,11 @@ def main():
                               "python_explain_aggregate_sorts_cases": explain_aggregate_sorts_checks,
                               "python_explain_aggregate_stages_cases": explain_aggregate_stages_checks,
                               "python_explain_aggregate_options_cases": explain_aggregate_options_checks,
+                              "python_explain_documents_cases": explain_documents_checks,
+                              "python_explain_sources_cases": explain_sources_checks,
+                              "python_explain_views_cases": explain_views_checks,
+                              "python_explain_aggregate_pairs_cases": explain_aggregate_pairs_checks,
+                              "python_explain_point_collations_cases": explain_point_collations_checks,
                               "python_tailable_runtime": tailable_runtime_checks,
                               "node_tailable_scenarios": 1,
                               "node_record_ids_scenarios": 1,

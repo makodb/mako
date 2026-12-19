@@ -772,6 +772,19 @@ and exact syntax and stack diagnostics remain open.
   sources, views, resource statistics and failure cases remain partial.
   Run `bash scripts/test_mongodb.sh compare explain_aggregate_cases explain_aggregate_sorts_cases explain_aggregate_stages_cases explain_aggregate_options_cases node_explain_aggregate`
   inside the test container to exercise these paths.
+- Plans for `find` and `aggregate` on a view show the expanded pipeline,
+  source collection and effective collation. Two bounded indexes can
+  compete with a record ID intersection, including a point scan on
+  `_id`. A database aggregation using `$documents` shows its internal
+  queue, projection, unwind and root replacement. Plans for statistics,
+  session and catalog sources report the rows consumed by later stages.
+  Additional source options, larger trials, exact batching and concurrent
+  catalog changes still need verification.
+  Equality on a numeric `_id` can still use an ordinary index across
+  collations. The optimized plan depends on the command and on the
+  projection, sort and collection type.
+  Run `bash scripts/test_mongodb.sh compare explain_documents_cases explain_sources_cases explain_views_cases explain_aggregate_pairs_cases explain_point_collations_cases node_explain_aggregate`
+  to compare with MongoDB 8.0.
 - The internal `$listCatalog` aggregation stage in the reference server
   supplies storage metadata for one namespace or a global scan from
   `admin`. Mako uses its own storage identifiers. This is separate

@@ -641,6 +641,19 @@ impl Pipeline {
         } else {
             None
         };
+        let competition = match (competition, sort) {
+            (Some(c), Some(sort))
+                if self.source_projection.is_none()
+                    && !self.stages[..self.source_end]
+                        .iter()
+                        .any(|s| matches!(s, Stage::Transform(_)))
+                    && self.source_bounds.as_ref().is_some_and(|b| b.is_point())
+                    && !tx.record_layout(database, collection)?.1 =>
+            {
+                c.unique_point(&query, sort)?
+            }
+            (other, _) => other,
+        };
         let index = if competition.is_some() {
             None
         } else if self.secondary_hint {

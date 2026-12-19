@@ -277,8 +277,8 @@ impl Query {
     }
 
     pub fn identifier_bounds(&self) -> Result<Option<Bounds>> {
-        // A mismatched locale excludes the express shortcut, but numeric
-        // predicates still have valid intervals on the physical index.
+        // Numeric predicates still have valid intervals on the physical
+        // index when a different collation applies to the query.
         fn independent(expr: &Expression) -> bool {
             match expr {
                 Expression::And(children) | Expression::Or(children) => {

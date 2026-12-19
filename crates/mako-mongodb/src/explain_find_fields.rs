@@ -14,7 +14,7 @@ pub(super) fn validate(fields: &Fields<'_>) -> Result<()> {
         let value = field.value.as_ref();
         let path = format!("FindCommandRequest.{}", field.name);
         match key {
-            Some("filter" | "projection" | "sort" | "collation") => {
+            Some("filter" | "projection" | "sort" | "collation" | "min" | "max") => {
                 if !matches!(value, Bson::Document(_)) {
                     return Err(Error::new(
                         14,
@@ -54,7 +54,24 @@ pub(super) fn validate(fields: &Fields<'_>) -> Result<()> {
                     return Err(wrong_types(&path, value, "double, long, decimal, int"));
                 }
             }
-            Some("singleBatch" | "allowDiskUse" | "returnKey" | "showRecordId") => {
+            Some("oplogReplay") if !matches!(value, Bson::Boolean(_)) => {
+                return Err(Error::new(
+                    14,
+                    "TypeMismatch",
+                    "Expected field oplogReplayto be of type object",
+                ));
+            }
+            Some(
+                "singleBatch"
+                | "allowDiskUse"
+                | "returnKey"
+                | "showRecordId"
+                | "noCursorTimeout"
+                | "tailable"
+                | "awaitData"
+                | "allowPartialResults"
+                | "oplogReplay",
+            ) => {
                 if !matches!(value, Bson::Boolean(_)) {
                     return Err(Error::new(
                         14,

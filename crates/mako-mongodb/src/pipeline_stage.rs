@@ -14,7 +14,7 @@ pub(crate) enum Transform {
         expression: Expression,
         label: &'static str,
     },
-    DocumentsArray(Expression),
+    DocumentsArray(Projection),
     DocumentsRoot,
 }
 
@@ -25,8 +25,10 @@ impl Transform {
                 dependencies.whole = true;
                 true
             }
-            Self::Project(projection) => projection.dependencies(dependencies),
-            Self::Replace { expression, .. } | Self::DocumentsArray(expression) => {
+            Self::Project(projection) | Self::DocumentsArray(projection) => {
+                projection.dependencies(dependencies)
+            }
+            Self::Replace { expression, .. } => {
                 expression.dependencies(dependencies);
                 true
             }
@@ -48,8 +50,8 @@ impl Transform {
     pub fn optimize(&mut self) -> Result<()> {
         match self {
             Self::DocumentsRoot => Ok(()),
-            Self::Project(projection) => projection.optimize(),
-            Self::Replace { expression, .. } | Self::DocumentsArray(expression) => {
+            Self::Project(projection) | Self::DocumentsArray(projection) => projection.optimize(),
+            Self::Replace { expression, .. } => {
                 *expression = std::mem::replace(expression, Expression::Remove).optimize()?;
                 Ok(())
             }
@@ -181,9 +183,9 @@ impl Transform {
     pub fn apply(&self, input: &Value) -> Result<Value> {
         match self {
             Self::Project(projection) => projection.apply_pipeline(input),
-            Self::DocumentsArray(expression) => {
-                let value = expression.evaluate(input, None)?;
-                if !value.as_ref().is_some_and(|value| {
+            Self::DocumentsArray(projection) => {
+                let projected = projection.apply_pipeline(input)?;
+                if !projected.get("_tempDocumentsField").is_some_and(|value| {
                     matches!(value.data(), crate::expression_value::Data::Array(_))
                 }) {
                     return Err(Error::new(
@@ -192,10 +194,7 @@ impl Transform {
                         "an array is expected",
                     ));
                 }
-                Ok(Value::object(vec![(
-                    "_tempDocumentsField".into(),
-                    value.unwrap(),
-                )]))
+                Ok(projected)
             }
             Self::DocumentsRoot => {
                 let value = input

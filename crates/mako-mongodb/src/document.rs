@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod apply_ops;
 #[path = "document_explain.rs"]
 mod explain;
+#[path = "document_input.rs"]
+mod input;
 #[path = "map_reduce.rs"]
 pub(crate) mod map_reduce;
 #[path = "document_merge.rs"]
@@ -222,59 +224,20 @@ impl Cursor {
             pipeline, input, ..
         } = &mut self.source
         {
+            let context = if self.diagnostic.is_new() {
+                "PlanExecutor error during aggregation"
+            } else {
+                "Executor error during getMore"
+            };
             // A zero-sized first batch defers the catalog read until getMore.
             if batch_size != 0 && pipeline.needs_input() {
-                let snapshot = match input {
-                    DocumentInput::ClusterCatalog(stage) => Some(stage.open(tx, &self.database)?),
-                    DocumentInput::ListCatalog(name) => Some(
-                        crate::storage::list_catalog::open(tx, &self.database, name.as_ref())
-                            .map_err(|error| {
-                                error.with_executor_context(if self.diagnostic.is_new() {
-                                    "PlanExecutor error during aggregation"
-                                } else {
-                                    "Executor error during getMore"
-                                })
-                            })?,
-                    ),
-                    DocumentInput::CollectionStats(kind, collection) => {
-                        Some(kind.open(tx, &self.database, collection).map_err(|error| {
-                            error.with_executor_context(if self.diagnostic.is_new() {
-                                "PlanExecutor error during aggregation"
-                            } else {
-                                "Executor error during getMore"
-                            })
-                        })?)
-                    }
-                    _ => None,
-                };
-                if let Some(snapshot) = snapshot {
-                    *input = DocumentInput::Snapshot(Box::new(snapshot));
-                }
+                input
+                    .open_catalog(tx, &self.database)
+                    .map_err(|error| error.with_executor_context(context))?;
             }
             return pipeline
-                .page_document_source(tx, &self.database, batch_size, || match input {
-                    DocumentInput::ClusterCatalog(_)
-                    | DocumentInput::ListCatalog(_)
-                    | DocumentInput::CollectionStats(..) => {
-                        unreachable!("catalog opened before paging")
-                    }
-                    DocumentInput::Snapshot(snapshot) => snapshot
-                        .page(1)?
-                        .0
-                        .pop()
-                        .map(crate::expression_value::Value::from_document)
-                        .transpose(),
-                    DocumentInput::Single(value) => Ok(value.take()),
-                    DocumentInput::Sessions(sessions) => sessions.next(),
-                    DocumentInput::Statistics(_) => unreachable!("statistics read before paging"),
-                })
-                .map_err(|error| {
-                    error.with_executor_context(if self.diagnostic.is_new() {
-                        "PlanExecutor error during aggregation"
-                    } else {
-                        "Executor error during getMore"
-                    })
-                });
+                .page_document_source(tx, &self.database, batch_size, || input.next())
+                .map_err(|error| error.with_executor_context(context));
         }
         if let CursorSource::Aggregate {
             pipeline,
@@ -1231,7 +1194,8 @@ impl Context {
                 return Ok(doc! { "ok": 1.0, "help": help });
             }
             let mut result = self.dispatch(command, name, raw)?;
-            if name == "aggregate" && result.contains_key("explainVersion") {
+            if name == "aggregate" && result.contains_key("explainVersion")
+                && result.get_document("command").is_ok_and(|c|c.contains_key("$db")) {
                 // The echoed command contains even those null metadata
                 // fields that the operation's IDL parser ignores.
                 result.insert("command", original_command);
@@ -2401,34 +2365,36 @@ impl Context {
         let allow_disk = command
             .get_bool("allowDiskUse")
             .unwrap_or_else(|_| self.engine.parameters.allow_disk());
-        if let Some(request) = explain {
-            let name = collection.ok_or_else(|| {
-                Error::unsupported("explain for a collectionless pipeline is not implemented")
-            })?;
-            if operation_options.is_some() {
-                return Err(Error::unsupported(
-                    "explain for this aggregation stage is not implemented",
-                ));
-            }
-            return self.engine.store.read_transaction(&mut self.worker, |tx| {
-                let (source, mut expanded) = tx.resolve_view(database, name)?;
-                tx.check_view_references(database, values)?;
-                let _physical = if source != name {
-                    Some(tx.source_ordering(database, &source)?.enter())
-                } else {
-                    None
-                };
-                expanded.extend_from_slice(values);
-                let mut pipeline =
-                    crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
-                pipeline.set_api_strict(context.api_strict());
-                let terminal = output.as_ref().map(|sink| sink.explain()).transpose()?;
-                pipeline.explain(tx, (database, &source), &hint, request, terminal)
-            });
-        }
         if let Some(options) = operation_options {
             let pipeline =
                 crate::aggregate::Pipeline::parse_external(&values[1..], &context, allow_disk)?;
+            if let Some(request) = explain {
+                let mut source = if request.verbosity != crate::explain::Verbosity::QueryPlanner
+                    && pipeline.needs_input()
+                {
+                    Some(crate::operation_source::Source::new(
+                        options,
+                        crate::operation::registry()?,
+                        &self.engine,
+                    ))
+                } else {
+                    None
+                };
+                return pipeline.explain_external(
+                    request,
+                    input::current_op(request),
+                    || {
+                        source
+                            .as_mut()
+                            .expect("requested operation snapshot")
+                            .next()?
+                            .map(crate::expression_value::Value::from_document)
+                            .transpose()
+                    },
+                    None,
+                    None,
+                );
+            }
             let mut cursor = Cursor {
                 diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
                 database: database.into(),
@@ -2538,13 +2504,39 @@ impl Context {
         } else {
             None
         };
-        if let Some((namespace, mut pipeline, input)) = document_source {
+        if let Some((namespace, mut pipeline, mut input)) = document_source {
             if !crate::view::Definition::pipeline_references(values).is_empty() {
                 self.engine.store.read_transaction(&mut self.worker, |tx| {
                     tx.check_view_references(database, values)
                 })?;
             }
             pipeline.set_api_strict(context.api_strict());
+            if let Some(request) = explain {
+                let description = input.describe(request)?;
+                let terminal = output.as_ref().map(|sink| sink.explain()).transpose()?;
+                let open = request.verbosity != crate::explain::Verbosity::QueryPlanner
+                    && pipeline.needs_input();
+                if open {
+                    input.open_statistics(
+                        &self.engine.store,
+                        &mut self.worker,
+                        database,
+                        namespace,
+                    )?;
+                }
+                return self.engine.store.read_transaction(&mut self.worker, |tx| {
+                    if open {
+                        input.open_catalog(tx, database)?;
+                    }
+                    pipeline.explain_external(
+                        request,
+                        description,
+                        || input.next(),
+                        Some((tx, database)),
+                        terminal,
+                    )
+                });
+            }
             let mut cursor = Cursor {
                 diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
                 database: database.into(),
@@ -2566,6 +2558,49 @@ impl Context {
             };
             let (batch, more) = self.page(&mut cursor, batch_size)?;
             return self.first_batch(cursor, batch, more);
+        }
+        if let Some(request) = explain {
+            let name = collection.ok_or_else(|| {
+                let first = values
+                    .first()
+                    .and_then(Bson::as_document)
+                    .and_then(|stage| stage.keys().next());
+                Error::new(
+                    73,
+                    "InvalidNamespace",
+                    match first {
+                        Some(name) => format!(
+                            "{{aggregate: 1}} is not valid for '{name}'; a collection is required."
+                        ),
+                        None => "{aggregate: 1} is not valid for an empty pipeline.".to_string(),
+                    },
+                )
+            })?;
+            return self.engine.store.read_transaction(&mut self.worker, |tx| {
+                let (source, mut expanded) = tx.resolve_view(database, name)?;
+                tx.check_view_references(database, values)?;
+                let mut rewritten = None;
+                let _physical = if source != name {
+                    rewritten = Some(views::expanded_explain(
+                        request, command, &source, &expanded,
+                    )?);
+                    Some(tx.source_ordering(database, &source)?.enter())
+                } else {
+                    None
+                };
+                expanded.extend_from_slice(values);
+                let mut pipeline =
+                    crate::aggregate::Pipeline::parse(&expanded, &context, allow_disk, &hint)?;
+                pipeline.set_api_strict(context.api_strict());
+                let terminal = output.as_ref().map(|sink| sink.explain()).transpose()?;
+                pipeline.explain(
+                    tx,
+                    (database, &source),
+                    &hint,
+                    rewritten.as_ref().unwrap_or(request),
+                    terminal,
+                )
+            });
         }
         let mut metadata_error = None;
         let mut pipeline = if collection.is_none() {
@@ -2904,7 +2939,6 @@ impl Context {
             query.normalize();
         }
         if !text
-            && explain.is_none()
             && self.engine.store.read_transaction(&mut self.worker, |tx| {
                 let Some(view) = tx.view_definition(database, collection)? else {
                     return Ok(false);
@@ -2913,7 +2947,7 @@ impl Context {
                 Ok(true)
             })?
         {
-            return self.find_view(command);
+            return self.find_view(command, explain);
         }
         // These options are parsed for view conversion. Their ordinary find
         // execution remains unsupported until its separate implementation.
@@ -3470,25 +3504,21 @@ impl Context {
         } = &mut cursor.source
         {
             if batch_size > 0 && pipeline.needs_input() {
-                if let DocumentInput::Statistics(stage) = input {
-                    *input = DocumentInput::Single(Some(
-                        std::mem::take(stage)
-                            .read(
-                                &self.engine.store,
-                                &mut self.worker,
-                                &cursor.database,
-                                &cursor.collection,
-                            )
-                            .map_err(|error| {
-                                // Even view validation happens inside the running stage.
-                                error.with_context(if cursor.diagnostic.is_new() {
-                                    "PlanExecutor error during aggregation"
-                                } else {
-                                    "Executor error during getMore"
-                                })
-                            })?,
-                    ));
-                }
+                input
+                    .open_statistics(
+                        &self.engine.store,
+                        &mut self.worker,
+                        &cursor.database,
+                        &cursor.collection,
+                    )
+                    .map_err(|error| {
+                        // Even view validation happens inside the running stage.
+                        error.with_context(if cursor.diagnostic.is_new() {
+                            "PlanExecutor error during aggregation"
+                        } else {
+                            "Executor error during getMore"
+                        })
+                    })?;
             }
         }
         if let CursorSource::Operations { pipeline, source } = &mut cursor.source {

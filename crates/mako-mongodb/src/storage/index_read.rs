@@ -513,7 +513,7 @@ impl DocumentTransaction<'_> {
         let mut candidates = 0;
         for entry in metadata.indexes {
             if entry.build.is_some()
-                || !crate::collation::matches_index(&entry.spec)
+                || !query.usable_ordering(&entry.spec)
                 || query.regex_needs_binary_index(&entry.spec)
                 || crate::geo::index::geographic(&entry.spec)
                 || crate::text_search::catalog::is_text(&entry.spec)

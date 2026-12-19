@@ -2769,6 +2769,58 @@ SHA-256 was
 `cebc02b178a16b77e0f07d585c59cdf7203f0e0383a2dc1d40a37ccf2ed88864`.
 Coverage added since that revision needs separate verification.
 
+## Explain on views, document streams and competing bounded scans
+
+MongoDB 8.0 [view operations](https://www.mongodb.com/docs/v8.0/core/views/supported-operations/)
+can expand a read into an aggregation on the underlying namespace.
+The plan and command echo now preserve the views' pipeline order,
+effective collation and applicable options. A collectionless
+[`$documents` pipeline](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/documents/)
+reports a queue, a projection, an unwind and a root replacement.
+Explain uses the ordinary streaming producer for supported session,
+statistics and catalog inputs. Stage counts reflect consumption
+by the downstream operations. Index enumeration order can vary on
+the reference. Filtered index statistics tests request enough rows
+to observe all eligible entries before checking the counts.
+
+Aggregation can try two bounded scans and a record ID intersection.
+The candidate plans use the buffered trial output and the same sort
+and fetch order as execution. A trial can finish loading a sort
+before returning its first row. For a clustered candidate the
+records examined include the first key read past a bound.
+With different index and query collations, a scalar identifier can
+still be usable for a point lookup. The shortcut depends on command,
+sort, projection and storage layout. The first replay caught
+regressions in clustered and count plans and metadata projections.
+Separate eligibility checks and an additional cross-collation trace
+cover those combinations. Small point lookup counters have the
+BSON int32 type measured on the reference.
+
+| MongoDB 8.0.38 trace | Cases | SHA-256 |
+| --- | ---: | --- |
+| explain_documents | 588 | `95c015a903aa4c6c5d9135ab81d6ec7b338f249f015e7cdd2f318b7c2f1acd66` |
+| explain_sources | 896 | `a46a3ad3d96eb6bd4b53cedbce27ef0e1b248627862304b645bef926e5217b64` |
+| explain_views | 2,179 | `64fdef55bdeda650f41d93a6c4d01a4b7d9c9fb71c01e768617d0e4321d1952b` |
+| explain_aggregate_pairs | 3,600 | `8849b988474f889576fbefb230a2805ceefce0447d325402ee628a159fb63158` |
+| explain_point_collations | 1,008 | `be90f61c40915c82bbc8fbfe65e13727f2cb01552518fda3cf17793ebc5c2457` |
+
+All 129,953 cases in 126 traces passed the memory replay in
+142 groups on four workers in 143.93 seconds of test time.
+The Node driver checks expanded `find` and `aggregate` commands,
+document inputs, statistics and strict API rejection. A separate
+36-suite live run passed 37,328 comparisons in 77.18 seconds.
+Exact accounting for batches, changes to views during reads,
+additional source options, count and distinct rewrites on views,
+larger candidate sets, cache behavior and spill statistics need
+further comparison.
+
+Staged tree `2d04449067650bcc2247e3207fdec563cb57facd` passed
+formatting, strict Clippy and 808 native tests. The executable with
+SHA-256 `a00e2ac807ae2205a7c8b35ee8913b058f270d7cb5804738b680fc97e35e97ab`
+passed 111,120 live comparisons across 107 suites, ordinary and
+strict API restart checks with both drivers, and 655 security,
+scripting and transport checks. The checkpoint took 19m07s.
+
 ## References
 
 - [MongoDB 8.0 commands](https://www.mongodb.com/docs/v8.0/reference/command/)

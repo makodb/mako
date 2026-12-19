@@ -12,6 +12,7 @@ use crate::{
 use bson::{Bson, Document, FieldName, FieldPath};
 use std::collections::BTreeSet;
 
+#[derive(Clone)]
 pub(crate) struct Access {
     pub catalog: Document,
     pub position: usize,

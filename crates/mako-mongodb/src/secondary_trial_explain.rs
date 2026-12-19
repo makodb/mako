@@ -1,7 +1,7 @@
 //! Preserve the work done during a secondary scan competition before
 //! releasing rejected candidate buffers. Continue the original winner.
 use super::*;
-use crate::explain::read::{index_fields, index_stage, number, stage, IntersectionStats, Stats};
+use crate::explain::read::{index_fields, index_stage, IntersectionStats, Stats};
 use bson::doc;
 
 pub(crate) struct Trial {
@@ -23,34 +23,7 @@ impl Trial {
         let Some(right) = &self.right else {
             return index_stage(&self.fields, false, Some(&self.filter), stats);
         };
-        let empty = Stats::default();
-        let s = stats.unwrap_or(&empty);
-        let mut node = stage(
-            "AND_SORTED",
-            &Document::new(),
-            stats,
-            s.works,
-            s.visited,
-            !s.stopped,
-        );
-        let mut fetch = stage("FETCH", &self.filter, stats, s.works, s.matched, !s.stopped);
-        let details = s.intersection.as_deref();
-        if let Some(data) = details {
-            node.extend(
-                doc! {"failedAnd_0":number(data.failed[0]),"failedAnd_1":number(data.failed[1])},
-            );
-            fetch.extend(doc! {"docsExamined":number(s.docs),"alreadyHasObj":0});
-        }
-        node.insert(
-            "inputStages",
-            [
-                index_stage(&self.fields, false, None, details.map(|d| &d.scans[0])),
-                index_stage(right, false, None, details.map(|d| &d.scans[1])),
-            ]
-            .to_vec(),
-        );
-        fetch.insert("inputStage", node);
-        fetch
+        crate::explain::read::intersection_stage(&self.fields, right, &self.filter, stats)
     }
 }
 
@@ -59,7 +32,7 @@ fn scan_stats(scan: &Scan, works: u64) -> Stats {
         works,
         keys: scan.stats.keys as u64,
         visited: (scan.stats.keys - scan.stats.duplicates) as u64,
-        seeks: scan.stats.seeks as u64,
+        seeks: (scan.stats.seeks as u64).max(u64::from(works != 0 && scan.exhausted())),
         checks: scan.stats.duplicate_checks as u64,
         duplicates: scan.stats.duplicates as u64,
         stopped: !scan.exhausted(),
@@ -151,6 +124,8 @@ impl Executor {
 /// the LIMIT or blocking sort above it, including partial trial results.
 pub(crate) struct SortedTrial {
     pub index: usize,
+    pub intersection: bool,
+    pub whole_index: bool,
     pub stats: Stats,
     pub score: f64,
     pub blocking: bool,
@@ -164,9 +139,22 @@ impl Candidate {
     fn sort_input(&self, clustered: bool) -> Stats {
         let mut stats = self.measured(0);
         stats.matched = self.accepted as u64;
-        if let Some(id) = &self.identifier {
+        if let Some(both) = &mut stats.intersection {
+            if let Some(id) = &self.identifier {
+                let left = &mut both.scans[0];
+                left.visited = id.scan.keys_examined as u64;
+                left.keys = left.visited;
+                left.seeks = id.scan.seeks as u64;
+                left.stopped = !id.scan.exhausted();
+                stats.keys += left.keys;
+            }
+            stats.stopped = both.scans.iter().all(|input| input.stopped);
+        } else if let Some(id) = &self.identifier {
             stats.stopped = !id.scan.exhausted();
-            if !clustered {
+            if clustered {
+                stats.docs = id.scan.keys_examined as u64;
+                stats.visited = stats.docs;
+            } else {
                 stats.keys = id.scan.keys_examined as u64;
                 stats.seeks = id.scan.seeks as u64;
             }
@@ -195,6 +183,13 @@ impl Executor {
             .iter()
             .map(|c| SortedTrial {
                 index: c.index_position,
+                intersection: c.intersection.is_some(),
+                whole_index: c
+                    .scan
+                    .plan
+                    .components
+                    .iter()
+                    .all(|field| field.logical == crate::index_bounds::Bounds::all()),
                 stats: c.sort_input(clustered),
                 score: c.score(),
                 blocking: c.sort.is_some(),
