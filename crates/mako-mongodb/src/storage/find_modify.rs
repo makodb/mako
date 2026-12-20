@@ -136,6 +136,7 @@ impl DocumentTransaction<'_> {
         old: Document,
         new: crate::update::Applied,
     ) -> Result<(Applied, bool)> {
+        self.writable_record(database, collection, &old)?;
         // Statement collation belongs to selection and update expressions.
         // Index membership and collection validation use their own rules.
         let _storage = crate::collation::Collation::default().enter();
@@ -164,6 +165,8 @@ impl DocumentTransaction<'_> {
                 &record.key,
                 Some(&old),
             )?;
+            self.journal
+                .update(database, collection, &metadata, &old, &new)?;
         }
         Ok((
             Applied {
@@ -187,6 +190,7 @@ impl DocumentTransaction<'_> {
     ) -> Result<Applied> {
         let _storage = crate::collation::Collation::default().enter();
         if let Some(old) = selected {
+            self.writable_record(database, collection, &old)?;
             let metadata = self
                 .metadata(database, collection, false)?
                 .expect("selected collection");
@@ -221,6 +225,8 @@ impl DocumentTransaction<'_> {
                         &key,
                         Some(&old),
                     )?;
+                    self.journal
+                        .update(database, collection, &metadata, &old, &new)?;
                 }
                 if return_new {
                     new.document
@@ -228,7 +234,7 @@ impl DocumentTransaction<'_> {
                     old
                 }
             } else {
-                self.erase_record(&metadata, &old, &key)?;
+                self.erase_record(database, collection, &metadata, &old, &key)?;
                 old
             };
             return Ok(Applied {

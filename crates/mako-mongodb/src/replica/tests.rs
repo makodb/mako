@@ -212,6 +212,170 @@ fn transaction(ctx: &mut Context, id: &Document, n: i64, mut q: Document, start:
 }
 
 #[test]
+fn indirect_writes_cannot_replace_member_state() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let engine = primary(store.clone());
+        let mut ctx = Context::new(engine.clone()).unwrap();
+        let before = run(&mut ctx, doc! {"replSetGetConfig":1});
+        let config = before.get_document("config").unwrap();
+        let start = ctx.execute(&doc! {"find":"oplog.rs","$db":"local"}, 1);
+        let rows = start
+            .get_document("cursor")
+            .unwrap()
+            .get_array("firstBatch")
+            .unwrap();
+        for collection in [OPLOG, COLLECTION] {
+            let target = format!("local.{collection}");
+            for cmd in [
+                doc! {"insert":collection,"documents":[{"_id":20}],"$db":"local"},
+                doc! {"createIndexes":collection,"indexes":[{"name":"x","key":{"x":1}}],"$db":"local"},
+                doc! {"drop":collection,"$db":"local"},
+                doc! {"update":collection,"updates":[{"q":{},"u":{"$set":{"bad":true}}}],"$db":"local"},
+                doc! {"findAndModify":collection,"query":{},"remove":true,"$db":"local"},
+                doc! {"delete":collection,"deletes":[{"q":{},"limit":0}],"$db":"local"},
+                doc! {"bulkWrite":1,"ops":[{"insert":0,"document":{"_id":"bad"}}],"nsInfo":[{"ns":&target}],"$db":"admin"},
+            ] {
+                let result = ctx.execute(&cmd, 1);
+                assert_eq!(result.get_i32("code"), Ok(20), "{cmd:?} {result:?}");
+            }
+        }
+        let result = ctx.execute(&doc! {"dropDatabase":1,"$db":"local"}, 1);
+        assert_eq!(result.get_i32("code"), Ok(20));
+        let after = run(&mut ctx, doc! {"replSetGetConfig":1});
+        assert_eq!(after.get_document("config"), Ok(config));
+        let end = ctx.execute(&doc! {"find":"oplog.rs","$db":"local"}, 1);
+        assert_eq!(
+            end.get_document("cursor").unwrap().get_array("firstBatch"),
+            Ok(rows)
+        );
+        run(
+            &mut ctx,
+            doc! {"setDefaultRWConcern":1,"defaultWriteConcern":{"w":"majority"}},
+        );
+        drop(ctx);
+        let mut w = store.attach_worker().unwrap();
+        for err in [
+            store
+                .transaction(&mut w, |tx| tx.drop_collection("config", "settings"))
+                .unwrap_err(),
+            store
+                .transaction(&mut w, |tx| {
+                    tx.rename_collection(("config", "other"), ("config", "settings"), true)
+                })
+                .unwrap_err(),
+            store
+                .transaction(&mut w, |tx| {
+                    tx.rename_collection(("config", "settings"), ("config", "other"), true)
+                })
+                .unwrap_err(),
+            store
+                .transaction(&mut w, |tx| tx.start_output("config", "settings", None))
+                .unwrap_err(),
+        ] {
+            assert_eq!(err.code, 20, "{err:?}");
+        }
+        for (db, coll) in [
+            ("local", OPLOG),
+            ("local", COLLECTION),
+            ("config", "transactions"),
+        ] {
+            for err in [
+                store
+                    .transaction(&mut w, |tx| tx.drop_collection(db, coll))
+                    .unwrap_err(),
+                store
+                    .transaction(&mut w, |tx| {
+                        tx.rename_collection((db, "other"), (db, coll), true)
+                    })
+                    .unwrap_err(),
+                store
+                    .transaction(&mut w, |tx| {
+                        tx.rename_collection((db, coll), (db, "other"), true)
+                    })
+                    .unwrap_err(),
+                store
+                    .transaction(&mut w, |tx| tx.start_output(db, coll, None))
+                    .unwrap_err(),
+                store
+                    .transaction(&mut w, |tx| tx.insert(db, coll, &doc! {"_id":1}))
+                    .unwrap_err(),
+            ] {
+                assert_eq!(err.code, 20, "{db}.{coll} {err:?}");
+            }
+        }
+        let err = store
+            .transaction(&mut w, |tx| {
+                tx.insert(
+                    "config",
+                    "settings",
+                    &doc! {"_id":"ReadWriteConcernDefaults"},
+                )
+            })
+            .unwrap_err();
+        assert_eq!(err.code, 20);
+    }
+}
+
+#[test]
+fn member_deltas_replay_to_the_same_bson() {
+    let root = tempfile::tempdir().unwrap();
+    for store in [
+        Store::in_memory().unwrap(),
+        Store::open(root.path()).unwrap(),
+    ] {
+        let mut ctx = Context::new(primary(store)).unwrap();
+        let row = doc! {"_id":3,"doc":{"b":2,"a":1},"items":[{"v":1},{"v":2}],"z":"a".repeat(128)};
+        let result = ctx.execute(&doc! {"insert":"rows","documents":[&row],"$db":"data"}, 1);
+        assert_eq!(result.get_i32("n"), Ok(1), "{result:?}");
+        let mut replayed = row;
+        for update in [
+            Bson::Document(doc! {"$inc":{"items.$[].v":1}}),
+            doc! {"$set":{"items.2.a":5,"items.8":Bson::Null,"doc.b":2_i64}}.into(),
+            doc! {"$set":{"doc":{"a":2,"b":2_i64}}}.into(),
+            doc! {"$rename":{"doc.a":"doc.c"}}.into(),
+            doc! {"$push":{"items":Bson::Null}}.into(),
+            doc! {"$unset":{"items.1.v":1,"doc.c":1}}.into(),
+            doc! {"$set":{"items.1.z":-0.0,"new.n":9}}.into(),
+            doc! {"$set":{"items.1.z":0.0,"new.n":9_i64}}.into(),
+            Bson::Array(vec![doc! {"$set":{"items":[1,2,3,4,5]}}.into()]),
+            Bson::Array(vec![doc! {"$set":{"items":[1,2,3,4]}}.into()]),
+        ] {
+            let result = ctx.execute(
+                &doc! {"update":"rows","updates":[{"q":{"_id":3},"u":&update}],"$db":"data"},
+                1,
+            );
+            assert_eq!(result.get_i32("nModified"), Ok(1), "{update:?} {result:?}");
+            let mut read = |cmd: Document| {
+                let reply = ctx.execute(&cmd, 1);
+                reply
+                    .get_document("cursor")
+                    .unwrap()
+                    .get_array("firstBatch")
+                    .unwrap()[0]
+                    .as_document()
+                    .unwrap()
+                    .clone()
+            };
+            let op = read(
+                doc! {"find":OPLOG,"filter":{"ns":"data.rows","op":"u"},"sort":{"$natural":-1},"limit":1,"$db":"local"},
+            );
+            let delta = op.get_document("o").unwrap().get_document("diff").unwrap();
+            replayed = crate::document::apply_ops::replay_delta(replayed, delta).unwrap();
+            let actual = read(doc! {"find":"rows","$db":"data"});
+            assert_eq!(
+                crate::codec::encode(&replayed).unwrap(),
+                crate::codec::encode(&actual).unwrap(),
+                "{update:?} {delta:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn snapshot_window_releases_history_without_revoking_a_cursor() {
     let engine = primary(Store::in_memory().unwrap());
     let mut ctx = Context::new(engine.clone()).unwrap();
@@ -329,6 +493,7 @@ fn snapshot_cursor_outlives_history_eviction_on_both_backends() {
                                     "c",
                                     old,
                                     Some(crate::update::Applied {
+                                        log: crate::update::Log::Pipeline,
                                         document: doc! {"_id":2,"n":i},
                                         modified: true,
                                     }),

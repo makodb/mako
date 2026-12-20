@@ -107,6 +107,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         selection: &Selection,
     ) -> Result<Result<Document>> {
+        self.writable(database, collection)?;
         let physical;
         let pattern;
         let (collection, selection) =
@@ -184,6 +185,19 @@ impl DocumentTransaction<'_> {
         });
         let aborted = !groups.is_empty();
         let response = ready_indexes(&metadata, &names, aborted, wildcard).map(|ready| {
+            if self.journal.enabled(database, collection) {
+                for index in &metadata.indexes {
+                    if ready.contains(&index.id) {
+                        let name = index.spec.get_str("name").expect("normalized index");
+                        self.journal.command_with_previous(
+                            database,
+                            &metadata,
+                            doc! {"dropIndexes":collection,"index":name},
+                            index.information(),
+                        );
+                    }
+                }
+            }
             metadata.indexes.retain(|index| !ready.contains(&index.id));
             metadata.order = crate::catalog::CatalogOrder::Updated;
             removed.extend(ready);

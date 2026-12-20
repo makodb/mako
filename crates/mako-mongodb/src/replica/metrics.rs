@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Default)]
 struct Counters {
+    last: Option<Document>,
     started: i64,
     committed: i64,
     aborted: i64,
@@ -25,7 +26,7 @@ impl Metrics {
 
     pub(crate) fn snapshot(&self) -> Document {
         let s = self.lock();
-        doc! {
+        let mut report = doc! {
             "retriedCommandsCount":s.commands,
             "retriedStatementsCount":s.statements,
             "transactionsCollectionWriteCount":s.collection_writes,
@@ -39,7 +40,11 @@ impl Metrics {
             "totalPreparedThenCommitted":0_i64,
             "totalPreparedThenAborted":0_i64,
             "currentPrepared":0_i64,
+        };
+        if let Some(last) = &s.last {
+            report.insert("lastCommittedTransaction", last);
         }
+        report
     }
 
     pub(crate) fn start(&self) -> Activity {
@@ -90,12 +95,13 @@ impl Activity {
         self.phase = Phase::Idle;
     }
 
-    pub(crate) fn commit(mut self, changed: bool) {
+    pub(crate) fn commit(mut self, changed: bool, report: Document) {
         debug_assert!(matches!(self.phase, Phase::Active));
         let mut s = self.metrics.lock();
         s.active -= 1;
         s.committed += 1;
         s.collection_writes += i64::from(changed);
+        s.last = Some(report);
         self.phase = Phase::Committed;
     }
 }

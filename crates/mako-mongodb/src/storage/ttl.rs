@@ -219,7 +219,13 @@ impl DocumentTransaction<'_> {
             bytes += value.len();
             // The store gate protects the indexed date through this deletion.
             // Remove every index entry and record identity in the same commit.
-            self.erase_record(&metadata, &decode_document(value)?, &key)?;
+            self.erase_record(
+                &target.database,
+                &target.collection,
+                &metadata,
+                &decode_document(value)?,
+                &key,
+            )?;
             deleted += 1;
             if bytes >= BATCH_BYTES || started.elapsed() >= Duration::from_millis(10) {
                 break;
@@ -285,7 +291,7 @@ impl DocumentTransaction<'_> {
             return Err(e);
         }
         for (key, doc) in &records {
-            self.erase_record(metadata, doc, key)?;
+            self.erase_record(&target.database, &target.collection, metadata, doc, key)?;
         }
         Ok((records.len(), exhausted))
     }

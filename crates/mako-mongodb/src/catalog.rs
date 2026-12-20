@@ -403,7 +403,12 @@ impl Collection {
             if information.get_bool("temp") == Ok(true) {
                 expected.insert("temp", true);
             }
-            if parsed.capped.auto_index == Some(false) || expected != *information {
+            let oplog = matches!(document.get("oplog"), Some(Bson::Boolean(true)))
+                && version == 5
+                && parsed.capped.enabled == Some(true)
+                && indexes.is_empty()
+                && information.len() == 3;
+            if (parsed.capped.auto_index == Some(false)) != oplog || expected != *information {
                 return Err(invalid());
             }
             information.clone()
@@ -489,6 +494,9 @@ impl Collection {
         if version >= 3 {
             value.insert("options", self.options.clone());
         }
+        if self.options.get_bool("autoIndexId") == Ok(false) {
+            value.insert("oplog", true);
+        }
         if self.options.contains_key("timeseries") {
             value.insert("usesExtendedRange", self.extended_range);
         }
@@ -517,6 +525,13 @@ impl Collection {
         self.options.get_bool("capped") == Ok(true)
     }
 
+    pub(crate) fn idless(&self, name: &str) -> bool {
+        name == crate::profiler::COLLECTION
+            || (name == crate::replica::OPLOG
+                && self.capped()
+                && self.options.get_bool("autoIndexId") == Ok(false))
+    }
+
     pub(crate) fn clustered(&self) -> bool {
         self.options.contains_key("clusteredIndex")
     }
@@ -533,14 +548,14 @@ impl Collection {
                 .expect("collection options")
                 .insert("clusteredIndex", true);
         }
-        if name != crate::profiler::COLLECTION && !self.clustered() {
+        if !self.idless(name) && !self.clustered() {
             info.insert("idIndex", self.identifier_spec());
         }
         info
     }
 
     pub fn index_count(&self, name: &str) -> usize {
-        self.indexes.len() + usize::from(name != crate::profiler::COLLECTION && !self.clustered())
+        self.indexes.len() + usize::from(!self.idless(name) && !self.clustered())
     }
 
     pub fn identifier_index_spec() -> Document {

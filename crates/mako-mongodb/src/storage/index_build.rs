@@ -374,6 +374,7 @@ impl DocumentTransaction<'_> {
         target: &str,
         original: Option<Vec<u8>>,
     ) -> Result<String> {
+        self.writable_namespace(database, target)?;
         let destination = self.metadata(database, target, false)?;
         if destination.as_ref().map(Collection::encode).transpose()? != original {
             return Err(Error::new(
@@ -469,6 +470,7 @@ impl DocumentTransaction<'_> {
         specs: &[Document],
         requested: Option<&[crate::index_spec::CommandSpec]>,
     ) -> Result<Started> {
+        self.writable(database, collection)?;
         let metadata = self.metadata(database, collection, false)?;
         let created = metadata.is_none();
         let populated = if let Some(metadata) = &metadata {
@@ -672,6 +674,17 @@ impl DocumentTransaction<'_> {
             if populated {
                 builds.push(group(&metadata, uuid));
             }
+            if self.journal.enabled(database, collection) {
+                if populated {
+                    self.journal.command(database,&metadata,doc!{"startIndexBuild":collection,"indexBuildUUID":uuid,"indexes":information[before..].to_vec()});
+                } else {
+                    for info in &information[before..] {
+                        let mut event = doc! {"createIndexes":collection};
+                        event.extend(info.clone());
+                        self.journal.command(database, &metadata, event);
+                    }
+                }
+            }
         }
         let mut response = doc! {"numIndexesBefore":(before-clustered) as i32,"numIndexesAfter":(existing.len()-clustered) as i32};
         if created || existing.len() > before {
@@ -777,6 +790,13 @@ impl DocumentTransaction<'_> {
                     self.index_changes
                         .push(index_stats::Change::Register(database.into(), index.id));
                 }
+                if self.journal.enabled(database, collection) {
+                    let specs = positions
+                        .iter()
+                        .map(|i| metadata.indexes[*i].information())
+                        .collect::<Vec<_>>();
+                    self.journal.command(database,&metadata,doc!{"commitIndexBuild":collection,"indexBuildUUID":build.uuid,"indexes":specs});
+                }
                 self.inner.put(
                     self.table,
                     &catalog_key(database, collection)?,
@@ -835,6 +855,21 @@ impl DocumentTransaction<'_> {
         else {
             return Ok(());
         };
+        if self.journal.enabled(database, collection) {
+            let specs = metadata
+                .indexes
+                .iter()
+                .filter(|i| i.build.as_ref().is_some_and(|b| b.uuid == build.uuid))
+                .map(Index::information)
+                .collect::<Vec<_>>();
+            if !specs.is_empty() {
+                self.journal.command(
+                    database,
+                    &metadata,
+                    doc! {"abortIndexBuild":collection,"indexBuildUUID":build.uuid,"indexes":specs},
+                );
+            }
+        }
         let mut retained = Vec::new();
         for index in metadata.indexes.drain(..) {
             if index

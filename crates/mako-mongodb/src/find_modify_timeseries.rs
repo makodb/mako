@@ -321,6 +321,7 @@ impl Prepared<'_> {
                         &record,
                         bucket,
                         crate::update::Applied {
+                            log: crate::update::Log::Pipeline,
                             document: after,
                             modified: true,
                         },

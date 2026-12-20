@@ -17,6 +17,7 @@ from pymongo import MongoClient
 from pymongo.errors import NotPrimaryError, OperationFailure
 
 from integration import client, process, wait_ready
+import replica_oplog
 import replica_concern
 import retry_writes
 import transactions
@@ -222,6 +223,9 @@ def run(paths, binary, log, directory, node_script):
         checks, before = discovery(conn, address, 1)
         results += checks
         results += driver_checks(paths, address, "start", node_script)
+        results += replica_oplog.check(conn, address)
+        results += replica_oplog.ddl(conn)
+        results += replica_oplog.differences(conn)
         results += transactions.counters(conn, address)
         results += transactions.statements(conn, address)
         results += transactions.driver(address, SET)
@@ -250,6 +254,7 @@ def run(paths, binary, log, directory, node_script):
         results += driver_checks(paths, address, "restart", node_script)
         results += retry_writes.recovery(conn, address, session_id, True)
         results += transactions.recover(conn, address, True)
+        results += replica_oplog.check(conn, address, reopened=True)
         results += replica_concern.check(conn, address, reopened=True)
         results += replica_concern.defaults(conn, address, reopened=True)
     return results, digest

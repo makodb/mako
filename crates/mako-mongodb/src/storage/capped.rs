@@ -134,7 +134,7 @@ impl DocumentTransaction<'_> {
                 if document.contains_key("_id") {
                     self.erase_record_data(metadata, &decode_document(value)?, &key)?;
                 } else {
-                    // Only the profiler appends unindexed, id-less rows.
+                    // The profiler and the oplog append unindexed rows.
                     self.erase_record_body(metadata, &key)?;
                 }
                 start = exclusive_after(&key);

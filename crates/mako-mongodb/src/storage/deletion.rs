@@ -188,7 +188,13 @@ impl DeleteCursor {
             }
         }
         for removal in &batch.removals {
-            tx.erase_record(&metadata, &removal.document, &removal.record.key)?;
+            tx.erase_record(
+                database,
+                collection,
+                &metadata,
+                &removal.document,
+                &removal.record.key,
+            )?;
         }
         Ok(Some(batch.removals.len()))
     }

@@ -75,20 +75,26 @@ impl DocumentTransaction<'_> {
             &key(attempt.id, Some(statement))?,
             &crate::codec::encode(&saved)?,
         )?;
-        self.save_transaction(attempt, None)
+        self.save_transaction(attempt, Some(statement))
     }
 
     pub(crate) fn save_transaction(
         &mut self,
         attempt: Attempt<'_>,
-        state: Option<&str>,
+        statement: Option<i32>,
     ) -> Result<()> {
+        let last = self
+            .inner
+            .get(self.table, &key(attempt.id, None)?)?
+            .map(decode_document)
+            .transpose()?;
+        self.journal.session(attempt, statement, last.as_ref());
         let at = self.advance_replica_time()?;
         let id = Bson::Document(attempt.id.to_document());
-        let mut row = doc! {"_id":id.clone(),"txnNum":attempt.number,
+        let mut row = doc! {"_id":id,"txnNum":attempt.number,
         "lastWriteOpTime":{"ts":at,"t":attempt.term},"lastWriteDate":bson::DateTime::now()};
-        if let Some(state) = state {
-            row.insert("state", state);
+        if statement.is_none() {
+            row.insert("state", "committed");
         }
         // Keep the source of truth outside the user-visible collection.
         // Direct catalog edits must never cause a stored write to be replayed.
@@ -97,7 +103,7 @@ impl DocumentTransaction<'_> {
             &key(attempt.id, None)?,
             &crate::codec::encode(&row)?,
         )?;
-        self.mirror_config("transactions", row)
+        self.internal_write(|tx| tx.mirror_config("transactions", row))
     }
 
     fn mirror_config(&mut self, collection: &str, row: Document) -> Result<()> {
@@ -107,6 +113,7 @@ impl DocumentTransaction<'_> {
                 collection,
                 Some(old),
                 Some(crate::update::Applied {
+                    log: crate::update::Log::Pipeline,
                     document: row,
                     modified: true,
                 }),
@@ -131,6 +138,6 @@ impl DocumentTransaction<'_> {
     pub(crate) fn save_concern_defaults(&mut self, row: &Document) -> Result<()> {
         self.inner
             .put(self.table, Self::DEFAULTS, &crate::codec::encode(row)?)?;
-        self.mirror_config("settings", row.clone())
+        self.internal_write(|tx| tx.mirror_config("settings", row.clone()))
     }
 }

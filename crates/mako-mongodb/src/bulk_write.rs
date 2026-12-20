@@ -135,6 +135,9 @@ impl Context {
         // insert permission for upserts in another database.
         for op in &request.operations {
             let (db, coll) = request.namespaces[op.namespace];
+            if crate::replica::active() {
+                crate::replica::writable(db, coll)?;
+            }
             crate::authorization::access::check_write(
                 "bulkWrite",
                 db,

@@ -175,6 +175,7 @@ impl DocumentTransaction<'_> {
         collection: &str,
         request: &Request,
     ) -> Result<Document> {
+        self.writable(database, collection)?;
         let mut metadata = self.metadata(database, collection, false)?.ok_or_else(|| {
             if request.dry_run {
                 invalid("option not supported on a view: index")
@@ -196,6 +197,10 @@ impl DocumentTransaction<'_> {
             .map(|change| select(&metadata, change, database, collection))
             .transpose()?;
         request.collection_options()?;
+        let original = self
+            .journal
+            .enabled(database, collection)
+            .then(|| metadata.options.clone());
         let context = crate::expression::Context::with_cluster_time(self.clock.current())
             .with_database(database)
             .with_api_strict(request.strict);
@@ -325,6 +330,41 @@ impl DocumentTransaction<'_> {
                 &catalog_key(database, collection)?,
                 &metadata.encode()?,
             )?;
+        }
+        if let Some(options) = original.filter(|_| validation_changed || !reply.is_empty()) {
+            let mut prior = doc! {"uuid":metadata.uuid};
+            prior.extend(options);
+            let mut previous = doc! {"collectionOptions_old":prior};
+            let mut body = doc! {"collMod":collection};
+            body.extend(request.validation.information(None));
+            if let Some(validator) = &request.validation.validator {
+                body.insert("validator", validator);
+            }
+            if let Some(position) = selected.filter(|i| *i != 0) {
+                let index = &metadata.indexes[position - 1];
+                let mut values = doc! {"name":index.spec.get_str("name").expect("index name")};
+                let mut old = Document::new();
+                for field in [
+                    "expireAfterSeconds",
+                    "unique",
+                    "hidden",
+                    "prepareUnique",
+                    "forceNonUnique",
+                ] {
+                    if let Some(value) = reply.get(format!("{field}_new")) {
+                        values.insert(field, value.clone());
+                    }
+                    if let Some(value) = reply.get(format!("{field}_old")) {
+                        old.insert(field, value.clone());
+                    }
+                }
+                body.insert("index", values);
+                if !old.is_empty() {
+                    previous.insert("indexOptions_old", old);
+                }
+            }
+            self.journal
+                .command_with_previous(database, &metadata, body, previous);
         }
         reply.insert("ok", 1.0);
         Ok(reply)

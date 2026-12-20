@@ -94,6 +94,7 @@ impl DocumentTransaction<'_> {
             &catalog_key(database, collection)?,
             &metadata.encode()?,
         )?;
+        self.journal.created(database, collection, &metadata);
         Ok(())
     }
 
@@ -199,6 +200,7 @@ mod tests {
                         "rows",
                         Some(old),
                         Some(crate::update::Applied {
+                            log: crate::update::Log::Pipeline,
                             document: doc! {"_id":3,"key":-2},
                             modified: true,
                         }),

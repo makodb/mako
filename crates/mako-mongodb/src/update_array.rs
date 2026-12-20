@@ -96,6 +96,20 @@ impl ArrayUpdate {
         matches!(self, Self::Pop(_) | Self::Pull(_) | Self::PullAll(_))
     }
 
+    pub(crate) fn logs_append(&self, len: usize) -> bool {
+        match self {
+            Self::AddToSet(_) => true,
+            Self::Push(p) => {
+                len != 0
+                    && p.sort.is_none()
+                    && p.position.is_none_or(|n| n > len as i64)
+                    && p.slice
+                        .is_none_or(|n| n.unsigned_abs() >= (len + p.values.len()) as u64)
+            }
+            _ => false,
+        }
+    }
+
     pub fn apply(&self, previous: Option<&Bson>) -> Result<(Option<Bson>, Effects)> {
         let existing = match previous {
             Some(Bson::Array(values)) => values.as_slice(),

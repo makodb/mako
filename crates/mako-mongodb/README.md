@@ -80,9 +80,21 @@ An open cursor retains its own position. Historical lookups can return
 index pages or allocation counters can cause additional write conflicts.
 Prepared and distributed transactions, complete option and validation
 coverage and automatic failover remain open.
+
+A member records committed writes in the capped `local.oplog.rs` collection.
+The log shares the storage transaction with the data and survives restart.
+Use a tailable cursor to follow new entries. A committed multi-command
+transaction produces an `applyOps` entry. Aborts produce no entries and
+retrying a recorded statement does not duplicate the write. To append a
+marker, run `client.admin.command("appendOplogNote", 1, data={"point": 1})`.
+The log currently retains up to 256 MiB. Exact payloads for internal writes,
+multi-entry transaction splitting, rollover settings, peer replication and
+rollback remain open.
+
 Run `bash scripts/test_mongodb.sh replica` for PyMongo and Node.js discovery,
 configuration, concurrent retries, lost replies, snapshot cursors,
-transaction callback retries, expiration and restart checks against MongoDB 8.0.38.
+transaction callback retries, expiration, log records and restart checks
+against MongoDB 8.0.38.
 
 The [implementation plan](../../docs/architecture/mongodb-8-plan.md) records the
 remaining stages. The [compatibility inventory](../../tests/mongodb/compatibility.json)

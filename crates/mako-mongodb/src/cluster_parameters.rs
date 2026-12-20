@@ -179,6 +179,7 @@ fn set(fields: &Fields<'_>, backend: Option<(&Store, &mut Worker)>) -> Result<Do
                 &reference,
                 old,
                 crate::update::Applied {
+                    log: crate::update::Log::Pipeline,
                     document: record,
                     modified,
                 },

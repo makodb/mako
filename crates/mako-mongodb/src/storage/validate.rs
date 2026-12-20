@@ -63,7 +63,7 @@ impl Records {
         };
         let identifier = if let Some(id) = document.get("_id") {
             record_address::address(collection, id)?
-        } else if request.collection == crate::profiler::COLLECTION && collection.capped() {
+        } else if collection.idless(request.collection) && collection.capped() {
             Vec::new()
         } else {
             self.invalid += 1;
@@ -311,7 +311,7 @@ impl DocumentTransaction<'_> {
         let _scope = collection.ordering()?.enter();
         let mut report = Report::default();
         if request.metadata {
-            if name != crate::profiler::COLLECTION {
+            if !collection.idless(name) {
                 let mut primary = Tree::primary(&mut self.inner, self.table, &collection, true)?;
                 report.metadata("_id_", &mut primary, true)?;
             }
@@ -386,7 +386,7 @@ impl DocumentTransaction<'_> {
         }
         // Strict ordering, verified key provenance and the independent
         // expected cardinality together detect duplicate and missing keys.
-        if name != crate::profiler::COLLECTION {
+        if !collection.idless(name) {
             let mut primary = Tree::primary(&mut self.inner, self.table, &collection, true)?;
             report.index(
                 "_id_",

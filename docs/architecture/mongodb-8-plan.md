@@ -52,7 +52,7 @@ or advertised wire version does not establish complete compatibility.
 | 5 | Sessions, retryable writes, transactions, read/write concerns | Lost replies, deduplication, timeouts, isolation, commit ambiguity | One member supports sessions, retries, multi-command transactions, snapshot reads, concern defaults and local commit quorums. Distributed and prepared transactions, more conflict and timeout cases, secondary reads and multi-node acknowledgments remain open. |
 | 6 | Aggregation, expressions, views, validation, collation, time series, capped collections | Per-operator and composed pipeline differential tests | Six update pipeline stages, 47 aggregate stages, 153 expressions and 23 group accumulators have partial coverage. Tests cover variables, scripting, mapReduce, validators, JSON Schema precedence, capped storage, tailable reads, view dependencies and mixed-locale joins. Standalone time-series coverage includes catalogs, compressed measurements, indexes, expiration windows, metadata writes, measurement deletion, geospatial reads, counts, bucket statistics and atomic aggregation output. Broader planning, memory limits and distributed behavior remain open. |
 | 7 | Authentication, authorization, TLS, compression, connection controls | Driver auth, privilege boundaries, compressed malformed input | Snappy, zlib and Zstandard transport, SCRAM, role management, opt-in authorization, TLS and X.509. Broader operational, transport and privilege audits remain open. |
-| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voting member supports configuration, discovery and restart with stored terms. Local metrics, profiling, checksums, maintenance and standalone applyOps have differential coverage. Replication, failover, router execution and resumable change streams remain open. |
+| 8 | Raft/distributed storage, change streams, resumability, operational commands | Restart/failover, durability, cross-shard transactions, topology tests | The optional single voter records a durable capped log alongside committed changes. Resumable events, peer replication, elections, failover, rollback and distributed semantics remain open. |
 | 9 | Remaining 8.0 commands/options and full compatibility audit | No unclassified gaps; sustained load, fuzzing and driver suites | All 124 inventory commands available on the reference standalone have partial coverage. The 38 remaining commands require additional deployment modes. Detailed command and operator audits remain open. |
 
 Each stage can be split into independently tested commits. Stages overlap where
@@ -4192,6 +4192,45 @@ It passed 383,801 comparisons in 331 live suites against MongoDB
 685 authorization checks, 15 authentication settings, 32 scripting
 checks and 31 TLS comparisons.
 The same binary passed 491 single-member comparisons.
+
+## Durable single-member operation log
+
+A configured member stores the [replica set oplog](https://www.mongodb.com/docs/v8.0/core/replica-set-oplog/)
+as an identifier-free capped collection. Timestamps in the storage keys
+order the records. DDL, committed writes, the retry statement marker and
+the log entry share one storage decision. Buffered transaction operations
+become an ordered `applyOps` record at commit. Aborts never reach the log.
+An election marker separates restarts. The
+[appendOplogNote command](https://www.mongodb.com/docs/v8.0/reference/command/appendOplogNote/)
+accepts a conditional upper bound on cluster time. The
+[transaction counters](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/)
+include the operation count, logical size and effective concern of the
+last nonempty commit.
+
+`tests/mongodb/replica_oplog.py` checks the public collection through
+PyMongo. It covers normal and tailable reads, duplicate retries, transaction
+visibility, notes, DDL, updates and durable reopen. A Rust regression on
+both stores applies generated deltas to the previous row and compares
+the encoded result byte for byte with the new row. A second test protects
+the physical log, transaction table, replica configuration and concern
+defaults against indirect writes. The modifier trace distinguishes whole
+object assignments, dotted writes, appended elements, filtered changes
+and sparse array padding.
+
+The local log starts at 256 MiB. Exact internal and time-series entries,
+more update encodings, splitting large transactions, DDL ordering for
+concurrent builds, rollover and sizing controls, secondary replication,
+rollback and initial synchronization remain open. The standalone profile
+does not generate log records.
+
+The isolated binary `027e860d` passed 598 replica comparisons with
+MongoDB 8.0.38 and 35,194 live checks in 63 focused suites. Twelve native
+replica tests and strict Clippy passed. Four in-process workers replayed
+239,466 cases across 185 traces in 6 minutes 38 seconds.
+
+Release tree `e8050469` finished on 2026-12-20 at 08:25 UTC with
+2,295,648 Python checks and 110 Node scenarios across 107 scripts. The
+saved binary digest starts with `1a7487173a4de98e`.
 
 ## References
 

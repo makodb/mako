@@ -57,6 +57,7 @@ mod index_read;
 mod index_selection_tests;
 mod index_stats;
 mod insert_batch;
+mod journal;
 mod key_upgrade;
 mod oplog;
 mod profiler;
@@ -268,11 +269,13 @@ impl Store {
             database_changes,
             capped_changes,
             index_changes,
+            entries,
             progress,
         ) = {
             let staged = worker.1.is_some();
             let mut transaction = DocumentTransaction {
                 inner: worker.begin()?,
+                journal: journal::Journal::new(self.replica.get().map(|node| node.log_term())),
                 reserved_time: None,
                 table: self.table,
                 clock: Arc::clone(&self.clock),
@@ -299,7 +302,9 @@ impl Store {
                 transaction.inner.rollback();
                 return Err(error);
             }
-            let progress = if !staged && transaction.inner.logical_write {
+            let progress = if !staged
+                && (transaction.inner.logical_write || !transaction.journal.entries.is_empty())
+            {
                 self.replica
                     .get()
                     .filter(|node| node.initialized())
@@ -308,8 +313,12 @@ impl Store {
             } else {
                 None
             };
+            if let Some((_, at)) = progress {
+                transaction.publish_log(at)?;
+            }
             let DocumentTransaction {
                 inner,
+                journal,
                 cache_invalidations,
                 capped_changes,
                 database_changes,
@@ -323,6 +332,7 @@ impl Store {
                 database_changes,
                 capped_changes,
                 index_changes,
+                journal.entries,
                 progress,
             )
         };
@@ -332,6 +342,7 @@ impl Store {
             node.committed(at);
         }
         if let Some(batch) = &mut worker.1 {
+            batch.entries.extend(entries);
             batch.cache_invalidations.extend(cache_invalidations);
             batch.capped_changes.extend(capped_changes);
             batch.index_changes.extend(index_changes);
@@ -403,6 +414,7 @@ impl Store {
         let (result, opened) = {
             let mut transaction = DocumentTransaction {
                 inner,
+                journal: journal::Journal::default(),
                 reserved_time: None,
                 table: self.table,
                 clock: Arc::clone(&self.clock),
@@ -484,6 +496,7 @@ fn finish_snapshot_read<T>(transaction: Transaction<'_>, result: Result<T>) -> R
 
 pub struct DocumentTransaction<'worker> {
     inner: Transaction<'worker>,
+    journal: journal::Journal,
     reserved_time: Option<bson::Timestamp>,
     table: u64,
     clock: Arc<Clock>,
@@ -509,6 +522,7 @@ impl DocumentTransaction<'_> {
         if let Some(at) = self.reserved_time {
             return Ok(at);
         }
+        self.journal.reserve(&self.clock)?;
         let at = self.clock.timestamp()?;
         self.inner.put(
             self.table,
@@ -859,6 +873,9 @@ impl DocumentTransaction<'_> {
         create: bool,
         timeseries: bool,
     ) -> Result<Option<Collection>> {
+        if create {
+            self.writable(database, collection)?;
+        }
         let key = catalog_key(database, collection)?;
         let epoch = self.database_epoch(database)?;
         if let Some(value) = self.inner.get(self.table, &key)? {
@@ -884,6 +901,7 @@ impl DocumentTransaction<'_> {
         Tree::new(&mut self.inner, self.table, metadata.identifier, false).initialize(true)?;
         self.register_indexes(database, &metadata);
         self.mark_database_open(database);
+        self.journal.created(database, collection, &metadata);
         Ok(Some(metadata))
     }
 
@@ -927,6 +945,24 @@ impl DocumentTransaction<'_> {
     }
 
     pub fn drop_database(&mut self, database: &str) -> Result<()> {
+        if matches!(database, "local" | "config") {
+            self.writable(
+                database,
+                if database == "local" {
+                    crate::replica::OPLOG
+                } else {
+                    "transactions"
+                },
+            )?;
+        }
+        if self.journal.enabled(database, "") {
+            self.visit_collections(database, |tx, name, meta| {
+                if tx.journal.enabled(database, name) {
+                    tx.log_drop(database, name, &meta)?;
+                }
+                Ok(())
+            })?;
+        }
         let previous = self.database_epoch(database)?;
         let mut marker = vec![4];
         marker.extend(database.as_bytes());
@@ -941,6 +977,7 @@ impl DocumentTransaction<'_> {
         )?;
         self.inner.put(self.table, &marker, &[])?;
         self.database_changes.insert(database.into(), false);
+        self.journal.drop_database(database);
         self.index_changes
             .push(index_stats::Change::DropDatabase(database.into()));
         self.cache_invalidations
@@ -1077,6 +1114,7 @@ impl DocumentTransaction<'_> {
         database: &str,
         collection: &str,
     ) -> Result<Option<usize>> {
+        self.writable_namespace(database, collection)?;
         let Some(metadata) = self.metadata(database, collection, false)? else {
             return Ok(None);
         };
@@ -1089,6 +1127,9 @@ impl DocumentTransaction<'_> {
                 database.into(),
                 collection.into(),
             ));
+        if self.journal.enabled(database, collection) {
+            self.log_drop(database, collection, &metadata)?;
+        }
         Ok(Some(metadata.index_count(collection)))
     }
 
@@ -1098,6 +1139,8 @@ impl DocumentTransaction<'_> {
         target: (&str, &str),
         drop_target: bool,
     ) -> Result<()> {
+        self.writable_namespace(source.0, source.1)?;
+        self.writable_namespace(target.0, target.1)?;
         let from_bucket = crate::timeseries::is_bucket(source.1);
         let to_bucket = crate::timeseries::is_bucket(target.1);
         if from_bucket != to_bucket {
@@ -1197,6 +1240,13 @@ impl DocumentTransaction<'_> {
         }
         self.inner.delete(self.table, &from)?;
         self.inner.put(self.table, &to, &metadata.encode()?)?;
+        if self.journal.enabled(source.0, source.1) {
+            let mut body = doc! {"renameCollection":format!("{}.{}",source.0,source.1),"to":format!("{}.{}",target.0,target.1),"stayTemp":false};
+            if let Some(existing) = target_metadata {
+                body.insert("dropTarget", existing.uuid);
+            }
+            self.journal.command(source.0, &metadata, body);
+        }
         self.mark_database_open(target.0);
         if source.0 == target.0 {
             self.cache_invalidations
@@ -1391,7 +1441,7 @@ impl DocumentTransaction<'_> {
             ));
         }
         let mut snapshot = SnapshotWriter::new()?;
-        if name != crate::profiler::COLLECTION && !metadata.options.contains_key("timeseries") {
+        if !metadata.idless(&name) && !metadata.options.contains_key("timeseries") {
             let spec = metadata.identifier_spec();
             snapshot.push(&if build_info {
                 doc! { "spec": spec }
@@ -1570,11 +1620,16 @@ impl DocumentTransaction<'_> {
 
     fn erase_record(
         &mut self,
+        database: &str,
+        collection: &str,
         metadata: &Collection,
         document: &Document,
         record: &[u8],
     ) -> Result<()> {
+        self.writable_record(database, collection, document)?;
         self.erase_record_data(metadata, document, record)?;
+        self.journal
+            .delete(database, collection, metadata, document);
         if metadata.capped() {
             self.remove_capped(metadata, document)?;
         }
@@ -1670,6 +1725,7 @@ impl DocumentTransaction<'_> {
         ordered: &Document,
         value: &[u8],
     ) -> Result<()> {
+        self.writable_record(database, collection, ordered)?;
         let id = ordered.get("_id").expect("prepared identifier");
         let namespace = metadata.id;
         let Some((key, generation)) = self.key_for_insert(metadata, id)? else {
@@ -1709,6 +1765,7 @@ impl DocumentTransaction<'_> {
             .put(self.table, &record_generation_key(&key)?, &generation)?;
         Tree::primary(&mut self.inner, self.table, metadata, false)?.insert(ordered, &key)?;
         self.index_record(database, collection, metadata, ordered, &key, None)?;
+        self.journal.insert(database, collection, metadata, ordered);
         self.touch_collection(&metadata.id)
     }
 
@@ -1742,7 +1799,13 @@ impl DocumentTransaction<'_> {
         let Some((key, existing)) = self.lookup_record(&metadata, id)? else {
             return Ok(false);
         };
-        self.erase_record(&metadata, &decode_document(existing)?, &key)?;
+        self.erase_record(
+            database,
+            collection,
+            &metadata,
+            &decode_document(existing)?,
+            &key,
+        )?;
         Ok(true)
     }
 
@@ -2305,6 +2368,7 @@ impl DocumentTransaction<'_> {
         }
         if let Some((key, previous)) = candidate {
             let old = decode_document(&previous)?;
+            self.writable_record(database, collection, &old)?;
             let new = update.apply(&old, query, false, upsert, &self.clock)?;
             let encoded = crate::codec::encode(&new.document)?;
             let modified = new.modified;
@@ -2321,6 +2385,8 @@ impl DocumentTransaction<'_> {
                     &key,
                     Some(&old),
                 )?;
+                self.journal
+                    .update(database, collection, metadata, &old, &new)?;
                 self.touch_collection(&metadata.id)?;
             }
             return Ok(Some(UpdateStep {

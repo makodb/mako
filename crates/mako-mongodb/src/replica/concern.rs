@@ -120,6 +120,10 @@ impl Node {
         Ok(Some(value.clone()))
     }
 
+    pub(crate) fn effective_write(&self, cmd: &Document) -> Result<Document> {
+        self.defaults().write(cmd)
+    }
+
     pub(crate) fn acknowledge(&self, name: &str, command: &Document, reply: &mut Document) {
         if command.get_bool("autocommit") == Ok(false)
             && !matches!(name, "commitTransaction" | "abortTransaction")
@@ -130,7 +134,7 @@ impl Node {
             return;
         }
         // A malformed write concern already failed the command's own parser.
-        let Ok(concern) = self.defaults().write(command) else {
+        let Ok(concern) = self.effective_write(command) else {
             return;
         };
         let check = self
@@ -163,7 +167,8 @@ fn waits_for_write(name: &str, command: &Document, reply: &Document) -> bool {
                     .is_some_and(|stage| stage.contains_key("$merge") || stage.contains_key("$out"))
             })
         }),
-        "insert"
+        "appendOplogNote"
+        | "insert"
         | "update"
         | "delete"
         | "bulkWrite"

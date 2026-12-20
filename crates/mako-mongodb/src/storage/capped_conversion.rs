@@ -136,6 +136,10 @@ impl Conversion<'_> {
     fn start(&self, tx: &mut DocumentTransaction<'_>) -> Result<CopyState> {
         let db = self.db;
         let src = self.source;
+        tx.writable(db, src)?;
+        if let Some(dest) = self.destination {
+            tx.writable(db, dest)?;
+        }
         if !matches!(db, "admin" | "local" | "config") && !tx.database_exists(db)? {
             return Err(absent(format!("database {db} not found")));
         }

@@ -272,12 +272,15 @@ impl Context {
                 ));
             }
             let changed = active.pending.changed();
+            let report = active
+                .pending
+                .commit_report(node.effective_write(command)?)?;
             if changed {
                 store.commit_batch(&mut self.worker, active.pending, |tx| {
-                    tx.save_transaction(attempt, Some("committed"))
+                    tx.save_transaction(attempt, None)
                 })?;
             }
-            active.activity.commit(changed);
+            active.activity.commit(changed, report);
             owner.committed();
             return Ok(doc! {"ok":1.0});
         }

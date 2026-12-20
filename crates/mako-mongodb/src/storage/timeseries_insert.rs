@@ -752,6 +752,7 @@ impl DocumentTransaction<'_> {
                 &record,
                 old,
                 crate::update::Applied {
+                    log: crate::update::Log::Pipeline,
                     document,
                     modified: true,
                 },

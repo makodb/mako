@@ -45,6 +45,21 @@ impl Drop for Scope {
 }
 
 const COLLECTION: &str = "system.replset";
+pub(crate) const OPLOG: &str = "oplog.rs";
+
+pub(crate) fn writable(db: &str, name: &str) -> Result<()> {
+    if matches!(
+        (db, name),
+        ("local", OPLOG | COLLECTION) | ("config", "transactions")
+    ) {
+        return Err(Error::new(
+            20,
+            "IllegalOperation",
+            format!("Cannot modify replica set collection {db}.{name} directly"),
+        ));
+    }
+    Ok(())
+}
 
 pub(crate) struct Node {
     name: String,
@@ -54,6 +69,7 @@ pub(crate) struct Node {
     topology: Mutex<Topology>,
     changed: Condvar,
     applied: AtomicU64,
+    log_term: std::sync::atomic::AtomicI64,
     pub(crate) participants: participant::Registry,
     pub(crate) history: crate::storage::history::History,
     pub(crate) metrics: metrics::Metrics,
@@ -146,6 +162,7 @@ impl Node {
             topology: Mutex::default(),
             changed: Condvar::new(),
             applied: AtomicU64::new(0),
+            log_term: std::sync::atomic::AtomicI64::new(0),
             participants: participant::Registry::default(),
             history: crate::storage::history::History::default(),
             metrics: metrics::Metrics::default(),
@@ -176,11 +193,14 @@ impl Node {
             let at = tx.advance_replica_time()?;
             let primary = Primary::new(config, at, previous)?;
             node.check_host(&primary.host, primary.version, primary.term)?;
+            tx.start_oplog(at, i64::from(primary.term), false)?;
             tx.delete("local", COLLECTION, &Bson::String(node.name.clone()))?;
             tx.insert("local", COLLECTION, &primary.config)?;
             Ok(Some(primary))
         })?;
         if let Some(primary) = saved {
+            node.log_term
+                .store(i64::from(primary.term), Ordering::Release);
             node.committed(primary.election);
             let mut state = node.lock()?;
             state.primary = Some(Arc::new(primary));
@@ -197,6 +217,11 @@ impl Node {
 
     pub(crate) fn initialized(&self) -> bool {
         self.applied.load(Ordering::Acquire) != 0
+    }
+    // The commit path already holds the store gate. Never take the topology
+    // lock there, as reconfiguration publishes the catalog under that lock.
+    pub(crate) fn log_term(&self) -> i64 {
+        self.log_term.load(Ordering::Acquire)
     }
     pub(crate) fn term(&self) -> Result<i64> {
         Ok(i64::from(
@@ -286,17 +311,24 @@ impl Node {
             }
         }
         let primary = store.transaction(worker, |tx| {
-            let (election, prior) = if let Some(old) = previous {
-                tx.delete("local", COLLECTION, &Bson::String(self.name.clone()))?;
-                (old.election, old.previous)
-            } else {
-                let at = tx.advance_replica_time()?;
-                (at, at)
-            };
-            let primary = Primary::new(config, election, prior)?;
-            tx.insert("local", COLLECTION, &primary.config)?;
-            Ok(primary)
+            tx.internal_write(|tx| {
+                let (election, prior) = if let Some(old) = previous {
+                    tx.delete("local", COLLECTION, &Bson::String(self.name.clone()))?;
+                    (old.election, old.previous)
+                } else {
+                    let at = tx.advance_replica_time()?;
+                    (at, at)
+                };
+                let primary = Primary::new(config, election, prior)?;
+                if initiate {
+                    tx.start_oplog(election, i64::from(primary.term), true)?;
+                }
+                tx.insert("local", COLLECTION, &primary.config)?;
+                Ok(primary)
+            })
         })?;
+        self.log_term
+            .store(i64::from(primary.term), Ordering::Release);
         self.committed(primary.election);
         state.primary = Some(Arc::new(primary));
         state.counter += 1;
@@ -308,6 +340,7 @@ impl Node {
         matches!(
             name,
             "replSetInitiate"
+                | "appendOplogNote"
                 | "replSetReconfig"
                 | "replSetGetStatus"
                 | "replSetGetConfig"
@@ -320,6 +353,38 @@ impl Node {
                 | "getDefaultRWConcern"
                 | "setDefaultRWConcern"
         )
+    }
+
+    fn note(&self, store: &Store, worker: &mut Worker, cmd: &Document) -> Result<Document> {
+        let wrong = |key: &str, kind: &str, value: &Bson| {
+            Error::new(
+                14,
+                "TypeMismatch",
+                format!(
+                    "\"{key}\" had the wrong type. Expected {kind}, found {}",
+                    crate::command::bson_type_name(value)
+                ),
+            )
+        };
+        let value = cmd
+            .get("data")
+            .ok_or_else(|| Error::new(4, "NoSuchKey", "Missing expected field \"data\""))?;
+        let data = value
+            .as_document()
+            .ok_or_else(|| wrong("data", "object", value))?;
+        let max = match cmd.get("maxClusterTime") {
+            Some(Bson::Timestamp(at)) => Some(*at),
+            Some(other) => return Err(wrong("maxClusterTime", "timestamp", other)),
+            None => None,
+        };
+        store.transaction(worker,|tx|{
+            let last=self.last();
+            if let Some(at)=max.filter(|t|*t<=last){
+                return Err(Error::new(209,"StaleClusterTime",format!("Requested maxClusterTime {{ ts: Timestamp({}, {}) }} is less or equal to the last primary OpTime: {{ ts: Timestamp({}, {}) }}",at.time,at.increment,last.time,last.increment)));
+            }
+            tx.oplog_note(data);
+            Ok(doc!{"ok":1.0})
+        })
     }
 
     pub(crate) fn execute(
@@ -340,6 +405,7 @@ impl Node {
         }
         let primary = self.lock()?.primary.clone().ok_or_else(uninitialized)?;
         match name {
+            "appendOplogNote" => self.note(store, worker, cmd),
             "replSetGetStatus" => Ok(self.status(&primary)),
             "replSetGetConfig" => {
                 let mut result = doc! {"config":&primary.config};

@@ -24,6 +24,27 @@ impl Context {
             "insert" | "update" | "delete" | "bulkWrite" | "findAndModify" | "findandmodify"
         );
         let local = command.get_str("$db") == Ok("local");
+        if write
+            || matches!(
+                name,
+                "drop"
+                    | "create"
+                    | "collMod"
+                    | "createIndexes"
+                    | "dropIndexes"
+                    | "reIndex"
+                    | "convertToCapped"
+            )
+        {
+            if let (Ok(db), Some(coll)) = (
+                command.get_str("$db"),
+                command.values().next().and_then(Bson::as_str),
+            ) {
+                if let Err(error) = crate::replica::writable(db, coll) {
+                    return error.response();
+                }
+            }
+        }
         let mut reply = if let Some(entry) =
             crate::deployment_command::lookup(name).filter(|_| Node::handles(name))
         {
@@ -74,17 +95,6 @@ impl Context {
                             | "mapReduce"
                     ),
             );
-        } else if local
-            && ((name == "dropDatabase")
-                || command.values().next().and_then(Bson::as_str) == Some("system.replset")
-                    && (write || matches!(name, "drop" | "create" | "collMod")))
-        {
-            Error::new(
-                20,
-                "IllegalOperation",
-                "replica set configuration must be changed with replica set commands",
-            )
-            .response()
         } else if node.initialized() && command.contains_key("txnNumber") {
             self.run_numbered(node, command, name, raw, sequences, connection)
                 .unwrap_or_else(|err| err.response())

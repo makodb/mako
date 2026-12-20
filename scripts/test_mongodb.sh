@@ -21,7 +21,8 @@ Usage: scripts/test_mongodb.sh [focused FILTER | replay FILE... | record NAME...
   native          Run formatting, native tests, Clippy, and the server build.
   smoke           Build and run small PyMongo/Node and durable-reopen checks.
   replica         Compare discovery, retries, transactions, historical reads,
-                  concerns, index quorums and restarts on one MongoDB 8.0 member.
+                  concerns, index quorums, the oplog and restarts on one
+                  MongoDB 8.0 member.
                   Requires drivers already provisioned by the full suite.
   security        Compare access controls, authentication, scripting settings and TLS.
                   Requires the reference server and both drivers.

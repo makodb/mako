@@ -66,8 +66,8 @@ impl DocumentTransaction<'_> {
                 continue;
             }
             result.collections = result.collections.checked_add(1).ok_or_else(overflow)?;
-            let primary = !collection.clustered()
-                && &key[request.database.len() + 2..] != crate::profiler::COLLECTION.as_bytes();
+            let name = std::str::from_utf8(&key[request.database.len() + 2..]).unwrap_or_default();
+            let primary = !collection.clustered() && !collection.idless(name);
             result.indexes = result
                 .indexes
                 .checked_add(i64::from(primary) + collection.indexes.len() as i64)

@@ -111,7 +111,7 @@ fn collection_row(
     options.extend(metadata.options.clone());
     let mut indexes = Vec::new();
     let mut identifiers = Document::new();
-    if !metadata.clustered() && collection != crate::profiler::COLLECTION {
+    if !metadata.clustered() && !metadata.idless(collection) {
         identifiers.insert("_id_", ident("index", metadata.identifier));
         indexes.push(descriptor(metadata.identifier_spec(), true, &[], false));
     }

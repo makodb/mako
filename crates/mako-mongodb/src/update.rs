@@ -17,12 +17,16 @@ use std::{
     sync::Arc,
 };
 
+#[path = "update_log.rs"]
+mod log;
 #[path = "update_tree.rs"]
 mod tree;
+pub(crate) use log::{Log, Trace};
 
 pub(crate) struct Applied {
     pub document: Document,
     pub modified: bool,
+    pub log: Log,
 }
 
 pub(crate) enum Update {
@@ -313,6 +317,7 @@ impl Update {
         let original = codec::encode(old)?;
         let mut force_write = false;
         let mut in_place = false;
+        let mut trace = None;
         let mut output = match self {
             Self::Replacement(_) | Self::Pipeline(_) => {
                 let mut output = match self {
@@ -381,6 +386,7 @@ impl Update {
                     mutations,
                     filters: &fields.filters,
                     position: position.map(Into::into),
+                    trace: (!inserting && crate::replica::active()).then(Box::<Trace>::default),
                     inserting,
                     clock,
                     force_write: false,
@@ -421,6 +427,7 @@ impl Update {
                     }
                 }
                 force_write = execution.force_write;
+                trace = execution.trace;
                 in_place = execution.in_place;
                 let Bson::Document(output) = execution.output else {
                     unreachable!()
@@ -464,11 +471,16 @@ impl Update {
         Ok(Applied {
             document: ordered,
             modified,
+            log: match self {
+                Self::Replacement(_) => Log::Replacement,
+                _ => trace.map_or(Log::Pipeline, Log::Modifiers),
+            },
         })
     }
 }
 
 struct Execution<'a> {
+    trace: Option<Box<Trace>>,
     output: Bson,
     old: &'a Document,
     mutations: &'a [Mutation],
@@ -484,6 +496,9 @@ impl Execution<'_> {
     fn execute(&mut self, path: &[bson::FieldName], action: &Action) -> Result<()> {
         if !self.inserting && matches!(action, Action::SetOnInsert(_)) {
             return Ok(());
+        }
+        if let Some(trace) = &mut self.trace {
+            trace.record(self.old, path, action);
         }
         if let Action::Rename(source) = action {
             let Some(value) = rename_source(&self.output, source)?.cloned() else {

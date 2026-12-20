@@ -1024,10 +1024,13 @@
         "crates/mako-mongodb/src/deployment_command.rs",
         "tests/mongodb/replica_commands_cases.py",
         "tests/mongodb/deployment_wire_cases.py",
-        "crates/mako-mongodb/tests/fixtures/replica_commands.hex"
+        "crates/mako-mongodb/tests/fixtures/replica_commands.hex",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/replica_oplog.py"
       ],
       "gaps": [
-        "The local endpoint handles standalone admission and errors. Remaining work includes oplog appends, cluster-time fencing and replication.",
+        "An initialized single member appends a durable no-op with a maxClusterTime check. Replicated write acknowledgments, secondary behavior, unusually large payloads and racing fences still need coverage.",
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests."
       ]
     },
@@ -1046,11 +1049,16 @@
         "crates/mako-mongodb/tests/fixtures/apply_ops.hex",
         "tests/mongodb/apply_ops_cases.py",
         "tests/mongodb/maintenance_driver.mjs",
-        "tests/mongodb/authorization_cases.py"
+        "tests/mongodb/authorization_cases.py",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "crates/mako-mongodb/src/replica/tests.rs",
+        "tests/mongodb/replica_oplog.py",
+        "crates/mako-mongodb/src/storage/journal/diff.rs"
       ],
       "gaps": [
         "Standalone CRUD, common version 1 and 2 update entries, selected DDL, UUID restoration and per-entry authorization are covered. Binary deltas, rare diff encodings, UUID-targeted catalog operations beyond create and drop, system collections and detailed metadata need wider coverage.",
-        "The adapter limits aggregate sparse-array expansion to one million slots per diff. Oplog replay across deployments, replicated transactions, sharding, internal command modes, lock scope, concurrency, cancellation and error-ordering parity remain open."
+        "The adapter limits aggregate sparse-array expansion to one million slots per diff. Oplog replay across deployments, replicated transactions, sharding, internal command modes, lock scope, concurrency, cancellation and error-ordering parity remain open.",
+        "Tests apply locally generated object and array deltas and compare the resulting BSON bytes. Exact encoding across all pipeline rewrites and modifier combinations requires more testing."
       ]
     },
     "authenticate": {
@@ -4250,7 +4258,8 @@
         "Time-series region predicates cover column candidates, residual measurement checks and single and multi deletes. More mixed predicates, physical bounds, competing scans, invalid data and simultaneous changes need comparison.",
         "Time-series reads apply metadata and conservative bucket filters, with whole-bucket checks and residual event matching. Verify additional collation, mixed-schema, boundary, plan cache and concurrent cursor cases.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -4956,7 +4965,9 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "tests/mongodb/replica_oplog.py"
       ]
     },
     "findAndModify": {
@@ -6988,11 +6999,14 @@
         "crates/mako-mongodb/src/replica/tests.rs",
         "crates/mako-mongodb/src/document_replica.rs",
         "tests/mongodb/replica.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "tests/mongodb/replica_oplog.py"
       ],
       "gaps": [
         "Authorization, generic metadata, cancellation, malformed inputs and error precedence require broader tests.",
-        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work."
+        "Standalone errors and single-voter primary behavior have coverage. More replica configuration options, transitions, authentication, election timing, member communication and replication need work.",
+        "User operations and the capped local log commit atomically on a single voter. The log has a fixed 256 MiB limit. Replication, rollback, initial sync and oplog sizing and retention settings remain open."
       ]
     },
     "replSetInitiate": {
@@ -7332,13 +7346,16 @@
         "crates/mako-mongodb/src/replica/metrics.rs",
         "crates/mako-mongodb/src/replica/participant.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
-        "tests/mongodb/transactions.py"
+        "tests/mongodb/transactions.py",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "tests/mongodb/replica_oplog.py"
       ],
       "gaps": [
         "Only a subset of server, storage, lock, session, cursor and resource metrics is available. Lock and latency accounting, rejected frames, partial failures and per-operation attribution need further coverage.",
         "Section selection and nested metric exclusions are partial. Failed or interrupted login timing, clusters, replication, sharding, allocator and engine-specific data still require coverage.",
         "Time-series catalog rows and default index metadata have reference coverage. Custom secondary indexes, storage-specific counters, orphaned definitions, concurrent DDL and sharding need additional verification.",
-        "Single-member counts track transaction lifetimes and retryable writes. Last-commit operation details and prepared transaction execution remain open."
+        "Single-member counts track transaction lifetimes and retryable writes. Last-commit operation details and prepared transaction execution remain open.",
+        "The single-member transactions section includes the last nonempty commit and logical operation size. Storage metrics, per-engine overhead, prepared transactions and distributed accounting still need coverage."
       ]
     },
     "setAllowMigrations": {
@@ -8327,7 +8344,8 @@
         "Mixed time-series and ordinary bulk commands exercise ordered and unordered errors, summary counts and cursor continuations. Large replies, grouped insert failure paths and multi-namespace interruptions still need testing.",
         "Time-series proximity reads use a bucket or metadata scan, distance bounds and measurement sorting. More geometry types, ties, diagnostic plans, spill and cursor interruption behavior need comparison.",
         "Single-member transactions cover commit and abort, rollback after duplicate keys, conflict labels, cross-connection session checkout and commit replay after restart. More statement validation, large transactions, session expiration, prepared transactions, authentication, elections and distributed decisions need work.",
-        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open."
+        "Single-member causal and snapshot reads have driver and cursor coverage. Snapshot lookup currently retains up to 1,024 recent native positions for five minutes by default. Older history, durable historical reads, read concern combinations, failover and replicated visibility remain open.",
+        "A single member supports ordinary and tailable reads of local.oplog.rs. Metadata-only reads, rollback, internal replication flags, visibility during concurrent DDL and exact rollover behavior still need work."
       ],
       "evidence": [
         "tests/mongodb/integration.py",
@@ -8498,7 +8516,9 @@
         "crates/mako-mongodb/src/storage/retry.rs",
         "crates/mako-mongodb/src/replica/tests.rs",
         "tests/mongodb/transactions.py",
-        "tests/mongodb/replica.mjs"
+        "tests/mongodb/replica.mjs",
+        "crates/mako-mongodb/src/storage/journal.rs",
+        "tests/mongodb/replica_oplog.py"
       ]
     }
   },

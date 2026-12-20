@@ -8,6 +8,7 @@ pub(crate) struct Pending {
     pub(crate) number: Option<i64>,
     pub(super) point: Option<history::Point>,
     pub(super) view: backend::View,
+    pub(super) entries: Vec<Document>,
     pub(super) cache_invalidations: Vec<crate::plan_cache::Invalidation>,
     pub(super) capped_changes: BTreeSet<[u8; 12]>,
     pub(super) index_changes: Vec<index_stats::Change>,
@@ -21,6 +22,7 @@ impl Pending {
             number: None,
             point: None,
             view,
+            entries: Vec::new(),
             cache_invalidations: Vec::new(),
             capped_changes: BTreeSet::new(),
             index_changes: Vec::new(),
@@ -33,6 +35,19 @@ impl Pending {
             .writes
             .keys()
             .any(|key| matches!(key.first(), Some(0 | 1 | 3 | 14 | 15)))
+    }
+
+    pub(crate) fn commit_report(&self, concern: Document) -> Result<Document> {
+        // MongoDB reports a per-operation estimate. The operation header
+        // includes a reserved secondary object even when o2 is absent.
+        let mut bytes = 0_i64;
+        for event in &self.entries {
+            let header = if event.contains_key("o2") { 272 } else { 276 };
+            bytes += header + crate::codec::encode(event)?.len() as i64;
+        }
+        Ok(
+            doc! {"operationCount":self.entries.len() as i64,"oplogOperationBytes":bytes,"writeConcern":concern},
+        )
     }
 }
 
@@ -175,6 +190,7 @@ impl Store {
                 }
             }
             tx.cache_invalidations = pending.cache_invalidations;
+            tx.journal.entries = pending.entries;
             tx.capped_changes = pending.capped_changes;
             tx.index_changes = pending.index_changes;
             tx.database_changes = pending.database_changes;
@@ -312,6 +328,7 @@ mod tests {
                         "rows",
                         Some(old),
                         Some(crate::update::Applied {
+                            log: crate::update::Log::Pipeline,
                             document: doc! {"_id":id,"n":1},
                             modified: true,
                         }),

@@ -213,7 +213,7 @@ impl DocumentTransaction<'_> {
             }
             writer.push(&item)
         };
-        if collection != crate::profiler::COLLECTION && !metadata.clustered() {
+        if !metadata.idless(collection) && !metadata.clustered() {
             push(metadata.identifier_spec(), values[0], false)?;
         }
         for (index, counter) in metadata.indexes.iter().zip(values.into_iter().skip(1)) {

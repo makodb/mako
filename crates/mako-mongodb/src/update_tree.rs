@@ -147,6 +147,7 @@ impl Node {
                         }
                     }
                 }
+                let mut matches = 0;
                 for (index, value) in values.iter().enumerate() {
                     let mut selected = None;
                     for (identifier, child) in children {
@@ -159,6 +160,12 @@ impl Node {
                         }
                     }
                     if let Some(child) = selected {
+                        matches += 1;
+                        if matches == 2 {
+                            if let Some(trace) = &mut execution.trace {
+                                trace.multiple(path);
+                            }
+                        }
                         path.push(index.to_string().into());
                         child.apply(path, execution)?;
                         path.pop();
@@ -170,7 +177,7 @@ impl Node {
     }
 }
 
-fn lookup<'a>(document: &'a Document, path: &[bson::FieldName]) -> Option<&'a Bson> {
+pub(super) fn lookup<'a>(document: &'a Document, path: &[bson::FieldName]) -> Option<&'a Bson> {
     let mut value = document.get(&path[0])?;
     for part in &path[1..] {
         value = match value {

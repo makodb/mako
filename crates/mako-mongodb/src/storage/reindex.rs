@@ -61,6 +61,7 @@ impl Store {
 
 impl DocumentTransaction<'_> {
     fn start_rebuild(&mut self, database: &str, collection: &str) -> Result<Collection> {
+        self.writable(database, collection)?;
         let mut replacement = self
             .lookup_collection(database, collection)
             .map_err(|error| {
